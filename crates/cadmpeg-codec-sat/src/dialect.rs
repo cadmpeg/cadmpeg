@@ -12,7 +12,7 @@
 //! # Identity and admission are the host grammar
 //!
 //! The host rows are discriminated by the stream's leading bytes alone
-//! ([`crate::detect::StreamKind`]), which are read exactly: `ASM BinaryFile4`/`8`, `ACIS
+//! ([`crate::detect::classify`]), which are read exactly: `ASM BinaryFile4`/`8`, `ACIS
 //! BinaryFile`, or the two text header lines. A recognized stream that has no
 //! binary record-stream boundary or complete text framing takes
 //! [`Admission::Refused`]. Inspection reports that match, and decode returns
@@ -37,89 +37,37 @@
 //!     crate::loss::SatLossCode::SourceDialectUnverified
 
 use crate::registry_ids::{SAT_ACIS_BINARY, SAT_ASM_BINARY, SAT_TEXT};
-use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
-use cadmpeg_asm::{acis_header, asm_header, sat};
+use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_core::dialect::{DialectId, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
 use crate::loss::SatLossCode;
 
-/// Key of the stream encoding in [`DialectMatch::declared`].
 const DECLARED_ENCODING: &str = "encoding";
-/// Key of the text stream's terminator line in [`DialectMatch::declared`].
-/// Absent on the binary branches, which carry no terminator.
 const DECLARED_TERMINATOR: &str = "terminator";
 
-/// The text branch's evidence.
-///
-/// The terminator line selects the branch, and the header carries the save
-/// format the ACIS branch is banded on. The band keys on the terminator, not on
-/// the product family the header names. Outside the verified band, an ACIS
-/// terminator has no declared text-band grammar to name as `using`.
 pub(crate) struct TextEvidence<'a> {
-    /// Branch the terminator line selected.
-    pub(crate) branch: sat::Terminator,
-    /// Kernel header the three text header lines carried.
+    pub(crate) branch: KernelFamily,
     pub(crate) header: &'a KernelHeader,
 }
 
-/// Kernel family selected by binary magic or a text terminator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Family {
-    Asm,
-    Acis,
-}
-
-impl Family {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Asm => "asm",
-            Self::Acis => "acis",
-        }
-    }
-}
-
-impl From<sat::Terminator> for Family {
-    fn from(value: sat::Terminator) -> Self {
-        match value {
-            sat::Terminator::Asm => Self::Asm,
-            sat::Terminator::Acis => Self::Acis,
-        }
-    }
-}
-
-/// Where a binary stream's record stream begins.
-///
-/// Minted only by [`record_stream_start`], so a value of this type is the
-/// witness that the bytes frame; the offset it carries is the one decode reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RecordStreamStart(usize);
 
 impl RecordStreamStart {
-    /// The byte offset the record stream begins at.
+    pub(crate) fn find(bytes: &[u8], header: &BinaryHeader) -> Option<Self> {
+        header.record_stream_start(bytes).map(Self)
+    }
+
     pub(crate) const fn offset(self) -> usize {
         self.0
     }
 }
 
-/// The record-stream boundary the family's header grammar finds, if any.
-pub(crate) fn record_stream_start(
-    bytes: &[u8],
-    family: Family,
-    header: &BinaryHeader,
-) -> Option<RecordStreamStart> {
-    let start = match family {
-        Family::Asm => asm_header::record_stream_start_with_header(bytes, header),
-        Family::Acis => acis_header::record_stream_start_with_header(bytes, header),
-    }?;
-    Some(RecordStreamStart(start))
-}
-
-/// Stream family, parsed header, and framing admission from the source bytes.
 pub(crate) enum StreamEvidence<'a> {
     Binary {
-        family: Family,
         header: &'a BinaryHeader,
         stream: Option<RecordStreamStart>,
     },
@@ -127,28 +75,17 @@ pub(crate) enum StreamEvidence<'a> {
 }
 
 impl StreamEvidence<'_> {
-    /// The host row this evidence identifies. Every variant is a reportable
-    /// kind, so the id is total: unclassified streams never reach here.
     const fn dialect(&self) -> DialectId {
         match self {
-            Self::Binary {
-                family: Family::Asm,
-                ..
-            } => SAT_ASM_BINARY,
-            Self::Binary {
-                family: Family::Acis,
-                ..
-            } => SAT_ACIS_BINARY,
+            Self::Binary { header, .. } => match header.family {
+                KernelFamily::Asm => SAT_ASM_BINARY,
+                KernelFamily::Acis => SAT_ACIS_BINARY,
+            },
             Self::Text(_) => SAT_TEXT,
         }
     }
 }
 
-/// The host match: identity from the discriminant, admission from framing.
-///
-/// [`Admission::Refused`] here is structural and nothing else: the host
-/// discriminant matched but the stream did not frame. Kernel-band admission is
-/// owned by `cadmpeg_asm::dialect::classify` and cannot change this host state.
 fn host(evidence: &StreamEvidence<'_>) -> DialectMatch {
     let dialect = evidence.dialect();
     match evidence {
@@ -162,20 +99,11 @@ fn host(evidence: &StreamEvidence<'_>) -> DialectMatch {
     }
 }
 
-/// The recovery loss a match charges, if it recovered.
-///
-/// `Some` exactly when the kernel match reports [`Admission::Unverified`] or
-/// [`Admission::Residual`]. A binary recovery names the substituted binary
-/// row. A text recovery states that no declared text-band grammar was
-/// available. The message is not the contract; the code is.
 pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     cadmpeg_asm::dialect::unverified_message("the stream", matched)
         .map(|message| SatLossCode::SourceDialectUnverified.note(message))
 }
 
-/// Host-framing declarations, verbatim, under keys pinned above.
-///
-/// Kernel save format belongs only to the separate `acis:` match.
 fn declared(evidence: &StreamEvidence<'_>) -> BTreeMap<cadmpeg_core::text::NonBlankString, String> {
     let mut declared = BTreeMap::new();
     match evidence {
@@ -193,48 +121,26 @@ fn declared(evidence: &StreamEvidence<'_>) -> BTreeMap<cadmpeg_core::text::NonBl
             let Some(text) = text else { return declared };
             declared.insert(
                 cadmpeg_core::nonblank_const!(DECLARED_TERMINATOR),
-                terminator_line(text.branch).into(),
+                text.branch.end_record().into(),
             );
         }
     }
     declared
 }
 
-/// The terminator line a text branch ends with.
-pub(crate) const fn terminator_line(branch: sat::Terminator) -> &'static str {
-    match branch {
-        sat::Terminator::Asm => "End-of-ASM-data",
-        sat::Terminator::Acis => "End-of-ACIS-data",
-    }
-}
-
-/// Classifies one stream. The single construction path for a [`DialectMatch`]
-/// in this codec, so a classification bug and the report can never disagree.
-///
-/// Identity is the row the leading discriminant satisfies; admission is
-/// [`host`]. Kernel save-format identity and admission are not copied into
-/// this host match.
 fn classify(evidence: &StreamEvidence<'_>) -> DialectMatch {
     host(evidence).with_declared(declared(evidence))
 }
 
-/// Classify the same evidence as the shared non-primary kernel layer.
 fn kernel_layer(evidence: &StreamEvidence<'_>) -> DialectMatch {
     let header = match evidence {
-        StreamEvidence::Binary { family, header, .. } => match family {
-            Family::Asm => cadmpeg_asm::dialect::KernelHeaderRef::Asm(header),
-            Family::Acis => cadmpeg_asm::dialect::KernelHeaderRef::Acis(header),
-        },
-        StreamEvidence::Text(Some(text)) => match text.branch {
-            sat::Terminator::Asm => cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(text.header),
-            sat::Terminator::Acis => cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(text.header),
-        },
-        StreamEvidence::Text(None) => cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+        StreamEvidence::Binary { header, .. } => KernelHeaderRef::Binary(header),
+        StreamEvidence::Text(Some(text)) => KernelHeaderRef::Text(text.branch, text.header),
+        StreamEvidence::Text(None) => KernelHeaderRef::Unknown,
     };
     cadmpeg_asm::dialect::classify(header)
 }
 
-/// Classifies the host and kernel layers from one evidence value.
 pub(crate) fn layers(evidence: &StreamEvidence<'_>) -> (DialectMatch, DialectMatch) {
     (classify(evidence), kernel_layer(evidence))
 }

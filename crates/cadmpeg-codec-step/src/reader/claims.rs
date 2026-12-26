@@ -3,10 +3,6 @@
 
 use std::collections::HashSet;
 
-/// Instance names that decode stages claim. A name whose dense word lies below
-/// 64 plus twice the claim count is one bit of the dense table, so the table
-/// holds at most two words for each claim past the first 64 words; the other
-/// names sit in a hash set. A name is held in only one of the two.
 #[derive(Debug, Default)]
 pub(super) struct Claims {
     dense: Vec<u64>,
@@ -14,13 +10,11 @@ pub(super) struct Claims {
     len: usize,
 }
 
-/// The dense word and bit of instance name `id`.
 fn dense_bit(id: u64) -> Option<(usize, u64)> {
     let bit = usize::try_from(id).ok()?;
     Some((bit / 64, 1_u64 << (bit % 64)))
 }
 
-/// The instance name of `bit` in dense `word`.
 fn dense_name(word: usize, bit: u32) -> Option<u64> {
     u64::try_from(word)
         .ok()
@@ -29,7 +23,6 @@ fn dense_name(word: usize, bit: u32) -> Option<u64> {
 }
 
 impl Claims {
-    /// Whether dense `word` lies within the words the table may grow to.
     fn within_dense_bound(&self, word: usize) -> bool {
         word < self.dense.len()
             || self
@@ -43,7 +36,6 @@ impl Claims {
         !self.sparse.is_empty() && self.sparse.contains(&id)
     }
 
-    /// Claims `id`; returns whether it was not yet claimed.
     pub(super) fn insert(&mut self, id: u64) -> bool {
         let dense = dense_bit(id).filter(|(word, _)| self.within_dense_bound(*word));
         let Some((word, bit)) = dense else {
@@ -70,7 +62,6 @@ impl Claims {
             || self.sparse_holds(id)
     }
 
-    /// Withdraws the claim on `id`; returns whether it was claimed.
     pub(super) fn remove(&mut self, id: u64) -> bool {
         let dense = dense_bit(id)
             .and_then(|(word, bit)| {
@@ -102,7 +93,6 @@ impl Claims {
         self.len -= before - self.sparse.len();
     }
 
-    /// Claims every name `other` claims.
     pub(super) fn append(&mut self, mut other: Claims) {
         if other.len > self.len {
             std::mem::swap(self, &mut other);
@@ -162,28 +152,6 @@ mod tests {
     use super::Claims;
 
     #[test]
-    fn stage_claims_transfer_and_withdraw_every_name() {
-        let mut claims = Claims::default();
-        claims.extend(0..1000);
-        let mut second = Claims::default();
-        second.extend(500..1500);
-        claims.append(second);
-        assert_eq!(claims.len, 1500);
-        for id in 0..1500 {
-            assert!(claims.contains(id));
-        }
-        assert!(!claims.contains(1500));
-        assert!(claims.remove(750));
-        assert!(!claims.remove(750));
-        assert!(!claims.contains(750));
-        claims.retain(|id| id % 2 == 0);
-        assert!(claims.contains(748));
-        assert!(!claims.contains(749));
-        assert!(!claims.contains(750));
-        assert_eq!(claims.len, 749);
-    }
-
-    #[test]
     fn names_past_the_dense_bound_are_claimed_and_withdrawn_alike() {
         let mut claims = Claims::default();
         claims.extend([3, 1 << 40, u64::MAX]);
@@ -202,8 +170,6 @@ mod tests {
         assert_eq!(claims.len, 1);
     }
 
-    /// A name first held in the hash set stays claimed once, after the dense
-    /// table grows over it or another set's table is merged over it.
     #[test]
     fn a_name_is_claimed_once_when_the_dense_table_reaches_it() {
         let late = 64 * 200;

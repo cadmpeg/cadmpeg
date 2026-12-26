@@ -6,6 +6,8 @@
 //! point, and a proper rigid motion keeps that of every analytic carrier. Any
 //! other placement returns `None`, and the caller keeps the placed form.
 
+use std::borrow::Cow;
+
 use super::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -18,28 +20,128 @@ use crate::transform::{Transform, Transform2};
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
-/// Tolerance of the two-dimensional proper rigid test, the one
-/// [`Transform::is_proper_rigid`] uses in three dimensions.
 const EPS_PROPER_RIGID_2D: f64 = 1.0e-9;
 
 /// The composition of `placements`, outermost first.
 #[must_use]
-pub fn composed(placements: &[&Transform]) -> Option<Transform> {
-    let mut composed = Transform::identity();
-    for transform in placements {
-        composed = composed.compose(**transform).ok()?;
+pub fn composed<'a>(placements: impl IntoIterator<Item = &'a Transform>) -> Option<Transform> {
+    placements
+        .into_iter()
+        .try_fold(Transform::identity(), |composed, inner| {
+            composed.compose(*inner).ok()
+        })
+}
+
+impl SolvedCurveGeometry {
+    /// The placements over this carrier, outermost first.
+    pub fn placements(&self) -> impl Iterator<Item = &Transform> {
+        let mut geometry = self;
+        std::iter::from_fn(move || {
+            let Self::Transformed(placed) = geometry else {
+                return None;
+            };
+            geometry = placed.basis();
+            Some(placed.transform())
+        })
     }
-    Some(composed)
+
+    /// The carrier under every placement of this one.
+    #[must_use]
+    pub fn unplaced(&self) -> &Self {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        geometry
+    }
+
+    /// This carrier with its placements applied, as [`placed_curve`] applies
+    /// them.
+    #[must_use]
+    pub fn flattened(&self) -> Option<Cow<'_, Self>> {
+        if !matches!(self, Self::Transformed(_)) {
+            return Some(Cow::Borrowed(self));
+        }
+        placed_curve(composed(self.placements())?, self.unplaced()).map(Cow::Owned)
+    }
+}
+
+impl SolvedSurfaceGeometry {
+    /// The placements over this carrier, outermost first.
+    pub fn placements(&self) -> impl Iterator<Item = &Transform> {
+        let mut geometry = self;
+        std::iter::from_fn(move || {
+            let Self::Transformed(placed) = geometry else {
+                return None;
+            };
+            geometry = placed.basis();
+            Some(placed.transform())
+        })
+    }
+
+    /// The carrier under every placement of this one.
+    #[must_use]
+    pub fn unplaced(&self) -> &Self {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        geometry
+    }
+
+    /// This carrier with its placements applied, as [`placed_surface`]
+    /// applies them.
+    #[must_use]
+    pub fn flattened(&self) -> Option<Cow<'_, Self>> {
+        if !matches!(self, Self::Transformed(_)) {
+            return Some(Cow::Borrowed(self));
+        }
+        placed_surface(composed(self.placements())?, self.unplaced()).map(Cow::Owned)
+    }
 }
 
 fn placed_point(transform: Transform, point: FinitePoint3) -> Option<FinitePoint3> {
     transform.apply_point(point.get())
 }
 
+fn placed_direction(transform: Transform, direction: UnitVector3) -> Option<UnitVector3> {
+    let image = transform.apply_vector(*direction.as_raw())?.get();
+    UnitVector3::new(image).or_else(|| UnitVector3::normalized(image))
+}
+
 fn placed_frame(transform: Transform, frame: OrthonormalFrame3) -> Option<OrthonormalFrame3> {
-    let axis = transform.apply_vector(*frame.axis().as_raw())?.get();
-    let reference = transform.apply_vector(*frame.reference().as_raw())?.get();
-    OrthonormalFrame3::new(axis, reference)
+    OrthonormalFrame3::from_units(
+        placed_direction(transform, *frame.axis())?,
+        placed_direction(transform, *frame.reference())?,
+    )
+}
+
+/// The image of `plane` under any invertible `transform`, and the affine map
+/// from the parameters of `plane` to those of the image. The first axis of the
+/// image follows that of `plane`, and its normal follows the image of the
+/// parameters, so a reflection keeps the sense of the parameters and turns the
+/// normal against the image of the normal of `plane`.
+#[must_use]
+pub fn placed_plane(
+    transform: Transform,
+    plane: &PlaneSurface,
+) -> Option<(PlaneSurface, Transform2)> {
+    let origin = placed_point(transform, plane.origin())?;
+    let along = transform
+        .apply_vector(*plane.frame().reference().as_raw())?
+        .get();
+    let across = transform
+        .apply_vector(*plane.frame().binormal().as_raw())?
+        .get();
+    let (reference, length) = UnitVector3::normalized_with_length(along)?;
+    let shear = across.dot(*reference.as_raw());
+    let (binormal, height) =
+        UnitVector3::normalized_with_length(across - reference.as_raw().scale(shear))?;
+    let axis = UnitVector3::normalized(reference.as_raw().cross(*binormal.as_raw()))?;
+    Some((
+        PlaneSurface::new(origin, OrthonormalFrame3::from_units(axis, reference)?),
+        Transform2::affine([[length.get(), shear, 0.0], [0.0, height.get(), 0.0]])?,
+    ))
 }
 
 /// `basis` placed by `transform`.
@@ -67,7 +169,7 @@ pub fn placed_curve(
     Some(match basis {
         SolvedCurveGeometry::Line(line) => SolvedCurveGeometry::Line(LineCurve::new(
             placed_point(transform, line.origin())?,
-            UnitVector3::new(transform.apply_vector(*line.direction().as_raw())?.get())?,
+            placed_direction(transform, line.direction())?,
         )),
         SolvedCurveGeometry::Circle(circle) => SolvedCurveGeometry::Circle(CircleCurve::new(
             placed_point(transform, circle.center())?,
@@ -191,41 +293,6 @@ pub fn placed_surface(
     })
 }
 
-/// The basis of the placed curve `geometry` in model coordinates, at the same
-/// parameters. `None` where `geometry` is not placed or [`placed_curve`]
-/// cannot place its basis.
-#[must_use]
-pub fn curve_in_model(geometry: &SolvedCurveGeometry) -> Option<SolvedCurveGeometry> {
-    let mut placements = Vec::new();
-    let mut basis = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = basis {
-        placements.push(placed.transform());
-        basis = placed.basis();
-    }
-    if placements.is_empty() {
-        return None;
-    }
-    placed_curve(composed(&placements)?, basis)
-}
-
-/// The basis of the placed surface `geometry` in model coordinates, at the
-/// same parameters. `None` where `geometry` is not placed or
-/// [`placed_surface`] cannot place its basis.
-#[must_use]
-pub fn surface_in_model(geometry: &SolvedSurfaceGeometry) -> Option<SolvedSurfaceGeometry> {
-    let mut placements = Vec::new();
-    let mut basis = geometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
-        placements.push(placed.transform());
-        basis = placed.basis();
-    }
-    if placements.is_empty() {
-        return None;
-    }
-    placed_surface(composed(&placements)?, basis)
-}
-
-/// Whether `transform` is a finite, right-handed rigid motion of the plane.
 fn is_proper_rigid_2d(transform: Transform2) -> bool {
     let [[a, b, _], [c, d, _]] = transform.affine_rows();
     (a * a + c * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
@@ -234,10 +301,8 @@ fn is_proper_rigid_2d(transform: Transform2) -> bool {
         && (a * d - b * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
 }
 
-/// `outer * inner` for column-vector application, or `None` where the
-/// product is not an affine transform.
 #[must_use]
-pub fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
+fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
     let left = outer.rows();
     let right = inner.rows();
     let entry = |row: usize, column: usize| {

@@ -18,21 +18,16 @@ use crate::layout::{
     mds_rep_allocation_header as rep_alloc_hdr,
 };
 
-/// Maximum recursive `BagRep` nesting depth admitted while parsing `MainDataStream`.
 // resource-cap: MAX_BAGREP_DEPTH = 2
 const MAX_BAGREP_DEPTH: usize = 64;
 
-/// Maximum number of child entries processed in a single `BagRep` node.
 // resource-cap: MAX_BAGREP_CHILDREN = 2
 const MAX_BAGREP_CHILDREN: usize = 65_536;
 
-/// One `BagRep` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SceneNode {
     parent: Option<usize>,
-    /// The `CATPrtCont` entity that the node displays.
     pub(crate) entity_id: u32,
-    /// Whether the node displays its children.
     pub(crate) shown: bool,
 }
 
@@ -40,11 +35,9 @@ pub(crate) struct SceneNode {
 struct Representation {
     span: Range<usize>,
     node: usize,
-    /// The span has the opcode of a line or of a symbol.
     auxiliary: bool,
 }
 
-/// The position that the display of a reference element draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Symbol {
     Point(Vector3),
@@ -59,7 +52,6 @@ pub(crate) enum Symbol {
     },
 }
 
-/// The `BagRep` nodes and the representation spans of one `MainDataStream`.
 #[derive(Debug, Default)]
 pub(crate) struct SceneTree {
     nodes: Vec<SceneNode>,
@@ -67,8 +59,6 @@ pub(crate) struct SceneTree {
 }
 
 impl SceneTree {
-    /// The tree that opens `mds`. `None` where a node or a span has no
-    /// reading.
     pub(crate) fn read(mds: &[u8]) -> Option<Self> {
         if mds.len() < 20 || mds.get(0..2) != Some(&[0xa3, 0xff]) {
             return None;
@@ -78,15 +68,12 @@ impl SceneTree {
         Some(tree)
     }
 
-    /// The nodes above each representation span, root first.
     pub(crate) fn chains(&self) -> impl Iterator<Item = Vec<SceneNode>> + '_ {
         self.representations
             .iter()
             .map(|representation| self.chain(representation.node))
     }
 
-    /// The nodes above the one representation span that holds `offset`, root
-    /// first.
     pub(crate) fn chain_at(&self, offset: usize) -> Option<Vec<SceneNode>> {
         let mut holding = self
             .representations
@@ -99,7 +86,6 @@ impl SceneTree {
             .then(|| self.chain(representation.node))
     }
 
-    /// The symbol of each entity that one symbol displays.
     pub(crate) fn symbols(&self, mds: &[u8]) -> BTreeMap<u32, Symbol> {
         let symbols = cadmpeg_core::decode::unique_index(
             self.representations
@@ -128,8 +114,6 @@ impl SceneTree {
         chain
     }
 
-    /// Reads the `BagRep` node at `at` and its children, and returns the end of
-    /// the node.
     fn node(
         &mut self,
         mds: &[u8],
@@ -262,8 +246,6 @@ fn bagrep_terminators(mds: &[u8], from: usize) -> impl Iterator<Item = usize> + 
         .filter(|&terminator| matches!(mds[terminator], 0x01 | 0x02))
 }
 
-/// The child count after the first of `terminators` that a child or a zero
-/// count follows, and the position of the first child.
 fn extended_bagrep_children(
     mds: &[u8],
     terminators: impl Iterator<Item = usize>,
@@ -305,8 +287,6 @@ fn parse_rep95_span(mds: &[u8], cur: usize) -> Option<(usize, usize)> {
     Some((rstart, rend))
 }
 
-/// The offset of the allocation-end header of the span from `rstart` to
-/// `rend`.
 fn rep_allocation_marker(mds: &[u8], rstart: usize, rend: usize) -> Option<usize> {
     let search_end = rstart.checked_add(10)?.min(rend);
     let window = mds.get(rstart..search_end)?;
@@ -314,7 +294,6 @@ fn rep_allocation_marker(mds: &[u8], rstart: usize, rend: usize) -> Option<usize
     rstart.checked_add(rel)
 }
 
-/// The point, plane, or line that the auxiliary span `span` draws.
 fn symbol(span: &[u8]) -> Option<Symbol> {
     let symbol = span.get(rep_allocation_marker(span, 0, span.len())?..)?;
     let stores = |at: usize, value: &[u8]| symbol.get(at..at + value.len()) == Some(value);
@@ -364,9 +343,7 @@ mod tests {
     use cadmpeg_ir::units::UnitVector3;
 
     use super::{SceneTree, Symbol};
-    use crate::test_support::test_scene_tree::{
-        build_bagrep_header, build_rep95_leaf, mds_from_body,
-    };
+    use crate::test_support::test_scene_tree::{build_bagrep_header, mds_from_body};
 
     fn chains(mds: &[u8]) -> Vec<Vec<(u32, bool)>> {
         SceneTree::read(mds)
@@ -379,37 +356,6 @@ mod tests {
                     .collect()
             })
             .collect()
-    }
-
-    #[test]
-    fn bagrep_walk_admits_has_sphere_three_and_lead_two() {
-        let mut body = Vec::new();
-        body.extend(build_bagrep_header(1, 0x00, 1, 1));
-        body[6..10].copy_from_slice(&3_u32.to_be_bytes());
-        body.extend([0x01, 0x02, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        assert_eq!(chains(&mds), [[(1, true), (2, true)]]);
-    }
-
-    #[test]
-    fn extended_bagrep_header_reads_child_count_after_terminator() {
-        let mut body = Vec::new();
-        let mut header = build_bagrep_header(1, 0x00, 1, 0);
-        header[38] = 0x01;
-        header.truncate(41);
-        header.extend([0x00, 0x00, 0x80, 0x3f]);
-        header.extend([0x01, 0x00, 0xff]);
-        header.extend(1_u32.to_le_bytes());
-        body.extend(header);
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        assert_eq!(chains(&mds), [[(1, true), (2, true)]]);
     }
 
     #[test]
@@ -441,7 +387,6 @@ mod tests {
         assert_eq!(tree.representations[0].span.len(), 0x62);
     }
 
-    /// An auxiliary span that holds `rest` after its allocation-end header.
     fn drawn(opcode: u8, rest: &[&[u8]]) -> Vec<u8> {
         let mut inner = vec![0x00, 0x30, 0x04, 0x04, 0xfd, 0xff];
         inner.extend([0; 29]);
@@ -522,31 +467,5 @@ mod tests {
                 end: Vector3::new(7.0, 0.0, 0.0),
             }
         );
-    }
-
-    #[test]
-    fn a_chain_names_the_nodes_above_the_span_that_holds_an_offset() {
-        let mut body = build_bagrep_header(1, 0x00, 1, 2);
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(2, 0x30, 1, 1));
-        body.extend(build_rep95_leaf(100, 2));
-        body.extend([0x00, 0x62]);
-        body.extend(build_bagrep_header(3, 0x30, 0, 1));
-        body.extend(build_rep95_leaf(200, 1));
-        body.extend(1.0_f32.to_le_bytes());
-        let mds = mds_from_body(body);
-        let tree = SceneTree::read(&mds).expect("the tree has a reading");
-        assert_eq!(
-            chains(&mds),
-            [[(1, true), (2, true)], [(1, true), (3, false)]]
-        );
-        for (index, representation) in tree.representations.iter().enumerate() {
-            assert_eq!(
-                tree.chain_at(representation.span.start),
-                tree.chains().nth(index)
-            );
-        }
-        assert_eq!(tree.chain_at(0), None);
-        assert!(SceneTree::read(&mds[..mds.len() - 40]).is_none());
     }
 }

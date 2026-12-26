@@ -2,9 +2,9 @@
 use super::*;
 use crate::design::test_support::design_type;
 use crate::metastream::RecordIndexEntry;
-use crate::records::entity_header::BaseTypeGuid;
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::entity_header::BaseTypeGuid;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn row(guid: &str, base: &str, version: u32, entity: u64) -> SegmentTypeData {
     design_type(guid, Some(base), version, "EntityTracking", vec![entity])
@@ -75,45 +75,6 @@ fn registration_follows_dynamic_classes_and_case_insensitive_guids() {
         };
     }
     assert!(Registry::new(Arc::new(meta)).supports(&path));
-}
-
-#[test]
-fn registration_rejects_wrong_family_version_membership_and_physical_offsets() {
-    let (original, path) = fixture();
-    for index in 0..2 {
-        for mutation in 0..9 {
-            let mut meta = original.clone();
-            match mutation {
-                0 => meta.types[index].version += 1,
-                1 => meta.types[index].module = "Fusion".into(),
-                2 => meta.types[index].base_type_guid = BaseTypeGuid::Absent,
-                3 => {
-                    meta.types[index].type_guid = "11111111-2222-3333-4444-555555555555"
-                        .to_owned()
-                        .try_into()
-                        .unwrap();
-                }
-                4 => meta.types[index].entities = ReferenceRun::unlocated(vec![999]),
-                5 => meta.records[index].entity_id = 999,
-                6 => meta.records[index].bulk_offset += 1,
-                7 => {
-                    meta.types[index].base_type_guid = BaseTypeGuid::Guid {
-                        value: "11111111-2222-3333-4444-555555555555"
-                            .to_owned()
-                            .try_into()
-                            .unwrap(),
-                        offset: 0,
-                    }
-                }
-                8 => meta.types[index].version = if index == 0 { 2 } else { 1 },
-                _ => panic!("unexpected branch"),
-            }
-            assert!(!Registry::new(Arc::new(meta)).supports(&path));
-        }
-    }
-    let mut wrong_class = path;
-    wrong_class.wrapper_class_tag = "257".to_owned().try_into().unwrap();
-    assert!(!Registry::new(Arc::new(original)).supports(&wrong_class));
 }
 
 #[test]

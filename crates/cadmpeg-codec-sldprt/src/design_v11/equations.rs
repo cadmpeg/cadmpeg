@@ -27,10 +27,11 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
+use crate::framed_string::text_at;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value};
+use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
@@ -49,34 +50,21 @@ use cadmpeg_ir::units::Tolerances;
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, ContainerScan};
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::equation;
+use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
-/// The declaration of the manager class, its relation class, and the class of
-/// a relation's first equation side: a new-class tag, schema 1, the name's
-/// length, and the name.
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
-/// The tag of a counted UTF-16LE string.
-const STRING: &[u8] = b"\xff\xfe\xff";
-/// The bytes between a relation's text and its first equation side.
+const STRING: &[u8] = &crate::framed_string::MARKER;
 const AFTER_TEXT: usize = 6;
-/// A u16 class token with this bit set repeats an earlier class.
 const REPEAT: u16 = 0x8000;
-/// A later relation's side token is the relation token plus this.
 const SIDE_AFTER_RELATION: u16 = 2;
 
-/// The relative tolerance of a cache that is neither a length nor an angle
-/// (part 10, Caches).
-const RELATIVE: f64 = 1e-9;
-/// Millimetres in a metre: the manager stores a length in metres.
 const MM_PER_M: f64 = 1000.0;
-/// The relative difference within which a cache is the value the manager
-/// stores beside its name.
 const STORED_RELATIVE: f64 = 1e-9;
 
-/// The equation managers of the configuration streams.
 #[derive(Debug, Default)]
 pub(crate) struct Managers(Vec<Manager>);
 
@@ -86,19 +74,15 @@ struct Manager {
     lines: Walk,
 }
 
-/// One relation: its text and the values it stores beside its names.
 #[derive(Debug, PartialEq)]
 struct Relation {
     text: String,
     stored: Option<Stored>,
 }
 
-/// A manager's relation list.
 #[derive(Debug, PartialEq)]
 enum Walk {
-    /// The relations, in stored order.
     Lines(Vec<Relation>),
-    /// The list stops before its stated count.
     Stopped,
 }
 
@@ -111,7 +95,6 @@ impl Walk {
     }
 }
 
-/// The equation managers of every `Contents/Config-N` section of `scan`.
 pub(crate) fn managers(scan: &ContainerScan) -> Managers {
     Managers(
         scan.sections()
@@ -130,8 +113,6 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
     )
 }
 
-/// The relation list of the manager in `payload`, `None` where it holds
-/// none.
 fn walk(payload: &[u8]) -> Option<Walk> {
     let at = find_from(payload, MANAGER, 0)?;
     let count_at = at + MANAGER.len();
@@ -183,11 +164,9 @@ struct Found {
     side: usize,
 }
 
-/// The first relation after `from`: its class declaration, its text, the six
-/// bytes after it, and the declaration of its first side.
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
     let at = find_from(payload, RELATION, from)?;
-    let (text, end) = counted(payload, at + RELATION.len())?;
+    let (text, end) = text_at(payload, at + RELATION.len())?;
     let (side, form) = after_text(payload, end)?;
     (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
         text,
@@ -197,9 +176,6 @@ fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
     })
 }
 
-/// The next relation after `from`: a counted string behind a repeat token
-/// `t` (the same token for every later relation), the six bytes after it,
-/// and the side token `t + 2`.
 fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Option<Found> {
     let mut at = find_from(payload, STRING, from)?;
     loop {
@@ -208,7 +184,7 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
             .and_then(|tag| View::u16_le_at(payload, tag))
             .filter(|tag| tag & REPEAT != 0 && token.is_none_or(|known| known == *tag));
         if let Some(tag) = candidate {
-            if let Some((text, end)) = counted(payload, at) {
+            if let Some((text, end)) = text_at(payload, at) {
                 if let Some((side, form)) = after_text(payload, end) {
                     if View::u16_le_at(payload, side) == tag.checked_add(SIDE_AFTER_RELATION) {
                         *token = Some(tag);
@@ -233,29 +209,6 @@ fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
     (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
 }
 
-/// The counted UTF-16LE string at `at`: `ff fe ff`, a u8 count (`ff` then a
-/// u16 count), the code units. Returns the text and the offset after it.
-fn counted(payload: &[u8], at: usize) -> Option<(String, usize)> {
-    if payload.get(at..at.checked_add(STRING.len())?) != Some(STRING) {
-        return None;
-    }
-    let mut cursor = at + STRING.len();
-    let mut units = usize::from(*payload.get(cursor)?);
-    cursor += 1;
-    if units == 0xff {
-        units = usize::from(View::u16_le_at(payload, cursor)?);
-        cursor += 2;
-    }
-    let end = cursor.checked_add(units.checked_mul(2)?)?;
-    let bytes = payload.get(cursor..end)?;
-    let code_units = (0..units).filter_map(|unit| View::u16_le_at(bytes, unit * 2));
-    let text = char::decode_utf16(code_units)
-        .collect::<Result<String, _>>()
-        .ok()?;
-    Some((text, end))
-}
-
-/// The slot of the active configuration's stream: its `SourceIndex`.
 pub(super) fn active_slot(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
@@ -277,12 +230,6 @@ pub(super) fn active_slot(
     usize::try_from(configurations[active].source_index?).ok()
 }
 
-/// The value the active configuration's manager stores beside each dimension
-/// its lines name, in metres, radians, or a count, by the parameter the name
-/// reaches in the same letter case through `owned`: the value stored where
-/// the lines read the dimension, where they all store the same f64, else the
-/// value on the assigned side of the lines that drive it, where they all
-/// store the same.
 pub(super) fn stored_values(
     managers: &Managers,
     active: Option<usize>,
@@ -344,13 +291,6 @@ pub(super) fn stored_values(
         .collect()
 }
 
-/// The dimensions whose value in `manager`, in metres, the line that drives
-/// them gives: every name the line reads resolves, the relation stores a
-/// value beside each, and that value is the parameter's cache; the line's
-/// tree with a length target, evaluated over those caches, is that length to
-/// one part in 10⁹. A line that reads global variables only can instead give
-/// that length as a number in document units. A dimension of a known kind
-/// other than a length has no value in metres.
 pub(super) fn results(
     parameters: &[DesignParameter],
     manager: &HashMap<ParameterId, f64>,
@@ -409,7 +349,6 @@ pub(super) fn results(
                     _ => None,
                 }
             };
-            // A line whose names are global variables gives a number in document units.
             let number = ValueKind::Quantity(Quantity::REAL);
             let gives = match value(&length) {
                 Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
@@ -419,19 +358,16 @@ pub(super) fn results(
                 }) =>
                 {
                     let (number, _) = value(&number)?;
-                    let (_, scale) = super::parameters::canonical(linking.length_unit?)?;
+                    let (scale, _) = linking.length_unit?.canonical();
                     number * scale / MM_PER_M
                 }
                 _ => return None,
             };
-            ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
-                .then(|| target.id.clone())
+            same_number(gives, metres).then(|| target.id.clone())
         })
         .collect()
 }
 
-/// Whether a dimension of `kind` can hold a length: it is one, or no source
-/// gives its kind.
 fn may_be_length(kind: Option<&ValueKind>) -> bool {
     match kind {
         None | Some(ValueKind::Native(_)) => true,
@@ -440,21 +376,15 @@ fn may_be_length(kind: Option<&ValueKind>) -> bool {
     }
 }
 
-/// What the lines are read against.
 pub(super) struct Linking<'a> {
     pub(super) managers: &'a Managers,
-    /// The scope's definition, which a minted global variable belongs to.
     pub(super) scope: &'a ProductDefinitionId,
-    /// The active configuration's stream slot.
     pub(super) active: Option<usize>,
-    /// The timeline's features, whose names qualify their dimensions.
     pub(super) features: &'a [Feature],
-    /// The definition's length unit.
     pub(super) length_unit: Option<UnitSymbol>,
     pub(super) tolerances: &'a Tolerances,
 }
 
-/// Why a line is not read into its parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unread {
     NoActiveStream,
@@ -486,7 +416,6 @@ impl Unread {
     }
 }
 
-/// Why a line's expression is `Source`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kept {
     NameUnresolved,
@@ -519,9 +448,6 @@ impl Kept {
     }
 }
 
-/// Reads the active configuration's equation-manager lines into the
-/// expressions of the parameters they assign, and returns the loss notes of
-/// the lines not read and of those stated as `Source`.
 pub(super) fn link(parameters: &mut Vec<DesignParameter>, linking: &Linking<'_>) -> Vec<LossNote> {
     let lines = match active_lines(linking.managers, linking.active) {
         Ok(lines) => lines,
@@ -584,7 +510,7 @@ pub(super) fn link(parameters: &mut Vec<DesignParameter>, linking: &Linking<'_>)
 /// tree the unit-blind rule of §5.13 gives the text, where that tree types
 /// and is one reference, which translates exactly, or the document's caches
 /// agree with its evaluation (Rule H1). Each other parameter keeps its text
-/// as one `Text` token; the returned notes name it by reason.
+/// and its unplaced reference; the returned notes name it by reason.
 pub(super) fn bare_references(
     parameters: &mut [DesignParameter],
     bare: &[ParameterId],
@@ -620,8 +546,8 @@ pub(super) fn bare_references(
         .map(|(why, named)| {
             SldprtLossCode::DesignParameterReferenceAsText.note(format!(
                 "{} parameters whose text is one reference to a parameter whose kind differs or \
-                 is not read hold the text as one `Text` token and state no dependency on the \
-                 parameter it names, because {}: {named}",
+                 is not read hold the text as one `Text` token and the reference as unplaced, \
+                 because {}: {named}",
                 named.count(),
                 why.reason()
             ))
@@ -629,8 +555,6 @@ pub(super) fn bare_references(
         .collect()
 }
 
-/// The tested unit-blind tree of the dimension text `text` of parameter
-/// `target`, or why it has none.
 fn bare_tree(
     parameters: &[DesignParameter],
     target: usize,
@@ -656,16 +580,12 @@ fn bare_tree(
             == Some(tree)
     })
     .ok_or(Kept::Untranslated)?;
-    // One reference translates exactly and is stated whatever the caches
-    // hold, as an equation-manager line that is one reference is.
     if matches!(&tree, Node::Reference(_)) {
         return Ok(tree);
     }
-    let read = text
-        .trim()
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .and_then(|name| names.resolve(name))
+    let read = equation::quoted_name(text.trim())
+        .filter(|(_, after)| after.is_empty())
+        .and_then(|(name, _)| names.resolve(&name))
         .ok_or(Kept::Untranslated)?;
     match test(parameters, target, &tree, &[read], None, tolerances) {
         Test::Agrees => Ok(tree),
@@ -675,7 +595,6 @@ fn bare_tree(
     }
 }
 
-/// The neutral interpretation of an expression with resolved `SolidWorks` tokens.
 pub(super) fn source_tree(
     tokens: &[ExpressionToken<ParameterRef>],
     parameters: &[DesignParameter],
@@ -694,8 +613,6 @@ pub(super) fn source_tree(
     )
 }
 
-/// The loss note of the active configuration's lines, for a part that states
-/// no design.
 pub(super) fn without_design(managers: &Managers, active: Option<usize>) -> Vec<LossNote> {
     let Ok(lines) = active_lines(managers, active) else {
         return vec![manager_unread(Unread::NoDesign)];
@@ -718,9 +635,6 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
-/// The number that the manager evaluated for each global variable, by its name
-/// in lower case: the one number stored beside the name in every line that
-/// reads it.
 fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
     let mut globals = HashMap::<String, Option<f64>>::new();
     for (line, stored) in lines.iter().flatten() {
@@ -745,13 +659,10 @@ fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
         .collect()
 }
 
-/// Whether two stored numbers are one, within a relative 1e-9.
 fn same_number(left: f64, right: f64) -> bool {
     (left - right).abs() <= STORED_RELATIVE * left.abs().max(right.abs())
 }
 
-/// The tree of the constant expression `text` of a global variable, where its
-/// evaluation is `value`, the number that the manager evaluated.
 fn constant(text: &str, value: FiniteReal, linking: &Linking<'_>) -> Option<Node<ParameterRef>> {
     let tree = translate::tree(
         text,
@@ -770,11 +681,6 @@ fn constant(text: &str, value: FiniteReal, linking: &Linking<'_>) -> Option<Node
         .then_some(tree)
 }
 
-/// Mints a user parameter for each global variable a line assigns that no
-/// parameter is named, ignoring letter case, with the number that the manager
-/// evaluated for it, and returns the positions of those whose line is no
-/// literal, reads no name, and is not confirmed by that number: their
-/// expression is the line's text.
 fn mint(
     parameters: &mut Vec<DesignParameter>,
     lines: &[LineResult],
@@ -825,10 +731,13 @@ fn mint(
                 (
                     ValueKind::Quantity(Quantity::REAL),
                     tree.map_or_else(
-                        || Expression::Source {
-                            dialect: ExpressionDialect::SolidWorks,
-                            tokens: vec![ExpressionToken::Text(line.expression.clone())],
-                            unplaced: Vec::new(),
+                        || {
+                            Expression::source(
+                                ExpressionDialect::SolidWorks,
+                                &line.expression,
+                                [],
+                                [],
+                            )
                         },
                         |tree| Expression::Neutral(Neutral(tree)),
                     ),
@@ -860,9 +769,6 @@ fn mint(
 
 type LineResult = Result<(Line, Option<Stored>), (Unread, String)>;
 
-/// The active configuration's lines, each parsed, with the lines another
-/// configuration's manager does not confirm refused; or, where none can be
-/// read, why.
 fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineResult>, Unread> {
     let managers = &managers.0;
     let holds_lines =
@@ -943,8 +849,6 @@ fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineRe
         .collect())
 }
 
-/// The expression a line states for parameter `target`, and why it is
-/// `Source` where it is.
 fn expression(
     parameters: &[DesignParameter],
     target: usize,
@@ -1007,41 +911,22 @@ fn expression(
     }
 }
 
-/// The line's expression as `Source` tokens, each name that resolves a
-/// reference. A token list with no text, a bare reference, is the whole text
-/// as one `Text` token: a `Source` expression holds a `Text` token (part 10).
 fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Expression {
-    let mut tokens = Vec::new();
+    let mut text = String::new();
+    let mut placed = Vec::new();
     for segment in &line.segments {
         match segment {
-            Segment::Name(name) => match names.resolve(name) {
-                Some(index) => {
-                    tokens.push(ExpressionToken::Reference(reference(&parameters[index])));
+            Segment::Name(name) => {
+                let start = text.len();
+                text.push_str(&equation::quoted(name));
+                if let Some(index) = names.resolve(name) {
+                    placed.push((start..text.len(), reference(&parameters[index])));
                 }
-                None => push_text(&mut tokens, &line::quoted(name)),
-            },
-            Segment::Text(text) => push_text(&mut tokens, text),
+            }
+            Segment::Text(part) => text.push_str(part),
         }
     }
-    if !tokens
-        .iter()
-        .any(|token| matches!(token, ExpressionToken::Text(_)))
-    {
-        tokens = vec![ExpressionToken::Text(line.expression.clone())];
-    }
-    Expression::Source {
-        dialect: ExpressionDialect::SolidWorks,
-        tokens,
-        unplaced: Vec::new(),
-    }
-}
-
-fn push_text(tokens: &mut Vec<ExpressionToken<ParameterRef>>, text: &str) {
-    if let Some(ExpressionToken::Text(last)) = tokens.last_mut() {
-        last.push_str(text);
-    } else {
-        tokens.push(ExpressionToken::Text(text.to_owned()));
-    }
+    Expression::source(ExpressionDialect::SolidWorks, &text, placed, [])
 }
 
 fn reference(parameter: &DesignParameter) -> ParameterRef {
@@ -1051,22 +936,13 @@ fn reference(parameter: &DesignParameter) -> ParameterRef {
     }
 }
 
-/// The outcome of setting a tree against the document's caches.
 enum Test {
     Agrees,
     Disagrees,
-    /// The parameter or a parameter the tree reads has no cache.
     Untested,
-    /// A parameter the tree reads has a cache other than the value the
-    /// manager stores beside its name.
     Unconfirmed,
 }
 
-/// The tree's evaluation over the caches of the parameters it reads, against
-/// the cache of the parameter it defines, compared as part 10 compares a
-/// cache with its expression. `reads` holds the parameter of each name of
-/// the line in order, as `stored` holds the value the manager stores beside
-/// each; each cache of a read with a stored value is that value.
 fn test(
     parameters: &[DesignParameter],
     target: usize,
@@ -1093,12 +969,11 @@ fn test(
         return Test::Unconfirmed;
     }
     match evaluated(parameters, tree, reads) {
-        Some(evaluated) if agree(&evaluated, &target_cache, tolerances) => Test::Agrees,
+        Some(evaluated) if evaluated.agrees(&target_cache, tolerances, false) => Test::Agrees,
         Some(_) | None => Test::Disagrees,
     }
 }
 
-/// The tree's evaluation over the caches of the parameters `reads`.
 fn evaluated(
     parameters: &[DesignParameter],
     tree: &Node<ParameterRef>,
@@ -1117,8 +992,6 @@ fn evaluated(
     evaluate(tree, &mut value_of).ok()
 }
 
-/// Whether the manager's stored `value` (metres, radians, or a count) is the
-/// cache of `parameter`, within a relative 1e-9.
 fn stores(parameter: &DesignParameter, value: f64) -> bool {
     let Some(Value::Number {
         value: cache,
@@ -1133,56 +1006,13 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
         Quantity::ANGLE | Quantity::REAL => cache,
         _ => return false,
     };
-    (cache - value).abs() <= STORED_RELATIVE * cache.abs().max(value.abs())
+    same_number(cache, value)
 }
 
-/// A parameter's cache as an expression value of its kind.
 fn cached(parameter: &DesignParameter) -> Option<Value> {
-    match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
-        (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
-            value: *value,
-            quantity: *quantity,
-        }),
-        (ValueKind::Integer, ParameterValue::Integer(value)) => Some(Value::Number {
-            value: FiniteReal::new(cadmpeg_core::convert::f64_from_i64(*value)?)?,
-            quantity: Quantity::REAL,
-        }),
-        _ => None,
-    }
+    cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-/// Whether two values agree: a length within the linear tolerance, an angle
-/// within the angular tolerance, another number within a relative 1e-9.
-fn agree(left: &Value, right: &Value, tolerances: &Tolerances) -> bool {
-    let (
-        Value::Number {
-            value: a,
-            quantity: q,
-        },
-        Value::Number {
-            value: b,
-            quantity: r,
-        },
-    ) = (left, right)
-    else {
-        return false;
-    };
-    if q != r {
-        return false;
-    }
-    let (a, b) = (a.get(), b.get());
-    let allowed = match *q {
-        Quantity::LENGTH => tolerances.linear.get(),
-        Quantity::ANGLE => tolerances.angular.get(),
-        _ => RELATIVE * a.abs().max(b.abs()),
-    };
-    (a - b).abs() <= allowed
-}
-
-/// The parameters an equation name reaches: `name@feature` names the
-/// dimension `name` of the timeline feature named `feature`, a name without
-/// `@` the global variable of that name. A name reaches the one parameter it
-/// names exactly, else the one it names ignoring letter case.
 pub(super) struct Names {
     exact: HashMap<String, Option<usize>>,
     folded: HashMap<String, Option<usize>>,
@@ -1218,7 +1048,6 @@ impl Names {
         names
     }
 
-    /// Whether a parameter, or two, bear `name`, ignoring letter case.
     fn knows(&self, name: &str) -> bool {
         self.folded.contains_key(&name.to_lowercase())
     }
@@ -1231,7 +1060,6 @@ impl Names {
     }
 }
 
-/// The lines not read, or stated as `Source`, by reason.
 struct Losses<W> {
     by_reason: Vec<(W, NamedCount)>,
 }
@@ -1258,8 +1086,6 @@ impl<W: Copy + PartialEq> Losses<W> {
 }
 
 impl Losses<Unread> {
-    /// The notes of the lines not read and of those `kept` as `Source`, the
-    /// latter by reason and by whether the parameter holds a value.
     fn notes(&self, kept: &Losses<(Kept, bool)>) -> Vec<LossNote> {
         let mut notes = Vec::new();
         for (why, named) in &self.by_reason {

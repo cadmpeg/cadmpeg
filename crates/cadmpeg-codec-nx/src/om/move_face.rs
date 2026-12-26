@@ -39,7 +39,6 @@ impl MoveFaceCore {
     }
 }
 
-/// Borrowed positions are valid only after every component, row and suffix admits.
 pub(crate) struct CoreView<'a> {
     bytes: &'a [u8],
     selectors: [u8; 3],
@@ -101,21 +100,13 @@ impl<'a> CoreView<'a> {
         for _ in 0..entries {
             r.image()?;
         }
-        r.fixed(b"\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0")?;
-        r.feature()?;
-        r.fixed(b"\x01\x01\x01\x01\x02")?;
-        let duplicated = r.take(3)?;
-        r.fixed(duplicated)?;
-        r.fixed(b"\x01\0\0\xff\0\xff")?;
-        r.byte()?;
-        r.fixed(b"\xc0\x1f\xff\xff\x01\0\0")?;
+        r.fixed(b"\0\0\0\0\0\0")?;
+        r.inherited_prefix([0, 0])?;
         r.feature()?;
         r.feature()?;
         r.fixed(b"\x01\x03\x02")?;
         r.take(9)?;
-        let ordinal = r.feature()?;
-        let duplicate = r.feature()?;
-        (ordinal.raw() == duplicate.raw()).then_some(())?;
+        r.repeated_ordinal()?;
         r.feature()?;
         let zero_terminated = bytes.get(r.at) == Some(&0);
         if zero_terminated {

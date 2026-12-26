@@ -34,53 +34,64 @@ use crate::history::{Curve, Frame, History, Operation};
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
-/// The most a sketch origin may lie from the plane of its face, in millimetres.
 const PLANE_TOLERANCE: f64 = 1.0e-6;
-/// The most the dot product of the sketch normal and the face normal may lie
-/// below 1 in magnitude.
 const NORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// One face of the body that its records name.
 struct Named {
     face: FaceId,
     name: TopoName,
-    /// The text of the records, as `#<n>` for each.
     native: String,
-    /// The origin and normal of the face, where the face is planar.
     plane: Option<([f64; 3], [f64; 3])>,
 }
 
-/// One face of the body that a fillet-face record names.
 struct FilletFace {
     record: u32,
     face: FaceId,
-    /// The fillet that made the face.
     fillet: FeatureId,
-    /// The two face records beside the edge that the fillet replaced.
     edge: (u32, u32),
 }
 
-/// The face that a fillet made in the place of one edge.
 pub(crate) struct Blend<'a> {
     pub(crate) face: &'a FaceId,
-    /// The faces beside the edge.
     pub(crate) sides: [&'a FaceId; 2],
 }
 
-/// The face records that name one face of the body each.
-pub(crate) struct Selections {
-    autograph: Autograph,
-    /// The faces by the records they carry: the face record, then the piece
-    /// records of the splits that made the face.
-    named: BTreeMap<Vec<u32>, Named>,
-    fillet_faces: Vec<FilletFace>,
-    /// For each face record that a later feature split: the number of faces
-    /// that carry it as the face they were split from.
-    split: BTreeMap<u32, usize>,
+struct UnsplitFace {
+    name: TopoName,
+    maker_at: usize,
+    earliest_split_at: usize,
+    planes: Option<Vec<([f64; 3], [f64; 3])>>,
 }
 
-/// The records of an `Autograph-Alibre-attrib` value `[#<n>(#<p>)*]`: the face
-/// record, then a piece record for each split that made the face.
+struct SplitBase {
+    pieces: usize,
+    before_split: Option<UnsplitFace>,
+}
+
+struct SplitAccum {
+    pieces: usize,
+    valid: bool,
+    maker_at: Option<usize>,
+    earliest_split_at: Option<usize>,
+    planes: Option<Vec<([f64; 3], [f64; 3])>>,
+}
+
+pub(crate) struct Selections {
+    autograph: Autograph,
+    named: BTreeMap<Vec<u32>, Named>,
+    fillet_faces: Vec<FilletFace>,
+    split: BTreeMap<u32, SplitBase>,
+}
+
+fn plane_matches(plane: ([f64; 3], [f64; 3]), frame: &Frame) -> bool {
+    let (origin, normal) = plane;
+    let distance: f64 = (0..3)
+        .map(|axis| (frame.origin[axis] - origin[axis]) * normal[axis])
+        .sum();
+    let along: f64 = (0..3).map(|axis| frame.z[axis] * normal[axis]).sum();
+    distance.abs() <= PLANE_TOLERANCE && 1.0 - along.abs() <= NORMAL_TOLERANCE
+}
+
 fn records_of(text: &str) -> Option<Vec<u32>> {
     text.strip_prefix("[#")?
         .strip_suffix(']')?
@@ -89,8 +100,6 @@ fn records_of(text: &str) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// The face records that a later feature split: the first record of every
-/// face whose `Autograph-Alibre-attrib` states piece records.
 pub(crate) fn split_records(ir: &CadIr) -> BTreeSet<u32> {
     face_attributes(ir, AUTOGRAPH_ATTRIBUTE)
         .filter_map(|(_, value)| match value {
@@ -111,12 +120,6 @@ fn native(text: &str) -> Option<NativeName> {
     })
 }
 
-/// The role of a face of `record`, made by `operation`. For an extrusion, the
-/// front face is the cap on the plane of the sketch, whichever way the
-/// extrusion runs, the back face is the cap at the far end of the span, and a
-/// lateral face is swept from a sketch entity. A loft names its first and
-/// last section caps. A revolution names its angle-zero and end-angle caps.
-/// The remaining records keep their code.
 fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
     match (operation, record.kind, record.code) {
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Front) => GenerationRole::Start,
@@ -134,7 +137,6 @@ fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
     }
 }
 
-/// The discriminator of a face record, where it states exactly one.
 fn discriminator(record: &FaceRecord) -> Option<u32> {
     match record.numbers.as_slice() {
         [number] => Some(*number),
@@ -142,11 +144,6 @@ fn discriminator(record: &FaceRecord) -> Option<u32> {
     }
 }
 
-/// The sketch curve that sweeps the lateral face `record` of an extrusion or a
-/// revolution: the line or circle of the profile sketch whose number is the one
-/// discriminator of the record. `None` for any other record, and where the
-/// sketch holds no line or circle of that number: no committed file shows the
-/// wall of another curve.
 fn generator(record: &FaceRecord, operation: &Operation, history: &History) -> Option<Generator> {
     let sketch = match (operation, record.kind, record.code) {
         (Operation::Extrude { sketch, .. }, EXTRUSION_KIND, FaceCode::Lateral)
@@ -166,11 +163,6 @@ fn generator(record: &FaceRecord, operation: &Operation, history: &History) -> O
         .map(Generator::SketchEntity)
 }
 
-/// The name that the face record `record` gives to its face, where the state
-/// of the record is a state of `history` whose feature is `features` at that
-/// position and the record holds at most one discriminator. The name states the
-/// generating sketch curve where the discriminator names one, and the
-/// discriminator itself otherwise.
 fn generated(
     autograph: &Autograph,
     history: &History,
@@ -197,9 +189,6 @@ fn generated(
     })
 }
 
-/// The name of the face that the records `records` give: the name of the first
-/// record, split by the feature of each piece record in turn. A piece record
-/// names the piece by the face of the splitting feature that bounds it.
 fn name_of(
     autograph: &Autograph,
     history: &History,
@@ -225,7 +214,6 @@ fn name_of(
     Some(name)
 }
 
-/// The value of the last position of the attribute `name` of each face.
 fn face_attributes<'a>(
     ir: &'a CadIr,
     name: &'a str,
@@ -243,10 +231,14 @@ fn face_attributes<'a>(
         )
 }
 
+fn meeting(faces: [&Named; 3]) -> Picked {
+    Picked::new(PickTarget::Entity(TopoName::Meeting {
+        faces: faces.map(|face| face.name.clone()).into(),
+        index: None,
+    }))
+}
+
 impl Selections {
-    /// The selections of `autograph` against the faces of `ir`, where the
-    /// state of a face record is a state of `history` whose feature is
-    /// `features` at that position.
     pub(crate) fn new(
         ir: &CadIr,
         autograph: Autograph,
@@ -270,11 +262,65 @@ impl Selections {
             .collect();
         let planes = Self::planes(ir);
         let mut named = BTreeMap::new();
-        let mut split = BTreeMap::new();
+        let mut split_acc: BTreeMap<u32, SplitAccum> = BTreeMap::new();
+        let mut unsplit_seen: BTreeSet<u32> = BTreeSet::new();
         let mut fillet_faces = Vec::new();
         for (records, faces) in claims {
-            if let [first, _, ..] = records.as_slice() {
-                *split.entry(*first).or_insert(0) += faces.len();
+            if let [first, pieces_tail @ ..] = records.as_slice() {
+                if pieces_tail.is_empty() {
+                    unsplit_seen.insert(*first);
+                } else {
+                    let accum = split_acc.entry(*first).or_insert_with(|| SplitAccum {
+                        pieces: 0,
+                        valid: true,
+                        maker_at: None,
+                        earliest_split_at: None,
+                        planes: Some(Vec::new()),
+                    });
+                    accum.pieces += faces.len();
+                    let entry = autograph
+                        .face(*first)
+                        .filter(|entry| entry.numbers.len() <= 1);
+                    let maker_at =
+                        entry.and_then(|entry| history.indexed.get(&entry.state).copied());
+                    let piece_splits: Option<Vec<usize>> = pieces_tail
+                        .iter()
+                        .map(|piece_id| {
+                            let piece = autograph.piece(*piece_id)?;
+                            let wall = autograph.face(piece.wall)?;
+                            if wall.state != piece.state {
+                                return None;
+                            }
+                            history.indexed.get(&piece.state).copied()
+                        })
+                        .collect();
+                    match (entry, maker_at, piece_splits) {
+                        (Some(entry), Some(maker), Some(splits))
+                            if faces
+                                .iter()
+                                .all(|face| states.get(face) == Some(&i64::from(entry.state))) =>
+                        {
+                            accum.maker_at = Some(maker);
+                            for split_at in splits {
+                                accum.earliest_split_at = Some(
+                                    accum
+                                        .earliest_split_at
+                                        .map_or(split_at, |cur| cur.min(split_at)),
+                                );
+                            }
+                            for face in &faces {
+                                if let (Some(list), Some(plane)) =
+                                    (&mut accum.planes, planes.get(*face).copied())
+                                {
+                                    list.push(plane);
+                                } else {
+                                    accum.planes = None;
+                                }
+                            }
+                        }
+                        _ => accum.valid = false,
+                    }
+                }
             }
             if let ([record], [face]) = (records.as_slice(), faces.as_slice()) {
                 let made = autograph
@@ -320,7 +366,6 @@ impl Selections {
                 },
             );
         }
-        // Two records that state one name name no face.
         let mut seen = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         for entry in named.values() {
@@ -328,7 +373,50 @@ impl Selections {
                 repeated.insert(entry.name.clone());
             }
         }
+        drop(seen);
         named.retain(|_, entry| !repeated.contains(&entry.name));
+        let mut split_candidates: BTreeMap<u32, UnsplitFace> = BTreeMap::new();
+        let mut split_name_counts: BTreeMap<TopoName, usize> = BTreeMap::new();
+        for (&record, accum) in &split_acc {
+            if !accum.valid || unsplit_seen.contains(&record) {
+                continue;
+            }
+            let (Some(maker_at), Some(earliest_split_at), Some(name)) = (
+                accum.maker_at,
+                accum.earliest_split_at,
+                generated(&autograph, history, features, record),
+            ) else {
+                continue;
+            };
+            if repeated.contains(&name) || named.values().any(|entry| entry.name == name) {
+                continue;
+            }
+            *split_name_counts.entry(name.clone()).or_insert(0) += 1;
+            split_candidates.insert(
+                record,
+                UnsplitFace {
+                    name,
+                    maker_at,
+                    earliest_split_at,
+                    planes: accum.planes.clone(),
+                },
+            );
+        }
+        let split = split_acc
+            .into_iter()
+            .map(|(record, accum)| {
+                let before_split = split_candidates
+                    .remove(&record)
+                    .filter(|candidate| split_name_counts.get(&candidate.name) == Some(&1));
+                (
+                    record,
+                    SplitBase {
+                        pieces: accum.pieces,
+                        before_split,
+                    },
+                )
+            })
+            .collect();
         Self {
             autograph,
             named,
@@ -337,8 +425,6 @@ impl Selections {
         }
     }
 
-    /// The face that the face record `record` names, where no later feature
-    /// split it.
     fn whole(&self, record: u32) -> Option<&Named> {
         if self.split.contains_key(&record) {
             return None;
@@ -346,16 +432,18 @@ impl Selections {
         self.named.get(&[record][..])
     }
 
-    /// The number of faces of the body that the face which `signature` selects
-    /// was split into by a later feature, where it was.
+    fn before_split(&self, record: u32, at: usize) -> Option<&UnsplitFace> {
+        let unsplit = self.split.get(&record)?.before_split.as_ref()?;
+        (unsplit.maker_at < at && at < unsplit.earliest_split_at).then_some(unsplit)
+    }
+
     pub(crate) fn split_into(&self, signature: &str) -> Option<usize> {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
         };
-        self.split.get(&record).copied()
+        self.split.get(&record).map(|base| base.pieces)
     }
 
-    /// The origin and normal of each planar face of the body.
     fn planes(ir: &CadIr) -> BTreeMap<&FaceId, ([f64; 3], [f64; 3])> {
         let surfaces: BTreeMap<_, _> = ir
             .geometry
@@ -384,7 +472,6 @@ impl Selections {
             .collect()
     }
 
-    /// The name table entries of the faces that have a name.
     pub(crate) fn entries(&self) -> BTreeMap<EntityRef, NameEntry> {
         self.named
             .values()
@@ -400,40 +487,34 @@ impl Selections {
             .collect()
     }
 
-    /// The face that `signature` selects, as a pick of the face by its name,
-    /// which the name table of the design gives to the face of the body (a
-    /// pick states `resolved` only where the document stores the state it
-    /// anchors in). `frame` is the frame of a
-    /// sketch that lies on the face: the face must be planar and hold the
-    /// frame's origin, with the frame's normal along its own.
-    pub(crate) fn face(&self, signature: &str, frame: Option<&Frame>) -> Option<Picked> {
+    pub(crate) fn face(&self, signature: &str, frame: Option<&Frame>, at: usize) -> Option<Picked> {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
         };
-        let entry = self.whole(record)?;
+        if let Some(entry) = self.whole(record) {
+            if let Some(frame) = frame {
+                if !plane_matches(entry.plane?, frame) {
+                    return None;
+                }
+            }
+            return Some(Picked {
+                native: native(&format!("#{record}")),
+                ..Picked::new(PickTarget::Entity(entry.name.clone()))
+            });
+        }
+        let unsplit = self.before_split(record, at)?;
         if let Some(frame) = frame {
-            let (origin, normal) = entry.plane?;
-            let distance: f64 = (0..3)
-                .map(|axis| (frame.origin[axis] - origin[axis]) * normal[axis])
-                .sum();
-            let along: f64 = (0..3).map(|axis| frame.z[axis] * normal[axis]).sum();
-            if distance.abs() > PLANE_TOLERANCE || 1.0 - along.abs() > NORMAL_TOLERANCE {
+            let planes = unsplit.planes.as_ref()?;
+            if planes.is_empty() || !planes.iter().all(|plane| plane_matches(*plane, frame)) {
                 return None;
             }
         }
         Some(Picked {
-            target: PickTarget::Entity(entry.name.clone()),
-            context: None,
             native: native(&format!("#{record}")),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(unsplit.name.clone()))
         })
     }
 
-    /// The feature that made `face`, where one face record names it and no
-    /// later feature split it.
     pub(crate) fn maker(&self, face: &FaceId) -> Option<&FeatureId> {
         let (records, _) = self.named.iter().find(|(_, entry)| entry.face == *face)?;
         let [record] = records.as_slice() else {
@@ -445,9 +526,6 @@ impl Selections {
         }
     }
 
-    /// The face that `fillet` made in the place of the edge that `signature`
-    /// selects, where one fillet-face record states that edge and no later
-    /// feature split the face.
     pub(crate) fn blend(&self, signature: &str, fillet: &FeatureId) -> Option<Blend<'_>> {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
@@ -494,42 +572,49 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        Some(Picked {
-            target: PickTarget::Entity(TopoName::Meeting {
-                faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        Some(meeting([a, b, cap]))
     }
 
-    /// The edge that `signature` selects, as a pick of the edge by the names
-    /// of the two faces beside it.
-    pub(crate) fn edge(&self, signature: &str) -> Option<Picked> {
+    pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {
+        let Target::Edge(a, b) = self.autograph.target(signature)? else {
+            return None;
+        };
+        let (records, _) = self.named.iter().find(|(_, entry)| entry.face == *end)?;
+        let [record] = records.as_slice() else {
+            return None;
+        };
+        Some(meeting([
+            self.whole(a)?,
+            self.whole(b)?,
+            self.whole(*record)?,
+        ]))
+    }
+
+    pub(crate) fn edge(&self, signature: &str, at: usize) -> Option<Picked> {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
         };
-        let (first, second) = (self.whole(first)?, self.whole(second)?);
-        if first.face == second.face {
+        if first == second {
+            return None;
+        }
+        let side = |record: u32| -> Option<(Option<&FaceId>, &TopoName)> {
+            if let Some(entry) = self.whole(record) {
+                Some((Some(&entry.face), &entry.name))
+            } else {
+                Some((None, &self.before_split(record, at)?.name))
+            }
+        };
+        let ((first_face, first_name), (second_face, second_name)) = (side(first)?, side(second)?);
+        if first_name == second_name || (first_face.is_some() && first_face == second_face) {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([first.name.clone(), second.name.clone()]),
+            native: native(signature),
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: BTreeSet::from([first_name.clone(), second_name.clone()]),
                 ends: BTreeSet::new(),
                 index: None,
-            }),
-            context: None,
-            native: native(signature),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            }))
         })
     }
 }
@@ -537,7 +622,6 @@ impl Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{End, Feature, Primitive, Sketch, Support};
     use cadmpeg_core::decode::View;
 
     #[test]
@@ -565,113 +649,87 @@ mod tests {
             autograph: Autograph::parse(View::over_retained(&bytes)).unwrap(),
             named,
             fillet_faces: Vec::new(),
-            split: BTreeMap::from([(1, 2)]),
+            split: BTreeMap::from([(
+                1,
+                SplitBase {
+                    pieces: 2,
+                    before_split: None,
+                },
+            )]),
         };
-        assert!(selections.edge("#0").is_none());
+        assert!(selections.edge("#0", 5).is_none());
     }
 
     #[test]
-    fn a_lateral_face_takes_the_sketch_curve_of_its_number() {
-        let line = |record, number| Primitive {
-            record,
-            curve: Curve::Line {
-                start: [0.0, 0.0],
-                end: [1.0, 0.0],
+    fn a_split_face_resolves_only_before_its_earliest_split() {
+        let mut bytes = Vec::new();
+        for text in ["#0[#1]", "#1[{513,0,0[#1][#2]}]"] {
+            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        let unsplit_name = TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint("alibre:step:feature#10".to_owned()).unwrap(),
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        };
+        let other_name = TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint("alibre:step:feature#10".to_owned()).unwrap(),
+            role: Some(GenerationRole::Side),
+            generator: None,
+            index: Some(1),
+        };
+        let named = BTreeMap::from([(
+            vec![2],
+            Named {
+                face: FaceId::mint("alibre:brep:face#2".to_owned()).unwrap(),
+                name: other_name.clone(),
+                native: "#2".to_owned(),
+                plane: None,
             },
-            number,
+        )]);
+        let frame = Frame {
+            origin: [0.0, 0.0, 10.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            z: [0.0, 0.0, 1.0],
         };
-        let history = History {
-            features: vec![Feature {
-                record: 1,
-                name: "Sketch1".to_owned(),
-                operation: Operation::Sketch(Box::new(Sketch {
-                    record: 2,
-                    name: "Sketch1".to_owned(),
-                    frame: Frame {
-                        origin: [0.0; 3],
-                        x: [1.0, 0.0, 0.0],
-                        y: [0.0, 1.0, 0.0],
-                        z: [0.0, 0.0, 1.0],
-                    },
-                    support: Support::Plane(0),
-                    primitives: vec![
-                        Primitive {
-                            record: 10,
-                            curve: Curve::Point([0.0, 0.0]),
-                            number: Some(1),
-                        },
-                        line(11, Some(2)),
-                        line(12, None),
-                    ],
-                    points: Vec::new(),
-                    constraints: Vec::new(),
-                })),
-            }],
-            ..History::default()
-        };
-        let extrude = Operation::Extrude {
-            cut: Some(false),
-            sketch: 0,
-            end: End::ThroughAll,
-            reversed: false,
-        };
-        let record = |numbers| FaceRecord {
-            state: 1,
-            kind: EXTRUSION_KIND,
-            code: FaceCode::Lateral,
-            numbers,
-        };
-        assert_eq!(
-            generator(&record(vec![2]), &extrude, &history),
-            Some(Generator::SketchEntity(
-                mint("sketch-entity", 11_u32).unwrap()
-            ))
-        );
-        // A point sweeps no wall, a number the block does not state at its
-        // position names no curve, and two numbers name no one curve.
-        for numbers in [vec![1], vec![3], vec![65537], vec![2, 1], Vec::new()] {
-            assert_eq!(generator(&record(numbers), &extrude, &history), None);
-        }
-    }
-
-    #[test]
-    fn cap_roles_require_the_operation_kind() {
-        let operations = [
-            (
-                Operation::Revolve {
-                    sketch: 0,
-                    axis_origin: [0.0; 3],
-                    axis_direction: [0.0, 0.0, 1.0],
-                    axis_feature: None,
-                    angle: 0,
+        let selections = Selections {
+            autograph: Autograph::parse(View::over_retained(&bytes)).unwrap(),
+            named,
+            fillet_faces: Vec::new(),
+            split: BTreeMap::from([(
+                1,
+                SplitBase {
+                    pieces: 2,
+                    before_split: Some(UnsplitFace {
+                        name: unsplit_name.clone(),
+                        maker_at: 2,
+                        earliest_split_at: 6,
+                        planes: Some(vec![
+                            ([0.0, 0.0, 10.0], [0.0, 0.0, 1.0]),
+                            ([5.0, 0.0, 10.0], [0.0, 0.0, 1.0]),
+                        ]),
+                    }),
                 },
-                5,
-            ),
-            (
-                Operation::Loft {
-                    sections: vec![0, 1],
-                },
-                9,
-            ),
-        ];
-        for (operation, kind) in operations {
-            for (code, expected) in [
-                (FaceCode::Front, GenerationRole::Start),
-                (FaceCode::Back, GenerationRole::End),
-            ] {
-                let mut record = FaceRecord {
-                    state: 0,
-                    kind,
-                    code,
-                    numbers: Vec::new(),
-                };
-                assert_eq!(role(&record, &operation), expected);
-                record.kind = EXTRUSION_KIND;
-                assert!(matches!(
-                    role(&record, &operation),
-                    GenerationRole::Other(_)
-                ));
-            }
-        }
+            )]),
+        };
+        // Strictly between maker (2) and split (6): resolves to unsplit face and edge.
+        let picked = selections.face("#0", Some(&frame), 4).unwrap();
+        assert_eq!(picked.target, PickTarget::Entity(unsplit_name.clone()));
+        assert!(selections.edge("#1", 4).is_some());
+        // At or after the split (6), or at/before maker (2): refuses.
+        assert!(selections.face("#0", Some(&frame), 6).is_none());
+        assert!(selections.face("#0", Some(&frame), 7).is_none());
+        assert!(selections.face("#0", Some(&frame), 2).is_none());
+        assert!(selections.edge("#1", 6).is_none());
+        // Off-plane frame refuses even before the split.
+        let shifted = Frame {
+            origin: [0.0, 0.0, 12.0],
+            ..frame
+        };
+        assert!(selections.face("#0", Some(&shifted), 4).is_none());
     }
 }

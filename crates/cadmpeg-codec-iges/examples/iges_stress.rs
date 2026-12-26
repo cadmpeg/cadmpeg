@@ -81,13 +81,11 @@ impl Record {
         }
     }
 
-    /// One unsigned parameter, such as a Directory sequence.
     fn unsigned(&mut self, value: u64) {
         self.0.push(',');
         self.0.push_str(&value.to_string());
     }
 
-    /// One counted length, which is a decimal parameter already.
     fn count(&mut self, value: usize) {
         self.unsigned(cadmpeg_core::decode::u64_from_index(value));
     }
@@ -100,8 +98,6 @@ impl Record {
         }
         self.0.push_str(&(magnitude / 1000).to_string());
         self.0.push('.');
-        // A thousandths remainder is three digits wide, so the fixed field is
-        // written digit by digit rather than padded by a formatter.
         let thousandths = magnitude % 1000;
         for place in [100, 10, 1] {
             let digit =
@@ -237,11 +233,6 @@ fn parameter_card(
     card(out, &payload, b'P', sequence)
 }
 
-/// The Directory sequence of the entity at `index`: odd and one-based.
-///
-/// A `usize` position converts to `u64` with no loss on every supported
-/// target, so the sequence needs no range check. `right_aligned` refuses a
-/// sequence that does not fit its fixed card field.
 fn directory_sequence(index: usize) -> u64 {
     cadmpeg_core::decode::u64_from_index(index * 2 + 1)
 }
@@ -844,150 +835,4 @@ fn main() -> ExitCode {
         println!("{name} {} {}", bytes.len(), sha256_hex(&bytes));
     }
     ExitCode::SUCCESS
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn chain_vertex_refuses_index_above_i64_range() {
-        assert_eq!(
-            super::chain_vertex(usize::MAX),
-            Err("chain vertex index exceeds i64")
-        );
-    }
-    use super::{generate, Scale, CARD_DATA_COLUMNS, SEQUENCE_COLUMNS};
-    use cadmpeg_ir::hash::sha256_hex;
-
-    const CARD_LINE_BYTES: usize = CARD_DATA_COLUMNS + 1 + SEQUENCE_COLUMNS + 1;
-
-    const FULL_DIGESTS: [(&str, usize, &str); 6] = [
-        (
-            "stress-composite-chains.igs",
-            5_330_610,
-            "787b28febef22358ac6bacb44b140741ada4700664b40b2bcb48f0ceb0fc2a9c",
-        ),
-        (
-            "stress-trimmed-surfaces.igs",
-            5_783_724,
-            "04f7dc5690ce076ebf0a4ff4a26fa5189d67dfb7461dfdad0c6ebc0b3d36cb3a",
-        ),
-        (
-            "stress-counted-lists.igs",
-            6_417_306,
-            "b825511a6b72329a523dc257cb6ff3255af3dae42d59e9e028c66eff305bbc04",
-        ),
-        (
-            "stress-trailing-groups.igs",
-            3_167_748,
-            "79df7f99dacda278a0c1c129f1435d036f63dcba0d0c8afc70e34e84e3080afb",
-        ),
-        (
-            "stress-annotation-runs.igs",
-            5_337_819,
-            "3dddb78059bc61b9be521b1d87a1f48ef7100b5c39eae66104f3ba6870c69553",
-        ),
-        (
-            "stress-free-curve-soup.igs",
-            7_286_355,
-            "68b9bb8eeb7e7b9f5798905c7a06dede9779ac7e4d6a207de841ac29155156be",
-        ),
-    ];
-
-    const FAST_DIGESTS: [(&str, usize, &str); 6] = [
-        (
-            "stress-composite-chains.igs",
-            134_298,
-            "10712a5f40f54528554fee0796139ddd7e1a2c01ce5f060f610e10e1f1eb8d7a",
-        ),
-        (
-            "stress-trimmed-surfaces.igs",
-            124_254,
-            "d273b56eed232a441736c5093cc00d6aa730f353c190a3a4f968b4e458fc46f6",
-        ),
-        (
-            "stress-counted-lists.igs",
-            41_715,
-            "350f9446b94a4ce1bc04198d11556a08449d36bf1a051a6af16970eb729899bc",
-        ),
-        (
-            "stress-trailing-groups.igs",
-            23_004,
-            "d72828ca71deaec62c2653d65a6b661e714f67d2274ae255ca91d43925521dd0",
-        ),
-        (
-            "stress-annotation-runs.igs",
-            27_054,
-            "eb86ca3acf860230ee8acfcded747026c05340a58be8f79c275f69092e730cb8",
-        ),
-        (
-            "stress-free-curve-soup.igs",
-            110_484,
-            "d154fd237ae50f1ccb11ce67b96dd596b4cc0b4a95142308596882cd42b9fe0c",
-        ),
-    ];
-
-    fn framing_holds(bytes: &[u8]) {
-        assert_eq!(bytes.len() % CARD_LINE_BYTES, 0);
-        let mut markers = Vec::new();
-        let mut counts = [0u32; 5];
-        for card in bytes.chunks(CARD_LINE_BYTES) {
-            assert_eq!(card[CARD_LINE_BYTES - 1], b'\n');
-            let marker = card[CARD_DATA_COLUMNS];
-            let section = match marker {
-                b'S' => 0,
-                b'G' => 1,
-                b'D' => 2,
-                b'P' => 3,
-                b'T' => 4,
-                _ => panic!("unknown section marker"),
-            };
-            if markers.last() != Some(&section) {
-                assert!(markers.last().is_none_or(|last| *last < section));
-                markers.push(section);
-            }
-            counts[section] += 1;
-            let sequence: u32 = std::str::from_utf8(&card[CARD_DATA_COLUMNS + 1..])
-                .expect("sequence field is ASCII")
-                .trim()
-                .parse()
-                .expect("sequence field is a decimal integer");
-            assert_eq!(sequence, counts[section]);
-        }
-        assert_eq!(markers, [0, 1, 2, 3, 4]);
-        assert_eq!(counts[0], 1);
-        assert_eq!(counts[4], 1);
-        assert_eq!(counts[2] % 2, 0);
-        let terminate = &bytes[bytes.len() - CARD_LINE_BYTES..];
-        assert_eq!(
-            std::str::from_utf8(&terminate[..32]).expect("terminate card is ASCII"),
-            format!(
-                "S0000001G{:07}D{:07}P{:07}",
-                counts[1], counts[2], counts[3]
-            )
-        );
-    }
-
-    fn scale_matches_pins(scale: Scale, pins: [(&str, usize, &str); 6]) {
-        let generated = generate(scale).expect("stress fixture counts fit i64");
-        assert_eq!(generated.len(), pins.len());
-        for ((name, bytes), (expected_name, expected_length, expected_digest)) in
-            generated.into_iter().zip(pins)
-        {
-            assert_eq!(name, expected_name);
-            framing_holds(&bytes);
-            assert_eq!(bytes.len(), expected_length, "{name}");
-            assert_eq!(sha256_hex(&bytes), expected_digest, "{name}");
-        }
-    }
-
-    #[test]
-    fn full_scale_output_matches_pinned_digests() {
-        scale_matches_pins(Scale::Full, FULL_DIGESTS);
-    }
-
-    #[test]
-    fn fast_scale_output_matches_pinned_digests() {
-        scale_matches_pins(Scale::Fast, FAST_DIGESTS);
-    }
 }

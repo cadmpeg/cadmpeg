@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A STEP loss counts design records, which a CADIR JSON rewrite keeps.
+//! The losses of a STEP write count each design record, and a CADIR JSON
+//! rewrite keeps them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
-use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, Publication};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterProgramId, PublicationId};
+use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::CadIr;
 
@@ -71,48 +73,62 @@ fn configuration(
 }
 
 #[test]
-fn design_counts_match_through_cadir_json() {
+fn each_design_record_is_counted_also_through_cadir_json() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let definition = ir.model.product_definitions[0].id.clone();
-    ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    });
+    ir.design.scopes.push(DesignScope::new(definition.clone()));
     ir.design.features.push(joint_feature());
     ir.design
         .configurations
         .push(configuration("one", 0, definition.clone()));
     ir.design
         .configurations
-        .push(configuration("two", 1, definition));
+        .push(configuration("two", 1, definition.clone()));
+    ir.design.programs.push(ParameterProgram {
+        id: ParameterProgramId::mint("test:model:program#sizes").unwrap(),
+        scope: definition.clone(),
+        owner: None,
+        stage: None,
+        name: None,
+        body: ProgramBody::Neutral(Vec::new()),
+    });
+    ir.design.publications.push(Publication {
+        id: PublicationId::mint("test:model:publication#mount").unwrap(),
+        scope: definition,
+        name: cadmpeg_core::nonblank_literal!("Mount"),
+        target: None,
+    });
 
     let (direct, losses) = written_with_messages(&ir);
     let joint = losses
         .iter()
         .find(|loss| loss.contains("joint(s) were not represented"))
         .cloned();
-    let records = losses
-        .iter()
-        .find(|loss| loss.contains("parametric/design record(s)"))
-        .cloned();
     assert_eq!(
         joint.as_deref(),
         Some("1 joint(s) were not represented in STEP")
     );
-    assert_eq!(
-        records.as_deref(),
-        Some(
-            "3 parametric/design record(s) were not represented in STEP: scope=1, configuration=2"
-        )
-    );
+    for (arena, count) in [
+        ("scopes", 1),
+        ("configurations", 2),
+        ("programs", 1),
+        ("publications", 1),
+    ] {
+        assert_eq!(
+            losses
+                .iter()
+                .filter(
+                    |loss| loss.contains(&format!("`design.{arena}`: {count} record(s) omitted"))
+                )
+                .count(),
+            1,
+            "{arena}: {losses:?}"
+        );
+    }
     assert!(
-        losses.iter().all(|loss| !loss.contains("design.")),
+        losses
+            .iter()
+            .all(|loss| !loss.contains("design feature(s)")),
         "{losses:?}"
     );
 

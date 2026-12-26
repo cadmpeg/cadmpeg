@@ -18,22 +18,15 @@ use crate::loss::XtLossCode;
 pub(crate) mod registry_ids;
 use self::registry_ids::{XT_TRANSMIT_BINARY, XT_TRANSMIT_TEXT, XT_UNKNOWN};
 
-/// The carrier name of the one transmit stream a file holds.
 pub(crate) const STREAM_CARRIER: &str = "xt:stream";
 
-/// The stream form a framed preamble and its stream bytes select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StreamForm {
-    /// The neutral-binary stream. `declared` is false when the preamble names
-    /// no form and the stream header selects it.
     Binary { declared: bool },
-    /// The text stream.
     Text,
-    /// Neither form.
     Unknown,
 }
 
-/// The stream form of `preamble` over the bytes after it.
 pub(crate) fn stream_form(preamble: &TransmitFile<'_>, stream: &[u8]) -> StreamForm {
     match preamble.form {
         TransmitFileForm::Binary => StreamForm::Binary { declared: true },
@@ -47,7 +40,6 @@ pub(crate) fn stream_form(preamble: &TransmitFile<'_>, stream: &[u8]) -> StreamF
     }
 }
 
-/// The `xt:` layer of one stream form.
 pub(crate) fn classify(form: StreamForm) -> DialectMatch {
     match form {
         StreamForm::Binary { .. } => DialectMatch::admitted(XT_TRANSMIT_BINARY),
@@ -56,18 +48,12 @@ pub(crate) fn classify(form: StreamForm) -> DialectMatch {
     }
 }
 
-/// The schema token a neutral-binary stream header declares.
 pub(crate) fn stream_schema(stream: &[u8]) -> Option<OwnedSchemaToken> {
     read_transmit_header(stream, TransmitForm::Transmit)
         .and_then(|header| header.schema)
         .map(OwnedSchemaToken::from)
 }
 
-/// The `xt:` layer and, for a binary or text stream, the `parasolid:` schema
-/// layer, with the losses the layers charge.
-///
-/// `stream` is the neutral-binary stream: the file bytes of the binary form,
-/// or the binary encoding that the text form states.
 pub(crate) fn layers(form: StreamForm, stream: &[u8]) -> (DialectLayers, Vec<LossNote>) {
     let mut layers = DialectLayers::of(classify(form));
     let mut losses = Vec::new();
@@ -82,16 +68,16 @@ pub(crate) fn layers(form: StreamForm, stream: &[u8]) -> (DialectLayers, Vec<Los
             .map(|schema| (schema, Carrier::new(STREAM_CARRIER.to_owned())))
             .into_iter()
             .collect();
-        for message in cadmpeg_parasolid::push_extras(
+        let report = cadmpeg_parasolid::add_layers(
             &mut layers,
-            cadmpeg_parasolid::extra_layers(carriers, crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
-        ) {
+            carriers,
+            crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
+        );
+        for message in report.collisions {
             losses.push(XtLossCode::SourceDialectLayerCollision.note(message));
         }
-        for layer in layers.iter() {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(layer) {
-                losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
-            }
+        for message in report.unverified {
+            losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
         }
     }
     (layers, losses)

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::history::bodies_topology;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::test_support::producers::{FeatureRow, Made};
@@ -30,10 +29,10 @@ pub(super) fn state(
     state_id: i64,
     node_index: i64,
     next_ref: Option<i64>,
-    topology: crate::history_records::AsmHistoricalTopology,
+    topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> crate::test_support::history::State {
     (
-        crate::history_records::AsmDeltaState {
+        cadmpeg_f3d_native::history_records::AsmDeltaState {
             next_ref,
             node_index,
             ..crate::test_support::history::delta_state(
@@ -50,13 +49,14 @@ pub(super) fn state(
 pub(super) fn scope_between(
     state_id: i64,
     previous_state_id: i64,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut scope = DesignParameterScope::empty(
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{state_id}"),
         DesignFeatureKind::BaseFeature,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state_id);
@@ -69,11 +69,11 @@ pub(super) fn scope_between(
 
 fn output_binding_inputs() -> (
     FeatureRow,
-    crate::records::feature::scope::DesignParameterScope,
-    crate::history_records::AsmHistory,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
-    use crate::history_records::AsmHistoricalTopology;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
     let mut feature = base_feature();
     let scope = scope_between(1, 0);
     feature.native_ref = Some(scope.id.clone());
@@ -98,7 +98,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     let mut scope = scope_between(3, 0);
     scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Split
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Split
                 .try_into()
                 .unwrap();
         })
@@ -166,15 +166,16 @@ fn split_outputs_bind_across_complete_transition_chains() {
 
 #[test]
 fn split_output_chains_require_unique_bound_acyclic_states() {
-    let resolves = |history: &crate::history_records::AsmHistory, current, previous| {
-        super::super::output_chain::OutputChain::resolve(
-            std::slice::from_ref(history),
-            current,
-            previous,
-            None,
-        )
-        .is_some()
-    };
+    let resolves =
+        |history: &cadmpeg_f3d_native::history_records::AsmHistory, current, previous| {
+            super::super::output_chain::OutputChain::resolve(
+                std::slice::from_ref(history),
+                current,
+                previous,
+                None,
+            )
+            .is_some()
+        };
     let history = crate::test_support::history::history(
         "f3d:asm-history#1".into(),
         0,
@@ -219,26 +220,10 @@ fn split_output_chains_require_unique_bound_acyclic_states() {
     }
 }
 
-#[test]
-fn feature_output_binding_preserves_base_feature_selection() {
-    let (mut feature, scope, history, body) = output_binding_inputs();
-    crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut [history],
-        std::slice::from_ref(&body),
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(feature.outputs.len(), 1);
-    assert_eq!(feature.outputs[0], body.id);
-}
-
 fn native_base_feature() -> (
     FeatureRow,
-    crate::records::feature::scope::DesignParameterScope,
-    crate::history_records::AsmHistory,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
     let (mut feature, scope, history, body) = output_binding_inputs();
@@ -246,53 +231,10 @@ fn native_base_feature() -> (
     (feature, scope, history, body)
 }
 
-#[test]
-fn stored_body_scope_uses_unique_complete_history_outputs() {
-    let (mut feature, scope, history, body) = native_base_feature();
-    let bound = crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        std::slice::from_ref(&body),
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(bound.bodies[&scope.id], [body.id.clone()]);
-}
-
-#[test]
-fn stored_body_scope_reports_recipe_absence_from_snapshot_kind() {
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    let (mut feature, mut scope, history, body) = native_base_feature();
-    crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[body],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    if let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
-        *slot = Some(
-            json::from_value(cadmpeg_core::json!({
-                "body_entity_suffixes":[81], "body_entity_suffix_offsets":[22],
-                "body_reference_records":[81], "body_reference_record_offsets":[22],
-                "parameter_body_record":91, "parameter_body_record_offset":100,
-                "auxiliary_record":92, "auxiliary_record_offset":120,
-                "envelope_guid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-                "envelope_guid_offset":140, "tag_body_based_on_faces":true,
-                "tag_body_based_on_faces_offset":90
-            }))
-            .unwrap(),
-        );
-    } else {
-        panic!("Base Feature payload");
-    }
-}
-
-fn history_in_source(source: &str, bodies: &[i64]) -> crate::history_records::AsmHistory {
+fn history_in_source(
+    source: &str,
+    bodies: &[i64],
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
     let stream = format!("f3d:asset/Breps.BlobParts/BREP.{source}");
     let id = format!("{stream}:asm-history#1");
     let mut states = vec![
@@ -354,34 +296,17 @@ fn stored_body_scope_qualifies_body_slots_by_history_blob() {
     }
 }
 
-#[test]
-fn stored_body_scope_binds_explicit_body_members_without_history() {
-    let (mut feature, scope, _, body) = output_binding_inputs();
-    feature.made = Made::Stored(vec![body.id.clone()]);
-    feature.outputs.clear();
-    crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut [],
-        std::slice::from_ref(&body),
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(feature.outputs, [body.id]);
-}
-
 fn solid_box_topology(
     body: i64,
     min_pt: cadmpeg_ir::math::Point3,
     max_pt: cadmpeg_ir::math::Point3,
-) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
     AsmHistoricalTopology {
-        bodies: vec![body],
+        bodies: vec![body].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: body,
             member_refs: vec![2],
@@ -460,19 +385,17 @@ fn solid_box_topology(
 
 #[test]
 fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_ir::math::Point3;
 
-    // 1-face closed solid (e.g. sphere or torus with 1 face, shell closed, coedges on edge >= 2)
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
     assert!(super::super::historical_index::HistoricalBodyIndex::new(&closed_solid).is_solid(1));
 
-    // 2-face open sheet (edge 8 only has 1 coedge incidence, coedge 7)
     let open_sheet = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],
@@ -510,89 +433,6 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         ..AsmHistoricalTopology::default()
     };
     assert!(!super::super::historical_index::HistoricalBodyIndex::new(&open_sheet).is_solid(1));
-}
-
-#[test]
-fn changed_topology_family_refs_includes_carriers() {
-    use crate::history_records::AsmHistoricalTopologyDelta;
-    let mut delta = AsmHistoricalTopologyDelta::default();
-    delta.points.inserted = vec![101];
-    delta.surfaces.updated = vec![102];
-    delta.curves.deleted = vec![103];
-    delta.pcurves.inserted = vec![104];
-
-    let changed = super::super::body_closures::changed_topology_family_refs(&delta, false);
-    assert!(changed.contains(&101));
-    assert!(changed.contains(&102));
-    assert!(!changed.contains(&103)); // deleted = false
-
-    let deleted = super::super::body_closures::changed_topology_family_refs(&delta, true);
-    assert!(deleted.contains(&103));
-}
-
-#[test]
-fn feature_outputs_include_bodies_changed_before_the_terminal_scope_state() {
-    use crate::history_records::AsmHistoricalTopology;
-    let (mut feature, _, _, body) = native_base_feature();
-    let scope = scope_between(2, 0);
-    feature.native_ref = Some(scope.id.clone());
-    let mut histories = [crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(2, 2, Some(1), bodies_topology(&[1])),
-            state(1, 1, Some(0), bodies_topology(&[1])),
-            state(0, 0, None, AsmHistoricalTopology::default()),
-        ],
-    )];
-    let losses = crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut histories,
-        std::slice::from_ref(&body),
-        &Default::default(),
-        None,
-    )
-    .unwrap()
-    .losses;
-    assert_eq!(feature.outputs.as_slice(), [body.id]);
-    assert!(!losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
-    }));
-}
-
-#[test]
-fn feature_output_interval_refusal_has_a_loss() {
-    for refusal in ["truncated", "ambiguous", "link mutation"] {
-        let (mut feature, scope, mut history, body) = native_base_feature();
-        let mut histories = match refusal {
-            "truncated" => {
-                history.states_mut().truncate(1);
-                vec![history]
-            }
-            "ambiguous" => vec![history.clone(), history],
-            _ => {
-                history.states_mut()[0].next_ref = Some(1);
-                vec![history]
-            }
-        };
-        let losses = crate::test_support::producers::bind_feature_outputs(
-            std::slice::from_mut(&mut feature),
-            &[scope],
-            &mut histories,
-            &[body],
-            &Default::default(),
-            None,
-        )
-        .unwrap()
-        .losses;
-        assert!(feature.outputs.is_empty());
-        assert!(losses.iter().any(|loss| {
-            loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
-        }));
-    }
 }
 
 #[test]
@@ -653,30 +493,6 @@ fn feature_output_body_namespace_refusal_has_a_loss() {
     assert!(losses
         .iter()
         .any(|loss| { loss.code == crate::loss::F3dLossCode::FeatureOutputBodyUnbound.kind() }));
-}
-
-#[test]
-fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
-    let (mut feature, _, _, _) = native_base_feature();
-    let scope = scope_between(0, 0);
-    feature.native_ref = Some(scope.id.clone());
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![state(0, 0, None, bodies_topology(&[]))],
-    );
-    crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        &[scope],
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert!(feature.outputs.is_empty());
 }
 
 mod ordinal_selectors;

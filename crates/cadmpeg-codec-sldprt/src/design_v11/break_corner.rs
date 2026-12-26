@@ -21,25 +21,16 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
-/// The class of a break corner.
 pub(super) const CLASS: &str = "moBreakCornerFeat_c";
 
-/// The largest sine of the angle between two directions that are parallel,
-/// and the largest cosine between two that are perpendicular.
 const ANGULAR: f64 = 1.0e-8;
 
-/// What the records of the break corners state.
 #[derive(Default)]
 pub(super) struct Stated {
-    /// The operation of each break corner whose corners and size are read. Its
-    /// shape is the source's until the solids prove one.
     pub(super) operations: BTreeMap<FeatureId, FeatureOperation>,
-    /// What each other break corner lacks.
     pub(super) missing: BTreeMap<FeatureId, &'static str>,
 }
 
-/// The operation of the break corner of `corners` and `size`, whose shape no
-/// solid has proven.
 pub(super) fn operation(
     corners: SetSelection,
     size: Dimension<PositiveLength>,
@@ -50,23 +41,19 @@ pub(super) fn operation(
             size: Some(size),
             shape: CornerBreak::Native(cadmpeg_core::nonblank_literal!("sldprt:break_corner")),
         },
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
 }
 
-/// A corner edge of a stored state between two plane faces.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Corner {
-    /// A point of the edge.
     pub(super) point: Point3,
-    /// The unit direction of the edge.
     pub(super) along: Vector3,
-    /// The unit normals of the planes of its two faces.
     pub(super) normals: [Vector3; 2],
 }
 
-/// The surface of a face that a broken corner can leave.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Carrier {
     Plane {
@@ -97,7 +84,6 @@ impl Carrier {
     }
 }
 
-/// The plane and cylinder surfaces of the faces of `state`.
 pub(super) fn carriers(state: &HeldState) -> Vec<Carrier> {
     let faces = state
         .records
@@ -119,7 +105,6 @@ fn near(left: f64, right: f64) -> bool {
 }
 
 impl Corner {
-    /// The shape that `carrier` gives this corner when it is broken by `size`.
     fn shape(&self, carrier: &Carrier, size: f64) -> Option<CornerBreak> {
         match carrier {
             Carrier::Cylinder {
@@ -149,7 +134,6 @@ impl Corner {
         }
     }
 
-    /// The shapes that the surfaces `carriers` give this corner.
     fn shapes(&self, carriers: &[Carrier], size: f64) -> [bool; 2] {
         let mut found = [false; 2];
         for carrier in carriers {
@@ -163,9 +147,6 @@ impl Corner {
     }
 }
 
-/// The one shape that every corner of `corners` takes between the state whose
-/// surfaces are `before` and the state whose surfaces are `after`. A shape that
-/// a corner's surroundings already have before the feature proves nothing.
 pub(super) fn proven(
     corners: &[Corner],
     before: &[Carrier],
@@ -187,19 +168,12 @@ pub(super) fn proven(
     shape
 }
 
-/// The operation of a break corner in the state before it.
 pub(super) struct JoinedCorners {
-    /// The operation with each corner joined to its edge.
     pub(super) operation: FeatureOperation,
-    /// The joined edges between two plane faces, one for each corner.
     pub(super) corners: Vec<Corner>,
-    /// The surfaces of the state.
     pub(super) before: Vec<Carrier>,
 }
 
-/// The operation of `joined` with the shape that the surfaces `after`, those of
-/// the state after the feature, prove, or what the solids do not state.
-/// `length` gives the length that a parameter holds.
 pub(super) fn prove(
     joined: Option<&JoinedCorners>,
     after: Option<&[Carrier]>,

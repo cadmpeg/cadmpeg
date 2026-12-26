@@ -7,6 +7,7 @@
 //! frame the decoder gives the neutral surface and converts a decoded pcurve to
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
 
+use crate::analytic::cone_axis_reversed;
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
@@ -114,39 +115,13 @@ fn sense_sign(reversed: bool) -> f64 {
     }
 }
 
-/// Whether a native cone decodes as a circular cylinder.
-pub(crate) fn cone_is_circular_cylinder(sine: f64, ratio: f64) -> bool {
-    sine.abs() <= f64::EPSILON && ratio == 1.0
-}
-
-/// Whether the decoded cone axis opposes the native axis. The neutral cone
-/// radius grows along its axis, so a negative native slope `sine / cosine`
-/// reverses it; a cylinder keeps the native axis.
-pub(crate) fn cone_axis_reversed(sine: f64, cosine: f64, ratio: f64) -> bool {
-    !cone_is_circular_cylinder(sine, ratio) && sine * cosine < 0.0
-}
-
-/// The map from frame coordinates to the neutral chart of the decoded
-/// surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FrameMap {
-    /// The neutral chart is the frame chart.
     Frame,
-    /// A decoded cone axis opposite the native axis negates both frame
-    /// coordinates.
     Negated,
-    /// The native sphere chart uses the radius magnitude, while the neutral
-    /// sphere retains a negative radius.
     Antipodal,
-    /// A torus whose decoded radii differ in sign from the radii of its
-    /// native chart.
     Torus {
-        /// The decoded major radius is opposite the native one. The longitude
-        /// `u` and latitude `v` map to `(u + pi, pi - v)`, which reaches the
-        /// same point with the same tube-outward normal.
         opposite_major: bool,
-        /// The decoded minor radius is negative. The native chart uses its
-        /// magnitude, so the latitude moves by `pi`.
         opposite_minor: bool,
     },
 }
@@ -174,22 +149,13 @@ impl FrameMap {
     }
 }
 
-/// The map from a support's native pcurve chart to the neutral chart of its
-/// decoded surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SupportChart {
-    /// A spline, procedural, or absent support whose chart is already
-    /// neutral.
     Canonical,
-    /// An analytic support: its native chart in the carrier frame and the
-    /// map from that frame to the decoded surface's chart.
     Native { chart: NativeChart, map: FrameMap },
 }
 
 impl SupportChart {
-    /// The chart of a plane with v-sense slot `reverse_v` and stored
-    /// reference-vector length `scale`. A zero or non-finite length defines no
-    /// chart.
     pub(crate) fn plane(reverse_v: bool, scale: f64) -> Option<Self> {
         (scale.is_finite() && scale > 0.0).then_some(Self::Native {
             chart: NativeChart::Plane { reverse_v, scale },
@@ -197,7 +163,6 @@ impl SupportChart {
         })
     }
 
-    /// The chart of a sphere with signed `radius` and v-sense slot `reverse_v`.
     pub(crate) fn sphere(radius: f64, reverse_v: bool) -> Self {
         Self::Native {
             chart: NativeChart::LatitudeFirst { reverse_v },
@@ -209,11 +174,6 @@ impl SupportChart {
         }
     }
 
-    /// The chart of a torus with stored major radius `major`, minor radius
-    /// `minor`, and v-sense slot `reverse_v`. A negative major radius places
-    /// each tube center on the far side of the axis; the torus decodes with
-    /// its magnitude, the same tube circle. The native chart uses the
-    /// magnitude of the minor radius, and the torus decodes with its sign.
     pub(crate) fn torus(major: f64, minor: f64, reverse_v: bool) -> Self {
         Self::Native {
             chart: NativeChart::LatitudeFirst { reverse_v },
@@ -228,9 +188,6 @@ impl SupportChart {
         }
     }
 
-    /// The chart of a cone or cylinder from its stored `sine`, `cosine`,
-    /// `ratio`, `u_scale`, and u-sense slot `reverse_u`, absent when the
-    /// axial scale defines no chart.
     pub(crate) fn cone(
         sine: f64,
         cosine: f64,
@@ -248,9 +205,6 @@ impl SupportChart {
         })
     }
 
-    /// The chart of a standalone surface record. An analytic record's fields
-    /// start at its first position token and use the embedded support layout;
-    /// a record whose analytic fields do not parse has no chart.
     pub(crate) fn of_surface_record(head: &str, tokens: &[Token]) -> Option<Self> {
         if !matches!(head, "plane" | "cone" | "sphere" | "torus") {
             return Some(Self::Canonical);
@@ -270,7 +224,6 @@ impl SupportChart {
         }
     }
 
-    /// Apply a record translation and convert native poles to the neutral chart.
     pub(crate) fn normalize_with_offset(
         self,
         pcurve: &mut PcurveNurbs,
@@ -302,9 +255,6 @@ impl SupportChart {
             .ok()
     }
 
-    /// Convert `pcurve` from this native chart to the neutral chart, absent
-    /// when a converted pole is not finite. An absent conversion leaves
-    /// `pcurve` unchanged.
     pub(crate) fn normalize(self, pcurve: &mut PcurveNurbs) -> Option<()> {
         if let Self::Native { .. } = self {
             pcurve

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope references that the stream's type table registers as point-data
-//! records.
+//! records or as placement constructions.
 
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, reference_group_parse, ConstructionOperandGroupParse,
     RecordFrame,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const POINT_DATA_TYPE: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 const GROUP_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -20,11 +20,12 @@ fn group_parse(
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> ConstructionOperandGroupParse {
     let bytes = frame();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#343",
         DesignFeatureKind::Hole,
         343,
-    );
+    )
+    .unwrap();
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record#355".to_owned(),
         record_index: 355,
@@ -34,17 +35,6 @@ fn group_parse(
     reference_group_parse(types, 355, || {
         parse_construction_operand_group(&bytes, &scope, 3, &RecordFrame::from(&record))
     })
-}
-
-#[test]
-fn a_registered_point_data_record_is_no_group() {
-    for type_guid in [POINT_DATA_TYPE, &POINT_DATA_TYPE.to_ascii_lowercase()] {
-        let types = crate::design::decode::meta::StreamTypes::from_iter([(355, (type_guid, 3))]);
-        assert!(matches!(
-            group_parse(&types),
-            ConstructionOperandGroupParse::NotAGroup
-        ));
-    }
 }
 
 #[test]

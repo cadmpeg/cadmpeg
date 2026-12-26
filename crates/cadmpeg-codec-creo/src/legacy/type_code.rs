@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Declaration codes for legacy ASCII persistence.
 
-/// Stored attribute grammar selected by a declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacyTypeCode {
-    /// Type 0 object node.
     Object,
     /// Type 1 signed decimal integer.
     Integer,
@@ -14,28 +12,21 @@ pub(crate) enum LegacyTypeCode {
     NullableString,
     /// Type 4 byte-string scalar, including literal `NULL` bytes.
     ByteString,
-    /// Type 5 unsigned decimal integer.
     Unsigned5,
     /// Type 6 compact real.
     Real6,
-    /// Type 7 unsigned decimal integer.
     Unsigned7,
-    /// Type 9 unsigned decimal integer.
     Unsigned9,
     /// Type 10 nullable byte-string scalar or array.
     String,
-    /// Type 11 unsigned decimal integer.
     Unsigned11,
-    /// A declaration code outside the defined grammars.
     Other(UnknownTypeCode),
 }
 
-/// An unrecognized code; known codes can only select their named variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnknownTypeCode(u8);
 
 impl LegacyTypeCode {
-    /// The identity token that names this grammar in a value record id.
     pub(super) const fn identity_token(self) -> &'static str {
         match self {
             Self::Object => "object",

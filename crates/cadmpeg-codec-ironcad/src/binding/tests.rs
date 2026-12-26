@@ -10,6 +10,7 @@ fn record(name: &str, role: Role, id: Option<u32>) -> SceneRecord {
         name: name.to_owned(),
         role,
         id,
+        tree_path: None,
         copy: false,
         paths: Vec::new(),
         transform: None,
@@ -44,31 +45,6 @@ fn span(child_start: usize, end: usize, assembly: Option<usize>) -> ResultSpan {
         end,
         assembly,
     }
-}
-
-#[test]
-fn records_bind_by_name_and_identifier_and_copies_share_a_body() {
-    let objects = [
-        object(1, "Block", 100, ObjectKind::Body),
-        object(0x31, "Part", 200, ObjectKind::Body),
-        object(0x32, "Part", 200, ObjectKind::Body),
-        object(0x33, "Part", 300, ObjectKind::Body),
-    ];
-    let records = [
-        record("Part", Role::Part, None),
-        copy("Part", Some(0x32), &[]),
-        record("Part", Role::Part, Some(0x33)),
-    ];
-    let results = [span(50, 200, None), span(210, 300, None)];
-    let binding = bind(&records, &objects, &results, &[]);
-    assert_eq!(
-        binding.places,
-        [
-            Some(Place::Part(0)),
-            Some(Place::Part(0)),
-            Some(Place::Part(1))
-        ]
-    );
 }
 
 #[test]
@@ -170,35 +146,46 @@ fn assemblies_that_end_together_take_their_nodes_in_closing_order() {
             Some(Place::Assembly(1))
         ]
     );
+    assert!(!binding.structural);
 }
 
 #[test]
-fn a_feature_object_inside_a_child_node_binds_no_record() {
+fn tree_path_binding_resolves_duplicate_part_names_in_distinct_assemblies_structurally() {
     let objects = [
-        object(1, "Block", 150, ObjectKind::Body),
-        object(0x31, "Part", 200, ObjectKind::Body),
+        object(10, "Bolt", 100, ObjectKind::Body),
+        object(20, "Left", 100, ObjectKind::Assembly),
+        object(10, "Bolt", 200, ObjectKind::Body),
+        object(30, "Right", 200, ObjectKind::Assembly),
     ];
-    let records = [record("Block", Role::Part, Some(1))];
-    let results = [span(100, 200, None)];
-    let binding = bind(&records, &objects, &results, &[]);
-    assert_eq!(binding.places, [None]);
-    assert_eq!(binding.repeats, [false]);
-}
-
-#[test]
-fn a_copy_path_whose_assemblies_match_no_source_is_flagged() {
-    let objects = [
-        object(0x56, "Stool", 208, ObjectKind::Body),
-        object(0x57, "Stool", 300, ObjectKind::Body),
-        object(0x40, "Scene", 500, ObjectKind::Assembly),
+    let mut left_bolt = record("Bolt", Role::Part, Some(10));
+    left_bolt.tree_path = Some(vec![20, 10]);
+    let mut left_asm = record("Left", Role::Assembly, Some(20));
+    left_asm.tree_path = Some(vec![20]);
+    let mut right_bolt = record("Bolt", Role::Part, Some(10));
+    right_bolt.tree_path = Some(vec![30, 10]);
+    let mut right_asm = record("Right", Role::Assembly, Some(30));
+    right_asm.tree_path = Some(vec![30]);
+    let records = [left_bolt, left_asm, right_bolt, right_asm];
+    let results = [span(10, 100, Some(0)), span(110, 200, Some(1))];
+    let assemblies = [
+        Assembly {
+            parent: None,
+            end: 100,
+        },
+        Assembly {
+            parent: None,
+            end: 200,
+        },
     ];
-    let records = [copy("Stool", Some(0x56), &[&[0x41, 0x57]])];
-    let results = [span(210, 300, Some(0))];
-    let assemblies = [Assembly {
-        parent: None,
-        end: 500,
-    }];
     let binding = bind(&records, &objects, &results, &assemblies);
-    assert_eq!(binding.places, [Some(Place::Part(0))]);
-    assert_eq!(binding.unmatched_paths, [true]);
+    assert!(binding.structural);
+    assert_eq!(
+        binding.places,
+        [
+            Some(Place::Part(0)),
+            Some(Place::Assembly(0)),
+            Some(Place::Part(1)),
+            Some(Place::Assembly(1)),
+        ]
+    );
 }

@@ -5,8 +5,8 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::stored_states::{base, body, document, id};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
@@ -151,7 +151,7 @@ fn read(
     current: &[&str],
 ) -> Option<Unbound> {
     let (_, scope) = document(base(&[]), &[]);
-    let stream = crate::ids::native_stream(&parameters.id)
+    let stream = cadmpeg_f3d_native::ids::native_stream(&parameters.id)
         .unwrap()
         .to_owned();
     let item = (stream.clone(), u64::from(parameters.record_index));
@@ -170,11 +170,12 @@ fn read(
 
 #[test]
 fn the_records_give_the_unbound_slots_of_a_feature() {
-    let mut extrude = DesignParameterScope::empty(
+    let mut extrude = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#11",
         DesignFeatureKind::Extrude,
         11,
-    );
+    )
+    .unwrap();
     assert!(read(extrude.clone(), &[], &[]).is_none());
     extrude.unbound_outputs = bodies(&["a"]);
     let Some(Unbound::Slots(found)) = read(extrude.clone(), &[], &[]) else {

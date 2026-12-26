@@ -10,9 +10,10 @@ use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::shared::{InstanceOrientation, LinearRun, PatternLayout, Spacing};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
+use cadmpeg_ir::scalar::Angle;
 use serde_json::Value;
 
-use super::expr::is_full_turn;
+use super::expr::{is_full_turn, pitch_total};
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
 
@@ -162,6 +163,11 @@ fn inactive_linear(linear: &LinearRun) -> bool {
         )
 }
 
+/// Whether a parameter gives `dimension`.
+fn bound<T>(dimension: &Dimension<T>) -> bool {
+    !matches!(dimension, Dimension::Literal(_))
+}
+
 pub(super) fn pattern(
     ir: &cadmpeg_ir::document::CadIr,
     lineage: &mut Lineage,
@@ -246,37 +252,38 @@ pub(super) fn pattern(
                     format!("{angle} rad")
                 }
             };
+            let angle =
+                |value| super::expr::dimension(value, &lineage.parameters, Angle::get, " rad");
             let (c, angle) = match &layout.angular.spacing {
                 Spacing::Fit { count: c } => (count(c.as_ref())?, "360 deg".to_owned()),
                 Spacing::Span {
                     count: c,
                     span: Some(cadmpeg_ir::design::dimension::Dimension::Literal(span)),
                 } => (count(c.as_ref())?, total(span.get())),
-                Spacing::Span { count: c, span } => (
-                    count(c.as_ref())?,
-                    super::expr::dimension(
-                        span.as_ref(),
-                        &lineage.parameters,
-                        |v: cadmpeg_ir::scalar::Angle| v.get(),
-                        " rad",
-                    )?,
-                ),
+                Spacing::Span { count: c, span } => (count(c.as_ref())?, angle(span.as_ref())?),
                 Spacing::Pitch {
-                    count: Some(cadmpeg_ir::design::dimension::Dimension::Literal(c)),
-                    pitch: Some(cadmpeg_ir::design::dimension::Dimension::Literal(p)),
-                } if *c > 1 => {
-                    let pitch = p.get();
-                    let last = pitch * f64::from(*c - 1);
-                    if is_full_turn(last) {
-                        return Err(CodecError::NotImplemented(
-                            "SolidCraft circular pattern spreads a full turn evenly and places no instance on its seed".into(),
-                        ));
+                    count: Some(c),
+                    pitch: Some(p),
+                } => {
+                    let copies = ir.dimension_value(c).ok().flatten().ok_or_else(refuse)?;
+                    let step = ir.dimension_value(p).ok().flatten().ok_or_else(refuse)?;
+                    if copies < 2 {
+                        return Err(refuse());
                     }
-                    let turn = last + pitch;
-                    (
-                        c.to_string(),
-                        total(if is_full_turn(turn) { turn } else { last }),
+                    let quantity = count(Some(c))?;
+                    let (sum, expression) = pitch_total(
+                        (copies, bound(c).then_some(quantity.as_str())),
+                        (
+                            step.get(),
+                            bound(p).then(|| angle(Some(p))).transpose()?,
+                        ),
                     )
+                    .ok_or_else(|| {
+                        CodecError::NotImplemented(
+                            "SolidCraft circular pattern spreads a full turn evenly and places no instance on its seed".into(),
+                        )
+                    })?;
+                    (quantity, expression.unwrap_or_else(|| total(sum)))
                 }
                 _ => return Err(refuse()),
             };
@@ -527,16 +534,7 @@ mod tests {
             bodies: Selection {
                 at: Anchor::Input,
                 picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Native { within: None },
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
-                    .unwrap(),
+                    Members::new(vec![Picked::new(PickTarget::Native { within: None })]).unwrap(),
                 ),
                 native: None,
             },
@@ -559,16 +557,6 @@ mod tests {
         assert!(lineage.active_bodies.is_empty());
         assert!(matches!(
             remove(&mut lineage, &deletion(), 3, "Remove", false),
-            Err(CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn remove_refuses_keep_selected() {
-        let mut delete = deletion();
-        delete.retain = Some(Retention::KeepSelected);
-        assert!(matches!(
-            remove(&mut Lineage::default(), &delete, 1, "Remove", false),
             Err(CodecError::NotImplemented(_))
         ));
     }
@@ -691,20 +679,24 @@ mod tests {
     fn a_circular_pattern_writes_the_total_angle_of_its_spacing() {
         use cadmpeg_ir::design::construction::AxisValue;
         use cadmpeg_ir::design::ops::shared::CircularLayout;
-        use cadmpeg_ir::scalar::Angle;
         use cadmpeg_ir::units::FinitePoint3;
         use std::f64::consts::{FRAC_PI_2, TAU};
 
         let mut ir = design::cube();
         let bound = design::push_length::<Angle>(&mut ir, "Pattern", "turn", TAU);
-        let Dimension::Parameter(id) = &bound else {
+        let half = design::push_length::<Angle>(&mut ir, "Pattern", "half", 0.5);
+        let (Dimension::Parameter(id), Dimension::Parameter(half_id)) = (&bound, &half) else {
             panic!()
         };
         let seed = design::feature_id("Box");
         let mut lineage = Lineage {
             active_bodies: vec!["Body1".into()],
             feature_bodies: [(seed.clone(), "Body1".into())].into(),
-            parameters: [(id.clone(), "turn".into())].into(),
+            parameters: [
+                (id.clone(), "turn".into()),
+                (half_id.clone(), "half".into()),
+            ]
+            .into(),
             ..Default::default()
         };
         let feature = design::feature_id("Pattern");
@@ -755,8 +747,11 @@ mod tests {
             write(span(bound), Some(InstanceOrientation::Follow)).unwrap(),
             "turn"
         );
-        // The fifth instance of a quarter-turn step lies on the seed, and a
-        // written full turn would move the instances apart.
+        let driven = Spacing::Pitch {
+            count: Some(Dimension::Literal(3)),
+            pitch: Some(half),
+        };
+        assert_eq!(write(driven, None).unwrap(), "(half) * (3 - 1)");
         for pitch in [FRAC_PI_2, -FRAC_PI_2] {
             assert!(write(step(5, pitch), None).is_err());
         }

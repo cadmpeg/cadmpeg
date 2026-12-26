@@ -11,13 +11,12 @@ use crate::layout::compact_principal_plane_component_second_rotation as principa
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
 use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::write_separated;
+use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
 
-/// Millimetres per metre: the component records store metres.
 const NATIVE_TO_IR: f64 = 1000.0;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
@@ -41,9 +40,6 @@ struct ComponentFrame {
     kind_three: bool,
 }
 
-/// A principal-plane component record: the plane its selector names, the
-/// sketch frame its matrix stores on that plane, the inward mark of its
-/// second frame and the end of the record.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PrincipalRecord {
     plane: PrincipalPlane,
@@ -56,21 +52,14 @@ struct PrincipalRecord {
 /// give (`sldprt.md` §2, §3.3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PrincipalPlacement {
-    /// The plane their selector names.
     pub(crate) plane: PrincipalPlane,
-    /// The sketch frame on that plane.
     pub(crate) frame: PlaneFrame,
-    /// Whether their second frame marks a normal that points into the face.
     pub(crate) inward: bool,
-    /// Whether the records turn the plane's axes in different ways, so that
-    /// the frame is the plane's principal frame by assumption.
     pub(crate) axes_assumed: bool,
 }
 
-/// The plane that a plane reference record names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaneSource {
-    /// The plane whose feature number this is.
     Feature(u32),
     /// The principal plane that the selector of a padded declared record
     /// names (`sldprt.md` §2). `before` is the u32 before the record where it
@@ -82,10 +71,6 @@ pub(crate) enum PlaneSource {
 }
 
 impl PlaneSource {
-    /// The feature number of the plane in `plane_frames`. A padded record
-    /// names the one plane of the table that is the principal plane of its
-    /// selector, and gives none where the u32 before it is the feature number
-    /// of another plane of the table.
     pub(crate) fn feature(self, plane_frames: &HashMap<u32, SketchPlaneFrame>) -> Option<u32> {
         match self {
             Self::Feature(feature) => Some(feature),
@@ -106,9 +91,6 @@ impl PlaneSource {
     }
 }
 
-/// A declared `moCompRefPlane_c` record: the plane it names, the end of the
-/// record, and where the u32 before a padded record lies, which counts as a
-/// feature number only inside the interval read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DeclaredRecord {
     source: PlaneSource,
@@ -122,20 +104,14 @@ pub(crate) struct CompactReferencePlaneIndex {
     class_end: Option<usize>,
     declared: Vec<(usize, DeclaredRecord)>,
     component_frames: Vec<(usize, ComponentFrame)>,
-    /// The starts of the records whose first frame reads (`first_frame`),
-    /// whatever their trailer, in byte order.
     frame_heads: Vec<usize>,
     principal_components: Vec<(usize, PrincipalRecord)>,
 }
 
-/// Where a profile's plane reference source came from (`profile_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SourceRoute {
-    /// A record inside the profile object.
     Profile,
-    /// A record spanning the immediately preceding object through the profile.
     Context,
-    /// The lane default.
     Lane,
 }
 
@@ -200,8 +176,6 @@ impl CompactReferencePlaneIndex {
         }
     }
 
-    /// The principal-plane component records that lie wholly in
-    /// `[start, end)`.
     fn principal_records_in(
         &self,
         start: usize,
@@ -272,9 +246,6 @@ impl CompactReferencePlaneIndex {
             })
     }
 
-    /// Whether the profile `[start, end)` or the preceding object from
-    /// `context_start` holds a component frame record that can place the
-    /// profile.
     pub(super) fn has_component_frame(&self, [context_start, start, end]: [usize; 3]) -> bool {
         self.component_frames_in(context_start.min(start), end, start)
             .next()
@@ -288,9 +259,6 @@ impl CompactReferencePlaneIndex {
             .any(|record| record.kind_three)
     }
 
-    /// The component frame records that lie wholly in `[start, end)`. A
-    /// record with the trailer-kind word `3` counts only from `own`, the
-    /// start of the profile object that it places.
     fn component_frames_in(
         &self,
         start: usize,
@@ -359,18 +327,12 @@ impl CompactReferencePlaneIndex {
         agreed_source(self.declared_in(start, end), plane_frames)
     }
 
-    /// Whether `[start, end)` holds a plane record of any form read here: a
-    /// declared record, a component frame record, or a principal-plane
-    /// component record.
     pub(super) fn holds_plane_record(&self, start: usize, end: usize) -> bool {
         self.declared_in(start, end).next().is_some()
             || self.component_frames_in(start, end, start).next().is_some()
             || self.principal_records_in(start, end).next().is_some()
     }
 
-    /// The one plane that the declared and component frame records of
-    /// `[start, end)` name, the padded records resolved through
-    /// `plane_frames`.
     pub(super) fn reference_source(
         &self,
         start: usize,
@@ -380,8 +342,6 @@ impl CompactReferencePlaneIndex {
         self.reference_source_from([start, end], start, plane_frames)
     }
 
-    /// `reference_source` of `[start, end)` where the profile object that a
-    /// record with the trailer-kind word `3` places starts at `own`.
     fn reference_source_from(
         &self,
         [start, end]: [usize; 2],
@@ -406,7 +366,6 @@ impl CompactReferencePlaneIndex {
             })
     }
 
-    /// Return the reference plane source for a profile.
     pub(super) fn profile_source(
         &self,
         [context_start, profile_start, profile_end]: [usize; 3],
@@ -416,7 +375,6 @@ impl CompactReferencePlaneIndex {
             .map(|(source, _)| source)
     }
 
-    /// The reference plane source for a profile and the interval it came from.
     pub(super) fn profile_source_route(
         &self,
         [context_start, profile_start, profile_end]: [usize; 3],
@@ -443,9 +401,6 @@ impl CompactReferencePlaneIndex {
             .or_else(|| self.declared_source(context_start, profile_end, plane_frames))
     }
 
-    /// The model-space sketch frame that the component frame records of a
-    /// profile store. Component frames use the profile interval before its
-    /// enclosing context.
     pub(super) fn profile_component_frame(
         &self,
         context_start: usize,
@@ -456,9 +411,6 @@ impl CompactReferencePlaneIndex {
             .map(|(_, frame)| frame)
     }
 
-    /// The start of the interval whose component frame records place a
-    /// profile, and the frame they agree on: the profile interval, else its
-    /// enclosing context.
     fn placing_records(
         &self,
         [context_start, profile_start, profile_end]: [usize; 3],
@@ -497,7 +449,6 @@ impl CompactReferencePlaneIndex {
     }
 }
 
-/// Index entries are in byte order. Both ends include only complete records.
 fn records_in_range<T>(
     records: &[T],
     start: usize,
@@ -516,10 +467,6 @@ fn records_in_range<T>(
     &records[first..stop]
 }
 
-/// The one plane that `sources` name: the source that they all are, else
-/// the feature number that they all resolve to through `plane_frames`, so
-/// that a padded record and an unpadded record of one plane agree. Padded
-/// records alone keep their selector.
 fn agreed_source(
     sources: impl Iterator<Item = PlaneSource>,
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
@@ -616,18 +563,13 @@ const PRINCIPAL_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
     },
 };
 
-/// The second rotations a record form admits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SecondRotation {
-    /// The identity or a half turn about one axis of the first frame.
     IdentityOrHalfTurn,
-    /// These, or any turn about the normal of the first frame.
     AlsoAboutNormal,
 }
 
-/// The trailer-kind words of the component frame records.
 const COMPONENT_TRAILER_KINDS: &[u32] = &[3, 4];
-/// The trailer-kind words of the principal-plane component records.
 const PRINCIPAL_TRAILER_KINDS: &[u32] = &[2, 3, 4];
 
 /// Whether `bytes` holds zero bytes over `reserved`, a trailer-kind word of
@@ -646,8 +588,6 @@ fn trailer_reads(
         && View::u32_le_at(bytes, sentinel) == Some(u32::MAX)
 }
 
-/// The largest offset, in metres, along the normal that the translation of a
-/// rotated second frame can store.
 const SECOND_TRANSLATION_NORMAL_EPS_M: f64 = 1e-9;
 
 /// The length and the inward mark of a record whose first frame is followed
@@ -698,8 +638,6 @@ fn second_frame(
     .then_some((form.len, inward))
 }
 
-/// Whether the row-major rotation is a proper rotation that keeps the third
-/// axis: its third row and column are `(0, 0, 1)`.
 fn turn_about_normal(rotation: [f64; 9]) -> bool {
     [rotation[2], rotation[5], rotation[6], rotation[7]]
         .iter()
@@ -767,8 +705,6 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
 /// The least u32 at +0 that the padded form of the declared record reads as
 /// a time stamp, where the u32 at +4 is zero (`sldprt.md` §2).
 const PADDED_TIME_STAMP_MIN: u32 = 0x0100_0000;
-/// The greatest u32 before a padded declared record that it reads as a
-/// feature number.
 const PADDED_FEATURE_NUMBER_MAX: u32 = 0xffff;
 
 /// The declared record that starts at `start` (`sldprt.md` §2) and its index
@@ -833,11 +769,6 @@ fn declared_record(
     ))
 }
 
-#[cfg(test)]
-fn compact_reference_plane_source(payload: &[u8]) -> Option<PlaneSource> {
-    CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len(), &HashMap::new())
-}
-
 /// The component frame record that starts at `start` (`sldprt.md` §2): the
 /// single-frame form (`compact_component_plane_frame`), a second-frame form
 /// (`compact_component_plane_second_translation`,
@@ -860,11 +791,6 @@ fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame
     })
 }
 
-/// The length and sketch frame of a component frame record with a matrix:
-/// its first frame (`first_frame`), then the trailer or a second frame. The
-/// first flag is whether the second frame is a half turn about the u-axis or
-/// the v-axis; the second is whether the record is a single-frame record
-/// with the trailer-kind word `3`.
 fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> {
     let frame = first_frame(bytes)?;
     if bytes.get(COMPONENT_SECOND_FRAME.marker.clone()) == Some(&[0, 1, 0]) {
@@ -890,12 +816,20 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> 
     })
 }
 
-/// The first frame of a component frame record with a matrix, whatever
-/// follows it: the reserved fields and the selector zero, the matrix-present
-/// byte `1`, a row-major orthonormal right-handed matrix `M` whose columns
-/// are the u-axis, v-axis and normal, a translation `t` and the scale `1`.
+/// Whether the word after the time stamp of a component frame record is zero,
+/// or the handle of an object that the stream wrote before: the plane that the
+/// feature number names. A handle has bit 15 clear.
+fn plane_handle(bytes: &[u8]) -> bool {
+    const TAG: u16 = 0x8000;
+    let word = View::u16_le_at(bytes, component_frame::RESERVED);
+    let source = View::u32_le_at(bytes, component_frame::SOURCE);
+    word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
+}
+
 fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
-    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
+    if !plane_handle(bytes)
+        || bytes.get(component_frame::RESERVED + 2..component_frame::MATRIX_PRESENT)
+            != Some(&[0; 4])
         || bytes.get(component_frame::MATRIX_PRESENT) != Some(&1)
         || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
@@ -907,8 +841,6 @@ fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     )
 }
 
-/// Whether the row-major rotation is the identity or a half turn about one
-/// axis: a diagonal of `1` and `-1` entries whose product is `1`.
 fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
     let diagonal = [rotation[0], rotation[4], rotation[8]];
     [1, 2, 3, 5, 6, 7]
@@ -918,10 +850,6 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
         && diagonal.iter().product::<f64>() == 1.0
 }
 
-/// The `(origin, normal, u-axis)` frame, in millimetres, of the row-major
-/// matrix `matrix` whose columns are the u-axis, v-axis and normal, and of the
-/// translation `translation` in metres, for which the origin is
-/// `-matrix * translation`.
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
     let [x, y, z] = translation;
     let row = |axis: usize| {
@@ -943,7 +871,8 @@ fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
 /// with the origin `-t` for its translation `t`.
 fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     if View::u32_le_at(bytes, offset_front::SOURCE)? == 0
-        || bytes.get(offset_front::RESERVED..offset_front::TRANSLATION) != Some(&[0; 7])
+        || !plane_handle(bytes)
+        || bytes.get(offset_front::RESERVED + 2..offset_front::TRANSLATION) != Some(&[0; 5])
         || View::f64_le_at(bytes, offset_front::SCALE) != Some(1.0)
     {
         return None;
@@ -1007,29 +936,18 @@ pub(crate) fn principal_sketch_frame(plane: PrincipalPlane) -> (Point3, Vector3,
 /// SF-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaneBinding {
-    /// A record of the profile's own object, or a stored plane frame, gives
-    /// the frame.
     Stored,
     /// A principal-plane component record of the profile's own object names
     /// the plane (`sldprt.md` §2).
     Principal(PrincipalPlane),
-    /// The frame is the principal Top plane that the profile's feature-input
-    /// plane reference names.
     TopReference,
-    /// The frame is the plane that the plane reference of the object before
-    /// the profile in the lane names. `own_records` is whether the profile's
-    /// own object holds plane records, which then give no single plane.
-    Borrowed { own_records: bool },
-    /// The frame is the plane that the lane's default reference names.
-    /// `own_records` is whether the profile's own object holds plane records,
-    /// which then give no single plane.
-    LaneDefault { own_records: bool },
-    /// A legacy configuration sketch with no frame of its own takes the only
-    /// frame of the other sketches of its lane.
+    Borrowed {
+        own_records: bool,
+    },
+    LaneDefault {
+        own_records: bool,
+    },
     LaneFrame,
-    /// The Front lane fallback frame (SF-01): a Front reference whose
-    /// profile's principal-plane component records `principal_profile_frame`
-    /// does not bind, or that a sketch block definition holds.
     FrontFallback,
     /// The face frame of a plane-data object of the profile's own object that
     /// is written as a class token after the stop of the archive walk, taken
@@ -1047,16 +965,13 @@ pub(crate) enum PlaneBinding {
     KindThreeFrame,
 }
 
-/// The binding route of each profile sketch whose route is not
-/// [`PlaneBinding::Stored`], recorded where its frame was chosen.
 #[derive(Debug, Default)]
 pub(crate) struct PlaneBindings(
     std::collections::HashMap<cadmpeg_ir::design::ids::SketchId, PlaneBinding>,
 );
 
-/// Named sketches grouped by the principal plane they lie on.
 #[derive(Default)]
-struct PlaneGroups(Vec<(&'static str, crate::loss::NamedCount)>);
+struct PlaneGroups(Vec<(&'static str, NamedCount)>);
 
 impl PlaneGroups {
     fn push(&mut self, placement: PlaneFrame, name: &str) {
@@ -1071,7 +986,7 @@ impl PlaneGroups {
         if let Some((_, named)) = self.0.iter_mut().find(|(label, _)| *label == plane) {
             named.push(name);
         } else {
-            let mut named = crate::loss::NamedCount::default();
+            let mut named = NamedCount::default();
             named.push(name);
             self.0.push((plane, named));
         }
@@ -1114,13 +1029,13 @@ impl PlaneBindings {
         sketches: &[crate::design_read::sketches::Sketch],
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let top = principal_sketch_frame(PrincipalPlane::Top);
-        let mut top_reference = crate::loss::NamedCount::default();
+        let mut top_reference = NamedCount::default();
         let mut borrowed = PlaneGroups::default();
         let mut borrowed_over_own = PlaneGroups::default();
         let mut lane_default = PlaneGroups::default();
         let mut lane_default_over_own = PlaneGroups::default();
         let mut lane_frame = PlaneGroups::default();
-        let mut front_fallback = crate::loss::NamedCount::default();
+        let mut front_fallback = NamedCount::default();
         let mut face_class = PlaneGroups::default();
         let mut axes_assumed = PlaneGroups::default();
         let mut padded = PlaneGroups::default();

@@ -21,8 +21,6 @@ fn push_triples(bytes: &mut Vec<u8>, triples: &[[f64; 3]]) {
     }
 }
 
-/// A version-18 work-geometry payload up to its own values: the content
-/// header, the entity flags, and two value words.
 fn work_geometry(ordinal: u32) -> Vec<u8> {
     let mut bytes = content(ordinal);
     for _ in 0..3 {
@@ -33,8 +31,6 @@ fn work_geometry(ordinal: u32) -> Vec<u8> {
 
 #[test]
 fn an_assembly_datum_names_a_retained_work_geometry_record() {
-    // The browser root at ordinal 0 lists a plane, an axis, and a point.
-    // A reference is the record ordinal plus one.
     let mut plane = work_geometry(2);
     push_u32(&mut plane, 0);
     push_triples(

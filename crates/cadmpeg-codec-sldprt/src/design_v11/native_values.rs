@@ -3,40 +3,33 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind, SheetMetalRule};
-use cadmpeg_ir::design::options::{BlankText, BodyForm, NativeOption, Thickness, ThinWall};
+use cadmpeg_ir::design::options::{state_option, BodyForm, NativeOption, Thickness, ThinWall};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use super::ops::source::SourceForm;
 use super::parameters::Entries;
-use super::typed::{listed, named};
+use super::typed::named;
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
-/// Property that marks a net blend whose reference cells were read.
 const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
 
-/// What the typed design already states, so that it is not repeated as native values.
 pub(super) struct Stated<'a> {
-    /// Sketch block instances, by native record id.
     pub(super) instances: HashSet<&'a str>,
-    /// Of those, the ones whose insertion, angle and scale are all stated.
     pub(super) complete_instances: HashSet<&'a str>,
-    /// Sheet-metal rules, whose thickness, bend radius and K-factor are typed.
     pub(super) rules: &'a [SheetMetalRule],
 }
 
-/// The parameters a sheet-metal rule states as its thickness, bend radius or
-/// K-factor. Those have a typed place, so they are not native options too.
 fn rule_parameters(rules: &[SheetMetalRule]) -> HashSet<&ParameterId> {
     fn stated<T>(dimension: &Dimension<T>) -> Option<&ParameterId> {
         match dimension {
@@ -216,21 +209,20 @@ pub(super) fn project(
         for name in values.parameters.keys() {
             let parameter = entries.owned(&feature.id, name.as_str());
             if parameter.is_some_and(|id| span_parameters.contains(id) || ruled.contains(id)) {
-                // The span of the revolve or the sheet-metal rule states this value.
                 continue;
             }
             let option = parameter
                 .and_then(|id| parameters.get(id).copied())
                 .and_then(NativeOption::of_parameter);
             let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
-            match (key, option) {
-                (Some(key), Some(option)) => {
-                    native_options.insert(key, option);
-                }
-                _ => losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+            if !key
+                .zip(option)
+                .is_some_and(|(key, option)| state_option(native_options, key, option))
+            {
+                losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: native parameter {} is not stated in the design operation.",
                     feature.id, name
-                ))),
+                )));
             }
         }
         let missing = match classify(record) {
@@ -257,22 +249,14 @@ pub(super) fn project(
             )));
         }
         for (name, value) in &record.properties {
-            let option = match NonBlankString::new(value.clone()) {
-                Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
-                None => BlankText::new(value.clone()).map(NativeOption::Blank),
-            };
-            let Some((key, option)) =
-                CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str()).zip(option)
-            else {
+            let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str()) else {
                 losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: source property {} cannot be stated.",
                     feature.id, name
                 )));
                 continue;
             };
-            if let std::collections::btree_map::Entry::Vacant(entry) = native_options.entry(key) {
-                entry.insert(option);
-            } else {
+            if !state_option(native_options, key, NativeOption::text(value.as_str())) {
                 losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: source property {} conflicts with a native parameter.",
                     feature.id, name
@@ -310,13 +294,11 @@ pub(super) fn project(
             "{} features keep their native kind, and the design states no operation, stored body \
              or text of them: {}",
             retained.len(),
-            listed(retained.into_iter())
+            NamedCount::of(retained)
         )));
     }
 }
 
-/// The parameters that the limits of `span` bind.
-/// The parameter that states the thickness of `wall`.
 fn wall_parameter(wall: &ThinWall) -> Option<ParameterId> {
     let (Thickness::OneSide {
         value: Some(value), ..

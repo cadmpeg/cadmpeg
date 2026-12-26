@@ -2,15 +2,18 @@
 //! Sketch profile connectivity, intersection, and containment.
 
 use super::super::holes::placement::ExtrusionSpan;
-use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
+use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
-};
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, forward_arc, seam_allowance};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
+use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
+use cadmpeg_ir::math::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -23,59 +26,64 @@ macro_rules! require_some {
 
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_SCALE: f64 = 1.0e-12;
-const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
+
+fn oriented_endpoints(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &SectionGeometry,
+    reversed: bool,
+) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
+    let mut ends = sketch_geometry_endpoints(ctx, geometry)?;
+    if let Some(ends) = ends.as_mut().filter(|_| reversed) {
+        ends.reverse();
+    }
+    Ok(ends)
+}
+
+fn uses_close(uses: impl Iterator<Item = [[f64; 2]; 2]> + Clone) -> Option<bool> {
+    let scale = uses
+        .clone()
+        .flatten()
+        .flatten()
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    let meets = |end: [f64; 2], start: [f64; 2]| {
+        (end[0] - start[0]).hypot(end[1] - start[1]) <= EPS_ENDPOINT_AGREEMENT * scale
+    };
+    let mut first = None;
+    let mut previous = None;
+    for [start, end] in uses {
+        first.get_or_insert(start);
+        if let Some(previous) = previous.replace(end) {
+            meets(previous, start).then_some(())?;
+        }
+    }
+    Some(meets(previous?, first?))
+}
 
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    let endpoints = match geometry {
-        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some([
-            [
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ],
-            [
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ],
-        ]),
-        SectionGeometry::Circle { center, radius } => {
-            let seam = [center.u + radius.get(), center.v];
-            Some([seam, seam])
+    if let SectionGeometry::Circle { center, radius } = geometry {
+        let seam = [center.u + radius.get(), center.v];
+        return Ok(seam[0].is_finite().then_some([seam, seam]));
+    }
+    if let SectionGeometry::Nurbs { curve } = geometry {
+        if curve
+            .weights()
+            .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
+        {
+            return Ok(None);
         }
-        SectionGeometry::Nurbs { .. } => {
-            let Some(nurbs) = sketch_nurbs_curve(geometry) else {
-                return Ok(None);
-            };
-            let Some(range) = nurbs_intrinsic_parameter_range(&nurbs) else {
-                return Ok(None);
-            };
-            let [lower, upper] = cadmpeg_ir::scalar::FiniteReal::raw_array(range);
-            let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-            let (Some(first), Some(last)) = (
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, lower),
-                )?)?,
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, upper),
-                )?)?,
-            ) else {
-                return Ok(None);
-            };
-            Some([[first.x, first.y], [last.x, last.y]])
-        }
-        _ => None,
+    }
+    let Some(curve) = geometry.planar() else {
+        return Ok(None);
     };
-    Ok(endpoints.filter(|points| points.iter().flatten().all(|value| value.is_finite())))
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(|end| [end.u, end.v])))
 }
 
 pub(in super::super) fn connected_sketch_profile_vertices(
@@ -101,68 +109,57 @@ pub(in super::super) fn connected_sketch_profile_vertices(
                 valid = false;
                 break;
             };
-            let Some([mut start, mut end]) =
-                sketch_geometry_endpoints(ctx, &curve.stored.geometry)?
+            let Some(ends) = oriented_endpoints(ctx, &curve.stored.geometry, entity_use.reversed)?
             else {
                 valid = false;
                 break;
             };
-            if entity_use.reversed {
-                std::mem::swap(&mut start, &mut end);
-            }
-            uses.push((start, end));
+            uses.push(ends);
         }
         if !valid {
             continue;
         }
-        let scale = uses
-            .iter()
-            .flat_map(|(start, end)| start.iter().chain(end))
-            .map(|coordinate| coordinate.abs())
-            .fold(1.0, f64::max);
-        if !uses.windows(2).all(|adjacent| {
-            let end = adjacent[0].1;
-            let next = adjacent[1].0;
-            (end[0] - next[0]).hypot(end[1] - next[1]) <= EPS_ENDPOINT_AGREEMENT * scale
-        }) {
-            continue;
-        }
-        let Some(first) = uses.first().map(|use_row| use_row.0) else {
-            continue;
-        };
-        let Some(terminal) = uses.last().map(|use_row| use_row.1) else {
+        let Some(closed) = uses_close(uses.iter().copied()) else {
             continue;
         };
         let mut vertices = Vec::new();
-        vertices.extend(uses.iter().map(|(start, _)| *start));
-        if (terminal[0] - first[0]).hypot(terminal[1] - first[1]) > EPS_ENDPOINT_AGREEMENT * scale {
-            vertices.push(terminal);
+        vertices.extend(uses.iter().map(|[start, _]| *start));
+        if !closed {
+            vertices.extend(uses.last().map(|[_, end]| *end));
         }
         profiles.push((profile_index, vertices));
     }
     Ok(profiles.into_iter())
 }
 
-pub(in super::super) fn oriented_arc_parameterization(
+pub(in super::super) const fn arc_axis_sign(reversed: bool) -> f64 {
+    if reversed {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+pub(in super::super) fn oriented_arc_range(
     reversed: bool,
     start: f64,
     end: f64,
-) -> (f64, [f64; 2]) {
-    let (axis_sign, raw_start, raw_end) = if reversed {
-        (-1.0, -end, -start)
+) -> Option<[f64; 2]> {
+    let [start, end] = if reversed {
+        [-end, -start]
     } else {
-        (1.0, start, end)
+        [start, end]
     };
-    let raw_span = raw_end - raw_start;
-    let full_turn = raw_span.is_finite()
-        && (raw_span.abs() - std::f64::consts::TAU).abs()
-            <= EPS_PARAMETER_SCALE * raw_span.abs().max(std::f64::consts::TAU);
-    let start = raw_start.rem_euclid(std::f64::consts::TAU);
-    let mut end = raw_end.rem_euclid(std::f64::consts::TAU);
-    if end < start || (full_turn && (end - start).abs() <= EPS_FULL_TURN) {
-        end += std::f64::consts::TAU;
+    let span = end - start;
+    if span.is_finite()
+        && (span.abs() - std::f64::consts::TAU).abs()
+            <= EPS_PARAMETER_SCALE * span.abs().max(std::f64::consts::TAU)
+    {
+        return forward_arc([start; 2]);
     }
-    (axis_sign, [start, end])
+    let turn = IncreasingParameterInterval::TURN;
+    let arc = [start, start + forward_arc_sweep(start, end)];
+    canonical_periodic_range(arc, turn, seam_allowance(turn))
 }
 
 fn forward_arc_sweep(start: f64, end: f64) -> f64 {
@@ -197,122 +194,33 @@ pub(in super::super) fn circular_pcurve(
     end_angle: f64,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     // resource-cap: MAX_CIRCULAR_PCURVE_SEGMENTS = 2
     const MAX_CIRCULAR_PCURVE_SEGMENTS: u32 = 100_000;
-    let span = end_angle - start_angle;
-    let count = (span.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    if !count.is_finite() || count > f64::from(MAX_CIRCULAR_PCURVE_SEGMENTS) {
+    let Some(arc) = RationalArc::circular([start_angle, end_angle], [0.0, 1.0])
+        .filter(|arc| arc.spans() <= MAX_CIRCULAR_PCURVE_SEGMENTS)
+    else {
         refusal.note(
             format_args!("creo circular pcurve record for {record}"),
             &format_args!(
-                "the arc span needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
+                "the arc is empty or needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
             ),
         );
-        return Ok(None);
-    }
-    let segment_count = cadmpeg_core::convert::truncate_f64_to_usize(count).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed("Creo circular pcurve segments overflows")
-    })?;
-    let step = span
-        / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(
-                "Creo pcurve segment index cannot be represented exactly",
-            )
-        })?;
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for segment in 0..segment_count {
-        let first = start_angle
-            + cadmpeg_core::convert::f64_from_index(segment).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? * step;
-        let second = first + step;
-        let middle = 0.5 * (first + second);
-        let middle_weight = (0.5 * step).cos();
-        if segment == 0 {
-            control_points.push(Point2::new(
-                center[0] + radius * first.cos(),
-                center[1] + radius * first.sin(),
-            ));
-            weights.push(1.0);
-        }
-        control_points.push(Point2::new(
-            center[0] + radius * middle.cos() / middle_weight,
-            center[1] + radius * middle.sin() / middle_weight,
-        ));
-        weights.push(middle_weight);
-        control_points.push(Point2::new(
-            center[0] + radius * second.cos(),
-            center[1] + radius * second.sin(),
-        ));
-        weights.push(1.0);
-    }
-    let mut knots = Vec::new();
-    knots.extend([0.0; 3]);
-    for boundary in 1..segment_count {
-        knots.extend(
-            [cadmpeg_core::convert::f64_from_index(boundary).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })?; 2],
-        );
-    }
-    knots.extend([1.0; 3]);
-    let mut weighted = Vec::new();
-    let nurbs = (|| -> Result<cadmpeg_ir::geometry::pcurve::PcurveNurbs, cadmpeg_ir::geometry::nurbs::NurbsError> {
-        use cadmpeg_ir::geometry::nurbs::KnotVector;
-        use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-        use cadmpeg_ir::scalar::NonZeroReal;
-        use cadmpeg_ir::units::FinitePoint2;
-
-        for (index, &weight) in weights.iter().enumerate() {
-            if NonZeroReal::new(weight).is_none() {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            }
-        }
-        for (index, (point, weight)) in control_points.into_iter().zip(weights).enumerate() {
-            let Some(point) = FinitePoint2::new(point) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".to_owned(),
-                ));
-            };
-            let Some(admitted_weight) = NonZeroReal::new(weight) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            };
-            weighted.push(WeightedPole2 { point, weight: admitted_weight });
-        }
-        let knots = KnotVector::new(knots)?;
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-            2,
-            knots,
-            PcurveNurbsPoles::Rational { points: weighted },
-            false,
-        )
-    })();
+        return None;
+    };
+    let nurbs = arc.pcurve(
+        Point2::new(center[0], center[1]),
+        Point2::new(radius, 0.0),
+        Point2::new(0.0, radius),
+    );
     match nurbs {
-        Ok(nurbs) => Ok(Some(PcurveGeometry::Nurbs { nurbs })),
+        Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
             refusal.note(
                 format_args!("creo circular pcurve record for {record}"),
                 &error,
             );
-            Ok(None)
+            None
         }
     }
 }
@@ -324,7 +232,7 @@ pub(in super::super) fn extrusion_cap_pcurve(
     end: [f64; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     match geometry {
         SectionGeometry::Arc {
             center,
@@ -332,9 +240,6 @@ pub(in super::super) fn extrusion_cap_pcurve(
             start_angle,
             end_angle,
         } => {
-            // The cap traces the forward sweep the profile area and the edge
-            // curves use: at most one turn from the start angle. An arc stored
-            // within one turn keeps its stored end angle.
             let start = start_angle.get();
             let sweep = forward_arc_sweep(start, end_angle.get());
             let end = if end_angle.get() - start == sweep {
@@ -363,10 +268,8 @@ pub(in super::super) fn extrusion_cap_pcurve(
                 refusal,
             )
         }
-        SectionGeometry::Nurbs { .. } => {
-            Ok(sketch_nurbs_pcurve(geometry, reversed, record, refusal))
-        }
-        _ => Ok(line_pcurve(start, end)),
+        SectionGeometry::Nurbs { .. } => sketch_nurbs_pcurve(geometry, reversed, record, refusal),
+        _ => line_pcurve(start, end),
     }
 }
 
@@ -422,65 +325,33 @@ pub(in super::super) fn extrusion_side_uvs(
 }
 
 pub(in super::super) fn extrusion_profile_signed_area(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profile: &[ProfileEntity],
-) -> Result<Option<FiniteReal>, cadmpeg_core::CodecError> {
+) -> Option<FiniteReal> {
+    let about = profile.first()?.start.get();
     let mut area_twice = 0.0;
     for entity in profile {
-        let geometry = &entity.geometry;
-        let reversed = &entity.reversed;
-        let start = entity.start();
-        let end = entity.end();
-        let contribution = match geometry {
-            ProfileGeometry::Nurbs { .. } => {
-                let Some(sketch) = geometry.to_sketch() else {
-                    return Ok(None);
-                };
-                let Some(area) = nurbs_profile_signed_area_twice(ctx, &sketch, *reversed)? else {
-                    return Ok(None);
-                };
-                area
-            }
-            ProfileGeometry::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let forward_sweep = forward_arc_sweep(start_angle.get(), end_angle.get());
-                let sweep = if *reversed {
-                    -forward_sweep
+        area_twice += match &entity.geometry {
+            ProfileGeometry::Nurbs { curve } => {
+                let spans = PlanarSpans::build(curve)?;
+                let [from, to] = spans.domain();
+                let area = spans.doubled_area(from, to, about);
+                if entity.reversed {
+                    -area
                 } else {
-                    forward_sweep
-                };
-                center.u.mul_add(
-                    end[1] - start[1],
-                    -(center.v * (end[0] - start[0])) + radius.get() * radius.get() * sweep,
-                )
+                    area
+                }
             }
-            ProfileGeometry::Circle { center, radius } => {
-                let sweep = if *reversed {
-                    -std::f64::consts::TAU
-                } else {
-                    std::f64::consts::TAU
-                };
-                center.u.mul_add(
-                    end[1] - start[1],
-                    -(center.v * (end[0] - start[0])) + radius.get() * radius.get() * sweep,
-                )
-            }
-            ProfileGeometry::Line { .. } => start[0].mul_add(end[1], -(start[1] * end[0])),
+            _ => entity.piece().segment()?.doubled_area(about),
         };
-        area_twice += contribution;
     }
     let scale = profile
         .iter()
         .flat_map(|entity| entity.start().into_iter().chain(entity.end()))
         .map(f64::abs)
         .fold(1.0, f64::max);
-    Ok((area_twice.abs() > EPS_AREA * scale * scale)
+    (area_twice.abs() > EPS_AREA * scale * scale)
         .then_some(0.5 * area_twice)
-        .and_then(FiniteReal::new))
+        .and_then(FiniteReal::new)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -563,12 +434,9 @@ impl ProfileEntity {
         geometry: SectionGeometry,
         reversed: bool,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let Some([mut start, mut end]) = sketch_geometry_endpoints(ctx, &geometry)? else {
+        let Some([start, end]) = oriented_endpoints(ctx, &geometry, reversed)? else {
             return Ok(None);
         };
-        if reversed {
-            std::mem::swap(&mut start, &mut end);
-        }
         let (Some(start), Some(end)) = (
             cadmpeg_ir::units::FinitePoint2::new(Point2::new(start[0], start[1])),
             cadmpeg_ir::units::FinitePoint2::new(Point2::new(end[0], end[1])),
@@ -583,7 +451,6 @@ impl ProfileEntity {
         }))
     }
 
-    /// The entity run from its end to its start.
     fn turned(self) -> Self {
         Self {
             reversed: !self.reversed,
@@ -598,6 +465,13 @@ impl ProfileEntity {
     }
     pub(super) fn reversed(&self) -> bool {
         self.reversed
+    }
+
+    fn piece(&self) -> ProfilePiece {
+        profile_arc(self).map_or_else(
+            || ProfilePiece::Line([self.start(), self.end()]),
+            ProfilePiece::Arc,
+        )
     }
     pub(in super::super) fn start(&self) -> [f64; 2] {
         let point = self.start.get();
@@ -716,10 +590,9 @@ impl ValidatedProfile {
                 }
             }
         }
-        Ok(extrusion_profile_signed_area(ctx, &entities)?.map(|area| Self { entities, area }))
+        Ok(extrusion_profile_signed_area(&entities).map(|area| Self { entities, area }))
     }
 
-    /// The profile run the other way round.
     fn turned(self) -> Self {
         Self {
             entities: self
@@ -770,16 +643,10 @@ pub(in super::super) fn resolved_sketch_profiles(
         if geometries.len() < minimum_entity_count {
             return Ok(None);
         }
-        let scale = geometries
+        let ends = geometries
             .iter()
-            .flat_map(|entity| entity.start().into_iter().chain(entity.end()))
-            .map(f64::abs)
-            .fold(1.0, f64::max);
-        if !geometries.iter().enumerate().all(|(index, entity)| {
-            let end = entity.end();
-            let next = geometries[(index + 1) % geometries.len()].start();
-            (end[0] - next[0]).hypot(end[1] - next[1]) <= EPS_ENDPOINT_AGREEMENT * scale
-        }) {
+            .map(|entity| [entity.start(), entity.end()]);
+        if uses_close(ends) != Some(true) {
             return Ok(None);
         }
         profiles.push(geometries);
@@ -923,13 +790,7 @@ pub(in super::super) fn point_on_profile_arc(
         return false;
     }
     let angle = relative[1].atan2(relative[0]);
-    let travel = if delta >= 0.0 {
-        (angle - start).rem_euclid(std::f64::consts::TAU)
-    } else {
-        (start - angle).rem_euclid(std::f64::consts::TAU)
-    };
-    let angular_tolerance = tolerance / radius;
-    travel <= delta.abs() + angular_tolerance || std::f64::consts::TAU - travel <= angular_tolerance
+    angle_in_sweep(angle, start, start + delta, tolerance / radius)
 }
 
 pub(in super::super) fn line_arc_intersect(
@@ -1028,27 +889,6 @@ fn planar_point_segment_distance(point: [f64; 2], segment: [[f64; 2]; 2]) -> f64
     (point[0] - nearest[0]).hypot(point[1] - nearest[1])
 }
 
-const NURBS_AREA_GAUSS_NODES: [f64; 8] = [
-    -0.960_289_856_497_536_3,
-    -0.796_666_477_413_626_7,
-    -0.525_532_409_916_329,
-    -0.183_434_642_495_649_8,
-    0.183_434_642_495_649_8,
-    0.525_532_409_916_329,
-    0.796_666_477_413_626_7,
-    0.960_289_856_497_536_3,
-];
-const NURBS_AREA_GAUSS_WEIGHTS: [f64; 8] = [
-    0.101_228_536_290_376_3,
-    0.222_381_034_453_374_5,
-    0.313_706_645_877_887_3,
-    0.362_683_783_378_362,
-    0.362_683_783_378_362,
-    0.313_706_645_877_887_3,
-    0.222_381_034_453_374_5,
-    0.101_228_536_290_376_3,
-];
-
 struct NurbsProfileSpan {
     start: f64,
     end: f64,
@@ -1077,12 +917,9 @@ fn nurbs_profile_point(
 // resource-cap: MAX_NURBS_PROFILE_POINTS = 4
 const MAX_NURBS_PROFILE_POINTS: usize = 262_145;
 
-/// Why a NURBS profile segment has no polyline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProfileSamplingStop {
-    /// The curve does not evaluate to a finite polyline.
     Unresolved,
-    /// Sampling reached a local cap.
     Capped { bound: &'static str, value: usize },
 }
 
@@ -1101,7 +938,6 @@ fn append_nurbs_profile_point(
     points: &mut Vec<[f64; 2]>,
     point: [f64; 2],
 ) -> Result<(), ProfileSamplingStop> {
-    // A profile that needs more points than the ceiling is not sampled.
     if points.len() >= MAX_NURBS_PROFILE_POINTS {
         return Err(ProfileSamplingStop::Capped {
             bound: "MAX_NURBS_PROFILE_POINTS",
@@ -1179,7 +1015,6 @@ fn append_nurbs_profile_span_with_midpoint(
     if flatness <= span.tolerance {
         return Ok(append_nurbs_profile_point(points, span.end_point));
     }
-    // A span that is not flat at the subdivision ceiling is not sampled.
     if span.depth >= MAX_DEPTH {
         return Ok(Err(ProfileSamplingStop::Capped {
             bound: "MAX_DEPTH",
@@ -1301,62 +1136,6 @@ fn profile_nurbs_polyline(
     nurbs_profile_polyline(ctx, &nurbs, tolerance)
 }
 
-fn nurbs_profile_signed_area_twice(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &SectionGeometry,
-    reversed: bool,
-) -> Result<Option<f64>, cadmpeg_core::CodecError> {
-    let Some(nurbs) = oriented_sketch_nurbs_curve(geometry, reversed) else {
-        return Ok(None);
-    };
-    let Some(range) = nurbs_intrinsic_parameter_range(&nurbs) else {
-        return Ok(None);
-    };
-    let [lower, upper] = cadmpeg_ir::scalar::FiniteReal::raw_array(range);
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &carrier else {
-        return Ok(None);
-    };
-    let mut area_twice = 0.0;
-    for pair in nurbs.knots().windows(2) {
-        let start = pair[0].max(lower);
-        let end = pair[1].min(upper);
-        if start >= end {
-            continue;
-        }
-        let sum = start + end;
-        let span = end - start;
-        let middle = if sum.is_finite() {
-            0.5 * sum
-        } else {
-            start.midpoint(end)
-        };
-        let half_width = if span.is_finite() {
-            0.5 * span
-        } else {
-            end * 0.5 - start * 0.5
-        };
-        for (node, weight) in NURBS_AREA_GAUSS_NODES
-            .into_iter()
-            .zip(NURBS_AREA_GAUSS_WEIGHTS)
-        {
-            let parameter = middle + half_width * node;
-            let (Some(point), Some(tangent)) = (
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, parameter),
-                )?)?,
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_tangent(ctx, &carrier, parameter),
-                )?)?,
-            ) else {
-                return Ok(None);
-            };
-            area_twice += weight * (point.x * tangent.y - point.y * tangent.x) * half_width;
-        }
-    }
-    Ok(area_twice.is_finite().then_some(area_twice))
-}
-
 #[cfg(test)]
 fn polylines_intersect(
     first: &[[f64; 2]],
@@ -1379,9 +1158,6 @@ fn polylines_intersect(
     false
 }
 
-/// Whether two profile segments meet away from `contacts`, one segment pair
-/// at a time. [`ordered_extrusion_profiles`] answers the same question for
-/// every pair of a profile set at once.
 #[cfg(test)]
 pub(in super::super) fn profile_segments_intersect(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1465,7 +1241,6 @@ pub(in super::super) fn profile_segments_intersect(
     })
 }
 
-/// An axis-aligned box. An empty box has inverted, infinite corners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PieceBounds {
     min: [f64; 2],
@@ -1511,7 +1286,6 @@ impl PieceBounds {
     }
 }
 
-/// A straight piece of a profile segment, or a whole arc segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ProfilePiece {
     Line([[f64; 2]; 2]),
@@ -1519,7 +1293,21 @@ enum ProfilePiece {
 }
 
 impl ProfilePiece {
-    /// Bounds of the piece; an arc is bounded by its whole circle.
+    fn segment(self) -> Option<PlanarSegment> {
+        Some(match self {
+            Self::Line([start, end]) => PlanarSegment::Line {
+                start: Point2::new(start[0], start[1]),
+                end: Point2::new(end[0], end[1]),
+            },
+            Self::Arc((center, radius, start, delta)) => PlanarSegment::Arc {
+                center: Point2::new(center[0], center[1]),
+                radius: PositiveLength::new(radius)?,
+                start_angle: start,
+                end_angle: start + delta,
+            },
+        })
+    }
+
     fn bounds(self) -> PieceBounds {
         let mut bounds = PieceBounds::EMPTY;
         match self {
@@ -1536,8 +1324,6 @@ impl ProfilePiece {
         bounds
     }
 
-    /// Whether the pieces of two distinct segments meet away from
-    /// `contacts`, with `self` from the segment earlier in profile order.
     fn intersects(self, other: Self, tolerance: f64, contacts: [Option<[f64; 2]>; 2]) -> bool {
         match (self, other) {
             (Self::Line(first), Self::Line(second)) => {
@@ -1553,14 +1339,8 @@ impl ProfilePiece {
     }
 }
 
-/// The pieces one profile's winding number walks, with their bounds and the
-/// segment endpoints widened by the profile tolerance.
-///
-/// A point outside the bounds is separated from every piece by a line, so
-/// the angle it sees the profile through stays below a half turn and the
-/// profile does not strictly contain it.
 struct ContainmentShape {
-    pieces: Vec<ProfilePiece>,
+    segments: Vec<PlanarSegment>,
     bounds: PieceBounds,
     tolerance: f64,
 }
@@ -1610,69 +1390,29 @@ impl ContainmentShape {
                         .windows(2)
                         .map(|pair| ProfilePiece::Line([pair[0], pair[1]])),
                 );
-            } else if let Some(arc) = profile_arc(segment) {
-                pieces.push(ProfilePiece::Arc(arc));
             } else {
-                pieces.push(ProfilePiece::Line([segment.start(), segment.end()]));
+                pieces.push(segment.piece());
             }
         }
         for piece in &pieces {
             bounds = bounds.union(piece.bounds());
         }
         Ok(Ok(Self {
-            pieces,
+            segments: pieces
+                .into_iter()
+                .filter_map(ProfilePiece::segment)
+                .collect(),
             bounds: bounds.widened(tolerance),
             tolerance,
         }))
     }
 
     fn strictly_contains(&self, point: [f64; 2]) -> bool {
-        let mut winding = 0.0;
-        for piece in &self.pieces {
-            match *piece {
-                ProfilePiece::Line([first, second]) => {
-                    let first = [first[0] - point[0], first[1] - point[1]];
-                    let second = [second[0] - point[0], second[1] - point[1]];
-                    winding += first[0]
-                        .mul_add(second[1], -(first[1] * second[0]))
-                        .atan2(first[0].mul_add(second[0], first[1] * second[1]));
-                }
-                ProfilePiece::Arc((center, radius, start, delta)) => {
-                    let relative = [point[0] - center[0], point[1] - center[1]];
-                    let distance = relative[0].hypot(relative[1]);
-                    if !distance.is_finite()
-                        || point_on_profile_arc(
-                            point,
-                            (center, radius, start, delta),
-                            self.tolerance,
-                        )
-                    {
-                        return false;
-                    }
-                    let correction = if distance < radius {
-                        let [x, y] = relative.map(|v| v / radius);
-                        let angle = |t: f64| {
-                            (x * t.sin() - y * t.cos()).atan2(1.0 - x * t.cos() - y * t.sin())
-                        };
-                        delta + angle(start + delta) - angle(start)
-                    } else {
-                        let [x, y] = relative.map(|v| -v / distance);
-                        let ratio = radius / distance;
-                        let angle = |t: f64| {
-                            let a = x + ratio * t.cos();
-                            let b = y + ratio * t.sin();
-                            (x * b - y * a).atan2(x * a + y * b)
-                        };
-                        angle(start + delta) - angle(start)
-                    };
-                    if !correction.is_finite() {
-                        return false;
-                    }
-                    winding += correction;
-                }
-            }
-        }
-        winding.abs() > std::f64::consts::PI
+        let point = Point2::new(point[0], point[1]);
+        self.segments
+            .iter()
+            .all(|segment| segment.distance(point) > self.tolerance)
+            && loop_winding(point, self.segments.iter().copied()) != 0
     }
 }
 
@@ -1700,15 +1440,9 @@ pub(in super::super) fn profile_strictly_contains_each<const N: usize>(
     }))
 }
 
-/// Work units one profile set's validation may spend per piece it compares.
 const PROFILE_VALIDATION_WORK_PER_PIECE: usize = 256;
-/// Work units any profile set's validation may spend.
 const PROFILE_VALIDATION_WORK_FLOOR: usize = 1 << 22;
 
-/// Local work of one profile set's validation: the piece pairs and point
-/// candidates its sweeps visit, the pieces its containment tests walk, and
-/// the NURBS self-intersection pairs. The first cap that stops validation
-/// is kept as the reason.
 struct ProfileValidationWork {
     budget: cadmpeg_core::decode::WorkBudget,
     limit: usize,
@@ -1716,8 +1450,6 @@ struct ProfileValidationWork {
 }
 
 impl ProfileValidationWork {
-    /// The work of a set with `pieces` pieces and a limit of at least
-    /// `floor` units, or `None` when its limit is not a `usize`.
     fn new(pieces: usize, floor: usize) -> Option<Self> {
         let limit = pieces
             .checked_mul(PROFILE_VALIDATION_WORK_PER_PIECE)?
@@ -1752,8 +1484,6 @@ impl ProfileValidationWork {
     }
 }
 
-/// One piece of a profile set with its segment's index in profile order and
-/// its bounds widened by the set tolerance.
 #[derive(Debug, Clone, Copy)]
 struct SourcedPiece {
     source: usize,
@@ -1771,12 +1501,6 @@ impl SourcedPiece {
     }
 }
 
-/// The pieces the intersection test compares for every segment of a profile
-/// set, sampling each NURBS segment once.
-///
-/// An unresolved NURBS segment meets every other segment that is not an arc,
-/// so it stops the set unless the other segments are arcs; then it has no
-/// pieces.
 type CachedProfilePolylines = Vec<Vec<Option<Vec<[f64; 2]>>>>;
 
 fn profile_set_pieces(
@@ -1814,15 +1538,7 @@ fn profile_set_pieces(
                 }
             } else {
                 profile_polylines.push(None);
-                if let Some(arc) = profile_arc(segment) {
-                    pieces.push(SourcedPiece::new(source, ProfilePiece::Arc(arc), tolerance));
-                } else {
-                    pieces.push(SourcedPiece::new(
-                        source,
-                        ProfilePiece::Line([segment.start(), segment.end()]),
-                        tolerance,
-                    ));
-                }
+                pieces.push(SourcedPiece::new(source, segment.piece(), tolerance));
             }
             source += 1;
         }
@@ -1839,8 +1555,6 @@ fn profile_set_pieces(
     Ok(Ok((pieces, cached_polylines)))
 }
 
-/// The endpoints two segments of a profile set may share: the joint of
-/// consecutive segments and the closing joint of a profile.
 fn segment_contacts(
     profiles: &[ExtrusionProfile],
     locations: &[(usize, usize)],
@@ -1860,12 +1574,6 @@ fn segment_contacts(
     ]
 }
 
-/// Whether two segments of the set meet away from their shared endpoints, or
-/// the work ran out.
-///
-/// The sweep visits only piece pairs whose widened x ranges overlap and tests
-/// only pairs whose widened bounds overlap; a pair that meets within the
-/// tolerance always has overlapping widened bounds.
 fn profile_set_intersects(
     profiles: &[ExtrusionProfile],
     pieces: &mut [SourcedPiece],
@@ -1903,8 +1611,6 @@ fn profile_set_intersects(
     false
 }
 
-/// The one profile that strictly contains the first point of every other
-/// profile, or `None` when there is not exactly one or the work ran out.
 fn sole_outer_profile(
     first_points: &[[f64; 2]],
     shapes: &[Option<ContainmentShape>],
@@ -1916,8 +1622,6 @@ fn sole_outer_profile(
     }
     let mut outer = None;
     for (candidate, shape) in shapes.iter().enumerate() {
-        // A shape's bounds hold its own first point, so a first point outside
-        // them belongs to another profile that the shape cannot contain.
         let Some(shape) = shape
             .as_ref()
             .filter(|shape| shape.bounds.covers(first_point_bounds))
@@ -1929,7 +1633,7 @@ fn sole_outer_profile(
             if index == candidate {
                 continue;
             }
-            if !work.charge(cadmpeg_core::decode::work_units(shape.pieces.len())) {
+            if !work.charge(cadmpeg_core::decode::work_units(shape.segments.len())) {
                 return None;
             }
             if !shape.strictly_contains(*point) {
@@ -1944,8 +1648,6 @@ fn sole_outer_profile(
     outer
 }
 
-/// Whether a profile other than `outer` strictly contains the first point of
-/// another such profile, or the work ran out.
 fn inner_profiles_nest(
     first_points: &[[f64; 2]],
     shapes: &[Option<ContainmentShape>],
@@ -1972,7 +1674,7 @@ fn inner_profiles_nest(
             if other == container || !shape.bounds.contains(point) {
                 continue;
             }
-            if !work.charge(cadmpeg_core::decode::work_units(shape.pieces.len())) {
+            if !work.charge(cadmpeg_core::decode::work_units(shape.segments.len())) {
                 return true;
             }
             if shape.strictly_contains(point) {
@@ -2000,8 +1702,6 @@ pub(in super::super) fn ordered_extrusion_profiles(
     ordered_extrusion_profiles_within(ctx, profiles, PROFILE_VALIDATION_WORK_FLOOR, refusal)
 }
 
-/// [`ordered_extrusion_profiles`] with a validation work limit of at least
-/// `work_floor` units.
 fn ordered_extrusion_profiles_within(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profiles: Vec<ExtrusionProfile>,

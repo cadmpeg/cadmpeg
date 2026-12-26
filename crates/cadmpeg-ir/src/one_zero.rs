@@ -175,25 +175,7 @@ pub(crate) fn one_zero_ir(ir: &mut crate::CadIr) {
         };
     }
     crate::document::every_arena_registry!(push_arenas);
-    if tasks.len() <= 1 {
-        for task in tasks {
-            task();
-        }
-        return;
-    }
-    let helpers = workers.min(tasks.len()) - 1;
-    let queue = std::sync::Mutex::new(tasks.into_iter());
-    let worker = || loop {
-        let next = queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next();
-        let Some(task) = next else {
-            break;
-        };
-        task();
-    };
-    cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+    cadmpeg_core::parallelism::Schedule::at_once(workers).map_owned(tasks, |task| task());
 }
 
 #[cfg(test)]
@@ -246,13 +228,8 @@ mod tests {
                 assert_eq!(value.get().to_bits(), 0);
 
                 let make_pick = |domain| Picked {
-                    target: PickTarget::Component,
-                    context: None,
-                    native: None,
                     domain: Some(domain),
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
+                    ..Picked::new(PickTarget::Component)
                 };
                 let mut pick = make_pick(PickDomain::EdgeInterval {
                     start: FiniteReal::new(-0.0).unwrap(),

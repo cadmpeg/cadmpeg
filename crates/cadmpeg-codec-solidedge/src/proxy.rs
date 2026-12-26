@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) mod monikers;
@@ -26,9 +27,7 @@ use crate::extents::MM_PER_M;
 use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
 
-/// The class of a topology proxy.
 pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
-/// Bytes of one `f64`.
 const REAL: usize = 8;
 /// The last ten bytes of the geometry class identifier of a topology proxy
 /// (§7.6).
@@ -60,19 +59,14 @@ const GEOMETRY_LINE: u8 = 3;
 const LINE_START: usize = 1;
 const LINE_DIRECTION: usize = 25;
 const LINE_LENGTH: usize = 57;
-/// The bytes of a geometry class identifier.
 const GEOMETRY_CLASS_BYTES: usize = 16;
 /// Bytes from the record count of a proxy to its first geometry class
 /// identifier (§7.6).
 const RECORD_COUNT_BEFORE_CLASS: usize = 9;
-/// Bytes of one count.
 const WORD: usize = 4;
-/// Bytes of one pole.
 const POLE: usize = 3 * REAL;
-/// A stored edge direction has unit length within this distance.
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
-/// The straight edge a proxy stores, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EdgeLine {
     pub(crate) start: Vector3,
@@ -81,13 +75,8 @@ pub(crate) struct EdgeLine {
 }
 
 impl EdgeLine {
-    /// The end point: the start advanced by the length along the direction.
     pub(crate) fn end(&self) -> Vector3 {
-        Vector3::new(
-            self.start.x + self.direction.x * self.length,
-            self.start.y + self.direction.y * self.length,
-            self.start.z + self.direction.z * self.length,
-        )
+        self.start + self.direction.scale(self.length)
     }
 }
 
@@ -101,7 +90,6 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .map(|(at, _)| at + GEOMETRY_TAIL.len())
 }
 
-/// The offset of the first geometry record of a proxy.
 fn geometry_at(bytes: &[u8]) -> Option<usize> {
     geometry_records(bytes).next()
 }
@@ -126,19 +114,15 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
-/// Whether a proxy holds more than one geometry record.
 pub(crate) fn has_several_records(bytes: &[u8]) -> bool {
     geometry_records(bytes).nth(1).is_some()
 }
 
-/// Whether an edge proxy selects more than one edge. A repeated record selects
-/// its edge once.
 pub(crate) fn selects_several_edges(proxy: &Object<'_>) -> bool {
     let (picks, unread) = edge_picks(proxy);
     picks.iter().chain(&unread).nth(1).is_some()
 }
 
-/// Three consecutive finite `f64` at `at`, in metres.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     let real = |index: usize| {
         index
@@ -150,14 +134,10 @@ fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(real(0)?, real(1)?, real(2)?))
 }
 
-/// The first edge line of the bytes of a topology proxy.
 pub(crate) fn edge_line(bytes: &[u8]) -> Option<EdgeLine> {
     edge_line_at(bytes, geometry_at(bytes)?)
 }
 
-/// The edge line of the geometry record at `at`. `None` where the record
-/// holds no straight edge, a value is not finite, the direction is not a unit
-/// vector, or the length is not positive.
 fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
     if bytes.get(at) != Some(&GEOMETRY_LINE) {
         return None;
@@ -169,44 +149,27 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
         return None;
     }
     Some(EdgeLine {
-        start: Vector3::new(start.x * MM_PER_M, start.y * MM_PER_M, start.z * MM_PER_M),
+        start: start.scale(MM_PER_M),
         direction,
         length: length * MM_PER_M,
     })
 }
 
-/// The point a vertex proxy stores, in millimetres. `None` where the proxy
-/// holds no geometry record or a value is not finite.
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
-    let point = vector(bytes, geometry_at(bytes)?)?;
-    Some(Vector3::new(
-        point.x * MM_PER_M,
-        point.y * MM_PER_M,
-        point.z * MM_PER_M,
-    ))
+    Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
-/// A limiting vertex with the full vertex geometry class identifier.
 pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
     let at = geometry_at(bytes)?;
     if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
     {
         return None;
     }
-    let point = vector(bytes, at)?;
-    Some(Vector3::new(
-        point.x * MM_PER_M,
-        point.y * MM_PER_M,
-        point.z * MM_PER_M,
-    ))
+    Some(vector(bytes, at)?.scale(MM_PER_M))
 }
 
 fn point(at: Vector3) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(at.x, at.y, at.z))
-}
-
-fn add(a: Vector3, b: Vector3) -> Vector3 {
-    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
 }
 
 fn empty_witness() -> Witness {
@@ -223,13 +186,6 @@ fn empty_witness() -> Witness {
 
 fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
     (bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? == class).then_some(())
-}
-
-fn arc_point(center: Vector3, axis: Vector3, radial: Vector3, angle: f64) -> Vector3 {
-    add(
-        add(center, radial.scale(angle.cos())),
-        axis.cross(radial).scale(angle.sin()),
-    )
 }
 
 fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
@@ -277,18 +233,14 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let axis = vector(bytes, at.checked_add(bend_arc::NORMAL)?)?;
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
     let radius = radial.norm();
-    let curve = CircleCurve::try_new(
-        Point3::new(center.x, center.y, center.z),
-        axis,
-        radial.scale(1.0 / radius),
-        radius,
-    )
-    .ok()?;
+    let origin = Point3::new(center.x, center.y, center.z);
+    let curve = CircleCurve::try_new(origin, axis, radial.scale(1.0 / radius), radius).ok()?;
     let endpoints = match angles {
-        Some((start, end)) => Some([
-            point(arc_point(center, axis, radial, start))?,
-            point(arc_point(center, axis, radial, end))?,
-        ]),
+        Some((start, end)) => {
+            let axis = *curve.frame().axis();
+            let at = |angle| FinitePoint3::new(origin + Turn::new(axis, angle).vector(radial));
+            Some([at(start)?, at(end)?])
+        }
         None => None,
     };
     Some(Witness {
@@ -298,12 +250,10 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
-/// The geometry of the first face a proxy selects.
 pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
     face_witness_at(bytes, geometry_at(bytes)?)
 }
 
-/// `count` consecutive finite `f64` at `at`, and the offset after them.
 fn reals(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<f64>, usize)> {
     let count = bounded_len(
         u64::try_from(count).ok()?,
@@ -318,8 +268,6 @@ fn reals(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<f64>, usize)> {
     Some((values, end))
 }
 
-/// The full knot vector of one direction with `poles` poles at `at`, and the
-/// offset after it.
 fn knots(bytes: &[u8], at: usize, poles: usize) -> Option<(NurbsSurfaceAxis, usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let degree = u32::try_from(count.checked_sub(poles)?.checked_sub(1)?).ok()?;
@@ -378,9 +326,6 @@ fn spline_surface(bytes: &[u8], at: usize) -> Option<NurbsSurface> {
     NurbsSurface::new(u, v, poles, false).ok()
 }
 
-/// The witness of the spline edge record whose kind byte is at `at`. The edge
-/// covers the knot range of its curve, so the first and the last pole of a
-/// clamped curve are its end points. A closed edge states no end point.
 fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let count = usize::try_from(View::u32_le_at(
         bytes,
@@ -424,7 +369,6 @@ fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
-/// The surface of the face record whose kind byte is at `at`.
 fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     let kind = *bytes.get(at)?;
     if kind == spline_face::KIND_VALUE {
@@ -479,7 +423,6 @@ pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
     records.next().is_none().then_some(first)
 }
 
-/// Run `reader` on a proxy header whose stated record count matches `records`.
 fn framed_monikers<'a, T>(
     bytes: &'a [u8],
     records: &[usize],
@@ -526,7 +469,6 @@ pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O
     selection(picks, complete)
 }
 
-/// The native name of the geometry record `index` of a proxy.
 fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
     NativeName {
         codec: cadmpeg_ir::codec_id!("solidedge"),
@@ -587,9 +529,6 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
     edge_selection_from(picks, unread)
 }
 
-/// The edges a proxy selects, and whether each of them reads. A selection is
-/// unread when none reads. When only some read, each other record is a pick
-/// named by its object and its index in the proxy.
 pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
     let (picks, unread) = edge_picks(proxy);
     edge_selection_from(picks, unread)
@@ -606,8 +545,6 @@ fn edge_selection_from<O: MemberOrder>(
     selection(picks, complete)
 }
 
-/// The edge selection of a flange or hem, and whether each record reads. A
-/// proxy without a readable record is an error.
 pub(crate) fn sheet_edges<O: MemberOrder>(
     proxy: &Object<'_>,
 ) -> Result<(Selection<O>, bool), String> {
@@ -619,12 +556,8 @@ pub(crate) fn sheet_edges<O: MemberOrder>(
     }
 }
 
-/// The reason that a flange or hem states for [`sheet_edges`] with an unread
-/// record.
 pub(crate) const UNREAD_EDGE_RECORD: &str = "a record of the edge object does not read";
 
-/// Offsets immediately after each occurrence of `name` in `bytes` that follows
-/// its own `u32` byte count. `name` includes its zero byte.
 pub(crate) fn counted_name_ends<'a>(
     bytes: &'a [u8],
     name: &'a [u8],
@@ -643,23 +576,16 @@ pub(crate) fn counted_name_ends<'a>(
         })
 }
 
-/// The offset after the one occurrence of `name` in `bytes` that follows its
-/// own `u32` byte count. `name` includes its zero byte. `None` where the bytes
-/// hold no counted occurrence or more than one.
 pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
     let mut ends = counted_name_ends(bytes, name);
     let end = ends.next()?;
     ends.next().is_none().then_some(end)
 }
 
-/// Whether `bytes` contains at least one occurrence of `name` immediately
-/// after its own `u32` byte count. `name` includes its zero byte.
 pub(crate) fn has_counted_name(bytes: &[u8], name: &[u8]) -> bool {
     counted_name_ends(bytes, name).next().is_some()
 }
 
-/// The edges of a curve that feature `owner` made, as a sweep path, and
-/// whether each record reads. A proxy without a readable record is an error.
 pub(crate) fn curve_path(
     proxy: &Object<'_>,
     owner: &FeatureId,
@@ -715,13 +641,9 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
 
 fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native,
-        domain: None,
         witness,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 

@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A GUI document of schema 1 for one view provider of `Model` whose one
-/// property is `property`.
 fn gui_with_property(property: &str) -> String {
     format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="1">
@@ -13,9 +11,6 @@ fn gui_with_property(property: &str) -> String {
     )
 }
 
-/// A material list of a version the decoder has no reading for gives up
-/// `GuiDocument.xml` as one `record.undecoded`, which a pinned decode
-/// accepts.
 #[test]
 fn an_unknown_material_list_version_gives_up_the_gui_document_as_undecoded() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects><ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData></Document>"#;
@@ -46,8 +41,6 @@ fn an_unknown_material_list_version_gives_up_the_gui_document_as_undecoded() {
     );
 }
 
-/// A `GuiDocument.xml` that is not UTF-8 breaks the XML grammar: it gives
-/// up as one `record.unreadable`, which a pinned decode refuses.
 #[test]
 fn a_gui_document_that_is_not_utf8_gives_up_as_unreadable() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
@@ -75,8 +68,6 @@ fn a_gui_document_that_is_not_utf8_gives_up_as_unreadable() {
     );
 }
 
-/// A GUI document of an unverified schema that the schema-1 reading does
-/// not read gives up as one `record.undecoded`.
 #[test]
 fn an_unverified_gui_schema_that_does_not_read_gives_up_as_undecoded() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
@@ -99,8 +90,6 @@ fn an_unverified_gui_schema_that_does_not_read_gives_up_as_undecoded() {
     );
 }
 
-/// The XML reader admits a wide tag within the session budget and retains
-/// its root attributes in the native GUI document.
 #[test]
 fn a_gui_document_with_many_attributes_retains_them() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;

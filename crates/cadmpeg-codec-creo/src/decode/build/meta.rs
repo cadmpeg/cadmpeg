@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::ScalarLane;
+use crate::loss::CreoLossCode;
 
 use super::super::expanded::feature_surface_replay_association_count;
 use super::super::sketch::coordinates::resolved_section_coordinates_with_losses;
 use super::coverage::{legacy_numeric_coverage, torus_parameter_coverage, LegacyNumericCoverage};
 use cadmpeg_core::dialect::DialectLayers;
+use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::SourceMeta;
 
@@ -23,10 +25,20 @@ fn insert_source_attribute(
     attributes.insert(key, value);
 }
 
-/// Source metadata and coverage counts. Resolving every feature definition's
-/// section coordinates can skip a distance component at a work cap; its loss
-/// goes to `losses`, and this is the one place in either build mode that
-/// reports it.
+fn insert_source_text(
+    attributes: &mut BTreeMap<String, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    key: impl Into<String>,
+    text: &str,
+) {
+    let key = key.into();
+    if insert_attribute_text(attributes, key.clone(), text) {
+        losses.push(CreoLossCode::HeaderControlsOmitted.note(format!(
+            "source attribute {key} contained control characters that were omitted"
+        )));
+    }
+}
+
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -38,23 +50,39 @@ pub(super) fn source_meta(
     }
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    insert_source_attribute(&mut attributes, "version_line", &scan.framing.version_line);
+    insert_source_text(
+        &mut attributes,
+        losses,
+        "version_line",
+        &scan.framing.version_line,
+    );
     if let Some(name) = &scan.framing.model_name {
-        insert_source_attribute(&mut attributes, "model_name", &name.name);
+        insert_source_text(&mut attributes, losses, "model_name", &name.name);
     }
     if let Some(name) = &scan.framing.common_name {
-        insert_source_attribute(&mut attributes, "common_name", &name.name);
+        insert_source_text(&mut attributes, losses, "common_name", &name.name);
     }
     if let Some(legacy) = scan.framing.layout.legacy_ascii() {
-        insert_source_attribute(&mut attributes, "legacy_ascii_schema", &legacy.schema);
+        insert_source_text(
+            &mut attributes,
+            losses,
+            "legacy_ascii_schema",
+            &legacy.schema,
+        );
         if let Some(release) = &legacy.product_release {
-            insert_source_attribute(&mut attributes, "legacy_ascii_product_release", release);
+            insert_source_text(
+                &mut attributes,
+                losses,
+                "legacy_ascii_product_release",
+                release,
+            );
         }
     }
     for (index, section) in scan.framing.sections.iter().enumerate() {
-        insert_source_attribute(
+        insert_source_text(
             &mut attributes,
-            format_args!("section.{index}.raw_name"),
+            losses,
+            format!("section.{index}.raw_name"),
             &section.raw_name,
         );
     }
@@ -873,18 +901,18 @@ fn record_scalar_string_coverage<K>(
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::insert_source_attribute;
+    use super::insert_source_text;
+    use crate::loss::CreoLossCode;
 
     #[test]
-    fn source_attribute_map_keeps_rendered_key_value_and_order() {
+    fn source_text_loses_its_control_characters_with_a_charge() {
         let mut attributes = BTreeMap::new();
-        insert_source_attribute(&mut attributes, "version_line", "Creo 10");
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("section.{}.raw_name", 0),
-            "MdlStatus",
-        );
-        assert_eq!(attributes["version_line"], "Creo 10");
-        assert_eq!(attributes["section.0.raw_name"], "MdlStatus");
+        let mut losses = Vec::new();
+        insert_source_text(&mut attributes, &mut losses, "common_name", "Lever\u{1b} 7");
+        insert_source_text(&mut attributes, &mut losses, "model_name", "   ");
+        assert_eq!(attributes["common_name"], "Lever 7");
+        assert!(!attributes.contains_key("model_name"));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, CreoLossCode::HeaderControlsOmitted.kind());
     }
 }

@@ -51,7 +51,7 @@ pub(super) fn unbound(
         .iter()
         .filter(|parameters| !parameters.history_inferred)
         .filter_map(|parameters| {
-            let stream = crate::ids::native_stream(&parameters.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&parameters.id)?;
             let feature = features.get(&(stream, u64::from(parameters.record_index)))?;
             let unbound = if parameters.unbound_outputs.is_empty() {
                 let bodies = parameters

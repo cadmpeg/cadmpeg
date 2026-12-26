@@ -92,11 +92,11 @@ coverage boundary so a passing suite reads as a bounded proof.
 
 ### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
 
-**Question.** What schema edition does a `FILE_SCHEMA` declaration identify when its object identifier contains `-1` (for example in `AUTOMOTIVE_DESIGN_CC1` or `AUTOMOTIVE_DESIGN_CC2`)?
+**Question.** What schema does a `FILE_SCHEMA` declaration identify when its object identifier contains a negative component and it is not the AP214 committee draft `AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }`, for example `AUTOMOTIVE_DESIGN_CC1`?
 
-**Known.** `crates/cadmpeg-codec-step/src/parse.rs:829,2315` rejects out-of-range object identifier components such as `-1` with `metadata.schema-object-identifier-out-of-range` and does not admit the object identifier. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
+**Known.** `step.md` admits the one identifier of the committee draft. `crates/cadmpeg-codec-step/src/parse/schema_identifier.rs` classifies every other negative component as out of range, and the decode reports `metadata.schema-object-identifier-out-of-range`. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
 
-**Need.** Authoritative producer documentation or historical AP214 draft specifications that establish whether `-1` acts as a placeholder revision marker and whether any edition-specific entity vocabulary depends on it.
+**Need.** A public list of the schema identifiers of the AP214 working drafts before the second committee draft.
 
 ## 2. Geometry and curves
 
@@ -189,7 +189,8 @@ or refuses the disagreeing edge.
 pcurve relation?
 
 **Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3823`
-records each admitted relation,
+records each admitted relation that the closed form of its carriers does not
+prove,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:27-36` formats the
 one document warning that names the first 8
 (`PCURVE_UNPROVED_NOTE_EXEMPLARS`,
@@ -241,7 +242,7 @@ form stays traceable to its source edge.
 
 **Question.** Which pcurve applies when a non-seam edge curve associates two or more pcurves with the same face surface?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3839` omits the pcurve and charges `topology.pcurve-association-ambiguous` because ISO 10303-42 provides no non-seam selector between multiple associated pcurves on the same surface. `step.md` records that the reader does not select by mapped comparison or source order.
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology/seam.rs` selects the pcurve of each use when a loop uses the edge once in each direction and the loop states the displacement between the two images. An edge that the loop uses once has no such second use. `crates/cadmpeg-codec-step/src/reader/topology.rs` then omits the pcurve and charges `topology.pcurve-association-ambiguous`, because ISO 10303-42 provides no other selector between pcurves on one surface. `step.md` records that the reader does not select by mapped comparison or source order.
 
 **Need.** A producer export containing a non-seam edge with multiple pcurves on one face surface, together with receiving-system behavior establishing which pcurve governs trimming or whether the ambiguity is invalid.
 
@@ -309,7 +310,7 @@ dropped measure needs no record.
 
 **Question.** When a plane-angle `CONVERSION_BASED_UNIT` named degree states a conversion factor that differs from `π/180` beyond the relative tolerance, should a receiver honor the declared factor or normalize it to `π/180`?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the `10⁻⁹` threshold.
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the threshold, half a unit in the ninth significant digit of `π/180`.
 
 **Need.** Exports with truncated decimal degree factors compared in receiving CAD systems to establish whether receivers normalize degree units or evaluate angles with the literal stored factor.
 
@@ -459,11 +460,24 @@ with the datum feature linked to the face and once with only the datum linked,
 from the same system. Compare the usages and the callout associations of the
 two exports.
 
+### AP-20. Order of the lines of a note
+
+**Question.** Which attribute states the order of the lines of a note whose
+`semantic text` representation has several `DESCRIPTIVE_REPRESENTATION_ITEM`s?
+
+**Known.** `REPRESENTATION.items` is a set, and each item of such a note has the
+same name. In the notes found, the order of the items in the file is the order
+in which the lines read. `step.md` §8 takes that order and reports
+`pmi.note-line-order-assumed`.
+
+**Need.** A clause of the CAx-IF PMI recommended practices on a note with
+several items, or an export whose items are not in the order of the drawn lines.
+
 ### AP-4065. Presentation annotations with multiple unordered text or placement carriers
 
 **Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:280,708,729` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:278,704,723` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
 
 **Need.** Exports of multi-line or multi-placement PMI annotations from systems that produce multiple reachable carriers, compared in receiving viewers to determine the composition order and active placement.
 

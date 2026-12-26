@@ -3,18 +3,318 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "ironcad:design:container#0",
+            "kind": "body",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "ironcad:design:feature#0-1-sketch"
+              },
+              {
+                "kind": "feature",
+                "value": "ironcad:design:feature#0-1"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "loops": "alternate",
+                "native_options": {},
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "ironcad:design:sketch#0-1"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:feature#0-1",
+          "name": "Block"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "ironcad:design:sketch#0-1"
+            }
+          },
+          "id": "ironcad:design:feature#0-1-sketch"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "container",
+                  "value": "ironcad:design:container#0"
+                }
+              },
+              "bodies": [
+                "ironcad:brep:body#2"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "ironcad:model:product-definition#0",
+          "occurrences": {},
+          "roots": [
+            "ironcad:design:container#0"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": -25.0
+                },
+                "start": {
+                  "u": -50.0,
+                  "v": -25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": 25.0
+                },
+                "start": {
+                  "u": 50.0,
+                  "v": -25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -50.0,
+                  "v": 25.0
+                },
+                "start": {
+                  "u": 50.0,
+                  "v": 25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -50.0,
+                  "v": -25.0
+                },
+                "start": {
+                  "u": -50.0,
+                  "v": 25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": true,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "infinite_line",
+              "value": {
+                "direction": [
+                  1.0,
+                  0.0
+                ],
+                "through": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-4",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": true,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "infinite_line",
+              "value": {
+                "direction": [
+                  0.0,
+                  1.0
+                ],
+                "through": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-5",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "ironcad:design:sketch#0-1",
+          "loops": [],
+          "native_options": {},
+          "owner": "ironcad:design:feature#0-1-sketch",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.2424559257230936e-26
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -1568,8 +1868,38 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "ironcad:model:appearance#0",
+          "channels": {},
+          "id": "ironcad:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.7764705882352941,
+            "g": 0.8274509803921568,
+            "r": 0.9019607843137255
+          },
+          "id": "ironcad:model:appearance#0",
+          "properties": {
+            "diffuse_intensity": 0.8,
+            "ior": 1.5,
+            "shininess": 150.0,
+            "specular_intensity": 0.9
+          },
+          "schema": "IronCAD SmartPaint",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [
         {
@@ -1694,6 +2024,967 @@
               "value": "{C125F453-E4A1-4E82-B3A7-9E6991FAD437}"
             }
           ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-101-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#88"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 6
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-103",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#88"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-104-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#40"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-110-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#90"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 8
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-112-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#96"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 11
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-115-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#63"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-117-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#72"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 9
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-121-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#106"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-122-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#98"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 3
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-123",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#98"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-125",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#70"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-129",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#127"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-132",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#131"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-134",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#46"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-135-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-137-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-138-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#95"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-14",
+          "name": "SDL/TYSA_NAME",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-140-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#95"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-141-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#100"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-146-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#126"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-148-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#130"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-149-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#86"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-150-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#86"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-153",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#86"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-154-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#126"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-155-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#130"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 6
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-159",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#130"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-163",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#126"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-164",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#11"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-166",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-167",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#26"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-171",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#106"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-172",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#40"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-175",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#82"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-176",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#72"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-178",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#63"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-180",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#96"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-182",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#113"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-185",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#29"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-187",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#50"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-190",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#90"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-192",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-193",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#95"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-195",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#100"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-196-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#100"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 3
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-201",
+          "name": "SDL/TYSA_UNAME",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-24-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-27-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#12"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-3-0",
+          "name": "SDL/TYSA_DENSITY.density",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 7800.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-32",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#12"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-33-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#113"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 12
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-34-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#29"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-48-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#46"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 8
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-51-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#50"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-54-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#53"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 6
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-56",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#53"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-57-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#21"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-67",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#21"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-68-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#66"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-76",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#66"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-77-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#42"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 3
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-83",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#42"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-85",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#36"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-92-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#82"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-94",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#79"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-97-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#26"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-99",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#59"
+            }
+          },
+          "values": []
         }
       ],
       "colliders": [],
@@ -1744,7 +3035,29 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_layers": [],
+      "presentation_layers": [
+        {
+          "description": "All objects are Blue",
+          "id": "ironcad:presentation:layer#0",
+          "items": [],
+          "name": "Base",
+          "visible": true
+        },
+        {
+          "description": "Bill Of Materials Layer",
+          "id": "ironcad:presentation:layer#1",
+          "items": [],
+          "name": "BOM",
+          "visible": true
+        },
+        {
+          "description": "Hidded Annotation Layer",
+          "id": "ironcad:presentation:layer#2",
+          "items": [],
+          "name": "HiddenAnnotations",
+          "visible": false
+        }
+      ],
       "product_definitions": [
         {
           "bodies": [
@@ -1939,30 +3252,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "body.feature-shape-retained",
-            "kind": "feature_history_retained",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "Brep Data/record 0: the record lies in the node before a part result record and is read as a feature shape of that part; the kernel record is retained",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `Image Data` of 1188 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "scene.decode-pending",
             "kind": "object_records_untransferred",
             "namespace": "ironcad"
@@ -2016,19 +3305,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Shape Data` of 6757 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `PMIDraftDb` of 8 bytes is not decoded",
+        "message": "stream `Shape Data` of 6757 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -2054,18 +3331,6 @@
         },
         "message": "stream `Public Access Data` of 1929 bytes is not decoded",
         "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "placement.bound-by-identity",
-            "kind": "decode_diagnostic",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "each `Public Access` record is bound to the `Shape Contents` object of its name and identifier, taken in stored order where several match, and the object to the part result record or assembly node that ends at its `Brep Data` end; the record matrix places the frame in its parent as a row-vector rotation and a translation in metres",
-        "severity": "warning"
       }
     ],
     "notes": [],
@@ -2083,7 +3348,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "2f385f004c112dc4197d2cf1fe4350be127a0472d6bec0270a3bdf0a8f4ac03b",
+    "content_digest": "0de10fad19ca024d879a80d483f48363ff9c56d8fd04bcd7e6a441de5bddb984",
     "decode_digest": "11916661d1cc9e07fb6574249ad89d01ccb4015c094dc03f3fc8b0b80c5779e8",
     "file_digests": {},
     "retained_records": {

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of `FCStd` construction history into neutral design entities.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -14,6 +13,8 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::design::{
     ids::SpreadsheetId,
     spreadsheet::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange},
@@ -23,12 +24,15 @@ use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
+use cell_content::formula::{self, Reference};
+use cell_content::{CellContent, CellKind};
 use feature::ReadFeature;
+use names::Names;
 use operand::Links;
 use operation::ReadOperation;
 
@@ -60,16 +64,23 @@ macro_rules! stated {
     };
 }
 
+mod axis_line;
 mod bend;
 mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
+mod chamfer_side;
+mod clone;
 mod combine;
+mod component_parameters;
 mod corner_relief;
 mod curve;
 mod datum;
+pub(crate) mod draft;
 mod dressup;
+mod edge_sizes;
+mod external_projection;
 mod extrude;
 mod feature;
 mod first_feature;
@@ -77,14 +88,15 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
-mod offset_parameters;
+pub(crate) mod names;
+pub(crate) mod neutral;
 mod operand;
 mod operation;
 mod pattern;
 mod pipe;
-mod placed;
 mod primitive;
 pub(crate) mod primitive_placement;
+mod refold;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
@@ -92,6 +104,7 @@ mod sheet_metal;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
+mod stored_shape;
 mod surface;
 mod unfold;
 pub(crate) mod v11;
@@ -102,14 +115,8 @@ use stored::{StoredParameter, StoredSheet, StoredValue};
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
 const EXTERNAL_GEO_AXIS_COUNT: usize = 2;
-/// `ExternalGeometryExtension` flag: the external geometry builds the
-/// sketch's shape.
 const EXTERNAL_GEOMETRY_DEFINING_FLAG: u64 = 1;
-/// `ExternalGeometryExtension` flag: the external geometry keeps its shape
-/// when its source changes.
 const EXTERNAL_GEOMETRY_FROZEN_FLAG: u64 = 1 << 1;
-/// `ExternalGeometryExtension` flag: the source of the external geometry is
-/// missing.
 const EXTERNAL_GEOMETRY_MISSING_FLAG: u64 = 1 << 3;
 const U64_UPPER_EXCLUSIVE: f64 = 18_446_744_073_709_551_616.0;
 
@@ -118,7 +125,6 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
-    /// The elements of the decoded shapes.
     pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
 }
 
@@ -126,24 +132,19 @@ pub(crate) struct DesignObjects<'a> {
 struct DesignReferenceGraph<'a> {
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    shapes: &'a axis_line::Shapes<'a>,
 }
 
-/// What [`transfer`] read.
 pub(crate) struct Transfer {
-    pub(crate) cycle_affected: BTreeSet<String>,
+    pub(crate) in_cycle: BTreeSet<String>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) sketches: StoredSketches,
     pub(crate) parameters: FileParameters,
     pub(crate) features: Vec<ReadFeature>,
-    /// The losses of the features, the sketch elements, and the sketch
-    /// constraints that are kept native, in that order.
     pub(crate) native_losses: Vec<NativeLoss>,
 }
 
-/// The loss of a record kept native.
 pub(crate) struct NativeLoss {
-    /// The feature whose native kind the loss is for, where nothing else
-    /// than that kind causes it.
     pub(crate) feature: Option<FeatureId>,
     pub(crate) note: LossNote,
 }
@@ -197,11 +198,7 @@ pub(crate) fn transfer(
         .rev()
         .map(|e| (e.name(), e.data()))
         .collect::<HashMap<_, _>>();
-    let reference_graph = DesignReferenceGraph {
-        objects: &by_id,
-        properties_by_owner: &properties_by_owner,
-    };
-    let expression_objects = ExpressionObjects::new(objects, &properties_by_owner);
+    let names = Names::new(objects, properties);
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
         let Some(property) = properties_by_owner
@@ -222,7 +219,8 @@ pub(crate) fn transfer(
     }
     let mut feature_ids = HashMap::new();
     for object in objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+        is_feature_object(object, &properties_by_owner)
+            || parent_by_member.contains_key(object.id().as_str())
     }) {
         feature_ids.insert(object.id().as_str(), feature_id(object)?);
     }
@@ -249,12 +247,28 @@ pub(crate) fn transfer(
             .or_default()
             .push(index);
     }
-    let (feature_ordinals, cycle_affected) = feature_ordinals(
+    let (feature_ordinals, in_cycle) = feature_ordinals(
         objects,
         &properties_by_owner,
+        &names,
         &parent_by_member,
         &attachment_owners,
     )?;
+    let shapes = axis_line::Shapes::new(
+        ir,
+        properties,
+        payloads,
+        topology,
+        &parent_map,
+        (&feature_ordinals, &in_cycle),
+    );
+    let external_shapes =
+        external_projection::ExternalShapes::new(ir, properties, payloads, topology, &parent_map);
+    let reference_graph = DesignReferenceGraph {
+        objects: &by_id,
+        properties_by_owner: &properties_by_owner,
+        shapes: &shapes,
+    };
     let profile_dependencies = preceding_profile_feature_dependencies(
         objects,
         &properties_by_owner,
@@ -264,10 +278,10 @@ pub(crate) fn transfer(
             feature_ids: &feature_ids,
             ordinals: &feature_ordinals,
         },
-        &cycle_affected,
+        &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -277,9 +291,8 @@ pub(crate) fn transfer(
         references: reference_graph,
         pattern: pattern::Sources {
             features: &feature_ids,
-            objects: &by_id,
             index: &patterns,
-            properties_by_owner: &properties_by_owner,
+            references: reference_graph,
             entries: &entries,
         },
         parent_map: &parent_map,
@@ -311,7 +324,14 @@ pub(crate) fn transfer(
             append_spreadsheet(ctx, &mut reads, &mut sheets, object, &owned)?;
             Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
-            let decoded = parse_sketch(ctx, object, &owned, &mut losses, &mut sketch_losses)?;
+            let decoded = parse_sketch(
+                ctx,
+                object,
+                &owned,
+                &external_shapes,
+                &mut losses,
+                &mut sketch_losses,
+            )?;
             let sketch_id = decoded.stored.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
             reads.extend(decoded.parameters);
@@ -349,15 +369,26 @@ pub(crate) fn transfer(
                 }
             }
         }
-        let cyclic = cycle_affected.contains(object.id().as_str());
+        let cyclic = in_cycle.contains(object.id().as_str());
         let cleanup = feature::read_cleanup(ctx, &owned)?;
         let stored = keeps_stored_shape(object, &owned);
-        // A control with no value keeps the object native.
         let operation = match read.filter(|_| cleanup.is_some()) {
             Some(read) => read,
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
+        if matches!(operation, ReadOperation::Stored)
+            && edge_sizes::stores_rows(&object.type_name, &owned)
+        {
+            losses.push(document_loss(
+                crate::loss::FreecadLossCode::FeatureOperandNotTransferred,
+                format!(
+                    "{}: the numbers and sizes of its edges are not read, and its stored shape stands for them",
+                    object.id()
+                ),
+                Some(object.id().as_str()),
+            ));
+        }
         let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
         let mut shape_payloads = owned
@@ -382,9 +413,6 @@ pub(crate) fn transfer(
             outputs.extend(matched.into_iter().map(|index| body_ids[index].clone()));
         }
         let dependencies = if cyclic {
-            // The native object and property arenas retain the exact cycle.
-            // A neutral edge would require a decoder-owned cycle break and
-            // would change when persisted declaration order changes.
             Vec::new()
         } else {
             let mut dependency_objects = Vec::new();
@@ -399,11 +427,7 @@ pub(crate) fn transfer(
                         .filter_map(|link| link.as_ref()?.object()),
                 );
             }
-            dependency_objects.extend(expression_dependency_objects(
-                object,
-                &owned,
-                &expression_objects,
-            ));
+            dependency_objects.extend(expression_dependency_objects(object, &owned, &names));
             let mut seen_dependencies = BTreeSet::new();
             let mut dependencies = Vec::new();
             for dependency in dependency_objects {
@@ -449,8 +473,15 @@ pub(crate) fn transfer(
         &stored_sketches.sketches,
         &mut features,
     );
-    append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
-    offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
+    clone::settle(&ir.geometry, &mut features);
+    append_varset_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
+    component_parameters::append(
+        &mut reads,
+        objects,
+        &properties_by_owner,
+        &parent_by_member,
+        &names,
+    )?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -458,7 +489,7 @@ pub(crate) fn transfer(
     let mut native_losses = features
         .iter()
         .filter_map(|feature| {
-            let cyclic = cycle_affected.contains(&feature.object);
+            let cyclic = in_cycle.contains(&feature.object);
             Some(NativeLoss {
                 feature: (!cyclic).then(|| feature.id.clone()),
                 note: feature.native_loss(cyclic)?,
@@ -476,7 +507,7 @@ pub(crate) fn transfer(
             }),
     );
     Ok(Transfer {
-        cycle_affected,
+        in_cycle,
         losses,
         sketches: stored_sketches,
         parameters: read,
@@ -485,14 +516,12 @@ pub(crate) fn transfer(
     })
 }
 
-/// The losses of the sketch records kept native.
 #[derive(Default)]
 struct SketchLosses {
     entities: Vec<LossNote>,
     constraints: Vec<LossNote>,
 }
 
-/// A loss on the object or property `tag` of the document entry.
 fn document_loss(
     code: crate::loss::FreecadLossCode,
     message: String,
@@ -508,8 +537,6 @@ fn document_loss(
     )
 }
 
-/// Whether `object` is of a class whose shape stands for an operation that is
-/// not read, and stores a shape.
 fn keeps_stored_shape(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     let kind = object.type_name.as_str();
     (is_loft(kind) || is_fillet(kind) || is_chamfer(kind) || is_boolean(kind))
@@ -517,8 +544,6 @@ fn keeps_stored_shape(object: &ObjectRecord, properties: &[&PropertyRecord]) -> 
         && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
 }
 
-/// What the read of an operation takes from the document beside its
-/// properties.
 struct OperationSources<'a, 'b> {
     references: DesignReferenceGraph<'a>,
     pattern: pattern::Sources<'a, 'b>,
@@ -527,8 +552,6 @@ struct OperationSources<'a, 'b> {
     program_version: Option<&'a str>,
 }
 
-/// The operation of `object`, which is no sketch and no spreadsheet. `None`
-/// where a property holds no value the operation can use.
 fn read_operation(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -546,6 +569,20 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
+        _ if clone::is_clone(object, owned) => {
+            if property(owned, "Objects").is_some_and(|objects| objects.links().is_empty())
+                && property(owned, "Shape").is_some()
+            {
+                Some(Read::Stored)
+            } else {
+                Some(Read::Clone(clone::read(
+                    ctx,
+                    owned,
+                    links,
+                    references.properties_by_owner,
+                )?))
+            }
+        }
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
         }
@@ -595,7 +632,6 @@ fn read_operation(
             let normal = profile_target(owned)
                 .filter(|(_, target)| references.objects.contains_key(*target))
                 .and_then(|(_, target)| {
-                    // An object with no property has no entry in the map.
                     sketch_frame(
                         references
                             .properties_by_owner
@@ -607,25 +643,30 @@ fn read_operation(
             extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
         }
         kind if is_revolution(kind) => {
-            revolve::read(ctx, kind, id, owned, links)?.map(Read::Revolve)
+            revolve::read(ctx, kind, id, owned, links, references)?.map(Read::Revolve)
         }
         "PartDesign::Thickness" | "Part::Thickness" => {
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
         }
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
-        kind if is_fillet(kind) => {
-            dressup::read_fillet(ctx, kind, owned, entries, links)?.map(Read::Fillet)
-        }
+        kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
+            Some(read) => Some(Read::Fillet(read)),
+            None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedFillet),
+        },
         kind if is_chamfer(kind) => {
-            dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)?
-                .map(Read::Chamfer)
+            match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
+                Some(read) => Some(Read::Chamfer(read)),
+                None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedChamfer),
+            }
         }
         "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
         "Part::Offset" | "Part::Offset2D" => {
             shape_copy::read_offset(ctx, kind, owned, links)?.map(Read::Offset)
         }
         "Part::Mirroring" => shape_copy::read_mirror(ctx, owned, links)?.map(Read::Mirror),
-        "Part::Compound" | "Part::Compound2" if property(owned, "Links").is_none() => {
+        "Part::Compound" | "Part::Compound2"
+            if property(owned, "Links").is_none_or(|links| links.links().is_empty()) =>
+        {
             property(owned, "Shape").map(|_| Read::Stored)
         }
         "Part::Compound" | "Part::Compound2" => {
@@ -637,6 +678,9 @@ fn read_operation(
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
+        }
+        _ if draft::is_legacy_array(object, owned) => {
+            pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
         "PartDesign::FeaturePython" | "Part::FeaturePython" => {
             sheet_metal::read(ctx, owned, links)?
@@ -667,111 +711,76 @@ fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
 fn feature_ordinals<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    names: &Names<'a>,
     parent_by_member: &HashMap<&'a str, FeatureId>,
     attachment_owners: &HashSet<&str>,
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
-    let mut design_objects = Vec::new();
-    design_objects.extend(objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
-    }));
-    let expression_objects = ExpressionObjects::new(objects, properties_by_owner);
+    let design_objects = objects
+        .iter()
+        .filter(|object| {
+            is_feature_object(object, properties_by_owner)
+                || parent_by_member.contains_key(object.id().as_str())
+        })
+        .collect::<Vec<_>>();
     let mut object_by_feature = HashMap::new();
-
+    let mut position_by_id = HashMap::new();
     let mut source_ordinals = Vec::new();
-    for object in &design_objects {
+    for (position, object) in design_objects.iter().enumerate() {
         object_by_feature.insert(feature_id(object)?, object.id().as_str());
+        position_by_id.insert(object.id().as_str(), position);
         source_ordinals.push(cadmpeg_core::decode::u64_from_index(object.order));
     }
-    source_ordinals.sort_unstable_by(Ord::cmp);
-    let unresolved_cycle = || {
-        CodecError::malformed(
-            "design object ordering lost an un-emitted object while resolving a cycle",
-        )
-    };
-    let mut position_by_id = HashMap::new();
-    for (position, object) in design_objects.iter().enumerate() {
-        position_by_id.insert(object.id().as_str(), position);
-    }
+    source_ordinals.sort_unstable();
     if position_by_id.len() != design_objects.len() {
-        return Err(unresolved_cycle());
+        return Err(CodecError::malformed(
+            "two design objects have one identity",
+        ));
     }
-
-    // Kahn's algorithm. `waiting` counts the distinct design objects that must
-    // still be emitted before each object is ready.
-    let mut waiting = Vec::new();
-    let mut dependents = Vec::new();
-    dependents.resize_with(design_objects.len(), Vec::new);
-    for (position, object) in design_objects.iter().enumerate() {
-        let dependencies = design_object_dependencies(
-            object,
-            properties_by_owner,
-            parent_by_member,
-            &object_by_feature,
-            &expression_objects,
-            &position_by_id,
-            attachment_owners,
+    let count = design_objects.len();
+    let dependencies = design_objects
+        .iter()
+        .map(|object| {
+            design_object_dependencies(
+                object,
+                properties_by_owner,
+                parent_by_member,
+                &object_by_feature,
+                names,
+                &position_by_id,
+                attachment_owners,
+            )
+        })
+        .collect::<Vec<_>>();
+    let targets = |position: usize| dependencies[position].iter().copied();
+    let place = |position: usize| design_objects[position].order;
+    let mut order = dependency_order(count, targets, place);
+    let mut in_cycle = BTreeSet::new();
+    if order.len() < count {
+        in_cycle.extend(
+            cycles(count, targets)
+                .members()
+                .map(|position| design_objects[position].id().to_owned()),
         );
-        waiting.push(dependencies.len());
-        for dependency in dependencies {
-            dependents[dependency].push(position);
-        }
-    }
-    let mut ready = BinaryHeap::new();
-    for (position, object) in design_objects.iter().enumerate() {
-        if waiting[position] == 0 {
-            ready.push(Reverse((object.order, position)));
-        }
-    }
-    let mut by_source_order = (0..design_objects.len()).collect::<Vec<_>>();
-    by_source_order.sort_unstable_by_key(|&position| (design_objects[position].order, position));
-    let mut cycle_candidates = by_source_order.into_iter();
-    let mut emitted = Vec::new();
-    emitted.resize(design_objects.len(), false);
-    let mut ordinals = HashMap::new();
-    let mut cycle_affected = BTreeSet::new();
-
-    for ordinal in source_ordinals {
-        // The ready object earliest in source order is emitted next. When none
-        // is ready, every un-emitted object is cycle-affected and the earliest
-        // one is emitted anyway.
-        let next = if let Some(Reverse((_, position))) = ready.pop() {
-            position
-        } else {
-            if cycle_affected.is_empty() {
-                for (position, object) in design_objects.iter().enumerate() {
-                    if !emitted[position] {
-                        cycle_affected.insert(object.id().to_owned());
-                    }
-                }
-            }
-            cycle_candidates
-                .by_ref()
-                .find(|&position| !emitted[position])
-                .ok_or_else(unresolved_cycle)?
+        let closing = &closing_edges(count, targets, place);
+        let open = |position: usize| {
+            targets(position).filter(move |target| !closing.contains(&(position, *target)))
         };
-        emitted[next] = true;
-        ordinals.insert(design_objects[next].id().as_str(), ordinal);
-        for &dependent in &dependents[next] {
-            let Some(remaining) = waiting[dependent].checked_sub(1) else {
-                continue;
-            };
-            waiting[dependent] = remaining;
-            if remaining == 0 && !emitted[dependent] {
-                ready.push(Reverse((design_objects[dependent].order, dependent)));
-            }
-        }
+        order = dependency_order(count, open, place);
     }
-
-    Ok((ordinals, cycle_affected))
+    let ordinals = order
+        .into_iter()
+        .map(|position| design_objects[position].id().as_str())
+        .zip(source_ordinals)
+        .collect();
+    Ok((ordinals, in_cycle))
 }
 
-/// Positions of the design objects that must be emitted before `object`.
 fn design_object_dependencies(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
     parent_by_member: &HashMap<&str, FeatureId>,
     object_by_feature: &HashMap<FeatureId, &str>,
-    expression_objects: &ExpressionObjects<'_>,
+    names: &Names<'_>,
     position_by_id: &HashMap<&str, usize>,
     attachment_owners: &HashSet<&str>,
 ) -> BTreeSet<usize> {
@@ -789,7 +798,7 @@ fn design_object_dependencies(
             dependencies.extend(position_by_id.get(dependency.as_str()).copied());
         }
     }
-    for dependency in expression_dependency_objects(object, properties, expression_objects) {
+    for dependency in expression_dependency_objects(object, properties, names) {
         dependencies.extend(position_by_id.get(dependency).copied());
     }
     if is_body(&object.type_name) {
@@ -811,113 +820,32 @@ fn design_object_dependencies(
     dependencies
 }
 
-struct ExpressionObjects<'a> {
-    names: HashMap<&'a str, &'a ObjectRecord>,
-    labels: HashMap<String, Option<&'a ObjectRecord>>,
-}
-
-impl<'a> ExpressionObjects<'a> {
-    fn new(
-        objects: &'a [ObjectRecord],
-        properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-    ) -> Self {
-        let names = objects
-            .iter()
-            .map(|object| (object.name().as_str(), object))
-            .collect();
-        let mut labels = HashMap::new();
-        for object in objects {
-            let Some(properties) = properties_by_owner.get(object.id().as_str()) else {
-                continue;
-            };
-            let Some(label) = property(properties, "Label").and_then(PropertyRecord::label) else {
-                continue;
-            };
-            labels
-                .entry(label.to_owned())
-                .and_modify(|object| *object = None)
-                .or_insert(Some(object));
-        }
-        Self { names, labels }
-    }
-}
-
 fn expression_dependency_objects<'a>(
-    object: &ObjectRecord,
+    object: &'a ObjectRecord,
     properties: &[&PropertyRecord],
-    objects: &ExpressionObjects<'a>,
+    names: &Names<'a>,
 ) -> BTreeSet<&'a str> {
-    properties
+    let mut found = BTreeSet::new();
+    for binding in properties
         .iter()
         .filter(|property| property.type_name == "App::PropertyExpressionEngine")
-        .flat_map(|property| property.values())
-        .filter(|value| value.tag == "Expression")
-        .filter_map(|value| value.attributes.get("expression"))
-        .flat_map(|expression| expression_object_tokens(expression))
-        .filter_map(|(owner, label)| {
-            if label {
-                objects.labels.get(owner).copied().flatten()
-            } else {
-                objects.names.get(owner).copied()
-            }
-        })
-        .filter(|dependency| dependency.id() != object.id())
-        .map(|dependency| dependency.id().as_str())
-        .collect()
-}
-
-fn expression_object_tokens(expression: &str) -> Vec<(&str, bool)> {
-    let bytes = expression.as_bytes();
-    let mut cursor = 0;
-    let mut owners = Vec::new();
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let quote = bytes[cursor];
-            cursor += 1;
-            while cursor < bytes.len() {
-                if bytes[cursor] == b'\\' {
-                    cursor += 1;
-                    if cursor < bytes.len() {
-                        cursor += 1;
-                    }
-                } else if bytes[cursor] == quote {
-                    cursor += 1;
-                    break;
-                } else {
-                    cursor += 1;
-                }
-            }
+        .flat_map(|property| property.bindings())
+    {
+        let Some(Ok(node)) = binding.expression.map(formula::parse) else {
             continue;
-        }
-        if bytes[cursor..].starts_with(b"<<") {
-            let start = cursor + 2;
-            let Some(end) = expression[start..].find(">>").map(|offset| start + offset) else {
-                break;
+        };
+        for reference in node.references() {
+            let Reference::Path(path) = reference else {
+                continue;
             };
-            cursor = end + 2;
-            if bytes.get(cursor) == Some(&b'.') && (start == 2 || bytes[start - 3] != b'#') {
-                owners.push((&expression[start..end], true));
+            if let Some(named) = names.resolve(object, path) {
+                found.extend(named.links.iter().map(|link| link.owner.as_str()));
+                found.insert(named.object.id().as_str());
             }
-            continue;
         }
-        if bytes[cursor].is_ascii_alphabetic() || bytes[cursor] == b'_' {
-            let start = cursor;
-            cursor += 1;
-            while cursor < bytes.len()
-                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
-            {
-                cursor += 1;
-            }
-            if bytes.get(cursor) == Some(&b'.')
-                && (start == 0 || !matches!(bytes[start - 1], b'#' | b'.'))
-            {
-                owners.push((&expression[start..cursor], false));
-            }
-            continue;
-        }
-        cursor += 1;
     }
-    owners
+    found.remove(object.id().as_str());
+    found
 }
 
 fn dependency_link(
@@ -987,72 +915,20 @@ fn direct_spreadsheet_value<'a, 'input: 'a>(
         })
 }
 
-/// The value a spreadsheet cell states by itself: the text of a text cell,
-/// the length, angle, or real of a value cell (`cell_content`), or a number
-/// with an optional length or angle unit written as the whole `=` formula. A
-/// cell computed from other cells or functions, and a value of another
-/// quantity, has no stated value.
-const MILLIMETRES_PER_NANOMETRE: f64 = 1.0e-6;
-const MILLIMETRES_PER_MICROMETRE: f64 = 1.0e-3;
-
 fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
-    use cadmpeg_ir::design::units::Quantity;
-    use cell_content::{CellContent, CellKind};
-    let text = match cell_content::read(content) {
-        CellContent::Formula(formula) => formula,
+    let (number, quantity) = match cell_content::read(content) {
+        CellContent::Formula(text) => formula::parse(text).ok()?.literal()?,
         CellContent::Text(text) => return Some(StoredValue::String(text.to_owned())),
-        CellContent::Value(value) => {
-            return match value.kind {
-                CellKind::Quantity(Quantity::LENGTH) => {
-                    Length::new(value.number).map(StoredValue::Length)
-                }
-                CellKind::Quantity(Quantity::ANGLE) => {
-                    cadmpeg_ir::scalar::Angle::new(value.number).map(StoredValue::Angle)
-                }
-                CellKind::Quantity(Quantity::REAL) => {
-                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(StoredValue::Real)
-                }
-                CellKind::Quantity(_) | CellKind::Native(_) => None,
-            };
-        }
+        CellContent::Value(value) => match value.kind {
+            CellKind::Quantity(quantity) => (value.number, quantity),
+            CellKind::Native(_) => return None,
+        },
     };
-    let text = text.trim();
-    let number_end = text
-        .find(|character: char| !(character.is_ascii_digit() || "+-.eE".contains(character)))
-        .unwrap_or(text.len());
-    let number = text[..number_end]
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
-    let unit = text[number_end..].trim();
-    // Millimetres per length unit and radians per angle unit.
-    let length = match unit {
-        "nm" => Some(MILLIMETRES_PER_NANOMETRE),
-        "um" | "µm" => Some(MILLIMETRES_PER_MICROMETRE),
-        "mm" => Some(1.0),
-        "cm" => Some(10.0),
-        "dm" => Some(100.0),
-        "m" => Some(1000.0),
-        "km" => Some(1.0e6),
-        "in" | "\"" => Some(25.4),
-        "ft" | "'" => Some(304.8),
-        "thou" | "mil" => Some(0.0254),
-        "yd" => Some(914.4),
+    match quantity {
+        Quantity::LENGTH => Length::new(number).map(StoredValue::Length),
+        Quantity::ANGLE => Angle::new(number).map(StoredValue::Angle),
+        Quantity::REAL => FiniteReal::new(number).map(StoredValue::Real),
         _ => None,
-    };
-    let angle = match unit {
-        "deg" | "°" => Some(std::f64::consts::PI / 180.0),
-        "rad" => Some(1.0),
-        _ => None,
-    };
-    if unit.is_empty() {
-        cadmpeg_ir::scalar::FiniteReal::new(number).map(StoredValue::Real)
-    } else if let Some(scale) = length {
-        Length::new(number * scale).map(StoredValue::Length)
-    } else if let Some(scale) = angle {
-        cadmpeg_ir::scalar::Angle::new(number * scale).map(StoredValue::Angle)
-    } else {
-        None
     }
 }
 
@@ -1157,7 +1033,6 @@ fn append_spreadsheet(
                 && !large_ranges.iter().any(|existing| existing.contains(start))
             {
                 let end = range.end();
-                // Keep large spans compact even for extreme sheet dimensions.
                 if (u64::from(end.row() - start.row()) + 1)
                     * (u64::from(end.col() - start.col()) + 1)
                     <= 16
@@ -1354,7 +1229,6 @@ fn offset_cell_address(address: &str, rows: u32, columns: u32) -> Option<String>
     let (row, mut column) = cell_address(address)?;
     let row = row.checked_add(rows)?;
     column = column.checked_add(columns)?;
-    // Seven base-26 letters hold every nonzero u32 column index.
     let mut label = [0_u8; 7];
     let mut start = label.len();
     while column > 0 {
@@ -1381,11 +1255,6 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
         return None;
     }
     Some((row, column))
-}
-
-#[cfg(test)]
-fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
-    CellAddress::parse(address).is_some_and(|address| range.contains(address))
 }
 
 fn append_operation_parameters(
@@ -1445,8 +1314,14 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
+        "Pitch",
+        "Turns",
+        "Growth",
+        "Rotations",
     ];
     let owner = feature_id(object)?;
+    let helix = helix_values(ctx, object, properties)?;
     let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
@@ -1454,7 +1329,9 @@ fn append_operation_parameters(
         .map(|parameter| parameter.name.clone())
         .collect::<std::collections::HashSet<_>>();
     for property in properties.iter().copied().filter(|property| {
-        NAMES.contains(&property.name.as_str()) || class_names.contains(&property.name.as_str())
+        NAMES.contains(&property.name.as_str())
+            || class_names.contains(&property.name.as_str())
+            || helix.contains(&property.name.as_str())
     }) {
         if matches!(
             property.name.as_str(),
@@ -1495,6 +1372,14 @@ fn append_operation_parameters(
                 | "X2max"
                 | "Z2max"
         ) && !is_primitive(&object.type_name)
+            && !helix.contains(&property.name.as_str())
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Pitch" | "Turns" | "Growth" | "Rotations"
+        ) && !helix.contains(&property.name.as_str())
         {
             continue;
         }
@@ -1510,6 +1395,12 @@ fn append_operation_parameters(
             property.name.as_str(),
             "Occurrences" | "Occurrences2" | "Factor"
         ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
         {
             continue;
         }
@@ -1530,9 +1421,14 @@ fn append_operation_parameters(
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
-            || (property.name == sheet_metal::NEUTRAL_FACTOR
-                && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+            || (sheet_metal::is_neutral_factor(&property.name)
+                && class_names.contains(&property.name.as_str()))
+            || property.name == "MapPathParameter"
+            || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
+            parameter.value = Some(StoredValue::Real(value));
+        }
+        if HELIX_SETTINGS.contains(&property.name.as_str()) {
             parameter.value = Some(StoredValue::Real(value));
         }
         known.insert(property.name.clone());
@@ -1576,9 +1472,32 @@ fn append_operation_parameters(
     Ok(())
 }
 
-/// The expression of scalar property `property` with stored value `value`:
-/// the `ExpressionEngine` expression that binds it, with that engine's native
-/// reference, or else its stored text.
+const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
+
+fn helix_values(
+    ctx: &DecodeContext<'_>,
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+) -> Result<Vec<&'static str>, CodecError> {
+    let driven: &[&'static str] = match object.type_name.as_str() {
+        "Part::Helix" => &["Pitch", "Height"],
+        "Part::Spiral" => &["Growth", "Rotations"],
+        kind if is_helical_sweep(kind) => match enumeration_selector(ctx, properties, "Mode", 0)? {
+            Some(0) => &["Pitch", "Height"],
+            Some(1) => &["Pitch", "Turns"],
+            Some(2) => &["Height", "Turns"],
+            Some(3) => &["Height", "Turns", "Growth"],
+            _ => &[],
+        },
+        _ => return Ok(Vec::new()),
+    };
+    Ok(["Pitch", "Height", "Turns", "Growth", "Rotations"]
+        .into_iter()
+        .chain(HELIX_SETTINGS)
+        .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
+        .collect())
+}
+
 fn stored_expression(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -1594,31 +1513,159 @@ fn stored_expression(
     })
 }
 
-/// Whether `object` is a CAM property bag: an `App::FeaturePython` object
-/// whose `App::PropertyPythonObject` `Proxy` names class `PropertyBag` of
-/// module `Path.Base.PropertyBag`.
 fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "App::FeaturePython"
-        && property(properties, "Proxy").is_some_and(|proxy| {
-            proxy.type_name == "App::PropertyPythonObject"
-                && proxy.values().iter().any(|value| {
-                    value.attributes.get("class").map(String::as_str) == Some("PropertyBag")
-                        && value.attributes.get("module").map(String::as_str)
-                            == Some("Path.Base.PropertyBag")
-                })
-        })
+        && property(properties, "Proxy")
+            .is_some_and(|proxy| proxy.is_python_class("Path.Base.PropertyBag", "PropertyBag"))
 }
 
-/// Whether a class stores its `Angle` in degrees in a property that states no
-/// unit.
+/// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
+/// property of every `App::VarSet` object.
+fn append_varset_parameters(
+    ctx: &DecodeContext<'_>,
+    reads: &mut Vec<StoredParameter>,
+    objects: &[ObjectRecord],
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+) -> Result<(), CodecError> {
+    for object in objects
+        .iter()
+        .filter(|object| object.type_name == "App::VarSet")
+    {
+        let owned = properties_by_owner
+            .get(object.id().as_str())
+            .map_or(&[][..], Vec::as_slice);
+        for property in owned.iter().copied().filter(|property| {
+            matches!(
+                property.body,
+                PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        }) {
+            let Some((value, fallback_text)) = dynamic_scalar_value(ctx, property)? else {
+                continue;
+            };
+            let (engine, expression) = match expression_binding(owned, &property.name) {
+                Some((engine, expression)) => (Some(engine), expression),
+                None => (None, fallback_text),
+            };
+            let mut retained = BTreeMap::new();
+            if let Some(native_ref) = engine {
+                retained.insert(
+                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
+                    native_ref,
+                );
+            }
+            reads.push(StoredParameter {
+                id: ParameterId::mint(design_identity_text(
+                    "parameter",
+                    object,
+                    format_args!(
+                        ":{}",
+                        cadmpeg_ir::ids::IdentityKey::encode_segment(&property.name)
+                    ),
+                ))
+                .map_err(CodecError::malformed)?,
+                owner: None,
+                position: u32::try_from(property.order).map_err(|_| {
+                    CodecError::malformed(format_args!(
+                        "FreeCAD ordinal {} exceeds u32",
+                        property.order
+                    ))
+                })?,
+                name: property.name.clone(),
+                expression,
+                value: Some(value),
+                properties: retained,
+                native_ref: Some(property.id.clone()),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Reads a scalar value and its source literal text from a dynamic property.
+pub(super) fn dynamic_scalar_value(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+) -> Result<Option<(StoredValue, String)>, CodecError> {
+    match property.type_name.as_str() {
+        "App::PropertyLength" | "App::PropertyDistance" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((
+                StoredValue::Length(Length::from_assigned_real(value)),
+                text,
+            )))
+        }
+        "App::PropertyAngle" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let Some(angle) = Angle::new(value.get().to_radians()) else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((StoredValue::Angle(angle), text)))
+        }
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((StoredValue::Real(value), text)))
+        }
+        "App::PropertyArea" | "App::PropertyVolume" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            let quantity = if property.type_name == "App::PropertyArea" {
+                cadmpeg_ir::design::units::Quantity::of(2, 0, 0, 0)
+            } else {
+                cadmpeg_ir::design::units::Quantity::of(3, 0, 0, 0)
+            };
+            Ok(Some((StoredValue::Quantity { quantity, value }, text)))
+        }
+        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
+            let Some(Ok(integer)) = scalar_text(ctx, property, str::parse::<i64>)? else {
+                return Ok(None);
+            };
+            let text =
+                scalar_text(ctx, property, str::to_owned)?.unwrap_or_else(|| integer.to_string());
+            Ok(Some((StoredValue::Integer(integer), text)))
+        }
+        "App::PropertyBool" => {
+            let Some(flag) = property.sole_flag() else {
+                return Ok(None);
+            };
+            let text = if flag { "True" } else { "False" };
+            Ok(Some((StoredValue::Boolean(flag), text.to_owned())))
+        }
+        "App::PropertyString" => {
+            let Some(text) = crate::facts::attribute(property, "String") else {
+                return Ok(None);
+            };
+            Ok(Some((
+                StoredValue::String(text.to_owned()),
+                text.to_owned(),
+            )))
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(crate) fn has_real_angle(kind: &str) -> bool {
     matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
 }
 
-/// The parameter of scalar property `property` of `object`, owned by
-/// `owner`: its stored value `value`, a length or, for an angle carrier, an
-/// angle stored in degrees, and its expression `expression`, which the
-/// `ExpressionEngine` property `engine` binds where it is `Some`.
 fn property_parameter(
     object: &ObjectRecord,
     owner: FeatureId,
@@ -1671,11 +1718,6 @@ struct SketchTransfer {
     externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
-/// Whether a live sketch geometry record is construction geometry. A
-/// `Construction` element states it; a record written without one (`FreeCAD`
-/// 0.21) states it only in the `GeometryMode` bit set of its
-/// `SketchGeometryExtension`, written most significant bit first, where
-/// construction is the second bit from the end.
 fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
     let mut stated = node
         .descendants()
@@ -1738,8 +1780,6 @@ fn validate_sketch_carrier(
     )))
 }
 
-/// An external geometry's reference, its reference index, and its
-/// `ExternalGeometryExtension` flags.
 type ExternalGeometryMetadata = (Option<String>, Option<usize>, Option<u64>);
 
 fn external_geometry_metadata(
@@ -1978,15 +2018,26 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
+fn sketch_entity_id(object: &ObjectRecord, index: usize) -> Result<SketchEntityId, CodecError> {
+    SketchEntityId::mint(design_identity_text(
+        "sketch-entity",
+        object,
+        format_args!(":{}", index + 1),
+    ))
+    .map_err(CodecError::malformed)
+}
+
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
+    external_shapes: &external_projection::ExternalShapes<'_>,
     losses: &mut Vec<LossNote>,
     native: &mut SketchLosses,
 ) -> Result<SketchTransfer, CodecError> {
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
+    let frame = sketch_frame(properties).as_ref().and_then(stated_frame);
     let mut read_entities = Vec::new();
     let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
@@ -2029,12 +2080,7 @@ fn parse_sketch(
                 None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":{}", index + 1),
-                ))
-                .map_err(CodecError::malformed)?,
+                sketch_entity_id(object, index)?,
                 curve,
                 is_construction_geometry(node),
                 Some(geometry.id.clone()),
@@ -2099,12 +2145,25 @@ fn parse_sketch(
                     link_property: None,
                 },
             );
-            read_entities.push(ReadEntity {
-                id: entity_id,
-                geometry: ReadGeometry::External,
-                construction: true,
-                native_ref: Some(references.id.clone()),
-                planar: None,
+            let projected = frame.as_ref().and_then(|sketch_frame| {
+                external_shapes.project(
+                    object.id().as_str(),
+                    sketch_frame,
+                    target_object,
+                    reference.subelements(),
+                )
+            });
+            read_entities.push(match projected {
+                Some(curve) => {
+                    ReadEntity::curve(entity_id, curve, true, Some(references.id.clone()))
+                }
+                None => ReadEntity {
+                    id: entity_id,
+                    geometry: ReadGeometry::External,
+                    construction: true,
+                    native_ref: Some(references.id.clone()),
+                    planar: None,
+                },
             });
         }
     }
@@ -2162,13 +2221,12 @@ fn parse_sketch(
         parameters,
     } = parse_constraints(ctx, object, properties, &index, losses)?;
     note_native_records(&index, &constraints, native);
-    let frame = sketch_frame(properties);
     Ok(SketchTransfer {
         stored: StoredSketch {
             id,
             feature: feature_id(object)?,
             native_ref: Some(object.id().to_owned()),
-            frame: frame.as_ref().and_then(stated_frame),
+            frame,
             entities: read_entities,
             constraints,
         },
@@ -2201,7 +2259,6 @@ impl<'a> EntityIndex<'a> {
     }
 }
 
-/// Notes the elements and the constraints of one sketch that are kept native.
 fn note_native_records(
     entities: &EntityIndex<'_>,
     constraints: &[StoredConstraint],
@@ -2239,7 +2296,6 @@ fn note_native_records(
     }
 }
 
-/// The name of the type of `stored`.
 fn constraint_kind_name(stored: &StoredConstraint) -> &'static str {
     match stored.code {
         Some(code) => constraint_kind(code),
@@ -2248,9 +2304,6 @@ fn constraint_kind_name(stored: &StoredConstraint) -> &'static str {
     }
 }
 
-/// The loci that `operands` of a constraint of type `code` name, and whether
-/// each operand names one. A distance along an axis that has one operand is
-/// from the root point.
 fn constraint_loci(
     code: Option<i64>,
     operands: &[StoredOperand],
@@ -2269,8 +2322,6 @@ fn constraint_loci(
     (loci, complete)
 }
 
-/// Whether the type of `stored` relates the operands it names. A constraint
-/// is kept native where it does not.
 fn relates(stored: &StoredConstraint, entities: &EntityIndex<'_>) -> bool {
     let (loci, complete) = constraint_loci(stored.code, &stored.operands, entities);
     let valued = stored.parameter.is_some();
@@ -2289,25 +2340,20 @@ fn relates(stored: &StoredConstraint, entities: &EntityIndex<'_>) -> bool {
         }
 }
 
-/// Whether the third of `loci` is a line or a point that the other two can be
-/// symmetric about.
 fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     let [_, _, third] = loci else {
         return false;
     };
-    let Some(entity) = entities.by_id.get(locus_entity(third)) else {
+    let Some(entity) = entities.by_id.get(third.entity()) else {
         return false;
     };
     match third {
         SketchLocus::Entity(_) => entity.geometry.is_linear() || entity.geometry.is_point(),
-        // A line segment's mid position and a closed curve's endpoints are
-        // not neutral loci.
         SketchLocus::Center(_) => entity.geometry.admits_center(),
         SketchLocus::Start(_) | SketchLocus::End(_) => !entity.geometry.is_circle(),
     }
 }
 
-/// The text that the metadata of a text constraint states.
 fn has_stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<bool, CodecError> {
     let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
         Ok(metadata) => metadata,
@@ -2320,7 +2366,6 @@ fn has_stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<bool, Code
         .is_some())
 }
 
-/// The placement's origin and axes, as the property stores them.
 #[derive(Clone, Copy)]
 struct ReadFrame {
     origin: Point3,
@@ -2328,8 +2373,6 @@ struct ReadFrame {
     u_axis: Vector3,
 }
 
-/// The frame the placement stores, where its axes normalize: its `x` axis
-/// the stored `u` axis and its `z` axis the stored normal.
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(
         cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
@@ -2338,19 +2381,15 @@ fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
     )
 }
 
-/// The alignment a type-15 constraint stores, read from
-/// `InternalAlignmentType` and its index.
 fn read_alignment(
     node: roxmltree::Node<'_, '_>,
     resolved: &[SketchLocus],
     entities: &EntityIndex<'_>,
 ) -> Option<StoredAlignment> {
-    let helper = locus_entity(resolved.first()?).clone();
-    let parent = locus_entity(resolved.get(1)?).clone();
-    let turned = entities
-        .by_id
-        .get(&parent)
-        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
+    let helper = resolved.first()?.entity().clone();
+    let parent = resolved.get(1)?.entity().clone();
+    let curve = &entities.by_id.get(&parent)?.geometry;
+    let turned = curve.is_turned_ellipse();
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2373,7 +2412,7 @@ fn read_alignment(
             (
                 "BSplineControlPoint",
                 Some(index),
-                DefiningRole::Pole(index),
+                DefiningRole::Pole(curve.pole_index(index)?),
             )
         }
         10 => {
@@ -2381,7 +2420,11 @@ fn read_alignment(
                 .attribute("InternalAlignmentIndex")?
                 .parse::<u32>()
                 .ok()?;
-            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+            (
+                "BSplineKnotPoint",
+                Some(index),
+                DefiningRole::Knot(curve.knot_index(index)?),
+            )
         }
         11 => (
             "ParabolaFocalAxis",
@@ -2441,7 +2484,6 @@ fn builtin_reference_usage(
     Ok((horizontal, vertical, root))
 }
 
-/// Lanes of a sketch B-spline record, as the source states them.
 struct SketchNurbsLanes {
     degree: u32,
     knots: Vec<FiniteReal>,
@@ -2639,9 +2681,6 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
     })
 }
 
-/// The frame of a sketch: its `Placement`, else its `AttachmentOffset`, else
-/// the identity. `None` where the carrier is stored in a form the decoder
-/// cannot read; the product layer gives that carrier up.
 fn sketch_frame(properties: &[&PropertyRecord]) -> Option<ReadFrame> {
     let Some(property) =
         property(properties, "Placement").or_else(|| property(properties, "AttachmentOffset"))
@@ -2746,9 +2785,6 @@ fn bool_property(
     )?))
 }
 
-/// Read an operation enumeration while keeping absence distinct from malformed persistence.
-/// `FreeCAD` constructors provide the legacy default for an absent property; a present property
-/// must use the exact enumeration carrier before its value can select neutral semantics.
 fn enumeration_selector(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -2764,8 +2800,6 @@ fn enumeration_selector(
     )
 }
 
-/// Read an unsigned selector that a property of one of `runtime_types` stores as
-/// an `Integer`, while keeping absence distinct from malformed persistence.
 fn unsigned_selector(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -2790,9 +2824,6 @@ fn unsigned_selector(
     Ok(u64::try_from(value).ok())
 }
 
-/// Read a persisted boolean while keeping absence distinct from malformed persistence.
-/// `FreeCAD` constructors provide the legacy default for an absent property; a present property
-/// must use the exact boolean carrier before its value can select neutral semantics.
 fn bool_selector(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -2885,27 +2916,20 @@ fn parse_constraints(
             ))
         })?;
     let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
-    // `FreeCAD` resolves a constraint name to the first constraint of the
-    // list that stores it.
     let mut bindings = HashMap::new();
     if let Some(engine) = self::property(properties, "ExpressionEngine") {
-        for value in engine.values().iter().filter(|v| v.tag == "Expression") {
-            if let Some(path) = value.attributes.get("path") {
-                bindings.entry(path.as_str()).or_insert_with(|| {
-                    value
-                        .attributes
-                        .get("expression")
-                        .map(|text| (&engine.id, text))
-                });
-            }
+        for entry in engine.bindings() {
+            bindings
+                .entry((entry.dotted, entry.path))
+                .or_insert_with(|| entry.expression.map(|text| (&engine.id, text)));
         }
     }
-    let binding = |path: &str| {
+    let binding = |dotted, path: &str| {
         bindings
-            .get(path)
+            .get(&(dotted, path))
             .copied()
             .flatten()
-            .map(|(id, text)| (id.clone(), text.clone()))
+            .map(|(id, text)| (id.clone(), text.to_owned()))
     };
     let mut first_named = BTreeMap::<&str, usize>::new();
     for (index, node) in records.iter().enumerate() {
@@ -2957,12 +2981,13 @@ fn parse_constraints(
                         })?),
                     };
                     let path = format!("Constraints[{index}]");
-                    let indexed = binding(&path);
+                    let indexed = binding(false, &path);
                     let named = node
                         .attribute("Name")
                         .filter(|name| first_named.get(name) == Some(&index))
-                        .and_then(|name| binding(&format!(".Constraints.{name}")));
+                        .and_then(|name| binding(true, &format!("Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(
@@ -3082,6 +3107,8 @@ fn parse_constraints(
             label_position: finite_attr(node, "LabelPosition"),
             native_ref: Some(property.id.clone()),
             alignment,
+            alignment_type: int_attr(node, "InternalAlignmentType"),
+            alignment_index: int_attr(node, "InternalAlignmentIndex"),
         });
     }
     Ok(ParsedConstraints {
@@ -3090,10 +3117,9 @@ fn parse_constraints(
     })
 }
 
-/// The locus a stored operand names, where the entity it names is in `entities`.
 fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<SketchLocus> {
     match target {
-        OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
+        OperandTarget::Locus(locus) => Some(locus.clone()),
         OperandTarget::Frame(principal) => {
             let suffix = match principal {
                 PrincipalEntity::XAxis => ":reference-horizontal-axis",
@@ -3131,264 +3157,8 @@ fn nonempty_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
 
 fn expression_binding(properties: &[&PropertyRecord], path: &str) -> Option<(String, String)> {
     let engine = property(properties, "ExpressionEngine")?;
-    let value = engine.values().iter().find(|value| {
-        value.tag == "Expression"
-            && value
-                .attributes
-                .get("path")
-                .is_some_and(|value| value == path)
-    });
-    let expression = value.and_then(|value| value.attributes.get("expression"))?;
-    Some((engine.id.clone(), expression.to_owned()))
-}
-
-struct PlacementExpressionParameter<'a> {
-    object: &'a ObjectRecord,
-    axis: &'static str,
-    expression: Option<(String, String)>,
-}
-
-fn append_property_expression_parameters(
-    reads: &mut Vec<StoredParameter>,
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Result<(), CodecError> {
-    let objects_by_name = objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-        .map(|object| (object.name().as_str(), object))
-        .collect::<HashMap<_, _>>();
-    let mut needs = Vec::<PlacementExpressionParameter<'_>>::new();
-    let mut positions = HashMap::<(&str, &'static str), usize>::new();
-
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        let owned = properties_by_owner
-            .get(object.id().as_str())
-            .map_or(&[][..], Vec::as_slice);
-        let Some(engine) = property(owned, "ExpressionEngine") else {
-            continue;
-        };
-        for value in engine
-            .values()
-            .iter()
-            .filter(|value| value.tag == "Expression")
-        {
-            let (Some(path), Some(expression)) = (
-                value.attributes.get("path"),
-                value.attributes.get("expression"),
-            ) else {
-                continue;
-            };
-            if let Some(axis) = path
-                .strip_prefix(".Placement.Base.")
-                .and_then(|axis| match axis {
-                    "x" => Some("x"),
-                    "y" => Some("y"),
-                    "z" => Some("z"),
-                    _ => None,
-                })
-            {
-                request_placement_expression_parameter(
-                    &mut needs,
-                    &mut positions,
-                    object,
-                    axis,
-                    Some((engine.id.as_str(), expression)),
-                );
-            }
-            for (object_name, axis) in placement_component_references(expression) {
-                let Some(referenced_object) = objects_by_name.get(object_name).copied() else {
-                    continue;
-                };
-                request_placement_expression_parameter(
-                    &mut needs,
-                    &mut positions,
-                    referenced_object,
-                    axis,
-                    None,
-                );
-            }
-        }
-    }
-
-    let mut last_ordinals = HashMap::<FeatureId, u32>::new();
-    let mut existing_parameters = HashSet::<(FeatureId, String)>::new();
-    for parameter in reads.iter() {
-        let Some(owner) = parameter.owner.as_ref() else {
-            continue;
-        };
-        last_ordinals
-            .entry(owner.clone())
-            .and_modify(|ordinal| *ordinal = (*ordinal).max(parameter.position))
-            .or_insert(parameter.position);
-        if parameter.name.starts_with("Placement.Base.") {
-            existing_parameters.insert((owner.clone(), parameter.name.clone()));
-        }
-    }
-    for need in needs {
-        let object = need.object;
-        let owner = feature_id(object)?;
-        let name = format!("Placement.Base.{}", need.axis);
-        if !existing_parameters.insert((owner.clone(), name.clone())) {
-            continue;
-        }
-        let Some(owned) = properties_by_owner.get(object.id().as_str()) else {
-            continue;
-        };
-        let Some(placement) = property(owned, "Placement") else {
-            continue;
-        };
-        let Some(frame) = crate::placement::placement_matrix_unreported(placement) else {
-            continue;
-        };
-        let component = match need.axis {
-            "x" => 0,
-            "y" => 1,
-            "z" => 2,
-            _ => return Err(CodecError::malformed("unknown placement expression axis")),
-        };
-        let raw_name = ["Px", "Py", "Pz"][component];
-        let Some(raw_value) = placement
-            .values()
-            .first()
-            .and_then(|value| value.attributes.get(raw_name))
-        else {
-            continue;
-        };
-        let Some(value) = Length::new(frame.rows()[component][3]) else {
-            continue;
-        };
-        let ordinal = last_ordinals
-            .get(&owner)
-            .map_or(Some(0), |ordinal| ordinal.checked_add(1))
-            .ok_or_else(|| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-        last_ordinals.insert(owner.clone(), ordinal);
-        let mut retained = BTreeMap::new();
-        if let Some((native_ref, _)) = &need.expression {
-            retained.insert(
-                cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                native_ref.clone(),
-            );
-        }
-        reads.push(StoredParameter {
-            id: ParameterId::mint(design_identity_text(
-                "parameter",
-                object,
-                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-            ))
-            .map_err(CodecError::malformed)?,
-            owner: Some(owner),
-            position: ordinal,
-            name,
-            expression: need
-                .expression
-                .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
-            value: Some(StoredValue::Length(value)),
-            properties: retained,
-            native_ref: Some(placement.id.clone()),
-        });
-    }
-    Ok(())
-}
-
-fn request_placement_expression_parameter<'a>(
-    needs: &mut Vec<PlacementExpressionParameter<'a>>,
-    positions: &mut HashMap<(&'a str, &'static str), usize>,
-    object: &'a ObjectRecord,
-    axis: &'static str,
-    expression: Option<(&str, &str)>,
-) {
-    let key = (object.id().as_str(), axis);
-    if let Some(index) = positions.get(&key).copied() {
-        if let Some((native_ref, expression)) = expression {
-            if needs[index].expression.is_none() {
-                needs[index].expression = Some((native_ref.to_owned(), expression.to_owned()));
-            }
-        }
-        return;
-    }
-    let expression =
-        expression.map(|(native_ref, expression)| (native_ref.to_owned(), expression.to_owned()));
-    positions.insert(key, needs.len());
-    needs.push(PlacementExpressionParameter {
-        object,
-        axis,
-        expression,
-    });
-}
-
-fn placement_component_references(
-    expression: &str,
-) -> impl Iterator<Item = (&str, &'static str)> + '_ {
-    expression_identifiers(expression)
-        .into_iter()
-        .filter_map(|identifier| {
-            [
-                ("x", ".Placement.Base.x"),
-                ("y", ".Placement.Base.y"),
-                ("z", ".Placement.Base.z"),
-            ]
-            .into_iter()
-            .find_map(|(axis, suffix)| identifier.strip_suffix(suffix).map(|object| (object, axis)))
-        })
-}
-
-fn expression_identifiers(expression: &str) -> Vec<&str> {
-    let bytes = expression.as_bytes();
-    let mut identifiers = Vec::new();
-    let mut cursor = 0;
-    let identifier_len = |text: &str| {
-        text.find(|character: char| !character.is_alphanumeric() && !matches!(character, '_' | '.'))
-            .unwrap_or(text.len())
-    };
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let quote = bytes[cursor];
-            cursor += 1;
-            while cursor < bytes.len() {
-                if bytes[cursor] == b'\\' {
-                    cursor += 1;
-                    if cursor < bytes.len() {
-                        cursor += 1;
-                    }
-                } else if bytes[cursor] == quote {
-                    cursor += 1;
-                    break;
-                } else {
-                    cursor += 1;
-                }
-            }
-            continue;
-        }
-        if bytes[cursor..].starts_with(b"<<") {
-            let Some(end) = expression[cursor + 2..]
-                .find(">>")
-                .map(|offset| cursor + 2 + offset)
-            else {
-                break;
-            };
-            cursor = end + 2;
-            if bytes.get(cursor) == Some(&b'.') {
-                cursor += 1;
-                cursor += identifier_len(&expression[cursor..]);
-            }
-            continue;
-        }
-        let Some(character) = expression[cursor..].chars().next() else {
-            break;
-        };
-        if character.is_alphabetic() || character == '_' {
-            let start = cursor;
-            cursor += identifier_len(&expression[cursor..]);
-            identifiers.push(&expression[start..cursor]);
-            continue;
-        }
-        cursor += character.len_utf8();
-    }
-    identifiers
+    let binding = engine.bindings().find(|binding| binding.path == path)?;
+    Some((engine.id.clone(), binding.expression?.to_owned()))
 }
 
 fn constraint_operands(node: roxmltree::Node<'_, '_>) -> Result<Vec<(i64, i64)>, CodecError> {
@@ -3583,25 +3353,6 @@ fn resolve_operand(
     Ok(entity.geometry.locus(entity.id.clone(), position))
 }
 
-fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
-    }
-}
-
-fn copy_constraint_locus(locus: &SketchLocus) -> SketchLocus {
-    let entity = locus_entity(locus).clone();
-    match locus {
-        SketchLocus::Entity(_) => SketchLocus::Entity(entity),
-        SketchLocus::Start(_) => SketchLocus::Start(entity),
-        SketchLocus::End(_) => SketchLocus::End(entity),
-        SketchLocus::Center(_) => SketchLocus::Center(entity),
-    }
-}
-
 fn constraint_kind(kind: i64) -> &'static str {
     match kind {
         0 => "none",
@@ -3630,20 +3381,11 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
-/// The largest deviation of a stored sketch conic normal from the unit Z axis.
 const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
 
-/// The turn of a sketch conic's `gp_Ax2` frame in the sketch plane.
-///
-/// `FreeCAD` stores a sketch conic with its normal and `AngleXU`, the angle
-/// about that normal from the reference X axis that `gp_Ax2` selects for the
-/// normal to the conic's X axis. The conic's Y axis is the normal crossed with
-/// its X axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {
-    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
     Counterclockwise,
-    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
     Clockwise,
 }
 
@@ -3651,10 +3393,7 @@ impl ConicSense {
     fn read(attributes: &BTreeMap<String, String>) -> (Self, Option<(&'static str, &'static str)>) {
         let component = |name: &str, absent: f64| match attributes.get(name) {
             None => Some(absent),
-            Some(value) => value
-                .parse::<f64>()
-                .ok()
-                .filter(|number| number.is_finite()),
+            Some(value) => crate::native::parse_finite(value),
         };
         let components = [
             ("NormalX", component("NormalX", 0.0)),
@@ -3698,8 +3437,6 @@ impl ConicSense {
         sense
     }
 
-    /// Charge the assumption that a stored axis angle or direction other
-    /// than `AngleXU` is a sketch angle under normal `-Z`.
     fn report_unreflected(self, key: &str, losses: &mut Vec<LossNote>) {
         if self == Self::Clockwise {
             losses.push(FreecadLossCode::SketchConicNormalAssumed.note(format!(
@@ -3708,7 +3445,6 @@ impl ConicSense {
         }
     }
 
-    /// The sketch angle of the conic's X axis for a stored `AngleXU`.
     fn axis_angle(self, angle_xu: f64) -> f64 {
         match self {
             Self::Counterclockwise => angle_xu,
@@ -3964,7 +3700,7 @@ fn preceding_profile_feature_dependencies<'a>(
     payloads: &[ShapePayloadMeta],
     geometry: &cadmpeg_ir::document::Topology,
     feature_order: ProfileFeatureOrder<'a>,
-    cycle_affected: &BTreeSet<String>,
+    in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
 ) -> HashMap<(&'a str, &'a str), FeatureId> {
     #[derive(Clone, Copy)]
@@ -4064,7 +3800,7 @@ fn preceding_profile_feature_dependencies<'a>(
     let mut result = HashMap::with_capacity(objects.len());
     for object in objects {
         let owner = object.id().as_str();
-        if cycle_affected.contains(owner) {
+        if in_cycle.contains(owner) {
             continue;
         }
         let Some(owner_ordinal) = feature_order.ordinals.get(owner) else {
@@ -4075,7 +3811,7 @@ fn preceding_profile_feature_dependencies<'a>(
                 let Some(feature) = wire_features.get(target) else {
                     return;
                 };
-                if cycle_affected.contains(target)
+                if in_cycle.contains(target)
                     || feature_order
                         .ordinals
                         .get(target)
@@ -4172,13 +3908,8 @@ fn vector_list_property(
     if property.type_name != "App::PropertyVectorList" {
         return Ok(None);
     }
-    side_entry_list(ctx, property, entries, "VectorList", 24, |view| {
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ))
-    })
+    Ok(side_entry_list::<3>(ctx, property, entries, "VectorList")?
+        .map(|points| points.into_iter().map(Into::into).collect()))
 }
 
 fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
@@ -4410,73 +4141,41 @@ fn enumeration_label(
             return Ok(None);
         }
     };
-    let root = document.root_element();
-    if !root.has_tag_name("Property") {
-        return Ok(None);
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(integer) = values.next().filter(|value| value.has_tag_name("Integer")) else {
-        return Ok(None);
-    };
-    let custom_list = values.next();
-    if values.next().is_some()
-        || custom_list.is_some_and(|value| !value.has_tag_name("CustomEnumList"))
-    {
-        return Ok(None);
-    }
-    if integer.children().any(|child| child.is_element()) {
-        return Ok(None);
-    }
-    let custom = match integer.attribute("CustomEnum") {
-        None => false,
-        Some("true") => true,
-        Some(_) => return Ok(None),
-    };
-    if custom != custom_list.is_some() {
-        return Ok(None);
-    }
-    let Some(index) = integer
-        .attribute("value")
-        .and_then(|value| value.parse::<usize>().ok())
-    else {
-        return Ok(None);
-    };
-    let Some(custom_list) = custom_list else {
-        return Ok(None);
-    };
-    let Some(count) = custom_list
-        .attribute("count")
-        .and_then(|value| value.parse::<usize>().ok())
-    else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    let mut actual = 0usize;
-    for value in custom_list.children().filter(roxmltree::Node::is_element) {
-        if !value.has_tag_name("Enum") || value.children().any(|child| child.is_element()) {
-            return Ok(None);
-        }
-        let Some(label) = value.attribute("value") else {
-            return Ok(None);
-        };
-        if actual == index {
-            selected = Some(label);
-        }
-        actual += 1;
-    }
-    if actual != count {
-        return Ok(None);
-    }
-    Ok(selected.map(ToOwned::to_owned))
+    Ok(crate::enumeration::read(document.root_element())
+        .ok()
+        .and_then(|stored| stored.label)
+        .map(str::to_owned))
 }
 
 fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &HashMap<&str, &ObjectRecord>,
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    references: DesignReferenceGraph<'_>,
+    edges: axis_line::Edges,
+) -> Result<Option<axis_line::ReadAxis>, CodecError> {
+    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+        return Ok(Some(axis_line::ReadAxis {
+            origin,
+            direction,
+            pick: operand::ReadLinePick::None,
+        }));
+    }
+    let property = required!(property(properties, name));
+    axis_line::selected_axis(ctx, property, references, edges)
+}
+
+fn frame_axis_reference(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+    let DesignReferenceGraph {
+        objects,
+        properties_by_owner,
+        ..
+    } = references;
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
@@ -4661,55 +4360,37 @@ fn numeric_list(
     if property.type_name != "App::PropertyFloatList" {
         return Ok(None);
     }
-    side_entry_list(ctx, property, entries, "FloatList", 8, |view| {
-        view.f64_le().and_then(FiniteReal::new)
-    })
+    Ok(
+        side_entry_list::<1>(ctx, property, entries, "FloatList")?.map(|values| {
+            values
+                .into_iter()
+                .flatten()
+                .filter_map(FiniteReal::new)
+                .collect()
+        }),
+    )
 }
 
-/// The records of the side entry a `root_tag` list property names: a `u32`
-/// count, then that many `stride`-byte records that `read` admits.
-fn side_entry_list<T>(
+fn side_entry_list<const N: usize>(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &HashMap<&str, &[u8]>,
     root_tag: &str,
-    stride: usize,
-    mut read: impl FnMut(&mut View<'_>) -> Option<T>,
-) -> Result<Option<Vec<T>>, CodecError> {
-    direct_root(ctx, property, root_tag, |root| -> Result<_, CodecError> {
-        let Some(file) = root.attribute("file") else {
-            return Ok(None);
-        };
+) -> Result<Option<Vec<FiniteVector<N>>>, CodecError> {
+    let read = |root: roxmltree::Node<'_, '_>| {
+        let file = root.attribute("file")?;
         if file.is_empty() {
-            return Ok(property.side_entries().is_empty().then(Vec::new));
+            return property.side_entries().is_empty().then(Vec::new);
         }
         if property.side_entries() != [file] {
-            return Ok(None);
+            return None;
         }
-        let Some(data) = entries.get(file).copied() else {
-            return Ok(None);
-        };
-        let mut view = View::over_retained(data);
-        let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-            return Ok(None);
-        };
-        if count > MAX_SKETCH_RECORDS
-            || view
-                .counted(cadmpeg_core::decode::u64_from_index(count), stride)
-                .is_none()
-        {
-            return Ok(None);
-        }
-        let mut values = Vec::new();
-        for _ in 0..count {
-            let Some(value) = read(&mut view) else {
-                return Ok(None);
-            };
-            values.push(value);
-        }
-        Ok(view.is_empty().then_some(values))
-    })?
-    .unwrap_or(Ok(None))
+        let data = entries.get(file).copied()?;
+        crate::real_list::read(View::over_retained(data))
+            .ok()
+            .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
+    };
+    Ok(direct_root(ctx, property, root_tag, read)?.flatten())
 }
 
 fn feature_id(object: &ObjectRecord) -> Result<FeatureId, CodecError> {
@@ -4889,15 +4570,11 @@ fn is_chamfer(kind: &str) -> bool {
 /// `Shape` of a datum, which is its display shape (§6.2). A Body shows its
 /// `Tip` result through its own `Shape`.
 pub(crate) struct IntermediatePayload<'a> {
-    /// The payload.
     pub(crate) payload: &'a ShapePayloadMeta,
-    /// The object that stores it.
     pub(crate) owner: &'a str,
-    /// The name of its shape property.
     pub(crate) property: &'a str,
 }
 
-/// The document's intermediate payloads, in payload order.
 pub(crate) fn intermediate_payloads<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
@@ -4923,8 +4600,6 @@ pub(crate) fn intermediate_payloads<'a>(
         .collect()
 }
 
-/// The objects whose `Shape` is an intermediate payload: every member of a
-/// `PartDesign::Body`, and every datum.
 pub(crate) fn intermediate_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
@@ -4959,20 +4634,15 @@ pub(crate) fn intermediate_shape_owners<'a>(
     members
 }
 
-/// Whether shape property `property` holds an intermediate payload, where
-/// `owners` are the [`intermediate_shape_owners`].
 pub(crate) fn holds_intermediate(property: &PropertyRecord, owners: &HashSet<&str>) -> bool {
     property.name != "Shape" || owners.contains(property.owner.as_str())
 }
 
-/// Mark the bodies of the intermediate payloads as not displayed. This runs
-/// after GUI transfer, so these structural roles win over stored member
-/// visibility.
 pub(crate) fn hide_intermediate_bodies(
     ir: &mut cadmpeg_ir::CadIr,
     intermediate: &[IntermediatePayload<'_>],
 ) {
-    let hidden = crate::gui::select_shape_bodies(
+    let hidden = crate::gui::shape_index::select_shape_bodies(
         ir,
         intermediate
             .iter()
@@ -5013,6 +4683,17 @@ fn is_body(kind: &str) -> bool {
 fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
+
+fn is_feature_object(
+    object: &ObjectRecord,
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+) -> bool {
+    is_design_object(&object.type_name)
+        || properties_by_owner
+            .get(object.id().as_str())
+            .is_some_and(|owned| draft::is_feature(object, owned))
+}
+
 pub(crate) fn is_design_object(kind: &str) -> bool {
     is_spreadsheet(kind)
         || is_body(kind)
@@ -5048,9 +4729,7 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 
 #[cfg(test)]
 mod spreadsheet_tests {
-    use cadmpeg_ir::design::spreadsheet::{CellAddress, SpreadsheetRange};
-
-    use super::{cell_address, merged_range, offset_cell_address, range_contains_address};
+    use super::{cell_address, merged_range, offset_cell_address};
 
     #[test]
     fn ignores_nonpositive_spans_in_the_neutral_spreadsheet_projection() {
@@ -5061,20 +4740,6 @@ mod spreadsheet_tests {
             let document = roxmltree::Document::parse(xml).expect("cell XML");
             assert_eq!(merged_range(document.root_element()).unwrap(), None);
         }
-    }
-
-    #[test]
-    fn detects_cells_covered_by_a_merged_range() {
-        let range = SpreadsheetRange::new(
-            CellAddress::parse("A1").expect("A1"),
-            CellAddress::parse("I2").expect("I2"),
-        )
-        .expect("A1:I2");
-
-        assert!(range_contains_address(&range, "B1"));
-        assert!(range_contains_address(&range, "I2"));
-        assert!(!range_contains_address(&range, "J1"));
-        assert!(!range_contains_address(&range, "A3"));
     }
 
     #[test]

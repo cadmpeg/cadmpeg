@@ -66,7 +66,6 @@ impl<'a> SchemaToken<'a> {
         self.value
     }
 
-    /// Exclusive byte end of the token in the supplied prologue.
     #[must_use]
     pub(crate) const fn end(self) -> usize {
         self.offset + self.value.len()
@@ -94,11 +93,6 @@ pub fn find_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
         })
 }
 
-/// Find a complete schema token whose byte length immediately precedes it.
-///
-/// The windowed transmit-header reading takes the token this way. The declared
-/// length bounds the token even when the first record begins with an ASCII
-/// token character.
 #[must_use]
 pub(crate) fn find_u8_length_prefixed_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
     prologue
@@ -119,7 +113,6 @@ fn schema_token(prologue: &[u8], offset: usize, end: usize) -> Option<SchemaToke
     Some(SchemaToken { value, offset })
 }
 
-/// The shared token grammar: `SCH_` and at least one more token byte.
 fn is_schema_token(bytes: &[u8]) -> bool {
     bytes.len() > 4
         && bytes.starts_with(b"SCH_")
@@ -203,10 +196,6 @@ impl std::fmt::Display for Carrier {
     }
 }
 
-/// Registry row named by one schema token, or the residual row.
-///
-/// Identity comes from this shared schema-token map so hosts cannot disagree
-/// about the identity of the same declaration.
 fn schema_row(schema: &str) -> DialectId {
     if schema.eq_ignore_ascii_case("SCH_SW_33103_11000") {
         PARASOLID_SCH_SW_33103
@@ -232,10 +221,10 @@ fn schema_row(schema: &str) -> DialectId {
 #[must_use]
 pub fn classify_layer(
     schema: OwnedSchemaToken,
-    carrier: Carrier,
+    carrier: &Carrier,
     instance: LayerInstance,
     verified: &[DialectId],
-) -> ClassifiedLayer {
+) -> DialectMatch {
     let id = schema_row(schema.value());
     let declared = BTreeMap::from([
         (cadmpeg_core::nonblank_const!(DECLARED_SCHEMA), schema.0),
@@ -250,85 +239,51 @@ pub fn classify_layer(
         DialectMatch::residual(id)
     }
     .with_declared(declared);
-    let matched = match instance {
+    match instance {
         LayerInstance::Sole => matched,
         LayerInstance::Tagged => matched.with_instance(carrier.to_string()),
-    };
-    ClassifiedLayer { matched, carrier }
-}
-
-/// One classified Parasolid layer and the carrier it was read from.
-///
-/// A sole layer carries no instance tag, so the carrier is not recoverable from
-/// the match alone; it is a field here rather than a lookup or a placeholder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClassifiedLayer {
-    matched: DialectMatch,
-    carrier: Carrier,
-}
-
-impl ClassifiedLayer {
-    /// Consumes the layer, yielding the match alone.
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn into_matched(self) -> DialectMatch {
-        self.matched
     }
 }
 
-/// Classify every Parasolid carrier in one host document.
+/// What a host document's reader must learn about its Parasolid layers. Each
+/// host reports the messages under its own loss codes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LayerReport {
+    /// One message for each layer that repeats the identity of an earlier one.
+    pub collisions: Vec<String>,
+    /// One message for each layer whose schema grammar the host did not verify.
+    pub unverified: Vec<String>,
+}
+
+/// Classify every Parasolid stream of one host document into `layers`.
 ///
-/// A lone layer needs no instance. Several layers use their carrier paths as
-/// stable instance keys, so hosts cannot disagree about when identity needs a
+/// A lone stream needs no layer instance. Several streams use their carrier
+/// paths as instances, so hosts cannot disagree about when identity needs a
 /// disambiguator.
 #[must_use]
-pub fn extra_layers(
+pub fn add_layers(
+    layers: &mut DialectLayers,
     streams: Vec<(OwnedSchemaToken, Carrier)>,
     verified: &[DialectId],
-) -> Vec<ClassifiedLayer> {
+) -> LayerReport {
     let instance = if streams.len() > 1 {
         LayerInstance::Tagged
     } else {
         LayerInstance::Sole
     };
-    streams
-        .into_iter()
-        .map(|(schema, carrier)| classify_layer(schema, carrier, instance, verified))
-        .collect()
-}
-
-/// Adds classified Parasolid layers and reports every uniqueness collision.
-///
-/// Hosts own their loss-code vocabulary. This helper owns the shared layer-set
-/// operation and its explanation so two hosts cannot describe the same
-/// Parasolid collision differently.
-#[must_use]
-pub fn push_extras(
-    layers: &mut DialectLayers,
-    extras: impl IntoIterator<Item = ClassifiedLayer>,
-) -> Vec<String> {
-    let mut collisions = Vec::new();
-    for layer in extras {
-        let ClassifiedLayer { matched, carrier } = layer;
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = layers.insert(matched)
-        {
-            collisions.push(format!(
-                "the container produced a duplicate {} dialect layer at carrier {carrier}; \
-                 the later classification was omitted",
-                rejected.format()
-            ));
+    let mut report = LayerReport::default();
+    for (schema, carrier) in streams {
+        let layer = classify_layer(schema, &carrier, instance, verified);
+        let unverified = unverified_message(&layer);
+        match layers.insert(layer) {
+            Ok(()) => report.unverified.extend(unverified),
+            Err(duplicate) => report.collisions.push(duplicate.omission("the container")),
         }
     }
-    collisions
+    report
 }
 
-/// Explain why a Parasolid layer was admitted without verification.
-///
-/// Host codecs own their loss vocabulary. This helper owns the interpretation
-/// of the declarations produced by [`classify_layer`], so every host wraps the
-/// same kernel fact in its codec-specific loss code.
-#[must_use]
-pub fn unverified_message(matched: &DialectMatch) -> Option<String> {
+fn unverified_message(matched: &DialectMatch) -> Option<String> {
     if matched.format() != FORMAT
         || !matches!(
             matched.admission(),
@@ -373,9 +328,8 @@ mod tests {
         FORMAT, PARASOLID_FORMAT_13006, PARASOLID_SCH_SW_32001, PARASOLID_SCH_SW_33103,
     };
     use super::{
-        classify_layer, extra_layers, find_schema_token, find_u8_length_prefixed_schema_token,
-        push_extras, unverified_message, Carrier, OwnedSchemaToken, DECLARED_CARRIER,
-        DECLARED_SCHEMA,
+        add_layers, classify_layer, find_schema_token, find_u8_length_prefixed_schema_token,
+        unverified_message, Carrier, OwnedSchemaToken, DECLARED_CARRIER, DECLARED_SCHEMA,
     };
 
     const ALL_ROWS: [DialectId; 3] = [
@@ -433,15 +387,15 @@ mod tests {
         ] {
             let matched = classify_layer(
                 token(schema),
-                carrier("stream@12"),
+                &carrier("stream@12"),
                 LayerInstance::Sole,
                 &ALL_ROWS,
             );
-            assert_eq!(matched.matched.dialect().as_str(), expected);
-            assert_eq!(matched.matched.admission(), &Admission::Admitted);
-            assert_eq!(matched.matched.declared()[DECLARED_SCHEMA], schema);
-            assert_eq!(matched.matched.declared()[DECLARED_CARRIER], "stream@12");
-            assert_eq!(matched.matched.instance(), None);
+            assert_eq!(matched.dialect().as_str(), expected);
+            assert_eq!(matched.admission(), &Admission::Admitted);
+            assert_eq!(matched.declared()[DECLARED_SCHEMA], schema);
+            assert_eq!(matched.declared()[DECLARED_CARRIER], "stream@12");
+            assert_eq!(matched.instance(), None);
         }
     }
 
@@ -449,75 +403,81 @@ mod tests {
     fn residual_schemas_use_residual_admission_without_a_substitution() {
         let matched = classify_layer(
             token("SCH_TEST_1_9999"),
-            carrier("block@7:body+3"),
+            &carrier("block@7:body+3"),
             LayerInstance::Tagged,
             &ALL_ROWS,
         );
 
-        assert_eq!(matched.matched.dialect().as_str(), "parasolid:unknown");
-        assert_eq!(matched.matched.admission(), &Admission::Residual);
-        assert_eq!(
-            matched.matched.declared()[DECLARED_SCHEMA],
-            "SCH_TEST_1_9999"
-        );
-        assert_eq!(
-            matched.matched.declared()[DECLARED_CARRIER],
-            "block@7:body+3"
-        );
-        assert_eq!(matched.matched.instance(), Some("block@7:body+3"));
-        let message =
-            unverified_message(&matched.matched).expect("residual layer explains its recovery");
+        assert_eq!(matched.dialect().as_str(), "parasolid:unknown");
+        assert_eq!(matched.admission(), &Admission::Residual);
+        assert_eq!(matched.declared()[DECLARED_SCHEMA], "SCH_TEST_1_9999");
+        assert_eq!(matched.declared()[DECLARED_CARRIER], "block@7:body+3");
+        assert_eq!(matched.instance(), Some("block@7:body+3"));
+        let message = unverified_message(&matched).expect("residual layer explains its recovery");
         assert!(message.contains("SCH_TEST_1_9999"));
         assert!(message.contains("block@7:body+3"));
     }
 
+    fn host_layers() -> DialectLayers {
+        DialectLayers::of(DialectMatch::admitted(
+            DialectId::parse("nx:splmsstr").expect("valid host dialect id"),
+        ))
+    }
+
     #[test]
     fn several_layers_receive_carrier_instances() {
-        let layers = extra_layers(
+        let mut layers = host_layers();
+        let report = add_layers(
+            &mut layers,
             vec![
                 (token("SCH_SW_33103_11000"), carrier("stream@12")),
                 (token("SCH_TEST_1_9999"), carrier("stream@48")),
             ],
             &ALL_ROWS,
         );
-        assert_eq!(layers[0].matched.instance(), Some("stream@12"));
-        assert_eq!(layers[1].matched.instance(), Some("stream@48"));
+        let instances: Vec<_> = layers.iter().skip(1).map(DialectMatch::instance).collect();
+        assert_eq!(instances, [Some("stream@12"), Some("stream@48")]);
+        assert!(report.collisions.is_empty());
+        assert_eq!(report.unverified.len(), 1);
+        assert!(report.unverified[0].contains("stream@48"));
 
-        let one = extra_layers(
+        let mut one = host_layers();
+        let report = add_layers(
+            &mut one,
             vec![(token("SCH_SW_33103_11000"), carrier("stream@12"))],
             &ALL_ROWS,
         );
-        assert_eq!(one[0].matched.instance(), None);
+        assert_eq!(one.iter().nth(1).and_then(DialectMatch::instance), None);
+        assert_eq!(report, super::LayerReport::default());
     }
 
     #[test]
-    fn push_extras_preserves_the_first_layer_and_reports_later_collisions() {
-        let mut layers = DialectLayers::of(DialectMatch::admitted(
-            DialectId::parse("nx:splmsstr").expect("valid host dialect id"),
-        ));
+    fn add_layers_preserves_the_first_layer_and_reports_later_collisions() {
+        let mut layers = host_layers();
         let first = classify_layer(
             token("SCH_SW_33103_11000"),
-            carrier("stream@12"),
-            LayerInstance::Tagged,
-            &[],
-        );
-        let later = classify_layer(
-            token("SCH_SW_32001_11000"),
-            carrier("stream@12"),
+            &carrier("stream@12"),
             LayerInstance::Tagged,
             &[],
         );
 
-        let collisions = push_extras(&mut layers, [first.clone(), later]);
-
-        assert_eq!(layers.iter().skip(1).collect::<Vec<_>>(), [&first.matched]);
-        assert_eq!(
-            collisions,
-            [
-                "the container produced a duplicate parasolid dialect layer at carrier stream@12; \
-              the later classification was omitted"
-            ]
+        let report = add_layers(
+            &mut layers,
+            vec![
+                (token("SCH_SW_33103_11000"), carrier("stream@12")),
+                (token("SCH_SW_32001_11000"), carrier("stream@12")),
+            ],
+            &[],
         );
+
+        assert_eq!(layers.iter().skip(1).collect::<Vec<_>>(), [&first]);
+        assert_eq!(report.collisions.len(), 1);
+        assert!(
+            report.collisions[0].contains("stream@12"),
+            "{}",
+            report.collisions[0]
+        );
+        assert_eq!(report.unverified.len(), 1);
     }
 
     #[test]
@@ -531,11 +491,10 @@ mod tests {
         .map(|schema| {
             classify_layer(
                 token(schema),
-                carrier("carrier"),
+                &carrier("carrier"),
                 LayerInstance::Sole,
                 &ALL_ROWS,
             )
-            .matched
             .dialect()
             .to_string()
         })
@@ -551,16 +510,15 @@ mod tests {
     fn a_known_row_can_be_identified_without_claiming_host_verification() {
         let matched = classify_layer(
             token("SCH_3501171_35102_13006"),
-            carrier("stream@12"),
+            &carrier("stream@12"),
             LayerInstance::Sole,
             &[PARASOLID_SCH_SW_33103],
         );
 
-        assert_eq!(matched.matched.dialect().as_str(), "parasolid:format-13006");
-        assert_eq!(matched.matched.admission(), &Admission::Residual);
-        let message =
-            unverified_message(&matched.matched).expect("unverified row explains its admission");
-        assert!(message.contains("host did not verify"));
-        assert!(message.contains("parasolid:format-13006"));
+        assert_eq!(matched.dialect().as_str(), "parasolid:format-13006");
+        assert_eq!(matched.admission(), &Admission::Residual);
+        let message = unverified_message(&matched).expect("unverified row explains its admission");
+        assert!(message.contains("SCH_3501171_35102_13006"), "{message}");
+        assert!(message.contains("parasolid:format-13006"), "{message}");
     }
 }

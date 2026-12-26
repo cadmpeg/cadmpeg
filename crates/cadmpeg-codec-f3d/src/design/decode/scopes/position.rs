@@ -1,25 +1,25 @@
-use super::assembly_operand_paths::{exact_position_operand_path, StreamTypes};
-use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
+use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::position::{
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
-/// The operation base type of the scope classes. Its version selects the end of
-/// the Position suffix.
 const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -35,16 +35,14 @@ pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<DesignPositionVersion> {
-    let (guid, version) = types.get(&u64::from(scope.record_index))?;
+    let (guid, version) = types.get(u64::from(scope.record_index))?;
     guid.eq_ignore_ascii_case(TYPE_GUID)
-        .then(|| DesignPositionVersion::try_from(*version).ok())
+        .then(|| DesignPositionVersion::try_from(version).ok())
         .flatten()
 }
 
-/// The version of the operation base type, when the segment has one type row for
-/// it.
 pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Option<u32> {
     let mut rows = rows.values().filter(|row| {
         row.type_guid
@@ -67,8 +65,6 @@ pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u
 /// operation base type.
 const LONG_SUFFIX_ZEROS: usize = suffix::ZERO_TAIL_VALUE.len();
 
-/// Whether the target reference of `row` stores the text of a type GUID after
-/// its record index.
 fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
     usize::try_from(row.target.offset)
         .ok()
@@ -77,23 +73,54 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
         == Some(suffix::IDENTITY_LENGTH_VALUE)
 }
 
+fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
+    let is = |record: u64, expected: &str| {
+        types
+            .get(record)
+            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(expected))
+    };
+    let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);
+    positions
+        .rows
+        .iter()
+        .all(|row| is(u64::from(row.target.value), WIDE_PATH_LOCATOR_TYPE_GUID))
+        && joints
+            .flat_map(|joint| {
+                joint
+                    .references
+                    .iter()
+                    .zip([JOINT_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID])
+            })
+            .all(|(reference, expected)| {
+                reference
+                    .local()
+                    .is_some_and(|(target, _)| is(target, expected))
+            })
+}
+
 /// The loss for the assumptions that read `positions` (DR-4471).
 pub(super) fn assumptions(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
+    let registered = names_registered_records(positions, types);
     let mut assumed = Vec::new();
     match (&positions.prefix, positions.class_version) {
         (None, _) => assumed.push(
             "the one row is read at its fixed place, with its path locator, after a prefix that is not read".to_owned(),
         ),
-        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
-            "the prefix, the rows, the suffix and each path locator that is read have the layout of class version {}",
-            u32::from(positions.class_version)
-        )),
+        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => {
+            if !registered {
+                assumed.push(format!(
+                    "a row or a joint of class version {} names a record of another type than that of its slot",
+                    u32::from(positions.class_version)
+                ));
+            }
+        }
         (Some(prefix), DesignPositionVersion::V6) => {
-            if prefix.flag {
+            if prefix.flag && !registered {
                 assumed
                     .push("the set flag byte adds a zero word before the joint count".to_owned());
             }
@@ -129,8 +156,6 @@ pub(super) fn assumptions(
     })
 }
 
-/// The loss for those of `records`, the Position records of one stream, that no
-/// scope of the stream reads.
 pub(super) fn records_without_scope(
     records: impl Iterator<Item = u32>,
     scopes: &[DesignParameterScope],
@@ -147,8 +172,6 @@ pub(super) fn records_without_scope(
     )))
 }
 
-/// The result of `reading`, whose charges stay only when it reads the rows. A
-/// budget that refuses a charge leaves the Position unread.
 fn attempt(
     ctx: &DecodeContext<'_>,
     reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<DesignCapturedPositions>, CodecError>,
@@ -214,8 +237,6 @@ pub(in crate::design) fn decode(
     }
 }
 
-/// `positions` with the operand path of each row target; `None` when the record
-/// does not fill its scope.
 fn with_paths(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -250,7 +271,6 @@ fn with_paths(
     Ok(positions.valid_for_scope(scope).then_some(positions))
 }
 
-/// The `count` rows that fill `view`.
 fn read_rows(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -283,14 +303,12 @@ fn read_rows(
     Ok(view.is_empty().then_some(rows))
 }
 
-/// The offset of the null GUID text whose Position suffix ends at `end`.
 fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> Option<usize> {
     suffix_zero_counts(operation_base)
         .iter()
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-/// The offset of the null GUID text that `zeros` zero bytes before `end` follow.
 fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
     let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
@@ -305,8 +323,6 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
     (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
 }
 
-/// Whether an empty reference table counted at `count_at` follows a Position
-/// suffix.
 pub(super) fn empty_reference_table_at(
     bytes: &[u8],
     count_at: usize,
@@ -316,8 +332,6 @@ pub(super) fn empty_reference_table_at(
         && suffix_identity_at(bytes, count_at, operation_base).is_some()
 }
 
-/// The end of the rows of a scope whose reference count is at the end of
-/// `bytes`.
 fn rows_end(
     bytes: &[u8],
     version: DesignPositionVersion,
@@ -333,7 +347,6 @@ fn rows_end(
     }
 }
 
-/// The prefix, the view that starts at the first row, and the row count.
 fn read_prefix<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -398,9 +411,7 @@ fn single_row<'a>(
     Some((view, count))
 }
 
-/// Two null references, the selector, and the freedom count.
 const JOINT_MIN_LEN: usize = 2 + 4 + 4;
-/// A freedom with a null reference.
 const FREEDOM_MIN_LEN: usize = FREEDOM_FIXED_LEN + 1;
 
 fn read_joint(
@@ -429,7 +440,6 @@ fn read_joint(
     })
 }
 
-/// Charge one record of a joint list and the text of its `encoded` bytes.
 fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
     ctx.retain_bytes(
         u64_from_index(std::mem::size_of::<T>() + 2 * encoded),

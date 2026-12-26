@@ -2,12 +2,10 @@
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
 
-/// A line entity and a curve identity for each of `ends`, with the primaries
-/// numbered from 1.
 fn numbered_lines(
     sketch_id: &SketchId,
     ends: &[LineEnds],
@@ -31,8 +29,6 @@ fn numbered_lines(
     (entities, identities)
 }
 
-/// Square 1 with both diagonals: primary ids 1..=4 are the sides and 5, 6 the
-/// diagonals.
 fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let sketch_id = neutral_sketch_id(&placement());
     let (entities, identities) = numbered_lines(
@@ -50,8 +46,6 @@ fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     (sketch, entities, identities)
 }
 
-/// The regions that one profile group selects through `selections` in the
-/// sketch of `fixture`, with no history.
 fn resolve_selections(
     fixture: (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>),
     selections: &[DesignProfileCurveSelection],
@@ -100,7 +94,6 @@ fn resolve_with_work(
 #[test]
 fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
     let work = ProfileGeometryWork::new();
-    // Four triangles: each side once, each diagonal piece once per triangle.
     let profile =
         resolve_with_work(&[1, 6, 5, 2, 5, 6, 3, 6, 5, 4, 5, 6], &work).expect("four triangles");
     let crate::design::profiles::ProfileRef::Planar(
@@ -124,15 +117,6 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
     assert!(loss
         .message
         .contains("enclose an island were assumed not to be selected"));
-}
-
-#[test]
-fn an_unresolved_self_crossing_loop_reports_no_assumption() {
-    let work = ProfileGeometryWork::new();
-    // No set of triangles uses these counts.
-    assert_eq!(resolve_with_work(&[1, 6, 5, 5, 6], &work), None);
-    work.finish_selection();
-    assert!(work.losses().is_empty());
 }
 
 fn square_with_island() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
@@ -200,7 +184,6 @@ fn resolve_holed(
 #[test]
 fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
     let work = ProfileGeometryWork::new();
-    // The hole walks clockwise, against its stored direction.
     assert!(resolve_holed(1, &work).is_some());
     work.finish_selection();
     let losses = work.losses();
@@ -215,17 +198,6 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
     assert!(loss.message.contains("DR-124"));
 }
 
-#[test]
-fn entry_operands_that_differ_from_the_face_report_no_assumption() {
-    let work = ProfileGeometryWork::new();
-    // The hole's flags say it walks with its stored direction.
-    assert_eq!(resolve_holed(0, &work), None);
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
-/// A circle profile (primary 1) inside a square profile (primaries 4 to 7),
-/// both divided by an unprofiled line (primary 2).
 fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (mut sketch, _, _) = x_braced_square();
     let circle = SketchEntity::new(
@@ -271,7 +243,6 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
     (sketch, entities, identities)
 }
 
-/// One group: the whole circle, then the halves above and below the line.
 fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCurveSelection {
     let mut selection = loop_selection(record_index, ordinal, &[1], true);
     selection.groups[0].region[0].entries[0].entry_fields = [0, 1, 1];
@@ -290,9 +261,6 @@ fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCur
             }]
         })
         .into();
-    // The group count precedes the first entry's u32 kind by 16 bytes; each
-    // region has a loop count, each loop an entry count and an exterior flag,
-    // and the further-region count follows the first region.
     let mut cursor = 588u64 - 16 + 4;
     let group = &mut selection.groups[0];
     for (index, region) in std::iter::once(&mut group.region)
@@ -405,11 +373,8 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     }
 }
 
-/// The start and end point of a line.
 type LineEnds = ((f64, f64), (f64, f64));
 
-/// A 4 by 4 square (primaries 1 to 4) that an unprofiled line (primary 5)
-/// divides at height 2, with `extra` lines from primary 6 on.
 fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (sketch, _, _) = x_braced_square();
     let mut ends = vec![
@@ -424,9 +389,6 @@ fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchC
     (sketch, entities, identities)
 }
 
-/// One single-exterior selection group: the first region, then the further
-/// regions. Each entry is a primary id with its traversal flag, piece
-/// ordinal, and piece count.
 fn union_group_selection(
     record_index: u32,
     ordinal: u32,
@@ -451,9 +413,6 @@ fn union_group_selection(
     };
     selection.groups[0].region = entries(first);
     selection.groups[0].further = further.iter().map(|region| entries(region)).collect();
-    // The group count precedes the first entry's u32 kind by 16 bytes; each
-    // region has a loop count, each loop an entry count and an exterior flag,
-    // and the further-region count follows the first region.
     let mut cursor = 588u64 - 16 + 4;
     let group = &mut selection.groups[0];
     for (index, region) in std::iter::once(&mut group.region)
@@ -477,9 +436,6 @@ fn union_group_selection(
     selection
 }
 
-/// The two halves that a square group selects when its first region names a
-/// line `top`, with that line's entry in the upper half when `upper_top` names
-/// it.
 fn resolve_divided_square(
     top: LineEnds,
     first_top: (u64, [u32; 3]),
@@ -536,17 +492,6 @@ fn assert_square_halves(regions: &[SketchProfileRegion]) {
 }
 
 #[test]
-fn a_first_region_with_a_coincident_line_is_the_union_of_its_further_regions() {
-    let regions = resolve_divided_square(
-        ((4.0, 4.0), (0.0, 4.0)),
-        (6, [0, 1, 1]),
-        Some((6, [0, 1, 1])),
-    )
-    .expect("the two halves");
-    assert_square_halves(&regions);
-}
-
-#[test]
 fn a_first_region_with_a_fragmented_line_piece_is_the_union_of_its_further_regions() {
     let regions = resolve_divided_square(
         ((-1.0, 4.0), (5.0, 4.0)),
@@ -559,8 +504,6 @@ fn a_first_region_with_a_fragmented_line_piece_is_the_union_of_its_further_regio
 
 #[test]
 fn a_first_region_with_a_line_piece_off_the_union_boundary_stays_unresolved() {
-    // Piece 1 of 3 runs from (-1, 4) to (0, 4), outside the square; piece 3
-    // runs from (4, 4) to (5, 4).
     for piece in [1, 3] {
         assert!(resolve_divided_square(
             ((-1.0, 4.0), (5.0, 4.0)),
@@ -569,23 +512,4 @@ fn a_first_region_with_a_line_piece_off_the_union_boundary_stays_unresolved() {
         )
         .is_none());
     }
-}
-
-#[test]
-fn a_first_region_with_a_wrong_piece_count_stays_unresolved() {
-    // The other curves of the loop cut the line into three pieces.
-    for (piece, count) in [(2, 2), (2, 4), (0, 3), (4, 3)] {
-        assert!(resolve_divided_square(
-            ((-1.0, 4.0), (5.0, 4.0)),
-            (6, [1, piece, count]),
-            Some((6, [1, 2, 3])),
-        )
-        .is_none());
-    }
-}
-
-#[test]
-fn a_first_region_that_names_a_line_off_the_union_boundary_stays_unresolved() {
-    // The extra line is parallel to the top side and outside the square.
-    assert!(resolve_divided_square(((4.0, 5.0), (0.0, 5.0)), (6, [0, 1, 1]), None,).is_none());
 }

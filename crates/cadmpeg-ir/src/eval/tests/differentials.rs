@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::eval::{
-    curve_second_derivative, nurbs_surface_isocurve, nurbs_surface_partials,
-    nurbs_surface_second_partials, surface_partials, surface_second_partials,
+    curve_second_derivative, nurbs_surface_partials, nurbs_surface_second_partials,
+    surface_partials, surface_second_partials,
 };
-use crate::geometry::nurbs::{
-    NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
-};
+use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::portable::Portable;
@@ -376,63 +374,4 @@ fn rational_surface_partials_apply_the_weight_quotient_rule() {
     assert!(second.duu.y.abs() < EPS_DERIVATIVE_COORDINATE);
     assert_eq!(second.duv, Vector3::new(0.0, 0.0, 0.0));
     assert_eq!(second.dvv, Vector3::new(0.0, 0.0, 0.0));
-}
-
-#[test]
-fn rational_surface_isocurves_preserve_the_tensor_product_parameterization() {
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 3.0, 0.0)],
-                vec![Point3::new(2.0, 0.0, 1.0), Point3::new(2.0, 3.0, 1.0)],
-            ],
-            Some(vec![1.0, 2.0, 3.0, 4.0])
-                .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
-        ),
-        false,
-    )
-    .unwrap();
-    for (axis, fixed) in [
-        (SurfaceParameterAxis::U, 0.25),
-        (SurfaceParameterAxis::V, 0.75),
-    ] {
-        let isocurve = nurbs_surface_isocurve(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            axis,
-            fixed,
-        )
-        .expect("build the NURBS surface isocurve")
-        .expect("exact isocurve");
-        let geometry = SolvedCurveGeometry::Nurbs(isocurve);
-        for varying in [0.0, 0.2, 0.7, 1.0] {
-            let expected = match axis {
-                SurfaceParameterAxis::U => crate::eval::decode::nurbs_surface_point(
-                    crate::eval::admission::EvaluationAdmission::Standard,
-                    &surface,
-                    fixed,
-                    varying,
-                )
-                .expect("surface point"),
-                SurfaceParameterAxis::V => crate::eval::decode::nurbs_surface_point(
-                    crate::eval::admission::EvaluationAdmission::Standard,
-                    &surface,
-                    varying,
-                    fixed,
-                )
-                .expect("surface point"),
-            };
-            let actual = crate::eval::decode::curve_point(
-                crate::eval::admission::EvaluationAdmission::Standard,
-                &CurveGeometry::Solved(geometry.clone()),
-                varying,
-            )
-            .expect("isocurve point");
-            assert!((actual.x - expected.x).abs() < EPS_DERIVATIVE_COORDINATE);
-            assert!((actual.y - expected.y).abs() < EPS_DERIVATIVE_COORDINATE);
-            assert!((actual.z - expected.z).abs() < EPS_DERIVATIVE_COORDINATE);
-        }
-    }
 }

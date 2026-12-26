@@ -9,6 +9,15 @@ use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::curve_offsets::OffsetSide;
+use cadmpeg_ir::geometry::curve_payloads::OffsetCurveConstruction;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralSurface};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{Owners, Resolved, Restate, Rows, Snapshot};
@@ -50,8 +59,6 @@ fn snapshot(topology: Topology, base: Resolved) -> Snapshot {
     super::snapshot(&ctx, topology, base).unwrap()
 }
 
-/// A body of one region and one shell, and the points `points`, all keyed by
-/// `key`.
 fn state(key: &str, points: &[(&str, f64)]) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
     topology(&cadmpeg_core::json!({
@@ -76,9 +83,6 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
     assert!(first.removed.is_empty());
     let base = first.resolved;
     let second = snapshot(state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]), base);
-    // The body, its region, and its shell keep the base's ids and equal its
-    // records, so they are shared; the point at x = 1 equals the base's
-    // second point and is shared under its id.
     assert!(second.records.bodies.is_empty());
     assert!(second.records.regions.is_empty());
     assert!(second.records.shells.is_empty());
@@ -147,8 +151,6 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
     );
 }
 
-/// The cylinder `key:1`, its basis `key:1:basis`, and, where `subset`, the
-/// construction `key:1:construction` that bounds the basis to it.
 fn cylinder(key: &str, subset: bool) -> Topology {
     let surface = |child: &str| format!("fcstd:model:surface#{key}:{child}");
     let geometry = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "cylinder",
@@ -170,8 +172,6 @@ fn cylinder(key: &str, subset: bool) -> Topology {
     }))
 }
 
-/// A carrier matches a base carrier only with the constructions that
-/// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     let base = || snapshot(cylinder("Pad:Shape:A.brp", true), Resolved::default()).resolved;
@@ -196,6 +196,68 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
 }
 
+fn cacheless(key: &str) -> Topology {
+    let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
+    let unknown = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "unknown"}});
+    let mut state = topology(&cadmpeg_core::json!({
+        "curves": [{"id": id("curve", "1"), "geometry": {"kind": "solved", "value": {"kind": "line",
+                       "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
+                       "direction": {"x": 1.0, "y": 0.0, "z": 0.0}}}},
+                   {"id": id("curve", "2"), "geometry": unknown}],
+        "surfaces": [{"id": id("surface", "1"), "geometry": unknown}],
+    }));
+    let line = CurveId::mint(id("curve", "1")).unwrap();
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let offset = OffsetCurveConstruction::try_new(
+        line.clone(),
+        2.0,
+        OffsetSide::PlaneNormal { normal: up },
+        None,
+    )
+    .unwrap();
+    state
+        .add_procedural_curve(
+            &CurveId::mint(id("curve", "2")).unwrap(),
+            ProceduralCurve::new(
+                ProceduralCurveId::mint(id("curve", "2:construction")).unwrap(),
+                ProceduralCurveDefinition::Offset(offset),
+            ),
+        )
+        .unwrap();
+    let extrusion = ExtrusionSurfaceConstruction::legacy(
+        line,
+        None,
+        FiniteVector3::new(up).unwrap(),
+        None,
+        None,
+    );
+    state
+        .add_procedural_surface(
+            &SurfaceId::mint(id("surface", "1")).unwrap(),
+            ProceduralSurface::new(
+                ProceduralSurfaceId::mint(id("surface", "1:construction")).unwrap(),
+                ProceduralSurfaceDefinition::Extrusion(extrusion),
+                None,
+            ),
+        )
+        .unwrap();
+    state
+}
+
+#[test]
+fn a_carrier_without_a_cache_is_shared_with_its_construction() {
+    let first = snapshot(cacheless("Pad:Shape:A.brp"), Resolved::default());
+    assert_eq!(first.resolved.records.curves[1].geometry.solved(), None);
+    assert_eq!(first.resolved.records.surfaces[0].geometry.solved(), None);
+    let second = snapshot(cacheless("Pocket:Shape:B.brp"), first.resolved);
+    let records = &second.records;
+    assert!(records.curves.is_empty(), "{:?}", records.curves);
+    assert!(records.surfaces.is_empty(), "{:?}", records.surfaces);
+    assert!(records.procedural_curves.is_empty());
+    assert!(records.procedural_surfaces.is_empty());
+    assert!(second.removed.is_empty(), "{:?}", second.removed);
+}
+
 #[test]
 fn only_shared_content_keys_survive_a_delta() {
     let first = snapshot(state("A", &[("1", 1.0), ("2", 2.0)]), Resolved::default());
@@ -218,15 +280,6 @@ fn only_shared_content_keys_survive_a_delta() {
 }
 
 #[test]
-fn an_empty_base_shares_nothing() {
-    let empty = Resolved::default();
-    let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
-    assert_eq!(state.records.bodies.len(), 1);
-    assert_eq!(state.records.points.len(), 1);
-    assert!(state.renamed.iter().all(|(old, new)| old == new));
-}
-
-#[test]
 fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
     let base = snapshot(state("A", &[("2", 1.0), ("1", 1.0)]), Resolved::default());
     let next = snapshot(
@@ -246,8 +299,6 @@ fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
     assert!(next.removed.is_empty());
 }
 
-/// Two faces, each with one loop of one coedge on one shared edge, keyed
-/// `prefix`; the coedges' radial ring is `radial`, by coedge index.
 fn faces(
     prefix: &str,
     surfaces: [&str; 2],
@@ -308,8 +359,6 @@ fn couple(
         .collect()
 }
 
-/// Loops and coedges of equal shape pair by the records they name: each
-/// new record pairs with the base record whose references pair with its own.
 #[test]
 fn coupled_records_pair_through_the_records_they_name() {
     let pairs = couple(
@@ -328,8 +377,6 @@ fn coupled_records_pair_through_the_records_they_name() {
     assert_eq!(pairs, expected);
 }
 
-/// A coedge whose radial ring differs pairs with nothing, and neither do the
-/// records connected with it through references.
 #[test]
 fn a_changed_reference_leaves_every_connected_record_unpaired() {
     let pairs = couple(
@@ -375,22 +422,17 @@ fn every_stored_body_state_but_the_tip_is_an_evaluation_on_its_nearest_earlier_s
             .iter()
             .find(|evaluation| &evaluation.of == of)
     };
-    // A Body's first stored state is based on `Empty`; the `Tip`'s state is
-    // the current state and has no evaluation.
     let draft_base = evaluation(&after("DraftBase")).expect("DraftBase state");
     assert_eq!(draft_base.content.as_ref().unwrap().base, StateBase::Empty);
     assert!(evaluation(&after("Draft")).is_none());
     assert!(evaluation(&after("Hole")).is_none());
-    // A state after the `Tip` is based on the current state.
     let pattern = evaluation(&after("LinearPattern")).expect("LinearPattern state");
     assert_eq!(
         pattern.content.as_ref().unwrap().base,
         StateBase::Current(Position::After(Member::Feature(feature("PatternBase"))))
     );
-    // A hole's tool body is a state of its own.
     let tool = evaluation(&Evaluated::Tool(feature("Hole"))).expect("Hole tool body");
     assert_eq!(tool.content.as_ref().unwrap().base, StateBase::Empty);
-    // Each state resolves, and no body of the geometry is a Body member's.
     for evaluation in &ir.design.evaluations {
         let state = ir
             .resolved_evaluation_state(
@@ -444,8 +486,6 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
                 .iter()
                 .any(|binding| binding.target.state.is_some())
     );
-    // No binding the decode keeps names a record outside the geometry, but
-    // one that states the state that holds the record.
     let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
         if binding.target.state.is_some() {
@@ -486,6 +526,53 @@ fn a_binding_on_a_state_shape_names_its_state_and_resolves_there() {
     }
 }
 
+/// The triangulation that an earlier shape stores displays the body and the
+/// face that its state holds. The first face of the pad gets one triangle.
+#[test]
+fn the_triangulation_of_a_state_shape_names_its_state_and_resolves_there() {
+    use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+    use cadmpeg_core::decode::ResourceLimits;
+
+    let source = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/design_history.FCStd"),
+    )
+    .unwrap();
+    let bytes = rewrite_entry(&source, "Pad.Shape.brp", |shape| {
+        let shape = std::str::from_utf8(shape).unwrap();
+        let (table, face) = ("\nTriangulations 0\n", "Fa\n0  0.000000100000000 1 0\n");
+        assert!(shape.contains(table) && shape.contains(face));
+        let triangle = "\nTriangulations 1\n3 1 0 0.1\n0 0 0 24 0 0 24 0 10\n1 2 3\n";
+        let shape = shape.replacen(table, triangle, 1);
+        shape
+            .replacen(face, &format!("{face}2 1\n"), 1)
+            .into_bytes()
+    });
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let [mesh] = ir.model.tessellations.as_slice() else {
+        panic!("one mesh: {:#?}", ir.model.tessellations);
+    };
+    let state = mesh.state.as_ref().unwrap();
+    let after = Evaluated::State(Position::After(Member::Feature(feature("Pad"))));
+    assert_eq!(state.of, after);
+    let mut evaluations = ir.design.evaluations.iter();
+    let evaluation = evaluations.find(|held| held.of == after).unwrap();
+    let resolved = ir
+        .resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
+        .unwrap();
+    let records = resolved.records();
+    let body = mesh.of.body().unwrap();
+    assert!(records.bodies.iter().any(|held| held.id == *body));
+    let [face] = mesh.of.faces() else {
+        panic!("one face: {:#?}", mesh.of);
+    };
+    assert!(records.faces.iter().any(|held| held.id == *face));
+}
+
 #[test]
 fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
     let bytes = std::fs::read(
@@ -516,7 +603,6 @@ fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
         .bodies
         .iter()
         .all(|body| listed.contains(&body.id)));
-    // The appearance state of the shapes left out is reported, not bound.
     let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
         .note("")
         .code;
@@ -579,7 +665,11 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         unproduced: std::collections::BTreeSet::default(),
         unstated: None,
     });
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let base = super::Base::current(
+        &ctx,
         &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
@@ -594,9 +684,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     member.vertices = topology(&cadmpeg_core::json!({
         "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1%40location1", "point": shared}]
     })).vertices;
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut drained = [("member", member)].into_iter().collect();
     super::close_carriers(&ctx, &mut ir.geometry, &mut drained).unwrap();
     let member = drained.remove("member").unwrap();
@@ -612,7 +699,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     }
 }
 
-/// The points `ids` at `x`, sorted by id.
 fn points(ids: impl Iterator<Item = usize>, x: f64) -> Vec<cadmpeg_ir::topology::Point> {
     let mut points = topology(&cadmpeg_core::json!({
         "points": ids

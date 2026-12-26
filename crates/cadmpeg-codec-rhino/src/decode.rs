@@ -5,39 +5,43 @@ use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
+use cadmpeg_ir::geometry::placement::{placed_curve, placed_pcurve, placed_plane, placed_surface};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
-use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
@@ -50,13 +54,9 @@ use crate::container::{OpaqueRecord, Scan};
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
+use crate::retention::{self, SourceRetention};
 use crate::settings::MillimeterScale;
 use crate::views::layouts::Layouts;
-
-/// Maximum bytes retained for one Rhino object record.
-pub(crate) const RETAINED_RECORD_CAP: usize = 16 * 1024 * 1024;
-/// Maximum bytes retained across all Rhino object records in one document.
-pub(crate) const RETAINED_DOCUMENT_CAP: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 enum CandidateError {
@@ -77,11 +77,18 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
     }
 }
 
+impl From<crate::curves::GeometryError> for CandidateError {
+    fn from(error: crate::curves::GeometryError) -> Self {
+        match error {
+            crate::curves::GeometryError::Codec(error) => Self::Codec(error),
+            error => Self::Admission(error.to_string()),
+        }
+    }
+}
+
 #[derive(Debug)]
 enum ReferenceFailure {
     Semantic(String),
-    /// The reference payload does not parse; the product install gives up
-    /// its object record.
     GivenUp,
     Codec(cadmpeg_core::CodecError),
 }
@@ -123,19 +130,14 @@ struct ClassOutcome<'a> {
     retained: usize,
     native: Option<(RhinoLossCode, NonZeroUsize)>,
     attribute_degraded: usize,
-    /// Source orders of the framed records the decoder gave up, and why.
     failed_framed: Vec<(usize, Failure)>,
     first_object: &'a ObjectRecord,
 }
 
-/// Outcome of resolving one foreign object UUID against the object table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectReference {
-    /// Exactly one record owns the UUID; the value is its source order.
     Resolved(usize),
-    /// No record owns the UUID.
     Missing,
-    /// Several records own the UUID, so no single record can be selected.
     Ambiguous,
 }
 
@@ -146,7 +148,6 @@ enum GeometryOutcome {
     Failed(Failure),
 }
 
-/// Why the decoder gave up a framed object record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Failure {
     cause: Cause,
@@ -190,10 +191,6 @@ const MAX_INSTANCE_REFERENCES: usize = 1 << 20;
 const MAX_INSTANCE_MEMBERS: usize = 1 << 20;
 // resource-cap: MAX_INSTANCE_ENTITIES = 4
 const MAX_INSTANCE_ENTITIES: usize = 1 << 20;
-/// Member visits, copied entities, and the points, control points, mesh
-/// vertices and triangles, and cage vertices that instance expansion copies in
-/// one document. Rejected expansions stay charged, so the copy work of the
-/// document is bounded even when every reference is rolled back.
 // resource-cap: MAX_INSTANCE_COPY_ELEMENTS = 4
 const MAX_INSTANCE_COPY_ELEMENTS: usize = 1 << 26;
 const ENTITY_BUDGET_EXCEEDED: &str =
@@ -227,8 +224,6 @@ impl ExpansionBudget {
         }
     }
 
-    /// Charges one local expansion counter. `false` means the local cap
-    /// rejects this item; the caller skips it and the decode continues.
     fn charge(value: &mut usize, amount: usize, limit: usize) -> bool {
         match value.checked_add(amount) {
             Some(requested) if requested <= limit => {
@@ -259,13 +254,10 @@ impl ExpansionBudget {
         }
     }
 
-    /// `false` means the local entity cap rejects this item.
     fn entities(&mut self, amount: usize) -> bool {
         Self::charge(&mut self.entities, amount, self.limits[2])
     }
 
-    /// Exhausts the copy budget at the limit, so later references fail before
-    /// they decode another member.
     fn copy_elements(&mut self, amount: usize) -> Result<(), ReferenceFailure> {
         if Self::charge(&mut self.copied_elements, amount, self.copy_element_limit) {
             Ok(())
@@ -286,10 +278,6 @@ impl ExpansionBudget {
     }
 }
 
-/// Source-record links and object outcomes that one top-level instance
-/// expansion added. A rejected expansion removes exactly these, so rollback
-/// work follows the expansion, not the document. `capped` lists the members
-/// that the instance entity cap refused.
 #[derive(Debug, Default)]
 struct ExpansionUndo {
     links: Vec<(usize, String)>,
@@ -311,6 +299,16 @@ struct InstanceSelection {
     key: IdentityKey,
     path: Vec<String>,
     placement: Transform,
+    curves: CurveForm,
+}
+
+/// What a curve object becomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurveForm {
+    /// A curve record that no topology uses.
+    Loose,
+    /// A wire body, which a product definition can own.
+    WireBody,
 }
 
 struct InstanceKey<'a> {
@@ -341,6 +339,7 @@ impl InstanceSelection {
             key,
             path: path.to_vec(),
             placement,
+            curves: CurveForm::Loose,
         })
     }
 }
@@ -353,8 +352,8 @@ struct InstanceDisplay {
 
 mod annotations;
 mod object_presentation;
+mod unplaced;
 
-/// Mutable decode state shared by metadata and geometry phases.
 pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
     scan: &'a Scan<'a>,
@@ -363,11 +362,9 @@ pub(crate) struct DecodeContext<'a> {
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
-    retained_bytes: usize,
-    retention_limits: [usize; 2],
+    retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
-    /// Transactional report buckets produced by semantic decode phases.
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -375,33 +372,37 @@ pub(crate) struct DecodeContext<'a> {
     definition_candidates: HashMap<crate::wire::Uuid, usize>,
     expansion_budget: ExpansionBudget,
     expansion_undo: Option<ExpansionUndo>,
-    /// Definition members that failed to decode in a rejected expansion.
     failed_members: BTreeMap<usize, Failure>,
-    /// The mesh objects committed, by tessellation id: each is a mesh body of
-    /// the root, stated with its own name, colour, and visibility once the
-    /// root exists.
     mesh_bodies: HashMap<String, MeshBody>,
-    /// The display state of each object decoded, by the key its source
-    /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
-    /// The history records whose native arena was admitted.
     history: &'a [crate::history::HistoryRecord],
-    /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
     views: crate::views::ViewTables,
     layouts: Layouts,
     pending_details: Vec<annotations::PendingDetail>,
+    /// The object record of each transferred dimension that names a dimension
+    /// style, and the style.
+    dimension_styles: Vec<(usize, crate::wire::Uuid)>,
 }
 
-/// A mesh object's own display name, colour, and visibility flag.
 struct MeshBody {
     name: Option<cadmpeg_core::text::NonBlankString>,
     color: Option<Color>,
     visible: Option<bool>,
 }
 
+impl MeshBody {
+    fn of(self, definition: cadmpeg_ir::ids::ProductDefinitionId) -> Meshed {
+        Meshed::Definition {
+            definition,
+            name: self.name,
+            color: self.color,
+            visible: self.visible,
+        }
+    }
+}
+
 impl<'a> DecodeContext<'a> {
-    /// Starts a transaction from a completed Rhino scan.
     pub(crate) fn new(
         token: NativeToken,
         scan: &'a Scan<'a>,
@@ -435,8 +436,7 @@ impl<'a> DecodeContext<'a> {
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
-            retained_bytes: 0,
-            retention_limits: [RETAINED_RECORD_CAP, RETAINED_DOCUMENT_CAP],
+            retention: SourceRetention::new(),
             mesh_budget: crate::mesh::MeshBudget::new(),
             geometry_transferred: false,
             report,
@@ -454,6 +454,7 @@ impl<'a> DecodeContext<'a> {
             views,
             layouts,
             pending_details: Vec::new(),
+            dimension_styles: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -476,37 +477,31 @@ impl<'a> DecodeContext<'a> {
         record: usize,
         document: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        self.retention_limits = [record, document];
+        self.retention = SourceRetention::within(record, document);
         self.session.replace_unknowns(Vec::new())?;
         self.opaque_records.clear();
         self.statuses.clear();
-        self.retained_bytes = 0;
         self.retain_object_records()?;
         self.retain_opaque_records()
     }
 
-    /// Returns the document mesh budget's retained-byte count.
     #[cfg(test)]
     pub(crate) fn mesh_budget_used(&self) -> usize {
         self.mesh_budget.used()
     }
 
-    /// Returns the source archive version.
     fn archive(&self) -> ArchiveVersion {
         self.scan.archive
     }
 
-    /// Returns the source coordinate binding.
     fn unit_binding(&self) -> crate::settings::UnitBinding {
         crate::settings::UnitBinding::from_units(self.scan.metadata.settings.units.as_ref())
     }
 
-    /// Returns the scale that is safe for canonical millimetre geometry.
     fn neutral_scale(&self) -> Option<MillimeterScale> {
         self.unit_binding().neutral_scale()
     }
 
-    /// Looks up a scanned object by deterministic source order.
     #[cfg(test)]
     fn object(&self, source_order: usize) -> Option<&ObjectDescriptor> {
         self.scan
@@ -515,7 +510,6 @@ impl<'a> DecodeContext<'a> {
             .and_then(|object| object.framed())
     }
 
-    /// Looks up the retained unknown record for a source-order object.
     #[cfg(test)]
     fn unknown(&self, source_order: usize) -> Option<&UnknownRecord> {
         self.session.unknowns().get(source_order)
@@ -529,13 +523,6 @@ impl<'a> DecodeContext<'a> {
             .map(|(_, links)| links)
     }
 
-    #[cfg(test)]
-    fn unknown_count(&self) -> usize {
-        self.session.unknowns().len()
-    }
-
-    /// The bodies each object committed, for the objects whose UUID no other
-    /// object holds.
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
         let bodies = document
@@ -561,7 +548,6 @@ impl<'a> DecodeContext<'a> {
             .collect()
     }
 
-    /// Appends a later geometry-phase link to an object record.
     fn append_link(
         &mut self,
         source_order: usize,
@@ -570,9 +556,6 @@ impl<'a> DecodeContext<'a> {
         self.append_links(source_order, &[link])
     }
 
-    /// Merges links into an object record's sorted, duplicate-free link list.
-    /// Each new copy is retained output; an active expansion logs it for
-    /// rollback.
     fn append_links<S: AsRef<str>>(
         &mut self,
         source_order: usize,
@@ -599,7 +582,6 @@ impl<'a> DecodeContext<'a> {
             ctx.retain_bytes(u64_from_index(link.len()), "Rhino source record link")?;
         }
         links.extend(added.iter().map(|link| (*link).to_owned()));
-        // Two sorted runs: the stable sort merges them in linear time.
         links.sort();
         if let Some(undo) = &mut self.expansion_undo {
             undo.links.extend(
@@ -609,16 +591,6 @@ impl<'a> DecodeContext<'a> {
             );
         }
         Ok(())
-    }
-
-    fn validate_candidate<T>(
-        &mut self,
-        apply: impl FnOnce(
-            &mut CadIr,
-            &mut cadmpeg_ir::annotations::SparseAnnotationTransaction<'_>,
-        ) -> T,
-    ) -> Result<T, CandidateError> {
-        self.validate_candidate_fallible(|ir, annotations| Ok::<_, String>(apply(ir, annotations)))
     }
 
     fn validate_candidate_fallible<T, E: Into<CandidateError>>(
@@ -672,50 +644,15 @@ impl<'a> DecodeContext<'a> {
         Ok(value)
     }
 
-    /// Returns mutable IR for the current decode transaction.
     #[cfg(test)]
     fn ir_mut(&mut self) -> &mut CadIr {
         self.session.document_mut().expect("test document mutation")
     }
 
-    #[cfg(test)]
-    fn reject_duplicate_entity_candidate(&mut self) -> String {
-        self.session
-            .document_mut()
-            .expect("test document mutation")
-            .geometry
-            .points
-            .push(Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                    .expect("a finite position is a point"),
-                None,
-            ));
-        let result = self.validate_candidate(|candidate, _annotations| {
-            let point = Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .expect("a finite position is a point"),
-                None,
-            );
-            candidate.geometry.points.push(point);
-        });
-        result
-            .expect_err("duplicate entity ID must fail validation")
-            .to_string()
-    }
-
-    /// Marks one retained object as successfully decoded.
     pub(crate) fn mark_decoded(&mut self, source_order: usize) -> bool {
         self.transition(source_order, GeometryOutcome::Decoded)
     }
 
-    /// Marks one framed object as given up for `cause` after a skippable
-    /// payload error, which `reason` states.
     fn mark_failed(
         &mut self,
         source_order: usize,
@@ -731,14 +668,10 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Marks one object as read but retained as native passthrough.
-    ///
-    /// Class totals are derived from the object outcomes when building the report.
     fn mark_native_retained(&mut self, source_order: usize, code: RhinoLossCode) -> bool {
         self.transition(source_order, GeometryOutcome::NativeRetained(code))
     }
 
-    /// Resolves one foreign object UUID to the single record that owns it.
     fn resolve_object(&self, id: crate::wire::Uuid) -> ObjectReference {
         match self
             .object_candidates
@@ -751,8 +684,6 @@ impl<'a> DecodeContext<'a> {
         }
     }
 
-    /// Charges a non-nil object UUID that names no object, or several,
-    /// against `role`.
     fn charge_unresolved_object(&mut self, source_order: usize, role: &str, id: crate::wire::Uuid) {
         if id.is_nil() {
             return;
@@ -772,7 +703,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         }
         let objects = self.scan.objects.len();
-        // An instance member decode visits only the selected object.
         let orders = match &self.instance_selection {
             Some(selected) if selected.source_order < objects => {
                 selected.source_order..selected.source_order + 1
@@ -1057,7 +987,7 @@ impl<'a> DecodeContext<'a> {
                 }
             };
         for hatch_loop in &mut hatch.loops {
-            match transform_decoded_curve(self.expand.ctx(), &mut hatch_loop.curve, transform) {
+            match transform_decoded_curve(&mut hatch_loop.curve, transform) {
                 Ok(()) => {}
                 Err(ReferenceFailure::Codec(error)) => return Err(error),
                 Err(failure) => {
@@ -1093,7 +1023,7 @@ impl<'a> DecodeContext<'a> {
                     candidate,
                     candidate_annotations,
                     hatch_loop.curve,
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: &format!("hatch-loop-{index}"),
@@ -1124,8 +1054,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// The decoded payload of a retained object, or `None` after its failure is
-    /// recorded on the object.
     fn decoded_payload<T>(
         &mut self,
         source_order: usize,
@@ -1332,7 +1260,7 @@ impl<'a> DecodeContext<'a> {
                 candidate,
                 candidate_annotations,
                 parameter_curve,
-                CurveCommitSource {
+                CurveTreeSource {
                     key: key.as_str(),
                     association: &association,
                     path: "curve-on-surface-c2",
@@ -1344,7 +1272,7 @@ impl<'a> DecodeContext<'a> {
                     candidate,
                     candidate_annotations,
                     model_curve,
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: "curve-on-surface-c3",
@@ -1396,7 +1324,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// The object a native feature states, at the insert being expanded.
     fn native_object(
         &self,
         source_order: usize,
@@ -1418,7 +1345,6 @@ impl<'a> DecodeContext<'a> {
         }
     }
 
-    /// The native feature of an object, or the object's failure.
     fn built_native(
         &mut self,
         source_order: usize,
@@ -1444,11 +1370,6 @@ impl<'a> DecodeContext<'a> {
         self.scan.definitions.contains_member(identity.object_id)
     }
 
-    /// Admit the source-derived object key before composing any typed identity.
-    ///
-    /// Object and instance keys are source data. A malformed key rejects the
-    /// owning object through the normal decode outcome instead of aborting the
-    /// whole document.
     fn checked_object_key(
         &mut self,
         identity: &crate::objects::SourceIdentity,
@@ -1456,10 +1377,8 @@ impl<'a> DecodeContext<'a> {
     ) -> std::option::Option<cadmpeg_ir::ids::IdentityKey> {
         let value = if let Some(selected) = &self.instance_selection {
             selected.key.as_str().to_owned()
-        } else if let Some((_, key)) = identity.source_id.rsplit_once('#') {
-            key.to_owned()
         } else {
-            format!("{source_order}")
+            identity.key.clone()
         };
         match IdentityKey::try_new(value) {
             Ok(key) => Some(key),
@@ -1471,26 +1390,6 @@ impl<'a> DecodeContext<'a> {
                 );
                 None
             }
-        }
-    }
-
-    fn reference_segment(
-        &self,
-        source_order: usize,
-        identity: &crate::objects::SourceIdentity,
-    ) -> Result<String, cadmpeg_core::CodecError> {
-        if !identity.object_id.is_nil()
-            && self.resolve_object(identity.object_id) == ObjectReference::Resolved(source_order)
-        {
-            Ok(format!("{}", identity.object_id))
-        } else {
-            let object = self.scan.objects.get(source_order).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("Rhino reference object is missing")
-            })?;
-            Ok(format!(
-                "record-{source_order:06}-offset-{}",
-                object.range().start
-            ))
         }
     }
 
@@ -1506,8 +1405,6 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Records the display state `identity` is decoded with at the current
-    /// instance path.
     fn record_presentation(&mut self, identity: &crate::objects::SourceIdentity) {
         let path = self
             .instance_selection
@@ -1524,9 +1421,6 @@ impl<'a> DecodeContext<'a> {
         );
     }
 
-    /// The display of `identity` at the current instance path. No layer can
-    /// list an object that shares its UUID with another one of a different
-    /// display, so the flag of an object with a shared UUID holds its layer's.
     fn object_display(&self, identity: &crate::objects::SourceIdentity) -> ObjectDisplay {
         let mut display = object_display(
             identity,
@@ -1542,27 +1436,55 @@ impl<'a> DecodeContext<'a> {
     }
 
     fn expand_reference(&mut self, source_order: usize) -> Result<bool, cadmpeg_core::CodecError> {
-        let annotations = std::mem::take(&mut self.annotations);
-        let outcome = self.expand_reference_staged(source_order);
-        match outcome {
-            Ok(true) => {
-                let changes = std::mem::take(&mut self.annotations);
-                let prepared = annotations.prepare_overlay(changes);
-                self.annotations = annotations;
-                prepared.apply(&mut self.annotations);
+        let mut path = self
+            .instance_selection
+            .as_ref()
+            .map_or_else(Vec::new, |selected| selected.path.clone());
+        let expanded = self.expand_atomically(|context| {
+            context.expand_reference_inner(
+                source_order,
+                Transform::identity(),
+                &mut path,
+                &mut Vec::new(),
+            )
+        })?;
+        match expanded {
+            Ok(links) => {
+                self.append_links(source_order, &links)?;
+                self.mark_decoded(source_order);
                 Ok(true)
             }
-            other => {
-                self.annotations = annotations;
-                other
+            Err(refusal) => {
+                if let Some(refusal) = refusal {
+                    self.scan_warning(source_order, format_args!("instance {refusal}"));
+                }
+                Ok(false)
             }
         }
     }
 
-    fn expand_reference_staged(
+    /// Runs `expand` as one transaction. Where it fails, or the model does not
+    /// admit what it appended, the document, the links, the outcomes, and the
+    /// report are as they were, and the inner error says why, unless the
+    /// record it failed on already does.
+    fn expand_atomically<T>(
         &mut self,
-        source_order: usize,
-    ) -> Result<bool, cadmpeg_core::CodecError> {
+        expand: impl FnOnce(&mut Self) -> Result<T, ReferenceFailure>,
+    ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
+        let annotations = std::mem::take(&mut self.annotations);
+        let outcome = self.expand_staged(expand);
+        let changes = std::mem::replace(&mut self.annotations, annotations);
+        if matches!(outcome, Ok(Ok(_))) {
+            let prepared = self.annotations.prepare_overlay(changes);
+            prepared.apply(&mut self.annotations);
+        }
+        outcome
+    }
+
+    fn expand_staged<T>(
+        &mut self,
+        expand: impl FnOnce(&mut Self) -> Result<T, ReferenceFailure>,
+    ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
         let original_model = ModelCheckpoint::capture(self.session.document());
         let outer_undo = self.expansion_undo.replace(ExpansionUndo::default());
         let original_geometry_transferred = self.geometry_transferred;
@@ -1571,18 +1493,10 @@ impl<'a> DecodeContext<'a> {
         let original_selection = self.instance_selection.take();
         let original_display = self.instance_display;
         let original_expansion_budget = self.expansion_budget;
-        let initial_path = original_selection
-            .as_ref()
-            .map_or(&[][..], |selected| selected.path.as_slice());
-
-        let mut traversal = initial_path.to_vec();
-        let mut stack = Vec::new();
-        let parent = Transform::identity();
-        let outcome = self.expand_reference_inner(source_order, parent, &mut traversal, &mut stack);
+        let outcome = expand(self);
         self.instance_selection = original_selection;
-        // Mesh buffers stay charged in the session arena even on rollback.
-        let rejection_warning = match outcome {
-            Ok(links) => {
+        let refusal = match outcome {
+            Ok(value) => {
                 let validation = self
                     .session
                     .admit_appended(&self.annotations, cadmpeg_ir::RHINO_INSTANCE)?;
@@ -1590,27 +1504,23 @@ impl<'a> DecodeContext<'a> {
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
                 {
-                    self.append_links(source_order, &links)?;
-                    self.mark_decoded(source_order);
                     self.geometry_transferred = true;
                     let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
                     if let (Some(outer), Some(undo)) = (&mut self.expansion_undo, undo) {
                         outer.absorb(undo);
                     }
-                    return Ok(true);
+                    return Ok(Ok(value));
                 }
                 let findings = match validation {
                     Ok(report) => validation_findings(&report),
                     Err(error) => format!("{error}"),
                 };
                 Some(format!(
-                    "instance expansion rejected atomically by IR admission: {findings}"
+                    "expansion rejected atomically by IR admission: {findings}"
                 ))
             }
             Err(ReferenceFailure::Codec(error)) => return Err(error),
-            Err(ReferenceFailure::Semantic(message)) => {
-                Some(format!("instance retained: {message}"))
-            }
+            Err(ReferenceFailure::Semantic(message)) => Some(format!("retained: {message}")),
             Err(ReferenceFailure::GivenUp) => None,
         };
 
@@ -1625,15 +1535,9 @@ impl<'a> DecodeContext<'a> {
             copied_elements: self.expansion_budget.copied_elements,
             ..original_expansion_budget
         };
-        if let Some(warning) = rejection_warning {
-            self.scan_warning(source_order, format_args!("{warning}"));
-        }
-        Ok(false)
+        Ok(Err(refusal))
     }
 
-    /// Removes the links this expansion added to source records that point at entities the
-    /// expansion omitted again. A link to an omitted entity cannot resolve, and the dangling
-    /// link made IR admission reject the whole instance.
     fn drop_expansion_links(
         &mut self,
         omitted: &std::collections::HashSet<String>,
@@ -1665,9 +1569,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Removes the links and outcomes a rejected expansion added. Links were
-    /// only inserted, each once, into sorted lists, so removing them restores
-    /// every touched record exactly.
     fn undo_expansion(&mut self, undo: ExpansionUndo) -> Result<(), cadmpeg_core::CodecError> {
         let mut links = undo.links;
         links.sort_unstable();
@@ -1711,8 +1612,6 @@ impl<'a> DecodeContext<'a> {
         let _nested = self.expand.ctx().enter_nested("rhino_instance_nesting")?;
         self.expansion_budget.reference()?;
 
-        // Session recursion depth refuses through `enter_nested`; the local
-        // nesting cap retains this one reference.
         if stack.len() >= MAX_INSTANCE_DEPTH {
             return Err(ReferenceFailure::Semantic(
                 "instance nesting exceeds 64 levels".to_owned(),
@@ -1781,7 +1680,7 @@ impl<'a> DecodeContext<'a> {
 
         stack.push(definition_id);
 
-        path.push(self.reference_segment(source_order, identity)?);
+        path.push(identity.key.clone());
         let previous_display = self.instance_display;
         self.instance_display = Some(InstanceDisplay {
             color: identity
@@ -1897,7 +1796,7 @@ impl<'a> DecodeContext<'a> {
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.pole_count(),
                 _ => 0,
             })?;
-            transform_curve(self.expand.ctx(), curve, transform)?;
+            transform_curve(&mut curve.geometry, transform)?;
 
             let id = curve.id.as_str().to_string();
             links.push(id);
@@ -1919,6 +1818,7 @@ impl<'a> DecodeContext<'a> {
                     ))
                 })
                 .collect();
+        let mut charts = HashMap::new();
         for surface in before
             .added_mut::<Surface>(ir)
             .ok_or_else(|| "instance decode removed existing surfaces".to_string())?
@@ -1933,12 +1833,20 @@ impl<'a> DecodeContext<'a> {
                     .ok_or_else(|| COPY_ELEMENT_BUDGET_EXCEEDED.to_owned())?,
                 _ => 0,
             })?;
-            transform_surface(surface, transform)?;
+            if let Some(chart) = transform_surface(&mut surface.geometry, transform)? {
+                charts.insert(surface.id.clone(), chart);
+            }
 
             let id = surface.id.as_str().to_string();
             links.push(id);
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&surface.id));
+        }
+        if !charts.is_empty() {
+            transform_pcurves(ir, before, &charts)?;
+        }
+        if transform.orientation().is_some_and(|sign| sign < 0.0) {
+            turn_faces_over(ir, before);
         }
         for mesh in before
             .added_mut::<Tessellation>(ir)
@@ -1964,8 +1872,14 @@ impl<'a> DecodeContext<'a> {
             .ok_or_else(|| "instance decode removed existing subdivision surfaces".to_string())?
         {
             budget.copy_entity(subd.cage.vertices().len())?;
+            let symmetries = subd.cage.symmetries().len();
             subd.cage =
                 crate::subd::placed(&subd.cage, transform).map_err(|error| error.to_string())?;
+            if subd.cage.symmetries().len() < symmetries {
+                self.report.phase_warnings.push(format_args!(
+                    "instance of a SubD with a symmetry: symmetry omitted; the placement is not a similarity"
+                ));
+            }
 
             let id = subd.id.as_str().to_string();
             links.push(id);
@@ -1977,9 +1891,6 @@ impl<'a> DecodeContext<'a> {
         if ir.geometry.procedural_curves.len() > procedural_curve_start
             || ir.geometry.procedural_surfaces.len() > procedural_surface_start
         {
-            // A rigid placement keeps revolution and sum surfaces what they are: move their
-            // axis or base point and re-attach them. Other constructions are not re-derived;
-            // their exact solved carrier is retained instead.
             let kept = if transform.is_proper_rigid() {
                 let mut kept = Vec::new();
                 for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
@@ -2118,7 +2029,7 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<bool, cadmpeg_core::CodecError> {
         let crate::subd::DecodedSubd {
             mut surface,
-            neutral_metadata,
+            unmapped,
             enum_diagnostics,
             warnings,
         } = decoded;
@@ -2130,8 +2041,12 @@ impl<'a> DecodeContext<'a> {
                 .typed_losses
                 .push(RhinoLossCode::EnumerationValueDegraded.note(format_args!("{diagnostic}")));
         }
-        if neutral_metadata {
-            self.scan_warning(source_order, format_args!("SubD cache, texture, symmetry, or packing metadata is retained without a neutral-IR mapping"));
+        for content in unmapped {
+            // The text before the colon groups the warnings, so each kind of
+            // content keeps its own loss.
+            self.report.phase_warnings.push(format_args!(
+                "SubD with {content}: the neutral cage does not hold it"
+            ));
         }
         let Some(object) = self.scan.objects.get(source_order) else {
             return Ok(false);
@@ -2245,8 +2160,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Gives up the framed object record at `source_order`, of class
-    /// `class`, that no decoder transferred, for `failure`.
     fn give_up_object(
         &self,
         source_order: usize,
@@ -2264,7 +2177,6 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Commits the transaction and produces canonical IR and report state.
     pub(crate) fn commit(mut self) -> Result<Decoded, cadmpeg_core::CodecError> {
         self.state_layouts()?;
         for (source_order, failure) in std::mem::take(&mut self.failed_members) {
@@ -2287,6 +2199,7 @@ impl<'a> DecodeContext<'a> {
         }
         let presentation =
             crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -2320,12 +2233,7 @@ impl<'a> DecodeContext<'a> {
             let root = root.id.clone();
             for mesh in &mut document.model.tessellations {
                 if let Some(body) = self.mesh_bodies.remove(mesh.id.as_str()) {
-                    mesh.of = Meshed::Definition {
-                        definition: root.clone(),
-                        name: body.name,
-                        color: body.color,
-                        visible: body.visible,
-                    };
+                    mesh.of = body.of(root.clone());
                 }
             }
             document.display_unresolved_meshes(&root);
@@ -2456,8 +2364,8 @@ impl<'a> DecodeContext<'a> {
             format!("decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
              records and complete bytes for {byte_records}; document cap {} bytes, per-record cap {} bytes",
             self.session.unknowns().len(),
-            RETAINED_DOCUMENT_CAP,
-            RETAINED_RECORD_CAP)
+            retention::DOCUMENT_CAP,
+            retention::RECORD_CAP)
         } else {
             format!(
                 "decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
@@ -2465,8 +2373,8 @@ impl<'a> DecodeContext<'a> {
              document cap {} bytes, per-record cap {} bytes",
                 self.session.unknowns().len(),
                 self.opaque_records.len(),
-                RETAINED_DOCUMENT_CAP,
-                RETAINED_RECORD_CAP
+                retention::DOCUMENT_CAP,
+                retention::RECORD_CAP
             )
         };
         let notes = vec![note];
@@ -2476,16 +2384,12 @@ impl<'a> DecodeContext<'a> {
         );
         let (mut ir, unknowns) = self.session.into_parts();
         source_fidelity.attach_native_unknown_records(&mut ir, "rhino", unknowns, ctx)?;
-        let untyped = self
-            .opaque_records
-            .iter()
-            .map(|record| record.id().clone())
-            .collect::<Vec<_>>();
-        // The records are the file's own bytes, so their owner is the root.
-        source_fidelity.retain_unknown_records("", self.opaque_records)?;
-        for id in untyped {
-            source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-        }
+        source_fidelity.retain_unknown_records(
+            "",
+            self.opaque_records
+                .into_iter()
+                .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
+        )?;
         losses.extend(crate::container::commit_given_up(
             ctx,
             self.scan.data,
@@ -2494,12 +2398,10 @@ impl<'a> DecodeContext<'a> {
             given_up,
         )?);
         let primary = crate::container::dialect_match(self.scan);
-        // Charged from the admission the source records, so the document-level
-        // residual admission and its loss cannot be reported apart.
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
         }
-        let attributes = full_source_attributes(self.scan)?;
+        let attributes = full_source_attributes(self.scan, &mut losses)?;
         ir.source = Some(crate::container::source_meta(
             primary,
             crate::container::SourceMetaDetail::Full {
@@ -2522,20 +2424,11 @@ impl<'a> DecodeContext<'a> {
         })
     }
 
-    /// States the history records and the native features in the design.
     fn state_design(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let natives = std::mem::take(&mut self.pending_natives);
         if self.history.is_empty() && natives.is_empty() {
             return Ok(());
         }
-        let root = self
-            .session
-            .document()
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         let ctx = self.expand.ctx();
         let objects = self.object_bodies();
         let source = crate::history::v11::Source {
@@ -2543,35 +2436,32 @@ impl<'a> DecodeContext<'a> {
             archive: self.archive(),
             scale: self.neutral_scale(),
         };
-        let design = ctx.run_part(|| {
-            let root = root.ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("the document has no root product")
-            })?;
-            crate::history::v11::project(
-                ctx,
-                self.history,
-                &objects,
-                source,
-                root,
-                &natives,
-                self.session.document(),
-            )
-        })?;
-        match design {
-            Ok(design) => {
-                let document = self.session.document_mut()?;
-                document.design.features = design.features;
-                document.design.containers = design.containers;
-                document.design.scopes.push(design.scope);
-                self.report.typed_losses.extend(design.losses);
-            }
-            Err(error) => self.report.typed_losses.push(Cause::Undecoded.note(format!(
-                "rhino v11 design is not stated ({} history record(s), {} native object \
-                 feature(s)): {error}",
-                self.history.len(),
-                natives.len()
-            ))),
-        }
+        let history = self.history;
+        project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("rhino"),
+            self.session.document_mut()?,
+            &mut self.report.typed_losses,
+            |ir, losses| {
+                let root = ir
+                    .model
+                    .product_definitions
+                    .iter()
+                    .find(|definition| definition.is_root())
+                    .map(|definition| definition.id.clone())
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("the document has no root product")
+                    })?;
+                let design = crate::history::v11::project(
+                    ctx, history, &objects, source, root, &natives, ir,
+                )?;
+                ir.design.features = design.features;
+                ir.design.containers = design.containers;
+                ir.design.scopes.push(design.scope);
+                losses.extend(design.losses);
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 
@@ -2604,9 +2494,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Retains complete history records whose embedded geometry cannot enter
-    /// canonical millimetre IR.  The feature projection still keeps the
-    /// scalar history values and points to this source boundary by ID.
     fn retain_unbound_history_geometry(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         if self.neutral_scale().is_some() {
             return Ok(());
@@ -2651,29 +2538,13 @@ impl<'a> DecodeContext<'a> {
         id: UnknownId,
         range: std::ops::Range<usize>,
     ) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
-        let bytes = &self.scan.data[range.clone()];
-        let byte_len = cadmpeg_core::decode::u64_from_index(bytes.len());
-        let retained_end = self.retained_bytes.checked_add(bytes.len()).filter(|end| {
-            bytes.len() <= self.retention_limits[0] && *end <= self.retention_limits[1]
-        });
-        let offset = cadmpeg_core::decode::u64_from_index(range.start);
-        match retained_end {
-            Some(end) => {
-                self.expand
-                    .ctx()
-                    .retain_bytes(byte_len, "Rhino source record bytes")?;
-                let data = bytes.to_vec();
-                self.retained_bytes = end;
-                Ok(UnknownRecord::retained(id, offset, data, Vec::new()))
-            }
-            None => Ok(UnknownRecord::unavailable(
-                id,
-                offset,
-                byte_len,
-                sha256_hex(bytes),
-                Vec::new(),
-            )),
-        }
+        self.retention.record(
+            self.expand.ctx(),
+            id,
+            self.scan.data,
+            range,
+            "Rhino source record bytes",
+        )
     }
 
     fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
@@ -2712,9 +2583,6 @@ impl<'a> DecodeContext<'a> {
             .push(format_args!("{class}: {message}"));
     }
 
-    /// Charges entities for one object. Inside an instance expansion they also
-    /// count toward `MAX_INSTANCE_ENTITIES`; `false` means that cap rejects the
-    /// object, which is reported and skipped.
     fn charge_entities(
         &mut self,
         source_order: usize,
@@ -2733,8 +2601,6 @@ impl<'a> DecodeContext<'a> {
         Ok(true)
     }
 
-    /// Records that the instance entity cap refused the selected member, so a
-    /// rejected expansion does not give it up.
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
             undo.capped.insert(selected.source_order);
@@ -2830,7 +2696,7 @@ impl<'a> DecodeContext<'a> {
                 } = cloud;
                 self.report
                     .phase_warnings
-                    .append_prefixed(warnings, format_args!("{}", identity.source_id));
+                    .append_prefixed(warnings, format_args!("{}", identity.record_id()));
                 let Some(entity_count) = points
                     .len()
                     .checked_mul(2)
@@ -2924,23 +2790,46 @@ impl<'a> DecodeContext<'a> {
                     self.expand.ctx(),
                     &mut self.report.phase_warnings,
                     &curve,
-                    &identity.source_id,
+                    &identity.record_id(),
                 )?;
                 let session = self.expand.ctx();
-                let parent_id = match self.validate_candidate_fallible(|candidate, annotations| {
-                    commit_curve_tree(
+                let form = self
+                    .instance_selection
+                    .as_ref()
+                    .map_or(CurveForm::Loose, |selected| selected.curves);
+                let link = match self.validate_candidate_fallible(|candidate, annotations| {
+                    let ends = match form {
+                        CurveForm::Loose => None,
+                        CurveForm::WireBody => Some(unplaced::ends(session, &curve)?),
+                    };
+                    let id = commit_curve_tree(
                         session,
                         candidate,
                         annotations,
                         curve,
-                        CurveCommitSource {
+                        CurveTreeSource {
                             key: key.as_str(),
                             association: &association,
                             path: "root",
                         },
-                    )
+                    )?;
+                    match ends {
+                        None => Ok(id.as_str().to_owned()),
+                        Some(ends) => unplaced::push_wire_body(
+                            candidate,
+                            annotations,
+                            unplaced::Wire {
+                                curve: id,
+                                ends,
+                                key: &key,
+                                association: &association,
+                                display,
+                            },
+                        )
+                        .map(|body| body.as_str().to_owned()),
+                    }
                 }) {
-                    Ok(id) => id,
+                    Ok(link) => link,
                     Err(CandidateError::Codec(error)) => return Err(error),
                     Err(error) => {
                         self.report
@@ -2949,7 +2838,7 @@ impl<'a> DecodeContext<'a> {
                         return Ok(false);
                     }
                 };
-                self.append_link(source_order, parent_id.as_str())?;
+                self.append_link(source_order, &link)?;
             }
             crate::curves::DecodedGeometry::Surface { surface } => match surface {
                 crate::surfaces::DecodedSurface::Typed {
@@ -2984,6 +2873,14 @@ impl<'a> DecodeContext<'a> {
                     geometry,
                     definition,
                 } => {
+                    for child in definition.children() {
+                        append_curve_warnings(
+                            self.expand.ctx(),
+                            &mut self.report.phase_warnings,
+                            child,
+                            &identity.record_id(),
+                        )?;
+                    }
                     return self.commit_procedural_surface(
                         source_order,
                         key.as_str(),
@@ -3018,7 +2915,7 @@ impl<'a> DecodeContext<'a> {
                         candidate,
                         candidate_annotations,
                         child,
-                        CurveCommitSource {
+                        CurveTreeSource {
                             key,
                             association: &association,
                             path,
@@ -3111,7 +3008,7 @@ impl<'a> DecodeContext<'a> {
                         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                         Diagnostics::new(),
                     )),
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: &format!("profile-{index}.start"),
@@ -3298,12 +3195,12 @@ impl<'a> DecodeContext<'a> {
             return Ok(false);
         }
         for mut loss in mesh.losses {
-            loss.message = format!("{}: {}", identity.source_id, loss.message);
+            loss.message = format!("{}: {}", identity.record_id(), loss.message);
             self.report.phase_losses.push(loss);
         }
         self.report
             .phase_warnings
-            .append_prefixed(mesh.warnings, format_args!("{}", identity.source_id));
+            .append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
         let id = mesh.tessellation.id.to_string();
         let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
         let mut tessellation = mesh.tessellation;
@@ -3529,8 +3426,6 @@ impl<'a> DecodeContext<'a> {
         true
     }
 
-    /// The outcome of each object class. An object record at an offset in
-    /// `given_up` is given up as a part, and no outcome counts it.
     fn class_outcomes(
         &self,
         given_up: &HashSet<u64>,
@@ -3548,7 +3443,6 @@ impl<'a> DecodeContext<'a> {
                 failed_framed: Vec::new(),
                 first_object: object,
             });
-            // Keep the first framed source, or the last degraded source if none was framed.
             if outcome.first_object.is_degraded() {
                 outcome.first_object = object;
             }
@@ -4011,12 +3905,12 @@ fn stage_extrusion_caps(
 }
 
 #[derive(Debug)]
-struct BrepDraft {
+pub(crate) struct BrepDraft {
     kind: BrepTransferKind,
-    draft: ModelDraft<DraftAccounting>,
+    pub(crate) draft: ModelDraft<DraftAccounting>,
     links: Vec<String>,
-    warnings: Diagnostics,
-    typed_losses: Vec<LossNote>,
+    pub(crate) warnings: Diagnostics,
+    pub(crate) typed_losses: Vec<LossNote>,
 }
 
 impl Default for BrepDraft {
@@ -4037,17 +3931,17 @@ enum BrepTransferKind {
     FreeCarrierFallback,
 }
 
-struct BrepTransferInput<'a> {
-    expand: crate::mesh::MeshExpand<'a>,
-    data: &'a [u8],
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    brep: &'a crate::brep::ValidatedRawBrep,
-    key: &'a str,
-    association: &'a SourceObjectAssociation,
-    display: &'a ObjectDisplay,
-    scale: MillimeterScale,
-    mesh_budget: &'a mut crate::mesh::MeshBudget,
+pub(crate) struct BrepTransferInput<'a> {
+    pub(crate) expand: crate::mesh::MeshExpand<'a>,
+    pub(crate) data: &'a [u8],
+    pub(crate) archive: ArchiveVersion,
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) brep: &'a crate::brep::ValidatedRawBrep,
+    pub(crate) key: &'a str,
+    pub(crate) association: &'a SourceObjectAssociation,
+    pub(crate) display: &'a ObjectDisplay,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) mesh_budget: &'a mut crate::mesh::MeshBudget,
 }
 
 struct BrepCarrierInput<'a> {
@@ -4064,7 +3958,7 @@ struct BrepCarrierInput<'a> {
 
 struct BrepCarrierDraft {
     staged: BrepDraft,
-    c3: HashMap<usize, cadmpeg_ir::ids::CurveId>,
+    c3: HashMap<usize, StagedBrepCurve>,
     surfaces: HashMap<usize, StagedBrepSurface>,
     child_cause: Option<String>,
 }
@@ -4072,6 +3966,12 @@ struct BrepCarrierDraft {
 struct StagedBrepSurface {
     id: cadmpeg_ir::ids::SurfaceId,
     plane_parameterization: Option<crate::surfaces::PlaneParameterization>,
+    chart: ArcChart,
+}
+
+struct StagedBrepCurve {
+    id: cadmpeg_ir::ids::CurveId,
+    arcs: CoordinateArcs,
 }
 
 struct BrepStageContext<'a> {
@@ -4081,7 +3981,6 @@ struct BrepStageContext<'a> {
 }
 
 impl BrepDraft {
-    /// Records the loss for one unreadable Brep display-mesh cache slot.
     fn mesh_cache_slot_dropped(
         &mut self,
         kind: &str,
@@ -4221,19 +4120,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .c3
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Curve { curve }) => {
                 append_curve_warnings(
@@ -4242,7 +4133,8 @@ fn stage_brep_carriers(
                     &curve,
                     format_args!("C3 slot {index}"),
                 )?;
-                let id = match stage_curve_tree_indexed(
+                let arcs = curve.arcs();
+                let id = match stage_curve_tree(
                     &mut staged,
                     curve,
                     &format!("c3-{index}"),
@@ -4260,7 +4152,7 @@ fn stage_brep_carriers(
                     }
                 };
 
-                c3.insert(index, id);
+                c3.insert(index, StagedBrepCurve { id, arcs });
             }
             Ok(_) => {
                 child_cause = Some(format!("C3 slot {index} is not a curve"));
@@ -4273,19 +4165,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .surfaces
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Surface {
                 surface: crate::surfaces::DecodedSurface::Typed { geometry, derived },
@@ -4323,6 +4207,7 @@ fn stage_brep_carriers(
                     StagedBrepSurface {
                         id,
                         plane_parameterization,
+                        chart: ArcChart::default(),
                     },
                 );
             }
@@ -4332,32 +4217,44 @@ fn stage_brep_carriers(
                         geometry,
                         definition,
                     },
-            }) => match stage_brep_procedural_surface(
-                &mut procedural_admission,
-                &mut staged,
-                index,
-                geometry,
-                definition,
-                &BrepStageContext {
-                    ctx: expand.ctx(),
-                    key,
-                    association,
-                },
-            ) {
-                Ok(id) => {
-                    surfaces.insert(
-                        index,
-                        StagedBrepSurface {
-                            id,
-                            plane_parameterization: None,
-                        },
-                    );
+            }) => {
+                for child in definition.children() {
+                    append_curve_warnings(
+                        expand.ctx(),
+                        &mut staged.warnings,
+                        child,
+                        format_args!("surface slot {index}"),
+                    )?;
                 }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                Err(error) => {
-                    child_cause = Some(format!("surface slot {index}: {error}"));
+                let chart = definition.chart();
+                match stage_brep_procedural_surface(
+                    &mut procedural_admission,
+                    &mut staged,
+                    index,
+                    geometry,
+                    definition,
+                    &BrepStageContext {
+                        ctx: expand.ctx(),
+                        key,
+                        association,
+                    },
+                ) {
+                    Ok(id) => {
+                        surfaces.insert(
+                            index,
+                            StagedBrepSurface {
+                                id,
+                                plane_parameterization: None,
+                                chart,
+                            },
+                        );
+                    }
+                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error) => {
+                        child_cause = Some(format!("surface slot {index}: {error}"));
+                    }
                 }
-            },
+            }
             Ok(_) => {
                 child_cause = Some(format!("surface slot {index} is not a surface"));
             }
@@ -4397,7 +4294,9 @@ fn stage_invalid_brep(
     Ok(finish_brep_fallback(carriers.staged, semantic_error))
 }
 
-fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::GeometryError> {
+pub(crate) fn stage_brep(
+    input: BrepTransferInput<'_>,
+) -> Result<BrepDraft, crate::curves::GeometryError> {
     let BrepTransferInput {
         expand,
         data,
@@ -4503,12 +4402,16 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                     .then(index),
             ))
         }?;
-        let curve = c3.get(&resolved.edges[index].curve).cloned();
+        let curve = c3.get(&resolved.edges[index].curve);
+        let range = edge_param_range(edge, curve.map(|curve| &curve.arcs));
         let vertices = edge_vertices(edge, &resolved.edges[index]);
         staged.draft.geometry_mut().edges.push(Edge {
             id: id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(edge_param_range(edge)))
-                .map_err(crate::curves::GeometryError::unpositioned)?,
+            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+                curve.map(|curve| curve.id.clone()),
+                Some(range),
+            )
+            .map_err(crate::curves::GeometryError::unpositioned)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[vertices[0]].clone(),
                 vertex_ids[vertices[1]].clone(),
@@ -4561,8 +4464,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                     .then(index),
             ))
         }?;
-        // The face's non-loop fields are held until its loops resolve, so the
-        // face is constructed once with its complete boundary.
         pending_faces.push((
             id.clone(),
             {
@@ -4579,11 +4480,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         ));
         face_ids.push(id);
     }
-    let mut face_loop_ids = ctx.alloc_filled(
-        raw.faces.len(),
-        Vec::<cadmpeg_ir::ids::LoopId>::new(),
-        "Rhino staged Brep face loop lists",
-    )?;
+    let mut loop_ids = Vec::new();
     let mut written_trims =
         ctx.alloc_filled(raw.trims.len(), false, "Rhino staged Brep written trims")?;
 
@@ -4635,7 +4532,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                             vertex_ids[trim_refs.vertices[0]].clone(),
                             vertex_ids[trim_refs.vertices[0]].clone(),
                         )),
-                        tolerance: scaled_tolerance(trim_refs.tolerances[1], scale)?,
+                        tolerance: scaled_tolerance(trim_refs.model_tolerance, scale)?,
                     });
                 }
                 synthetic_id
@@ -4696,7 +4593,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             ),
         });
 
-        face_loop_ids[loop_record.face].push(id);
+        loop_ids.push(id);
     }
     for (face_index, (id, shell, surface, sense, color)) in pending_faces.into_iter().enumerate() {
         staged.draft.geometry_mut().faces.push(Face {
@@ -4704,9 +4601,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             shell,
             surface,
             sense,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(std::mem::take(
-                &mut face_loop_ids[face_index],
-            )),
+            loops: face_loops(raw, &resolved.faces[face_index], &loop_ids),
             name: None,
             color,
             tolerance: None,
@@ -4820,6 +4715,33 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
     Ok(staged)
 }
 
+fn face_loops(
+    raw: &crate::brep::RawBrep,
+    face: &crate::brep::ResolvedFace,
+    ids: &[cadmpeg_ir::ids::LoopId],
+) -> cadmpeg_ir::topology::FaceLoops {
+    use crate::brep::RawLoopKind;
+
+    let classified =
+        face.loops
+            .iter()
+            .enumerate()
+            .all(|(position, index)| match raw.loops[*index].loop_type {
+                RawLoopKind::Outer => position == 0,
+                RawLoopKind::Inner | RawLoopKind::Slit => position != 0,
+                _ => false,
+            });
+    let mut loops = face.loops.iter().map(|index| ids[*index].clone());
+    match loops.next() {
+        Some(outer) if classified => {
+            cadmpeg_ir::topology::FaceLoops::classified(outer, loops.collect())
+        }
+        first => {
+            cadmpeg_ir::topology::FaceLoops::unspecified(first.into_iter().chain(loops).collect())
+        }
+    }
+}
+
 fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) -> BrepDraft {
     for id in staged
         .draft
@@ -4841,11 +4763,6 @@ fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) ->
     staged.free_carrier_fallback(cause)
 }
 
-/// Rhino trim curves live in the surface's native parameter space. A plane's
-/// parameters are lengths, so a unit-scaled document moves the plane's
-/// parameterization to millimeters while the trims stay in native units;
-/// the UV poles of pcurves on plane faces scale to match. NURBS surface
-/// parameters are knot-domain values and do not scale.
 fn scale_plane_pcurves(
     staged: &mut BrepDraft,
     scale: MillimeterScale,
@@ -4909,8 +4826,11 @@ fn scale_plane_pcurves(
     Ok(())
 }
 
-fn edge_param_range(edge: &crate::brep::RawBrepEdge) -> [f64; 2] {
-    edge.proxy_domain.0.get()
+fn edge_param_range(edge: &crate::brep::RawBrepEdge, arcs: Option<&CoordinateArcs>) -> [f64; 2] {
+    edge.proxy_domain
+        .0
+        .get()
+        .map(|parameter| arcs.map_or(parameter, |arcs| arcs.spline_parameter(parameter)))
 }
 
 fn edge_vertices(
@@ -4952,7 +4872,7 @@ fn stage_brep_procedural_surface(
         .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
     let definition = definition.into_definition(
         |child_index, _, child| {
-            stage_curve_tree_indexed(
+            stage_curve_tree(
                 staged,
                 child,
                 &format!("surface-{index}.child-{child_index}"),
@@ -4995,99 +4915,25 @@ fn stage_brep_procedural_surface(
     Ok(surface_id)
 }
 
-fn stage_curve_tree_indexed(
+fn stage_curve_tree(
     staged: &mut BrepDraft,
     curve: crate::curves::DecodedCurve,
     path: &str,
     context: &BrepStageContext<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
-    let BrepStageContext {
-        ctx,
-        key,
-        association,
-    } = *context;
-    let _nested = ctx.enter_nested("Rhino Brep curve tree")?;
-    let (geometry, parameter_range) = match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
-        crate::curves::DecodedCurve::Compound {
-            mut children,
-            end_parameter,
-            scale,
-            ..
-        } => {
-            crate::curves::fit_polycurve_pieces(ctx, &mut children, end_parameter, 0)?;
-            let parameter_range = children.first().and_then(|(start, _)| {
-                cadmpeg_ir::topology::IncreasingParameterInterval::between(*start, end_parameter)
-            });
-            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)?;
-            let mut segments = Vec::new();
-            for (index, ((_, child), transition)) in
-                children.into_iter().zip(transitions).enumerate()
-            {
-                segments.push(polycurve_segment(
-                    stage_curve_tree_indexed(
-                        staged,
-                        child,
-                        &format!("{path}.component-{index}"),
-                        context,
-                    )?,
-                    transition,
-                ));
-            }
-            (
-                polycurve_geometry(segments).map_err(crate::curves::GeometryError::unpositioned)?,
-                parameter_range,
-            )
-        }
+    let source = CurveTreeSource {
+        key: context.key,
+        association: context.association,
+        path,
     };
-    let key = IdentityKey::try_new(key.to_owned())
-        .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
-    let id = {
-        Ok::<_, crate::curves::GeometryError>(cadmpeg_ir::ids::CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-            if path == "root" {
-                key.clone()
-            } else {
-                key.clone().then(cadmpeg_ir::identity_key!(".")).then(
-                    IdentityKey::try_new(path.to_owned()).map_err(|error| {
-                        crate::curves::GeometryError::unpositioned(error.to_string())
-                    })?,
-                )
-            },
-        ))
-    }?;
-    staged.draft.geometry_mut().curves.push(Curve {
-        parameter_range,
-        id: id.clone(),
-        geometry,
-        source_object: Some(association.clone()),
-    });
-    staged.draft.exactness(&id, Exactness::Derived);
-    staged.links.push(id.to_string());
-    Ok(id)
-}
-
-/// One piece of a polycurve as a composite segment, followed by `transition`
-/// ([`crate::curves::polycurve_transitions`]).
-fn polycurve_segment(
-    curve: cadmpeg_ir::ids::CurveId,
-    transition: cadmpeg_ir::geometry::CompositeCurveTransition,
-) -> cadmpeg_ir::geometry::CompositeCurveSegment {
-    cadmpeg_ir::geometry::CompositeCurveSegment {
-        curve,
-        same_sense: true,
-        transition,
+    let mut curves = Vec::new();
+    let id = push_curve_tree(context.ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        staged.draft.exactness(&curve.id, Exactness::Derived);
+        staged.links.push(curve.id.to_string());
     }
-}
-
-fn polycurve_geometry(
-    segments: Vec<cadmpeg_ir::geometry::CompositeCurveSegment>,
-) -> Result<CurveGeometry, String> {
-    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-        segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments)
-            .map_err(ToString::to_string)?,
-        self_intersect: None,
-    }))
+    staged.draft.geometry_mut().curves.append(&mut curves);
+    Ok(id)
 }
 
 struct DecodedPcurves {
@@ -5129,60 +4975,62 @@ fn decode_pcurves(
         let Some(trim_curve) = trim_refs.curve else {
             continue;
         };
-        let nurbs = if let Some(nurbs) = decoded_slots.get(&trim_curve) {
-            let Some(nurbs) = nurbs else { continue };
-            nurbs.clone()
-        } else {
-            let decoded = (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-                let child = raw
-                    .c2
-                    .slots
-                    .get(trim_curve)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| {
-                        crate::curves::error(trim.source_range.start, "trim C2 slot missing")
-                    })?;
-                let decoded = crate::curves::decode_2d(
-                    ctx,
-                    data,
-                    child.class_uuid,
-                    child.class_data_range.clone(),
-                    archive,
-                )?;
-                let crate::curves::DecodedGeometry::Curve { curve } = decoded else {
-                    return Err(crate::curves::error(
-                        trim.source_range.start,
-                        "C2 child is not a curve",
-                    ));
-                };
-                c2_curve_to_nurbs_join(ctx, curve, trim.source_range.start)
-            })();
-            match decoded {
-                Ok(joined) => {
-                    warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                    let cached = joined.curve.clone();
-
-                    decoded_slots.insert(trim_curve, Some(cached));
-                    joined.curve
-                }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                Err(error) => {
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::TrimPcurveDropped,
-                        format_args!("trim {index} C2 omitted: {error}"),
-                    );
-
-                    decoded_slots.insert(trim_curve, None);
-                    continue;
+        let nurbs = match decoded_slots.entry(trim_curve) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => {
+                let decoded =
+                    (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
+                        let child =
+                            raw.c2
+                                .get(trim_curve)
+                                .and_then(Option::as_ref)
+                                .ok_or_else(|| {
+                                    crate::curves::error(
+                                        trim.source_range.start,
+                                        "trim C2 slot missing",
+                                    )
+                                })?;
+                        let decoded = child.decode_2d(ctx, data, archive)?;
+                        let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref()
+                        else {
+                            return Err(crate::curves::error(
+                                trim.source_range.start,
+                                "C2 child is not a curve",
+                            ));
+                        };
+                        append_curve_warnings(
+                            ctx,
+                            &mut warnings,
+                            curve,
+                            format_args!("trim {index}"),
+                        )?;
+                        crate::curves::exact_nurbs(curve, trim.source_range.start)
+                    })();
+                match decoded {
+                    Ok(joined) => {
+                        warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
+                        slot.insert(Some(joined.curve))
+                    }
+                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error) => {
+                        warnings.push_coded(
+                            crate::loss::RhinoLossCode::TrimPcurveDropped,
+                            format_args!("trim {index} C2 omitted: {error}"),
+                        );
+                        slot.insert(None)
+                    }
                 }
             }
         };
-        let plane_parameterization = resolved
+        let Some(nurbs) = nurbs else {
+            continue;
+        };
+        let surface = resolved
             .loops
             .get(trim_refs.loop_index)
             .and_then(|loop_record| resolved.faces.get(loop_record.face))
-            .and_then(|face| surfaces.get(&face.surface))
-            .and_then(|surface| surface.plane_parameterization);
+            .and_then(|face| surfaces.get(&face.surface));
+        let plane_parameterization = surface.and_then(|surface| surface.plane_parameterization);
         let map_point = |point: FinitePoint3| {
             let point = point.get();
             let point = Point2::new(point.x, point.y);
@@ -5238,6 +5086,19 @@ fn decode_pcurves(
                 continue;
             }
         };
+        let nurbs = match surface {
+            Some(surface) => surface
+                .chart
+                .restate(ctx, nurbs, trim.proxy_domain.0.get())
+                .map_err(cadmpeg_core::CodecError::from)?,
+            None => Some(nurbs),
+        };
+        let Some(nurbs) = nurbs else {
+            warnings.push(format_args!(
+                "trim {index} C2 has no finite image on its surface"
+            ));
+            continue;
+        };
 
         values.push(Pcurve {
             id: id.clone(),
@@ -5245,7 +5106,7 @@ fn decode_pcurves(
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
                 Some(trim.proxy_domain.0),
-                trim_refs.tolerances[0].fit(),
+                trim_refs.parameter_tolerance.fit(),
             ),
         });
 
@@ -5256,57 +5117,6 @@ fn decode_pcurves(
         values,
         warnings,
     })
-}
-
-fn c2_curve_to_nurbs_join(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    curve: crate::curves::DecodedCurve,
-    offset: usize,
-) -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-    match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                Ok(crate::curves::NurbsJoin {
-                    curve: nurbs,
-                    warnings: Diagnostics::new(),
-                })
-            }
-            _ => Err(crate::curves::error(
-                offset,
-                "C2 child has no parameter-space representation",
-            )),
-        },
-        crate::curves::DecodedCurve::Compound {
-            children,
-            end_parameter,
-            ..
-        } => {
-            let mut segments = Vec::new();
-            let mut warnings = Diagnostics::new();
-            let mut children = children.into_iter().peekable();
-            while let Some((start, child)) = children.next() {
-                let end = children.peek().map_or(end_parameter, |(start, _)| *start);
-                let target = [start, end];
-                if target[0] >= target[1] {
-                    return Err(crate::curves::error(
-                        offset,
-                        "C2 polycurve segment domain is invalid",
-                    ));
-                }
-                let mut joined = c2_curve_to_nurbs_join(ctx, child, offset)?;
-                warnings.append(&mut joined.warnings);
-                segments.push(crate::curves::remap_nurbs_domain(
-                    joined.curve,
-                    target,
-                    offset,
-                )?);
-            }
-            let mut joined = crate::curves::join_nurbs_segments(ctx, segments, offset)?;
-            warnings.append(&mut joined.warnings);
-            joined.warnings = warnings;
-            Ok(joined)
-        }
-    }
 }
 
 fn scaled_tolerance(
@@ -5330,7 +5140,6 @@ fn scaled_tolerance(
     ))
 }
 
-/// The edge-connected group of each face of `resolved`.
 fn face_components(resolved: &crate::brep::ResolvedBrep) -> Vec<usize> {
     let uses = resolved
         .edges
@@ -5391,32 +5200,10 @@ fn region_shell_groups(
     components: &[usize],
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
-        let mut face_groups =
-            ctx.alloc_filled(components.len(), 0usize, "Rhino Brep fallback face groups")?;
-        let mut groups = HashMap::new();
-        for (face, component) in components.iter().copied().enumerate() {
-            push_group_face(&mut groups, component, face);
-        }
-        let groups = ordered_group_faces(groups);
-        let mut shells = Vec::new();
-        for (group, (_component, faces)) in groups.into_iter().enumerate() {
-            for face in &faces {
-                face_groups[*face] = group;
-            }
-            shells.push(ShellGroup {
-                region: group,
-                faces,
-            });
-        }
-        return Ok(ShellGrouping {
-            face_groups,
-            shells,
-            fallback: false,
-        });
+        return component_shells(ctx, components, false);
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
-    // Temporarily store the unique bounded region until shell IDs are assigned.
     face_groups.fill(usize::MAX);
     for side in &resolved.face_sides {
         let Some(region) = side.region.filter(|&index| {
@@ -5430,18 +5217,18 @@ fn region_shell_groups(
             continue;
         };
         if *slot != usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
         *slot = region;
     }
-    let mut grouped = HashMap::new();
+    let mut grouped = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (face, &region) in face_groups.iter().enumerate() {
         if region == usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
-        push_group_face(&mut grouped, (region, components[face]), face);
+        let shell = grouped.entry((region, components[face])).or_default();
+        shell.push(face);
     }
-    let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
     for (group, ((region, _component), faces)) in grouped.into_iter().enumerate() {
         for face in &faces {
@@ -5456,48 +5243,31 @@ fn region_shell_groups(
     })
 }
 
-fn region_shell_groups_without_records(
+/// One shell in a region of its own for each connected group of faces, in the
+/// order of the labels, where `components` gives the label of each face.
+fn component_shells(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     components: &[usize],
+    fallback: bool,
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
-    let mut groups = HashMap::new();
-    for (face, component) in components.iter().copied().enumerate() {
-        push_group_face(&mut groups, component, face);
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    for (face, &component) in components.iter().enumerate() {
+        grouped.entry(component).or_default().push(face);
     }
-    let groups = ordered_group_faces(groups);
     let mut shells = Vec::new();
-    for (group, (_component, faces)) in groups.into_iter().enumerate() {
-        for face in &faces {
-            face_groups[*face] = group;
+    for (region, faces) in grouped.into_values().enumerate() {
+        for &face in &faces {
+            face_groups[face] = region;
         }
-        shells.push(ShellGroup {
-            region: group,
-            faces,
-        });
+        shells.push(ShellGroup { region, faces });
     }
     Ok(ShellGrouping {
         face_groups,
         shells,
-        fallback: true,
+        fallback,
     })
-}
-
-fn push_group_face<K: Eq + std::hash::Hash>(
-    groups: &mut HashMap<K, Vec<usize>>,
-    key: K,
-    face: usize,
-) {
-    let faces = groups.entry(key).or_default();
-
-    faces.push(face);
-}
-
-fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<usize>)> {
-    let mut ordered: Vec<_> = groups.into_iter().collect();
-    ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    ordered
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(
@@ -5519,20 +5289,19 @@ fn append_curve_warnings<P: std::fmt::Display + Copy>(
 }
 
 #[derive(Clone, Copy)]
-struct CurveCommitSource<'a> {
+struct CurveTreeSource<'a> {
     key: &'a str,
     association: &'a SourceObjectAssociation,
     path: &'a str,
 }
 
-fn commit_curve_tree(
+fn push_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    annotations: &mut impl ExactnessTarget,
+    curves: &mut Vec<Curve>,
     curve: crate::curves::DecodedCurve,
-    source: CurveCommitSource<'_>,
-) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
-    let _nested = ctx.enter_nested("Rhino committed curve tree")?;
+    source: CurveTreeSource<'_>,
+) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
+    let _nested = ctx.enter_nested("Rhino curve tree")?;
     let (geometry, parameter_range) = match curve {
         crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
         crate::curves::DecodedCurve::Compound {
@@ -5541,57 +5310,77 @@ fn commit_curve_tree(
             scale,
             ..
         } => {
-            crate::curves::fit_polycurve_pieces(ctx, &mut children, end_parameter, 0)
-                .map_err(|error| error.to_string())?;
+            crate::curves::fit_polycurve_pieces(&mut children, end_parameter, 0)?;
             let parameter_range = children.first().and_then(|(start, _)| {
                 cadmpeg_ir::topology::IncreasingParameterInterval::between(*start, end_parameter)
             });
-            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)
-                .map_err(|error| error.to_string())?;
+            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)?;
             let mut segments = Vec::new();
             for (index, ((_, child), transition)) in
                 children.into_iter().zip(transitions).enumerate()
             {
-                let child_path = format!("{}.component-{index}", source.path);
-                segments.push(polycurve_segment(
-                    commit_curve_tree(
+                let path = format!("{}.component-{index}", source.path);
+                segments.push(cadmpeg_ir::geometry::CompositeCurveSegment {
+                    curve: push_curve_tree(
                         ctx,
-                        ir,
-                        annotations,
+                        curves,
                         child,
-                        CurveCommitSource {
-                            key: source.key,
-                            association: source.association,
-                            path: &child_path,
+                        CurveTreeSource {
+                            path: &path,
+                            ..source
                         },
                     )?,
+                    same_sense: true,
                     transition,
-                ));
+                });
             }
-            (polycurve_geometry(segments)?, parameter_range)
+            let segments = cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments)
+                .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+            (
+                CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                    segments,
+                    self_intersect: None,
+                }),
+                parameter_range,
+            )
         }
     };
-    let key = IdentityKey::try_new(source.key.to_owned()).map_err(|error| error.to_string())?;
-
-    let curve_key = if source.path == "root" {
-        key
-    } else {
-        key.then(cadmpeg_ir::identity_key!("."))
-            .then(IdentityKey::try_new(source.path.to_owned()).map_err(|error| error.to_string())?)
+    let part = |text: &str| {
+        IdentityKey::try_new(text.to_owned())
+            .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))
     };
-    let id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-            curve_key,
-        ))
-    }?;
-    ir.geometry.curves.push(Curve {
+    let mut key = part(source.key)?;
+    if source.path != "root" {
+        key = key
+            .then(cadmpeg_ir::identity_key!("."))
+            .then(part(source.path)?);
+    }
+    let id = cadmpeg_ir::ids::CurveId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+        key,
+    );
+    curves.push(Curve {
         parameter_range,
         id: id.clone(),
         geometry,
         source_object: Some(source.association.clone()),
     });
-    set_exactness(annotations, &id, Exactness::Derived);
+    Ok(id)
+}
+
+fn commit_curve_tree(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut impl ExactnessTarget,
+    curve: crate::curves::DecodedCurve,
+    source: CurveTreeSource<'_>,
+) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
+    let mut curves = Vec::new();
+    let id = push_curve_tree(ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        annotate_derived(annotations, &curve.id);
+    }
+    ir.geometry.curves.append(&mut curves);
     Ok(id)
 }
 
@@ -5605,7 +5394,6 @@ fn hatch_loop_ids(
         .collect()
 }
 
-/// The identity key of a carrier, by which a native feature picks it.
 fn carrier_name(id: &str) -> String {
     id.split_once('#').map_or(id, |(_, key)| key).to_owned()
 }
@@ -5614,11 +5402,6 @@ fn hatch_source_links(loop_ids: Vec<(crate::hatch::LoopKind, String)>) -> Vec<St
     loop_ids.into_iter().map(|(_, id)| id).collect()
 }
 
-/// The hatch plane's placement, scaled into millimetres.
-///
-/// Both the plane axes and `scale` come off the document, so a scale that
-/// drives a coefficient non-finite is a source the transform carrier refuses,
-/// not an impossible state. `record` names the hatch the plane came from.
 fn hatch_plane_transform(
     plane: &crate::settings::Plane,
     scale: MillimeterScale,
@@ -5649,54 +5432,19 @@ fn hatch_plane_transform(
 }
 
 fn transform_decoded_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     curve: &mut crate::curves::DecodedCurve,
     transform: Transform,
 ) -> Result<(), ReferenceFailure> {
     match curve {
-        crate::curves::DecodedCurve::Compound { children, .. } => {
-            for (_, child) in children {
-                transform_decoded_curve(ctx, child, transform)?;
-            }
-            Ok(())
-        }
-        crate::curves::DecodedCurve::Leaf {
-            geometry,
-            warnings: _,
-        } => {
-            let source = std::mem::replace(
-                geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            );
-            let mut carrier = Curve {
-                parameter_range: None,
-                id: cadmpeg_ir::ids::CurveId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "hatch", "curve"),
-                    cadmpeg_ir::identity_key!("placement"),
-                ),
-                geometry: source,
-                source_object: None,
-            };
-            transform_curve(ctx, &mut carrier, transform)?;
-            *geometry = carrier.geometry;
-            Ok(())
-        }
+        crate::curves::DecodedCurve::Compound { children, .. } => children
+            .iter_mut()
+            .try_for_each(|(_, child)| transform_decoded_curve(child, transform)),
+        crate::curves::DecodedCurve::Leaf { geometry, .. } => transform_curve(geometry, transform),
     }
 }
 
 const NON_FINITE_PLACEMENT: &str = "instance transform produced a non-finite coordinate";
 
-/// Places a point, refusing a placement the transform sends out of the finite
-/// range.
-fn placed_point(transform: Transform, point: Point3) -> Result<Point3, String> {
-    transform
-        .apply_point(point)
-        .map(FinitePoint3::get)
-        .ok_or_else(|| NON_FINITE_PLACEMENT.to_string())
-}
-
-/// Places an admitted point, refusing a placement the transform sends out of
-/// the finite range. The placed point stays admitted.
 fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<FinitePoint3, String> {
     transform
         .apply_point(point.get())
@@ -5704,101 +5452,49 @@ fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<Fini
 }
 
 fn transform_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    curve: &mut Curve,
+    geometry: &mut CurveGeometry,
     transform: Transform,
 ) -> Result<(), ReferenceFailure> {
-    let geometry = std::mem::replace(
-        &mut curve.geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-    );
-    curve.geometry = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut nurbs)) => {
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))
+    let refused = |message: &str| ReferenceFailure::Semantic(message.to_owned());
+    let not_convertible =
+        || refused("analytic curve family has no exact general-affine instance conversion");
+    let solved = geometry.solved().ok_or_else(not_convertible)?;
+    let placed = match (placed_curve(transform, solved), solved) {
+        (Some(placed), _) => placed,
+        (None, SolvedCurveGeometry::Circle(_)) => {
+            let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
+            let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
+                crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
+                other => ReferenceFailure::Semantic(format!(
+                    "analytic instance curve conversion failed: {other}"
+                )),
+            })?;
+            placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
+                .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let decoded = crate::curves::DecodedCurve::leaf(
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                Diagnostics::new(),
-            );
-            let mut nurbs =
-                crate::curves::exact_nurbs(ctx, &decoded, 0).map_err(|error| match error {
-                    crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
-                    other => ReferenceFailure::Semantic(format!(
-                        "analytic instance curve conversion failed: {other}"
-                    )),
-                })?;
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin();
-            let direction = *line_curve.direction().as_raw();
-            let transformed_origin = placed_finite_point(transform, origin)?;
-            let endpoint = placed_point(
-                transform,
-                Point3::new(
-                    origin.x + direction.x,
-                    origin.y + direction.y,
-                    origin.z + direction.z,
-                ),
-            )?;
-            let value = cadmpeg_ir::math::Vector3::new(
-                endpoint.x - transformed_origin.x,
-                endpoint.y - transformed_origin.y,
-                endpoint.z - transformed_origin.z,
-            );
-            let norm = PositiveReal::new(value.norm())
-                .ok_or_else(|| "instance line transform collapsed its direction".to_string())?;
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    transformed_origin,
-                    UnitVector3::normalized_with_admitted_length(value, norm)
-                        .ok_or_else(|| "LineCurve.direction must have unit length".to_string())?,
-                ),
+        (None, SolvedCurveGeometry::Line(line)) => {
+            let direction = transform
+                .apply_vector(*line.direction().as_raw())
+                .and_then(|image| UnitVector3::normalized_with_length(image.get()))
+                .ok_or_else(|| refused("instance line transform collapsed its direction"))?
+                .0;
+            SolvedCurveGeometry::Line(cadmpeg_ir::geometry::analytic::LineCurve::new(
+                placed_finite_point(transform, line.origin())?,
+                direction,
             ))
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-                cadmpeg_ir::geometry::analytic::DegenerateCurve::new(placed_finite_point(
-                    transform,
-                    degenerate_curve.point(),
-                )?),
-            ))
+        (None, SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Degenerate(_)) => {
+            return Err(refused(NON_FINITE_PLACEMENT));
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record }) => {
-            curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record });
-            return Err("unknown free curve cannot be transformed exactly"
-                .to_string()
-                .into());
+        (None, SolvedCurveGeometry::Unknown { .. }) => {
+            return Err(refused("unknown free curve cannot be transformed exactly"));
         }
-        other => {
-            curve.geometry = other;
-            return Err(
-                "analytic curve family has no exact general-affine instance conversion"
-                    .to_string()
-                    .into(),
-            );
-        }
+        (None, _) => return Err(not_convertible()),
     };
+    *geometry = CurveGeometry::Solved(placed);
     Ok(())
 }
 
-/// Moves a revolution or sum surface by a proper rigid transform: the directrix and base
-/// curves are copies the instance already moved, so only the axis or base point is left.
 fn place_procedural_surface(
     procedure: &ProceduralSurface,
     transform: Transform,
@@ -5825,6 +5521,14 @@ fn place_procedural_surface(
                 cadmpeg_ir::math::Vector3::new(moved.x, moved.y, moved.z),
             )?);
         }
+        Definition::Extrusion(extrusion) => {
+            extrusion.set_direction(transform.apply_vector(extrusion.direction().get())?);
+            let position = match extrusion.native_position() {
+                Some(position) => Some(transform.apply_point(position.get())?),
+                None => None,
+            };
+            extrusion.set_native_position(position);
+        }
         _ => return None,
     }
     Some(ProceduralSurface::new(
@@ -5834,81 +5538,86 @@ fn place_procedural_surface(
     ))
 }
 
-fn transform_surface(surface: &mut Surface, transform: Transform) -> Result<(), ReferenceFailure> {
-    let geometry = std::mem::replace(
-        &mut surface.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    );
-    surface.geometry = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(mut nurbs)) => {
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+fn transform_surface(
+    geometry: &mut SurfaceGeometry,
+    transform: Transform,
+) -> Result<Option<Transform2>, ReferenceFailure> {
+    let refused = |message: &str| ReferenceFailure::Semantic(message.to_owned());
+    let not_convertible =
+        || refused("analytic surface family has no exact general-affine instance conversion");
+    let solved = geometry.solved().ok_or_else(not_convertible)?;
+    let (placed, chart) = match (placed_surface(transform, solved), solved) {
+        (Some(placed), _) => (placed, None),
+        (None, SolvedSurfaceGeometry::Plane(plane)) => {
+            let (plane, chart) = placed_plane(transform, plane)
+                .ok_or_else(|| refused("instance plane transform collapsed its frame"))?;
+            (SolvedSurfaceGeometry::Plane(plane), Some(chart))
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let source_origin = plane_surface.origin().get();
-            let u_axis = *plane_surface.frame().reference().as_raw();
-            let origin = placed_finite_point(transform, plane_surface.origin())?;
-            let unit_normal = transform
-                .apply_unit_normal(*plane_surface.frame().axis())
-                .ok_or_else(|| {
-                    "instance plane normal transform could not produce a finite unit normal"
-                        .to_string()
-                })?;
-            let normal = *unit_normal.as_raw();
-            let endpoint = placed_point(
-                transform,
-                Point3::new(
-                    source_origin.x + u_axis.x,
-                    source_origin.y + u_axis.y,
-                    source_origin.z + u_axis.z,
-                ),
-            )?;
-            let projected = cadmpeg_ir::math::Vector3::new(
-                endpoint.x - origin.x,
-                endpoint.y - origin.y,
-                endpoint.z - origin.z,
-            );
-            let dot = projected.x * normal.x + projected.y * normal.y + projected.z * normal.z;
-            let value = cadmpeg_ir::math::Vector3::new(
-                projected.x - dot * normal.x,
-                projected.y - dot * normal.y,
-                projected.z - dot * normal.z,
-            );
-            let length = PositiveReal::new(value.norm())
-                .ok_or_else(|| "instance plane transform collapsed its frame".to_string())?;
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                    origin,
-                    UnitVector3::normalized_with_admitted_length(value, length)
-                        .and_then(|u_axis| OrthonormalFrame3::from_units(unit_normal, u_axis))
-                        .ok_or_else(|| {
-                            "PlaneSurface.normal/u_axis must form an orthonormal frame".to_string()
-                        })?,
-                ),
-            ))
+        (None, SolvedSurfaceGeometry::Nurbs(_)) => return Err(refused(NON_FINITE_PLACEMENT)),
+        (None, SolvedSurfaceGeometry::Unknown { .. }) => {
+            return Err(refused(
+                "unknown free surface cannot be transformed exactly",
+            ));
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record }) => {
-            surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record });
-            return Err("unknown free surface cannot be transformed exactly"
-                .to_string()
-                .into());
-        }
-        other => {
-            surface.geometry = other;
-            return Err(
-                "analytic surface family has no exact general-affine instance conversion"
-                    .to_string()
-                    .into(),
-            );
-        }
+        (None, _) => return Err(not_convertible()),
     };
+    *geometry = SurfaceGeometry::Solved(placed);
+    Ok(chart)
+}
+
+fn transform_pcurves(
+    ir: &mut CadIr,
+    before: &ModelCheckpoint,
+    charts: &HashMap<cadmpeg_ir::ids::SurfaceId, Transform2>,
+) -> Result<(), ReferenceFailure> {
+    let loops: HashMap<_, _> = ir.geometry.faces[before.arena_len::<Face>()..]
+        .iter()
+        .filter_map(|face| Some((charts.get(&face.surface)?, face)))
+        .flat_map(|(chart, face)| face.loops.stated().map(move |id| (id.clone(), *chart)))
+        .collect();
+    let coedges = ir.geometry.coedges[before.arena_len::<Coedge>()..]
+        .iter()
+        .filter_map(|coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.pcurves)))
+        .flat_map(|(chart, uses)| uses.iter().map(move |use_| (use_.pcurve.clone(), chart)));
+    let poles = ir.geometry.loops[before.arena_len::<Loop>()..]
+        .iter()
+        .filter_map(|loop_| Some((*loops.get(&loop_.id)?, loop_)))
+        .flat_map(|(chart, loop_)| {
+            loop_
+                .vertex_pcurves()
+                .map(move |use_| (use_.pcurve.clone(), chart))
+        });
+    let pcurves: HashMap<_, _> = coedges.chain(poles).collect();
+    for pcurve in &mut ir.geometry.pcurves[before.arena_len::<Pcurve>()..] {
+        if let Some(chart) = pcurves.get(&pcurve.id) {
+            pcurve.geometry = placed_pcurve(*chart, &pcurve.geometry)
+                .ok_or_else(|| ReferenceFailure::Semantic(NON_FINITE_PLACEMENT.to_owned()))?;
+        }
+    }
     Ok(())
+}
+
+fn turn_faces_over(ir: &mut CadIr, before: &ModelCheckpoint) {
+    let ranges: HashMap<_, _> = ir.geometry.pcurves[before.arena_len::<Pcurve>()..]
+        .iter()
+        .filter_map(|pcurve| {
+            let range = DirectedParameterRange::new(pcurve.parameter_range()?.get()).ok()?;
+            Some((pcurve.id.clone(), range))
+        })
+        .collect();
+    let stated = |use_: &cadmpeg_ir::topology::PcurveUse| {
+        Ok::<_, Infallible>(ranges.get(&use_.pcurve).copied())
+    };
+    for face in &mut ir.geometry.faces[before.arena_len::<Face>()..] {
+        face.sense = face.sense.reversed();
+    }
+    for coedge in &mut ir.geometry.coedges[before.arena_len::<Coedge>()..] {
+        coedge.sense = coedge.sense.reversed();
+        let Ok(()) = reverse_uses(&mut coedge.pcurves, stated);
+    }
+    for loop_ in &mut ir.geometry.loops[before.arena_len::<Loop>()..] {
+        let Ok(()) = loop_.boundary.reverse(stated);
+    }
 }
 
 fn source_association(
@@ -5930,12 +5639,8 @@ fn source_association(
     })
 }
 
-/// The display name, colour, and visibility that the bodies and faces made
-/// from one Rhino object state. The visibility is the flag of the object and
-/// the display of the instance references it is decoded through. The layer of
-/// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct ObjectDisplay {
+pub(crate) struct ObjectDisplay {
     name: Option<String>,
     color: Option<Color>,
     visible: Option<bool>,
@@ -5957,7 +5662,6 @@ fn color(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], value[3]).invert_alpha()
 }
 
-/// Adds the body of the points of one object, as the object displays it.
 fn push_point_body(
     geometry: &mut cadmpeg_ir::document::Topology,
     ids: WireBodyIds,
@@ -5989,7 +5693,6 @@ fn loss_provenance(
     .with_tag(tag)
 }
 
-/// Builds the metadata-only Rhino decode transaction.
 pub(crate) fn decode(
     token: NativeToken,
     scan: &Scan<'_>,
@@ -5997,6 +5700,7 @@ pub(crate) fn decode(
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
     let mut context = DecodeContext::new(token, scan, expand)?;
     context.decode_geometry()?;
+    context.decode_unplaced_definitions()?;
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
@@ -6117,7 +5821,6 @@ pub(crate) fn seal_for_test(
     .expect("test decode result satisfies the sealed codec contract")
 }
 
-/// Admits an archive tolerance with a recorded default repair.
 pub(crate) fn admitted_tolerance<T: Copy + Into<f64>>(
     admitted: Option<T>,
     value: f64,
@@ -6146,18 +5849,12 @@ fn build_ir(scan: &Scan<'_>) -> CadIr {
     ir
 }
 
-fn insert_full_source_attribute(
-    attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+fn source_attribute_key(
     key: std::fmt::Arguments<'_>,
-    value: std::fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = key.to_string();
-    let key = cadmpeg_core::text::NonBlankString::new(key).ok_or_else(|| {
+) -> Result<cadmpeg_core::text::NonBlankString, cadmpeg_core::CodecError> {
+    cadmpeg_core::text::NonBlankString::new(key.to_string()).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("generated Rhino source attribute key is blank")
-    })?;
-    let value = value.to_string();
-    attributes.insert(key, value);
-    Ok(())
+    })
 }
 
 struct LayerAttributePrefix {
@@ -6175,35 +5872,49 @@ impl std::fmt::Display for LayerAttributePrefix {
     }
 }
 
-/// Builds the path-specific facts available after full decoding.
 fn full_source_attributes(
     scan: &Scan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
     macro_rules! attribute {
-        ($key:literal, $value:expr) => {
-            insert_full_source_attribute(
-                &mut attributes,
-                format_args!($key),
-                format_args!("{}", $value),
-            )?
-        };
+        ($key:literal, $value:expr) => {{
+            attributes.insert(
+                source_attribute_key(format_args!($key))?,
+                $value.to_string(),
+            );
+        }};
+    }
+    macro_rules! text_attribute {
+        ($key:literal, $value:expr) => {{
+            let key = source_attribute_key(format_args!($key))?;
+            if cadmpeg_core::text::insert_attribute_text(&mut attributes, key.clone(), $value) {
+                losses.push(RhinoLossCode::HeaderControlsOmitted.note(format_args!(
+                    "source attribute {key} contained control characters that were omitted"
+                )));
+            }
+        }};
     }
     let settings = &scan.metadata.settings;
     if let Some(units) = &settings.units {
         attribute!("unit_value", units.unit.value());
         match &units.unit {
-            crate::settings::UnitSystem::None => attribute!("unit_system", "none"),
+            crate::settings::UnitSystem::None => {
+                attribute!("unit_system", "none");
+                losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                    "the document stores unit system none; length values are read as millimetres",
+                ));
+            }
             crate::settings::UnitSystem::Unset => attribute!("unit_system", "unset"),
             crate::settings::UnitSystem::Standard(value) => {
                 attribute!("unit_system", format_args!("standard:{}", value.value()));
             }
             crate::settings::UnitSystem::Custom(unit) => {
-                attribute!("unit_system", format_args!("custom:{}", unit.name()));
+                text_attribute!("unit_system", &format!("custom:{}", unit.name()));
             }
         }
         if let crate::settings::UnitSystem::Custom(unit) = &units.unit {
-            attribute!("custom_unit_name", unit.name());
+            text_attribute!("custom_unit_name", unit.name());
             attribute!("custom_meters_per_unit", unit.meters_per_unit().get());
         }
         if let Some(scale) = units.millimeters_per_unit() {
@@ -6223,9 +5934,9 @@ fn full_source_attributes(
         }
     }
     if let Some(application) = &scan.metadata.properties.application {
-        attribute!("application_name", application.name);
-        attribute!("application_url", application.url);
-        attribute!("application_details", application.details);
+        text_attribute!("application_name", &application.name);
+        text_attribute!("application_url", &application.url);
+        text_attribute!("application_details", &application.details);
     }
     if let Some(current) = settings.current_layer {
         attribute!("current_layer", current);
@@ -6254,7 +5965,7 @@ fn full_source_attributes(
         attribute!("current_dimstyle", current);
     }
     if let Some(url) = &settings.model_url {
-        attribute!("model_url", url);
+        text_attribute!("model_url", url);
     }
     let mut layer_index_counts = BTreeMap::<i32, usize>::new();
     for layer in &scan.metadata.layers {
@@ -6277,7 +5988,7 @@ fn full_source_attributes(
         if duplicate.is_some() {
             attribute!("{prefix}.index", layer.index);
         }
-        attribute!("{prefix}.name", layer.name);
+        text_attribute!("{prefix}.name", &layer.name);
         attribute!("{prefix}.visible", layer.visible);
         attribute!("{prefix}.locked", layer.locked);
         if let Some(id) = layer.id {

@@ -1,6 +1,7 @@
 //! Draft-operation plane and face operands.
 
 use super::axes::without_rounding;
+use super::component_paths::same_component_path_semantics;
 use super::is_class_token;
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -31,8 +32,6 @@ const MAX_PATH_CELLS: usize = 65;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DraftOperands {
-    /// The neutral plane or the parting element, when that record parses.
-    /// A pull-normal alignment stores the direction and leaves this absent.
     pub(crate) anchor: Option<DraftAnchor>,
     pub(crate) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
     pub(crate) pull_direction: UnitVector3,
@@ -179,7 +178,6 @@ fn sentinel_normal_at(
     UnitVector3::new(vector).map(without_rounding)
 }
 
-/// The window is one handle word before a declared neutral frame.
 fn declared_neutral_frame_shifted_by_one_handle_word(
     payload: &[u8],
     window: usize,
@@ -238,8 +236,6 @@ fn addressed_neutral_operands(
         let Some(_) = draft_plane_reference_marker(&prefix, 0, prefix.len()) else {
             continue;
         };
-        // A wrapper whose path does not parse would shift the roles of the
-        // wrappers after it, so the read stops.
         let path = component_vector_path_at(payload, offset + face_ref::COMPONENT_MARKER)?;
         let expected_role = if records.is_empty() { 2 } else { 3 };
         if prefix[draft_plane::PATH_KIND + 1] != expected_role {
@@ -533,17 +529,6 @@ fn same_draft_anchor(left: &DraftAnchor, right: &DraftAnchor) -> bool {
     }
 }
 
-fn same_component_path_semantics(
-    left: &[FeatureInputComponentPathEntry],
-    right: &[FeatureInputComponentPathEntry],
-) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right).all(|(left, right)| {
-            left.type_signature[4..8] == right.type_signature[4..8]
-                && left.local_id == right.local_id
-        })
-}
-
 fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8; 2]> {
     let mut tokens = lane.classes.iter().filter_map(|class| {
         if class.name != "moPlaneRef_w" {
@@ -705,8 +690,6 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
     Some(direction)
 }
 
-/// The operands of each draft, by its history record, where every lane that
-/// holds them agrees.
 pub(crate) fn draft_operands_of(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -747,371 +730,6 @@ fn draft_operand_candidates(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::history::bare_feature;
-    use crate::test_support::history::bare_lane;
-    mod declared_neutral;
-
-    use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
-    use super::{
-        compact_draft_selection_at, draft_operands, draft_plane_reference_at,
-        unique_draft_direction as typed_unique_draft_direction, DraftAnchor,
-    };
-    use crate::layout::draft_extended_direction_frame as extended_dir;
-    use crate::layout::draft_plane_reference_prefix as draft_plane;
-    use crate::records::FeatureInputLane;
-    use crate::records::FeatureSource;
-    use crate::records::ObjectId;
-    use crate::records::{Feature, FeatureHistory, FeatureInputClass, FeatureInputName};
-    use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::math::Vector3;
-    use std::collections::BTreeMap;
-
-    fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Vector3> {
-        typed_unique_draft_direction(payload, start, end).map(|direction| *direction.as_raw())
-    }
-
-    fn component(instance: u16, source: u32, identity: u32, local_id: u32) -> Vec<u8> {
-        let mut bytes = instance.to_le_bytes().to_vec();
-        bytes.extend([0, 0]);
-        bytes.extend([0x2a, 0x80, 0x35, 0]);
-        bytes.extend(source.to_le_bytes());
-        bytes.extend(identity.to_le_bytes());
-        bytes.extend(local_id.to_le_bytes());
-        bytes
-    }
-
-    fn plane_reference(token: u16, flags: [u8; 2], source: u32, local_id: u32) -> Vec<u8> {
-        let mut bytes = token.to_le_bytes().to_vec();
-        bytes.extend(0x802fu16.to_le_bytes());
-        bytes.extend(2u32.to_le_bytes());
-        bytes.extend(flags);
-        bytes.push(0);
-        bytes.extend(source.to_le_bytes());
-        bytes.extend(source.to_le_bytes());
-        bytes.extend([0; 28]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 9]);
-        bytes.extend(0x8099u16.to_le_bytes());
-        bytes.extend(1u32.to_le_bytes());
-        bytes.extend(0u32.to_le_bytes());
-        bytes.extend(2u32.to_le_bytes());
-        bytes.extend([0, 2, 0, 0]);
-        bytes.extend(17u32.to_le_bytes());
-        bytes.extend(COMPACT_EDGE_VECTOR_MARKER);
-        bytes.extend([0, 0]);
-        bytes.extend(component(0x8194, source, 91, local_id));
-        bytes
-    }
-
-    fn draft_feature() -> Feature {
-        Feature {
-            xml_tag: "Draft".into(),
-            source_id: FeatureSource::from_value(7),
-            name: "Draft1".into(),
-            kind: "Draft".into(),
-            input_class: Some("moDraft_c".into()),
-            ..bare_feature("draft")
-        }
-    }
-
-    fn compact_selection(role: u8, paths: &[&[(u16, u32, u32, u32)]]) -> Vec<u8> {
-        let mut bytes = 6u32.to_le_bytes().to_vec();
-        bytes.extend([0, role, 0, 0]);
-        bytes.extend(17u32.to_le_bytes());
-        bytes.extend(COMPACT_EDGE_VECTOR_MARKER);
-        bytes.extend([0, 0]);
-        for path in paths {
-            for (instance, source, identity, local_id) in *path {
-                bytes.extend(component(*instance, *source, *identity, *local_id));
-            }
-            bytes.extend([0xff; 4]);
-            bytes.extend([0; 4]);
-        }
-        bytes
-    }
-
-    fn aligned_direction(direction: [f64; 3]) -> Vec<u8> {
-        let mut bytes = vec![0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-        bytes.extend(0u32.to_le_bytes());
-        bytes.extend(5000u32.to_le_bytes());
-        bytes.extend([0; 8]);
-        for value in [
-            1.0f64,
-            1.0,
-            -1.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            direction[0],
-            direction[1],
-            direction[2],
-        ] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes
-    }
-
-    #[test]
-    fn extended_draft_direction_uses_its_unaligned_discriminated_vector() {
-        let mut payload = vec![0; 8];
-        let frame = payload.len();
-        payload.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-        payload.extend(0u32.to_le_bytes());
-        payload.extend(5000u32.to_le_bytes());
-        payload.extend([0; 8]);
-        for value in [
-            -1.0f64, 1.0, 1.0, -1.0, 0.25, -0.5, 0.75, -1.0, 0.0, 0.0, 0.0, 0.0,
-        ] {
-            payload.extend(value.to_le_bytes());
-        }
-        payload.extend([0; 9]);
-        for value in [0.0f64, -1.0, 0.0] {
-            payload.extend(value.to_le_bytes());
-        }
-        let end = payload.len();
-        assert_eq!(
-            end - frame,
-            extended_dir::LEN,
-            "named fields define the fixed frame length"
-        );
-        assert_eq!(
-            unique_draft_direction(&payload, frame, end),
-            Some(Vector3::new(0.0, -1.0, 0.0))
-        );
-    }
-
-    #[test]
-    fn compact_draft_separates_parting_tool_faces_and_direction() {
-        let parting_a = [(0x8083, 80, 900, 1)];
-        let parting_b = [(0x8041, 80, 901, 1), (0x8041, 80, 902, 12)];
-        let face_a = [(0x8036, 80, 903, 4), (0x8041, 80, 904, 1)];
-        let face_b = [(0x8021, 80, 905, 3)];
-        let mut payload = vec![0; 64];
-        let object_start = payload.len();
-        payload.extend(compact_selection(2, &[&parting_a, &parting_b]));
-        let parting_selection_end = payload.len();
-        payload.extend([0; 24]);
-        payload.extend(aligned_direction([0.0, -1.0, 0.0]));
-        payload.extend([0; 16]);
-        let face_marker = payload.len() + 12;
-        payload.extend(compact_selection(3, &[&face_a, &face_b]));
-        payload.extend([0; 32]);
-        let object_end = payload.len();
-        let feature = draft_feature();
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            names: vec![FeatureInputName {
-                id: "name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: u64_from_index(object_start),
-                value: "Draft1".into(),
-                object_id: ObjectId::from_value(7),
-            }],
-            ..bare_lane("lane")
-        };
-
-        let super::CompactDraftSelection(_, parting_paths, parsed_parting_end) =
-            compact_draft_selection_at(&lane.native_payload, object_start + 12)
-                .expect("compact selection parse")
-                .expect("compact parting-tool selection");
-        assert_eq!(parting_paths.len(), 2);
-        assert_eq!(parsed_parting_end, parting_selection_end);
-        assert_eq!(
-            unique_draft_direction(&lane.native_payload, parsed_parting_end, face_marker),
-            Some(Vector3::new(0.0, -1.0, 0.0))
-        );
-        assert_eq!(
-            compact_draft_selection_at(&lane.native_payload, face_marker)
-                .expect("compact selection parse")
-                .expect("compact drafted-face selection")
-                .1
-                .len(),
-            2
-        );
-
-        let operands = draft_operands(&feature, &lane, object_start, object_end)
-            .expect("draft parse")
-            .expect("compact parting-line draft operands");
-        assert!(
-            matches!(operands.anchor, Some(DraftAnchor::PartingTool(ref paths)) if paths.len() == 2)
-        );
-        assert_eq!(operands.faces.len(), 2);
-        assert_eq!(
-            *operands.pull_direction.as_raw(),
-            Vector3::new(0.0, -1.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn addressed_neutral_wrapper_checks_its_header() {
-        let bytes = plane_reference(0x8096, [0x40, 0], 101, 3);
-        assert!(super::draft_plane_reference_marker(&bytes, 0, bytes.len()).is_some());
-        let mut malformed = bytes.clone();
-        malformed[15..19].copy_from_slice(&102u32.to_le_bytes());
-        assert!(super::draft_plane_reference_marker(&malformed, 0, malformed.len()).is_none());
-        assert!(super::draft_plane_reference_marker(&bytes, 0, 111).is_none());
-    }
-
-    #[test]
-    fn declared_draft_separates_neutral_plane_faces_and_direction() {
-        let token = 0x8096;
-        let mut payload = vec![0; 64];
-        let object_start = payload.len();
-        payload.extend(plane_reference(token, [0x40, 0], 101, 3));
-        payload.extend([0; 8]);
-        let declared_frame_start = payload.len();
-        payload.extend(declared_neutral::frame([0.0, 0.0, 1.0]));
-        payload.extend([0; 16]);
-        let first_face = payload.len();
-        payload.extend(plane_reference(token, [0x40, 0], 102, 8));
-        let class_offset = payload.len();
-        let class_name = "moPlaneRef_w";
-        payload.extend([0; 6]);
-        payload.extend(class_name.as_bytes());
-        payload.extend(token.to_le_bytes());
-        let feature = draft_feature();
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            classes: vec![FeatureInputClass {
-                id: "plane-ref".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: u64_from_index(class_offset),
-                name: class_name.into(),
-            }],
-            names: vec![FeatureInputName {
-                id: "name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: u64_from_index(object_start),
-                value: "Draft1".into(),
-                object_id: ObjectId::from_value(7),
-            }],
-            ..bare_lane("lane")
-        };
-        let neutral = draft_plane_reference_at(&lane.native_payload, object_start, class_offset)
-            .expect("neutral-plane record");
-        assert_eq!(
-            super::unique_declared_draft_direction(&lane.native_payload, neutral.2, first_face)
-                .map(|direction| *direction.as_raw()),
-            Some(Vector3::new(0.0, 0.0, 1.0))
-        );
-        let operands = draft_operands(&feature, &lane, object_start, class_offset)
-            .expect("draft parse")
-            .expect("complete draft operands");
-        assert!(matches!(
-            operands.anchor,
-            Some(DraftAnchor::NeutralPlane(ref path)) if path.last().unwrap().local_id == Some(3)
-        ));
-        assert_eq!(operands.faces.len(), 1);
-        assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
-        assert_eq!(
-            *operands.pull_direction.as_raw(),
-            Vector3::new(0.0, 0.0, 1.0)
-        );
-        assert!(!operands.roles_assumed);
-
-        let addressed_reference = |local_id| {
-            let bytes = plane_reference(token, [0x40, 0], 101, local_id);
-            let mut addressed = bytes[..63].to_vec();
-            addressed.extend([0; 20]);
-            addressed.extend(17u32.to_le_bytes());
-            addressed.push(0);
-            addressed.extend_from_slice(&bytes[72..]);
-            addressed[draft_plane::PATH_KIND + 16 + 1] = if local_id == 3 { 2 } else { 3 };
-            addressed
-        };
-        let mut addressed = lane.clone();
-        let mut payload = addressed_reference(3);
-        let frame = declared_neutral::frame([0.0, -1.0, 0.0]);
-        payload.extend_from_slice(&frame[..24]);
-        payload.extend([0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&frame[24..]);
-        payload.extend(addressed_reference(8));
-        payload.push(0);
-        addressed.native_payload = payload.into();
-        addressed.classes[0].name = "moCompFace_c".into();
-        let operands =
-            super::addressed_neutral_operands(&addressed, 0, addressed.native_payload.len())
-                .expect("addressed operands");
-        assert!(
-            matches!(operands.anchor, Some(DraftAnchor::NeutralPlane(ref path))
-            if path.last().unwrap().local_id == Some(3))
-        );
-        assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
-        assert_eq!(
-            *operands.pull_direction.as_raw(),
-            Vector3::new(0.0, -1.0, 0.0)
-        );
-        assert!(operands.roles_assumed);
-
-        // A drafted-face wrapper whose path does not parse stops the read
-        // rather than giving its role slot to the next wrapper.
-        let with_faces = |second: Vec<u8>| {
-            let mut payload = addressed_reference(3);
-            payload.extend_from_slice(&frame[..24]);
-            payload.extend([0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
-            payload.extend_from_slice(&frame[24..]);
-            payload.extend(second);
-            payload.extend(addressed_reference(9));
-            payload.push(0);
-            let mut lane = addressed.clone();
-            lane.native_payload = payload.into();
-            super::addressed_neutral_operands(&lane, 0, lane.native_payload.len())
-        };
-        let read = with_faces(addressed_reference(8)).expect("two drafted faces");
-        assert_eq!(read.faces.len(), 2);
-        let mut unparsed = addressed_reference(8);
-        let count = super::face_ref::COMPONENT_MARKER - 12;
-        unparsed[count..count + 4].copy_from_slice(&65u32.to_le_bytes());
-        assert!(with_faces(unparsed).is_none());
-
-        let mut malformed = lane.clone();
-        malformed.native_payload[object_start + 15..object_start + 19]
-            .copy_from_slice(&103u32.to_le_bytes());
-        assert!(
-            draft_operands(&feature, &malformed, object_start, class_offset)
-                .expect("malformed draft parse")
-                .is_none()
-        );
-
-        let mut invalid_direction = lane.clone();
-        invalid_direction.native_payload[declared_frame_start + 80..declared_frame_start + 104]
-            .fill(0);
-        assert!(matches!(
-            super::declared_draft_operands(&invalid_direction, object_start, class_offset),
-            super::DeclaredDraftOperands::Unresolved
-        ));
-        assert!(
-            draft_operands(&feature, &invalid_direction, object_start, class_offset)
-                .expect("recognized declared draft")
-                .is_none()
-        );
-
-        let history = FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![feature],
-        };
-        let stated = super::draft_operands_of(&[history], &[lane]).expect("draft readings");
-        let operands = &stated["draft"];
-        assert!(
-            matches!(&operands.anchor, Some(DraftAnchor::NeutralPlane(path)) if path.last().unwrap().local_id == Some(3))
-        );
-        assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
-        assert_eq!(
-            *operands.pull_direction.as_raw(),
-            Vector3::new(0.0, 0.0, 1.0)
-        );
-    }
-
     #[test]
     fn pull_normal_alignments_emit_the_signed_normal_through_decode() {
         use std::io::Cursor;

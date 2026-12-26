@@ -1,20 +1,21 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, Types};
-use crate::ids::native_stream;
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
     sheet_metal_contour_short_prefix as prefix, sheet_metal_contour_vector_owner as vector_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::NonzeroVector3;
@@ -34,7 +35,7 @@ fn unit_vector(value: Vector3) -> Option<NonzeroVector3> {
 fn slot(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     guid: &str,
     versions: &[u32],
 ) -> Option<(Located<u32>, usize)> {
@@ -62,12 +63,10 @@ fn slot(
     result
 }
 
-/// Whether owner record `index` holds the parameter `kind` by assumption, or
-/// `None` where it holds another parameter or is no owner.
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     kind: &str,
 ) -> Option<bool> {
@@ -96,7 +95,7 @@ fn distance_owner(
         return Some(false);
     }
     types
-        .get(&u64::from(index))
+        .get(u64::from(index))
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(OWNER_GUID))
         .then_some(true)
 }
@@ -104,7 +103,7 @@ fn distance_owner(
 fn travel(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     end: u64,
 ) -> Option<DesignContourTravel> {
@@ -159,11 +158,10 @@ fn travel(
     result
 }
 
-/// The rule that the settings record `index` of `scope` names.
 fn linked_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
@@ -185,7 +183,7 @@ fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
     if scope.kind() != DesignFeatureKind::ContourFlange {
@@ -281,7 +279,7 @@ fn operation(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
@@ -297,6 +295,3 @@ pub(super) fn bind(
 }
 
 mod current;
-
-#[cfg(test)]
-mod tests;

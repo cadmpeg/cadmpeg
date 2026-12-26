@@ -5,7 +5,6 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 
-/// A curve association that states the curve exists only to carry topology.
 fn support(key: &str) -> SourceObjectAssociation {
     SourceObjectAssociation {
         format: cadmpeg_ir::codec_id!("iges"),
@@ -15,8 +14,6 @@ fn support(key: &str) -> SourceObjectAssociation {
     }
 }
 
-/// [`cadmpeg_test_support::solids::solid_cylinder`] whose bottom, top and
-/// seam curves each state the support role.
 pub(crate) fn solid_cylinder() -> CadIr {
     cadmpeg_test_support::solids::cylinder_with_curve_sources(|key| Some(support(key)))
 }

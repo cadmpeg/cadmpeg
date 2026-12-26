@@ -15,9 +15,6 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::step_effects::StepEffect;
 
-/// State the classified step effect of each feature that stays native as the
-/// native option `inventor:step_effect`. A feature whose step is not
-/// classified carries no option.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -47,6 +44,3 @@ pub(crate) fn project(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

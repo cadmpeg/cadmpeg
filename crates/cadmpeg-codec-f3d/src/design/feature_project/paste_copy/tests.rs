@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::feature_project::tests::body_selection::fixture;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// A current body at `suffix` whose Body container names `component`.
 pub(crate) fn component_body(suffix: u64, body: &str, component: u64) -> DesignBodyBinding {
-    use crate::records::body_ownership::{BodyOwnership, BodyOwnershipReferences};
+    use cadmpeg_f3d_native::records::body_ownership::{BodyOwnership, BodyOwnershipReferences};
     let reference = |target: u64| {
         let mut bytes = [0; 11];
         bytes[0] = 1;
@@ -31,10 +30,8 @@ pub(crate) fn component_body(suffix: u64, body: &str, component: u64) -> DesignB
     binding
 }
 
-/// A paste-owned Base Feature that places a copy of each of `sources` as the
-/// body at the same position in `copies`.
 pub(crate) fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterScope {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignPasteSource,
     };
     let (mut scope, _) = fixture();
@@ -43,7 +40,7 @@ pub(crate) fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterSco
         offset: 0,
         field: [0; 6],
     };
-    if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
         scope.payload_mut()
     {
         *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {

@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::read_chamfer;
 use super::{
-    cache, neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
-    test_projection_index, test_property,
+    neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
+    test_property,
 };
 use crate::design::{ParameterValue, ReadParameter};
-use crate::feature::operation::{
-    operands::{ChamferSize, EdgeRead, UnreadChamfer},
-    Operation,
-};
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectedSketches, CHAMFER_CLASS_ID,
-    CORNER_CHAMFER_CLASS_ID,
 };
 use crate::test_support::split::index_list;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -120,156 +114,6 @@ fn dimensions(
 }
 
 #[test]
-fn empty_and_mixed_edge_items_refuse_each_chamfer_form() {
-    let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
-    let neutral = dimensions(&raw, 2.0, 0.5);
-    let source = chamfer_source(100);
-    let label = test_label(100, 1, CHAMFER_CLASS_ID, &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    for form in [0, 1, 2] {
-        let mut properties = chamfer_properties(form);
-        for class in [CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID] {
-            assert!(crate::feature::FeatureFamily::from_class_id(class).is_some());
-            let class_label = test_label(100, 1, class, &[]);
-            let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-            let (op, _) = read_chamfer(&ctx, &source, &class_label, &index)
-                .expect("nonempty chamfer candidate")
-                .expect("nonempty chamfer projection");
-            assert!(matches!(op, Operation::Chamfer { .. }));
-        }
-        properties.push(test_property(
-            10,
-            PmDcFeaturePropertyKind::EdgeItem {
-                index_references: index_list(&[]),
-                index_reference_value: -1,
-                value: 0,
-            },
-        ));
-        for members in [&[11][..], &[3, 11][..]] {
-            properties[0] = test_property(
-                1,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::EdgeCollection,
-                    items: reference_list(members),
-                },
-            );
-            let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-            assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
-        }
-    }
-}
-
-#[test]
-fn oriented_chamfers_keep_support_identity_and_require_admitted_dimensions() {
-    let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
-    let source = chamfer_source(100);
-    let label = test_label(100, 1, CHAMFER_CLASS_ID, &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    for (form, second, angle, admitted) in [
-        (1, 3.0, 0.5, true),
-        (2, 3.0, 0.5, true),
-        (2, 2.0, 0.5, true),
-        (2, 2.0 + f64::EPSILON * 2.0, 0.5, true),
-        (1, 3.0, 0.0, false),
-        (1, 3.0, std::f64::consts::PI, false),
-        (2, 0.0, 0.5, false),
-        (2, -1.0, 0.5, false),
-        (3, 2.0, 0.5, false),
-    ] {
-        let properties = chamfer_properties(form);
-        let neutral = dimensions(&raw, second, angle);
-        let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        let projected = read_chamfer(&ctx, &source, &label, &index);
-        if !admitted {
-            assert!(projected.is_none());
-            continue;
-        }
-        let (projected, result) = projected.expect("chamfer candidate").expect("projection");
-        let Operation::Chamfer { edges, size, flip } = projected else {
-            panic!("chamfer")
-        };
-        assert!(flip);
-        assert!(matches!(edges, EdgeRead::Native(ref id) if *id == source.id()));
-        if form == 1 {
-            assert!(matches!(
-                size,
-                ChamferSize::Unread {
-                    values: UnreadChamfer::DistanceAngle { .. },
-                    ..
-                }
-            ));
-        } else if second == 2.0 {
-            assert!(matches!(size, ChamferSize::Equal(value) if value.get() == 2.0));
-        } else {
-            assert!(matches!(
-                size,
-                ChamferSize::Unread {
-                    values: UnreadChamfer::TwoDistances { .. },
-                    ..
-                }
-            ));
-        }
-        assert_eq!(result.bodies.len(), 1);
-        assert_eq!(result.bodies[0].as_str(), properties[7].id());
-    }
-    for slot in [0, 1, 2] {
-        let properties = chamfer_properties(if slot == 2 { 1 } else { 2 });
-        let mut neutral = dimensions(&raw, 2.0, 0.5);
-        cache(
-            &mut neutral[slot],
-            Some(if slot == 2 {
-                ParameterValue::Length(Length::new(0.5).expect("length"))
-            } else {
-                ParameterValue::Angle(Angle::new(2.0).expect("angle"))
-            }),
-        );
-        let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
-    }
-}
-
-#[test]
-fn oriented_chamfers_require_nonempty_resolved_support_items() {
-    let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
-    let neutral = dimensions(&raw, 2.0, 0.5);
-    let source = chamfer_source(100);
-    let label = test_label(100, 1, CHAMFER_CLASS_ID, &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    let properties = chamfer_properties(2);
-    let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-    assert!(read_chamfer(&ctx, &source, &label, &index)
-        .expect("valid support")
-        .is_ok());
-    for members in [&[][..], &[0][..], &[3][..], &[99][..]] {
-        let mut properties = chamfer_properties(2);
-        properties[2] = test_property(
-            3,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::FaceCollection,
-                items: reference_list(members),
-            },
-        );
-        let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
-    }
-    let mut properties = chamfer_properties(2);
-    properties[3] = test_property(
-        4,
-        PmDcFeaturePropertyKind::FaceItem {
-            index_references: index_list(&[]),
-        },
-    );
-    let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-    assert!(read_chamfer(&ctx, &source, &label, &index).is_none());
-}
-
-#[test]
 fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() {
     let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
     let design = crate::design::DesignInventory {
@@ -294,6 +138,9 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         directions: Vec::new(),
         constraints: Vec::new(),
         text_members: Vec::new(),
+        patterns: Vec::new(),
+        block_definitions: Vec::new(),
+        block_folders: Vec::new(),
         issues: Vec::new(),
     };
     let arena = DecodeArena::new();

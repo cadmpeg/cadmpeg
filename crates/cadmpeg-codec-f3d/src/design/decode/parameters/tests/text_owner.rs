@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 #[test]
 fn text_parameter_owner_stores_the_text_in_its_scalar_envelope() {

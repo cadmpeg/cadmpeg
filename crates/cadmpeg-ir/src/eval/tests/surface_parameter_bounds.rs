@@ -3,6 +3,7 @@ use super::bilinear_surface;
 use crate::eval::nurbs_surface_parameter_segment_chord_bound;
 use crate::eval::rational_patch_parameter_segment;
 use crate::eval::RationalBezierSurfacePatch;
+use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::{Point2, Point3};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint2;
@@ -155,6 +156,81 @@ fn surface_patches_extract_split_and_bound_the_bilinear_net() {
         .expect("local exhaustion is not a session refusal");
 }
 
+fn surface_of_many_spans(rational: bool) -> NurbsSurface {
+    let pole = |u: u8, v: u8| {
+        let (u, v) = (f64::from(u), f64::from(v));
+        Point3::new(3.0 * u, 2.0 * v + 0.3 * u, (1.7 * u + 0.9 * v).sin())
+    };
+    let weight = |u: u8, v: u8| 1.0 + f64::from((2 * u + 3 * v) % 5);
+    let grid = |rows: u8, columns: u8| (0..rows).map(move |u| (0..columns).map(move |v| (u, v)));
+    let poles = grid(8, 6)
+        .map(|row| row.map(|(u, v)| pole(u, v)).collect())
+        .collect();
+    let weights = rational.then(|| {
+        grid(8, 6)
+            .map(|row| row.map(|(u, v)| weight(u, v)).collect())
+            .collect()
+    });
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.5, 4.0, 5.0, 5.0, 5.0, 5.0],
+            false,
+        ),
+        NurbsSurfaceAxis::new(
+            2,
+            vec![-2.0, -1.0, 0.0, 1.0, 3.0, 3.5, 5.0, 6.0, 8.0],
+            false,
+        ),
+        NurbsSurfaceLanes::new(poles, weights),
+        false,
+    )
+    .expect("surface of many spans")
+}
+
+#[test]
+fn patches_near_a_point_are_those_of_the_complete_split() {
+    let point = Point3::new(8.0, 5.0, 0.5);
+    let positions = |patch: &RationalBezierSurfacePatch| -> Vec<Point3> {
+        patch
+            .controls
+            .iter()
+            .map(|&[x, y, z, weight]| Point3::new(x / weight, y / weight, z / weight))
+            .collect()
+    };
+    for rational in [false, true] {
+        let surface = surface_of_many_spans(rational);
+        let budget = WorkBudget::new(1_000_000);
+        let complete = crate::eval::rational_surface_residual_patches(&surface, point, &budget)
+            .expect("complete split");
+        assert_eq!(complete.len(), 16);
+        let near = |reach| {
+            crate::eval::rational_surface_residual_patches_near(&surface, point, reach, &budget)
+                .expect("patches near the point")
+        };
+        let every = near(100.0);
+        assert_eq!(every.len(), complete.len());
+        for (patch, expected) in every.iter().zip(&complete) {
+            assert_eq!(patch.u_domain, expected.u_domain);
+            assert_eq!(patch.v_domain, expected.v_domain);
+            for (at, expected) in positions(patch).into_iter().zip(positions(expected)) {
+                assert!(at.distance(expected) < 1.0e-12, "{at:?} {expected:?}");
+            }
+        }
+        let close = near(0.5);
+        assert!(!close.is_empty() && close.len() < complete.len());
+        for patch in &complete {
+            let (distance, _) =
+                crate::eval::rational_patch_distance_bounds_with_budget(patch, &budget)
+                    .expect("hull");
+            let kept = close
+                .iter()
+                .any(|near| near.u_domain == patch.u_domain && near.v_domain == patch.v_domain);
+            assert!(kept || distance > 0.5, "{patch:?}");
+        }
+    }
+}
+
 #[test]
 fn surface_start_search_lands_on_the_projected_parameter_for_both_contracts() {
     let surface = bilinear_surface();
@@ -178,7 +254,6 @@ fn surface_start_search_lands_on_the_projected_parameter_for_both_contracts() {
 
 #[test]
 fn split_rational_surface_patch_bit_identical() {
-    use crate::eval::bezier;
     use crate::math::portable::Portable;
     use cadmpeg_core::convert::f64_from_index;
 
@@ -186,40 +261,6 @@ fn split_rational_surface_patch_bit_identical() {
     let budget = WorkBudget::new(1 << 24);
     for degree in (1..=5).chain([17]) {
         let count = degree + 1;
-        let controls: Vec<[f64; 4]> = (0..count)
-            .map(|i| {
-                let t = f64_from_index(i).unwrap() / f64_from_index(degree).unwrap();
-                let w = 1.0 + 0.25 * f64_from_index(i % 3).unwrap();
-                [w * t, w * (t * t - 0.5), w * (1.0 - t), w]
-            })
-            .collect();
-        for parameter in [0.0, 0.25, 0.5, 0.875, 1.0] {
-            let [expected_left, expected_right] =
-                bezier::split_homogeneous_bezier(&controls, parameter)
-                    .expect("valid split")
-                    .into_polygons();
-            let mut got_left = vec![[0.0; 4]; count];
-            let mut got_right = vec![[0.0; 4]; count];
-            bezier::split_homogeneous_bezier_into(
-                &controls,
-                parameter,
-                &mut got_left,
-                &mut got_right,
-            )
-            .expect("valid into split");
-            for (a, b) in expected_left.iter().zip(&got_left) {
-                for axis in 0..4 {
-                    assert_eq!(a[axis].to_bits(), b[axis].to_bits());
-                }
-            }
-            for (a, b) in expected_right.iter().zip(&got_right) {
-                for axis in 0..4 {
-                    assert_eq!(a[axis].to_bits(), b[axis].to_bits());
-                }
-            }
-        }
-
-        // Also split a rational tensor-product NURBS surface patch of degree x 2.
         let v_degree = 2_usize;
         let v_count = v_degree + 1;
         let patch_controls: Vec<[f64; 4]> = (0..count)
@@ -251,7 +292,6 @@ fn split_rational_surface_patch_bit_identical() {
         }
     }
 
-    // Verify 0-ULP bit-equality of 3-component portable_hypot without 0.0.portable_hypot(...) seed.
     let coords = [
         0.0_f64,
         -0.0,

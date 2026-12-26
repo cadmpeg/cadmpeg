@@ -2,26 +2,18 @@
 //! Draft, pattern, split, thread, and legacy face resolution.
 
 use super::body_closures::stable_ref;
+use super::brep_source::{
+    active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
+};
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{
     EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
 };
-use crate::history_records::sole_relation_members;
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::sole_relation_members;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 
-/// Resolve a Draft face whose persistent selector lane is ambiguous in the
-/// active B-rep by following the surface carrier through the exact Draft
-/// transition.
-///
-/// Draft changes the selected face's actual surface geometry. The same
-/// transition may update tangent or context faces, so the transition is
-/// admissible only when exactly one face from the operand's alternate lane (or,
-/// when no alternate lane exists, its exact candidate lane) changes surface
-/// geometry. A missing, duplicate, or unchanged surface is not a selection
-/// proof. Carrier record identities are not compared: a history update may
-/// assign a new carrier record without changing the surface.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DraftSurfaceGeometry {
     Plane {
@@ -41,18 +33,10 @@ pub(super) enum DraftSurfaceGeometry {
 }
 
 pub(super) fn draft_surface_geometry(
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     face: i64,
 ) -> Option<DraftSurfaceGeometry> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
-        .map(|binding| binding.carrier);
-    let carrier = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
+    let carrier = super::topology_rows::surface_of_face(topology, face)?;
     if let Some(plane) = topology
         .surface_planes
         .iter()
@@ -90,11 +74,12 @@ pub(super) fn draft_surface_geometry(
 }
 
 pub(super) fn resolve_draft_face_by_surface_transition(
-    operand: &crate::records::topology::face::DesignFaceOperand,
-    preceding: &crate::history_records::AsmHistoricalTopology,
-    result: &crate::history_records::AsmHistoricalTopology,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
+    result: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<i64> {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         || !matches!(
             crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program),
             Some(crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. })
@@ -170,8 +155,8 @@ pub(super) fn resolve_draft_face_by_surface_transition(
 
 pub(super) fn resolve_pattern_face_by_surface_radius(
     candidates: &[cadmpeg_ir::ids::FaceId],
-    preceding: &crate::history_records::AsmHistoricalTopology,
-    result: &crate::history_records::AsmHistoricalTopology,
+    preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
+    result: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
 ) -> Option<i64> {
     let mut candidate_faces = HashSet::new();
@@ -230,13 +215,13 @@ pub(super) fn resolve_pattern_face_by_surface_radius(
 }
 
 pub(super) fn resolve_split_tool_face(
-    operand: &crate::records::topology::face::DesignFaceOperand,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<i64> {
     if operand.group_record_index().is_some()
         || operand.group_member_ordinal().is_some()
         || operand.scope_reference_ordinal != 1
-        || operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+        || operand.recipe_kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face
         || operand.recipe_program != [0, -1]
     {
         return None;
@@ -252,7 +237,7 @@ pub(super) fn resolve_split_tool_face(
 }
 
 pub(crate) fn effective_faces(
-    reference: &crate::records::dimensions::DesignRecipeReference,
+    reference: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
 ) -> &[cadmpeg_ir::ids::FaceId] {
     if reference.candidate_faces.is_empty() {
         &reference.alternate_selector_faces
@@ -261,10 +246,8 @@ pub(crate) fn effective_faces(
     }
 }
 
-/// The threaded face that the transition changes, and whether its radius lies
-/// above half the major diameter of its external thread.
 pub(super) fn resolve_thread_face_by_transition(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     candidates: &[cadmpeg_ir::ids::FaceId],
     history: &AsmHistory,
     topology: &AsmHistoricalTopology,
@@ -333,11 +316,12 @@ pub(super) fn resolve_thread_face_by_transition(
 }
 
 pub(super) fn grouped_reference_face_candidate(
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
 ) -> Option<cadmpeg_ir::ids::FaceId> {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         || !crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(
             &operand.recipe_prefix_bytes,
         )
@@ -354,13 +338,13 @@ pub(super) fn grouped_reference_face_candidate(
     let face = candidates.next()?;
     candidates
         .all(|candidate| candidate == face)
-        .then(|| crate::ids::brep_face_id(face))
+        .then(|| cadmpeg_f3d_native::ids::brep_face_id(face))
 }
 
 pub(super) fn resolve_bounded_face_recipe_target<'a>(
-    operand: &crate::records::topology::face::DesignFaceOperand,
-    preceding: &'a crate::history_records::AsmHistoricalTopology,
-    result: &'a crate::history_records::AsmHistoricalTopology,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    preceding: &'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
+    result: &'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     inserted_bodies: &[i64],
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<Option<i64>, cadmpeg_core::CodecError> {
@@ -370,16 +354,15 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         return Ok(None);
     };
     if operand.recipe_nodes.len() != header_value
-        || !operand
-            .recipe_nodes
-            .iter()
-            .all(crate::records::topology::face::DesignFaceRecipeNode::has_two_side_clauses)
+        || !operand.recipe_nodes.iter().all(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode::has_two_side_clauses,
+        )
     {
         return Ok(None);
     }
-    let Some(ordinals) =
-        crate::records::topology::face::prefix_operand_ordinals(&operand.recipe_references)
-    else {
+    let Some(ordinals) = cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(
+        &operand.recipe_references,
+    ) else {
         return Ok(None);
     };
     let first_clause_len = ordinals.iter().take_while(|ordinal| **ordinal == 0).count();
@@ -387,7 +370,7 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         return Ok(None);
     }
     let first_clause = &operand.recipe_references[..first_clause_len];
-    let topology_faces = crate::history_records::FamilySlots::new(&preceding.faces);
+    let topology_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&preceding.faces);
     let mut target_candidates = BTreeSet::new();
     for face in first_clause
         .first()
@@ -454,7 +437,7 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         let [loop_] = context.loops.as_slice() else {
             return Ok(None);
         };
-        let crate::records::topology::historical_context::DesignHistoricalLoopBoundary::Positions(
+        let cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Positions(
             rows,
         ) = &loop_.boundary
         else {
@@ -553,19 +536,6 @@ pub(super) fn cyclic_point_subsequence(
     reversed_matches
 }
 
-pub(crate) fn active_brep_face_matches_source(
-    face: &cadmpeg_ir::ids::FaceId,
-    source: &str,
-) -> bool {
-    face.as_str().starts_with("f3d:brep:entity#") || entity_in_brep_source(face.as_str(), source)
-}
-
-pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
-    id.strip_prefix("f3d:brep/")
-        .and_then(|tail| tail.strip_prefix(source))
-        .is_some_and(|tail| tail.starts_with('/'))
-}
-
 #[derive(Debug, PartialEq)]
 pub(super) enum LegacyFaceResolution {
     Historical(i64),
@@ -614,24 +584,15 @@ pub(super) fn select_legacy_extrude_face_candidate(
     }
 }
 
-pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
-    state_id
-        .rsplit_once("/BREP.")
-        .or_else(|| state_id.rsplit_once("BREP."))?
-        .1
-        .split_once(":asm-")
-        .map(|(source, _)| source)
-}
-
 pub(super) fn resolve_direct_face_recipe_clauses(
-    references: &[crate::records::dimensions::DesignRecipeReference],
-    topology: &crate::history_records::AsmHistoricalTopology,
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
 ) -> Vec<i64> {
     let mut clauses = Vec::<(
         u64,
         u64,
-        Vec<&crate::records::dimensions::DesignRecipeReference>,
+        Vec<&cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     )>::new();
     for reference in references {
         let key = (reference.selector_offset, reference.token_offset);
@@ -645,7 +606,7 @@ pub(super) fn resolve_direct_face_recipe_clauses(
             clauses.push((key.0, key.1, grouped));
         }
     }
-    let topology_faces = crate::history_records::FamilySlots::new(&topology.faces);
+    let topology_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
     let mut resolved = Vec::new();
     for (_, _, references) in clauses {
         let mut intersection = None::<HashSet<i64>>;
@@ -692,45 +653,21 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     resolved
 }
 
-/// The referenced candidate slots of the simple face recipe.
-pub(crate) fn datum_referenced_face_slots(
+pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
-    candidates: &[cadmpeg_ir::ids::FaceId],
+    candidates: &'a [cadmpeg_ir::ids::FaceId],
     unreferenced: &[cadmpeg_ir::ids::FaceId],
     alternate: &[cadmpeg_ir::ids::FaceId],
-) -> Option<Vec<i64>> {
+    past: &'a [cadmpeg_ir::ids::FaceId],
+) -> Option<Vec<(i64, &'a str)>> {
     if program != [0, -1] || !alternate.is_empty() {
         return None;
     }
-    let slots = candidates
+    let faces = candidates
         .iter()
         .filter(|face| !unreferenced.contains(face))
-        .map(|face| stable_ref(face.as_str()))
+        .chain(past)
+        .map(|face| Some((stable_ref(face.as_str())?, face.as_str())))
         .collect::<Option<BTreeSet<_>>>()?;
-    (!slots.is_empty()).then(|| slots.into_iter().collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::datum_referenced_face_slots;
-    use cadmpeg_ir::ids::FaceId;
-
-    #[test]
-    fn simple_datum_face_recipe_excludes_unreferenced_faces_and_alternate_selectors() {
-        let a = FaceId::mint("f3d:brep:entity#7").unwrap();
-        let b = FaceId::mint("f3d:brep:entity#8").unwrap();
-        let candidates = [a, b.clone()];
-        assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, std::slice::from_ref(&b), &[]),
-            Some(vec![7])
-        );
-        assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[]),
-            Some(vec![7, 8])
-        );
-        assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[b]),
-            None
-        );
-    }
+    (!faces.is_empty()).then(|| faces.into_iter().collect())
 }

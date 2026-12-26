@@ -2,7 +2,8 @@
 
 use super::super::*;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::{ids::SurfaceId, index::ModelIndex, math::Point2};
+use crate::math::{Point2, Vector3};
+use crate::{ids::SurfaceId, index::ModelIndex};
 #[test]
 fn numerical_audit_mapped_pcurve_search_ignores_knot_units() {
     const EPS_POINT: f64 = 1e-6;

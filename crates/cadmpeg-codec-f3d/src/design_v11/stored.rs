@@ -14,13 +14,13 @@ use cadmpeg_ir::transform::Transform;
 use super::body::Source;
 use super::read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignMovedBody};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    DesignBaseFeatureConstruction, DesignMovedBody,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) mod consumed;
 
-/// The operand that a Base Feature leaves unstated where its bodies are not
-/// in the current geometry.
 const UNREAD_BODIES: &str = "the bodies of the base feature";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -33,8 +33,6 @@ fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
     }
 }
 
-/// A base feature contributes the bodies that its entities bind, else the
-/// bodies of its history transition. A paste stores a source for each body.
 pub(super) fn base(
     stored: Option<&DesignBaseFeatureConstruction>,
     source: &mut Source<'_>,
@@ -114,9 +112,6 @@ pub(super) fn base(
     })
 }
 
-/// `operation` with the link of its bodies to the bodies that a paste object
-/// takes out of their component. No field of a link states that its source
-/// leaves the design, so this is a native option.
 fn moved(
     moved: &[DesignMovedBody],
     mut operation: FeatureOperation,
@@ -166,8 +161,6 @@ fn moved(
     operation
 }
 
-/// The source suffixes and the maps of moved bodies whose results are not in
-/// the current geometry.
 fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
     let mut options = NativeOptions::new();
     if moved.is_empty() {
@@ -221,7 +214,6 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
         .map(bodies)
 }
 
-/// The derived base scopes of one feature each name a result body.
 pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
@@ -247,9 +239,6 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     Some(operation)
 }
 
-/// A mesh import contributes a mesh for each of its bodies. The mesh of a body
-/// that a later operation changed is that operation's. The import keeps the
-/// mesh of a body whose state a scope without a settled effect names.
 pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let meshes = source.read.meshes(source.scope);
     let tessellations = meshes
@@ -287,7 +276,6 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A mesh that the scope stores in its Design stream.
 pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let id = source
         .read
@@ -304,7 +292,6 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A form states its control cages where the decoder reads every one.
 pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
     let subds = source.read.cages(&source.scope.form_cages)?;
     (!subds.is_empty()).then(|| {

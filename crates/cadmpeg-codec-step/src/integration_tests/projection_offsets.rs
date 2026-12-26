@@ -104,6 +104,7 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
                 false,
                 source.clone(),
                 ProjectionTail::EarlyClose { flag: false },
+                None,
             )
             .unwrap(),
         )

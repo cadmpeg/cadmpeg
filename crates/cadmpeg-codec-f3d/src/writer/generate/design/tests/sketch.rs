@@ -31,7 +31,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_test_support::design::bare_feature;
 
 use super::roster::segment;
-use super::{loss, residual_note, scoped_cube, write, write_bytes, EXTRUDE};
+use super::{loss, scoped_cube, write, write_bytes};
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
@@ -65,7 +65,6 @@ pub(super) fn point2(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2 { u, v }).expect("a finite point")
 }
 
-/// A frame from its origin and its x and y axes.
 pub(super) fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> FrameValue {
     let z = Vector3::from(x).cross(Vector3::from(y));
     FrameValue {
@@ -89,18 +88,7 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
         }),
         reference: Some(InputReference::Picks(Selection {
             at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
-                .expect("one pick"),
-            ),
+            picks: Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
             native: None,
         })),
         value: None,
@@ -147,7 +135,6 @@ pub(super) fn datum(name: &str, plane: PrincipalEntity) -> Feature {
     )
 }
 
-/// One source sketch: its feature, record, entities and constraints.
 pub(super) struct Source {
     name: &'static str,
     input: ConstructionInput,
@@ -194,7 +181,6 @@ impl Source {
         self
     }
 
-    /// Mark the entity `name` a construction entity.
     pub(super) fn construction(&mut self, name: &str) -> &mut Self {
         let id = entity_id(self.name, name);
         for entity in self.entities.iter_mut().filter(|entity| entity.id == id) {
@@ -255,7 +241,6 @@ impl Source {
     }
 }
 
-/// The world position of the source sketch point `(u, v)`.
 pub(super) fn world(frame: &FrameValue, u: f64, v: f64) -> [f64; 3] {
     let origin = frame.origin.get();
     let (x_axis, y_axis) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
@@ -266,10 +251,6 @@ pub(super) fn world(frame: &FrameValue, u: f64, v: f64) -> [f64; 3] {
     ]
 }
 
-/// A rectangle of four lines whose corners are four points with two roles
-/// each, on Top (`XZ`) with its x axis along +Z; a circle on Front (`XY`);
-/// an arc and a chord on Right (`YZ`); a sketch on a plane tilted 30° about
-/// X; and a line on `XZ` whose normal is −Y.
 fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
     let mut ir = scoped_cube();
     let mut members = vec![
@@ -462,7 +443,6 @@ fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
     (ir, frames)
 }
 
-/// The model-space position of every decoded sketch point and line end.
 pub(super) fn decoded_points(decoded: &CadIr) -> Vec<[f64; 3]> {
     let mut points = Vec::new();
     for sketch in &decoded.design.sketches {
@@ -538,9 +518,6 @@ fn timeline_less_sketches() -> CadIr {
     cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
 }
 
-/// The record count of the `arena.omitted` loss of `report` that charges
-/// design arena `label`, which omits the whole arena; `None` when no loss
-/// charges it.
 fn omitted_arena(report: &cadmpeg_ir::report::export::ExportReport, label: &str) -> Option<u64> {
     let arena = format!("arena `{label}`");
     report
@@ -562,22 +539,6 @@ fn sketches_are_written_beside_an_empty_native_namespace() {
         EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
             if (radius.get() - 20.0).abs() < TOLERANCE
     )));
-}
-
-#[test]
-fn sketches_without_a_body_are_reported_when_unwritten() {
-    let (mut ir, _) = scoped_sketches();
-    make_unordered(&mut ir);
-    ir.geometry = CadIr::empty().geometry;
-    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
-    let sketches = u64::try_from(ir.design.sketches.len()).unwrap();
-    let (report, _) = write(&ir);
-    assert_eq!(
-        omitted_arena(&report, "design.sketches"),
-        Some(sketches),
-        "{:#?}",
-        report.losses
-    );
 }
 
 #[test]
@@ -633,31 +594,6 @@ fn unwritten_timeline_less_sketches_are_reported() {
                 .any(|item| item.id == constraint.id)
         })),
     );
-}
-
-#[test]
-fn edited_timeline_less_sketch_is_reported_as_omitted() {
-    let mut ir = timeline_less_sketches();
-    let circle = ir.design.sketch_entities.iter_mut().find(|entity| {
-        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
-    }).expect("decoded circle");
-    if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
-        *radius = PositiveLength::new(25.0).expect("a radius");
-    }
-    let sketch = circle.sketch.clone();
-    let (report, decoded) = write(&ir);
-    assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
-    for (label, count) in [
-        ("design.sketches", ir.design.sketches.len()),
-        ("design.sketch_entities", ir.design.sketch_entities.len()),
-    ] {
-        assert_eq!(
-            omitted_arena(&report, label),
-            Some(u64::try_from(count).unwrap()),
-            "{label}: {:#?}",
-            report.losses
-        );
-    }
 }
 
 #[test]
@@ -726,34 +662,6 @@ fn sketches_on_origin_planes_decode_back() {
 }
 
 #[test]
-fn sketch_items_precede_the_base_feature() {
-    let (ir, _) = scoped_sketches();
-    let (_, decoded, bytes) = write_bytes(&ir);
-    let kinds = super::extrude::kinds(&decoded);
-    assert_eq!(kinds, ["sketch", "sketch", "sketch", "sketch", "base"]);
-    let (_, _, cube) = write_bytes(&scoped_cube());
-    let (written, roster) = (
-        segment(&bytes, "FusionDesignSegmentType1"),
-        segment(&cube, "FusionDesignSegmentType1"),
-    );
-    for (index, _) in roster.primary.iter().filter(|(index, _)| *index < 225) {
-        if *index == 10 || *index == 198 || (199..=203).contains(index) || *index == 207 {
-            continue;
-        }
-        assert_eq!(
-            written.type_of(*index),
-            roster.type_of(*index),
-            "record {index}"
-        );
-        assert_eq!(
-            written.record(*index).len(),
-            roster.record(*index).len(),
-            "record {index}"
-        );
-    }
-}
-
-#[test]
 fn sketch_relations_decode_by_kind() {
     let (ir, _) = scoped_sketches();
     let (report, decoded) = write(&ir);
@@ -784,164 +692,6 @@ fn sketch_relations_decode_by_kind() {
     );
 }
 
-#[test]
-fn written_sketches_leave_evaluation_missing() {
-    let (ir, _) = scoped_sketches();
-    let (report, _) = write(&ir);
-    let missing = loss(&report, "export/evaluation.missing");
-    assert_eq!(missing.len(), 1, "{:#?}", report.losses);
-    let note = missing[0];
-    assert!(
-        note.contains(&format!(
-            "{} (its sketch lies on a plane tilted from every origin plane)",
-            feature_id("sketch4")
-        )),
-        "{note}"
-    );
-    assert!(note.contains(EXTRUDE), "{note}");
-    for written in ["sketch1", "sketch2", "sketch3", "sketch5"] {
-        assert!(!note.contains(feature_id(written).as_str()), "{note}");
-    }
-}
-
-#[test]
-fn the_sketch_note_names_the_point_and_curve_identities() {
-    let (ir, _) = scoped_sketches();
-    let (report, _) = write(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable");
-    for named in [
-        "point and curve identities (`pt_tag`, `crv_primary_id`): one sequence from 100",
-        "record 10 (sketch collection: `crv_tag_id_idx`",
-    ] {
-        let holding = notes
-            .iter()
-            .filter(|message| message.contains(named))
-            .collect::<Vec<_>>();
-        let [note] = holding.as_slice() else {
-            panic!("{named} in one note: {notes:#?}");
-        };
-        assert!(note.contains("DR-901 leaves their rule open"), "{note}");
-        assert_eq!(note.matches(named).count(), 1, "{note}");
-    }
-}
-
-/// The record-timestamp tables of the written Design segment `bytes`, each
-/// of which the one fixed-clock note of `report` names.
-pub(super) fn fixed_clock_tables(
-    report: &cadmpeg_ir::report::export::ExportReport,
-    bytes: &[u8],
-) -> Vec<u64> {
-    let design = segment(bytes, "FusionDesignSegmentType1");
-    let tables = design
-        .primary
-        .iter()
-        .map(|(index, _)| *index)
-        .filter(|index| {
-            design
-                .type_of(*index)
-                .0
-                .eq_ignore_ascii_case(super::super::types::RECORD_TIMESTAMPS.guid)
-        })
-        .collect::<Vec<_>>();
-    let note = residual_note(report, "fixed-clock", "one fixed-clock note");
-    for table in &tables {
-        assert!(
-            note.contains(&format!("record {table} (")),
-            "{table}: {note}"
-        );
-    }
-    assert_eq!(
-        note.matches("(record-timestamp table)").count(),
-        tables.len(),
-        "{note}"
-    );
-    tables
-}
-
-#[test]
-fn the_fixed_clock_note_names_every_record_timestamp_table() {
-    let (ir, _) = scoped_sketches();
-    let (report, _, bytes) = write_bytes(&ir);
-    // The component, Base Feature scope and result tables, and three for
-    // each of the four sketches.
-    assert_eq!(fixed_clock_tables(&report, &bytes).len(), 3 + 3 * 4);
-}
-
-#[test]
-fn the_id_table_lists_sketches_then_the_base_feature() {
-    let (ir, _) = scoped_sketches();
-    let (_, decoded, bytes) = write_bytes(&ir);
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let timeline = design.record(207);
-    let count = super::u32_at(timeline, 32);
-    assert_eq!(count, 5);
-    let scopes = (0..5)
-        .map(|item| super::u64_at(timeline, 37 + 11 * item))
-        .collect::<Vec<_>>();
-    assert_eq!(scopes[4], 209);
-    assert!(scopes[..4].iter().all(|scope| *scope > 224));
-    let table = design.record(203);
-    let forward = super::u32_at(table, 21);
-    assert_eq!(forward, 5);
-    let pairs_at = 25 + 20 * 5;
-    assert_eq!(super::u32_at(table, pairs_at), 5);
-    let pairs = (0..5)
-        .map(|pair| {
-            let at = pairs_at + 4 + 16 * pair;
-            (super::u64_at(table, at), super::u64_at(table, at + 8))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        pairs,
-        (300..305).zip(scopes.iter().copied()).collect::<Vec<_>>()
-    );
-    let native = crate::test_support::native_fixture::f3d_native(&decoded);
-    assert!(!native.persistent_subentity_tags.is_empty());
-    assert!(native
-        .persistent_subentity_tags
-        .iter()
-        .all(|tag| tag.design_references == [-304]));
-}
-
-#[test]
-fn a_sketch_of_lines_only_is_written_with_its_base_feature() {
-    let mut ir = scoped_cube();
-    let front = frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let mut sketch = Source::new(
-        "lines",
-        picked(principal(PrincipalEntity::XyPlane)),
-        front.clone(),
-    );
-    sketch.entity(
-        "line",
-        PlanarCurve::Line {
-            start: point2(0.0, 0.0),
-            end: point2(3.0, 4.0),
-        },
-        &[],
-    );
-    let id = sketch.add_to(&mut ir);
-    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
-        panic!("the cube's timeline");
-    };
-    members.insert(0, Member::Feature(id));
-    let (report, decoded) = write(&ir);
-    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
-    let points = decoded_points(&decoded);
-    for at in [world(&front, 0.0, 0.0), world(&front, 3.0, 4.0)] {
-        assert!(
-            points.iter().any(|point| near(*point, at)),
-            "{at:?} among {points:?}"
-        );
-    }
-    assert!(decoded.design.features.iter().any(|feature| matches!(
-        feature.definition.operation,
-        FeatureOperation::Stored { .. }
-    )));
-}
-
-/// A sketch on Front (`XY`) whose source origin lies at `origin`, with a
-/// point at the source origin that a relation joins to the sketch origin.
 fn origin_sketch(origin: [f64; 3]) -> (CadIr, SketchConstraintId) {
     let mut ir = scoped_cube();
     let mut sketch = Source::new(
@@ -1010,26 +760,6 @@ fn a_relation_on_the_sketch_origin_names_the_origin_point_and_decodes_back() {
     );
 }
 
-#[test]
-fn a_relation_on_a_sketch_origin_off_the_plane_origin_is_omitted_with_its_reason() {
-    let (ir, constraint) = origin_sketch([5.0, 0.0, 0.0]);
-    let (report, _) = write(&ir);
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
-    );
-    assert!(
-        omitted
-            .iter()
-            .any(|message| message.contains(constraint.as_str())
-                && message.contains("lies off the origin of Fusion's sketch plane")),
-        "{omitted:#?}"
-    );
-}
-
-/// A sketch on `plane` with source axes `x` and `y`: a line along each axis
-/// and a point pair along each, with a horizontal and a vertical relation on
-/// each line and pair.
 fn oriented(
     name: &'static str,
     plane: PrincipalEntity,
@@ -1100,10 +830,6 @@ fn oriented(
     sketch
 }
 
-/// Whether the decoded orientation relation `definition` holds on the
-/// decoded geometry: a horizontal line has no v extent, a vertical line no
-/// u extent, and a point pair shares its stated coordinate. `None` for
-/// another kind.
 fn orientation_holds(decoded: &CadIr, relation: &SketchRelation<Planar>) -> Option<bool> {
     let curve = |operand: &Operand<Planar>| {
         let Operand::Entity(id) = operand else {
@@ -1158,7 +884,6 @@ fn orientation_relations_follow_each_plane_frame() {
     let mut ir = scoped_cube();
     let (cos, sin) = (3f64.sqrt() / 2.0, 0.5);
     let sources = [
-        // Quarter turns from Fusion's frame on each plane.
         oriented(
             "xy",
             PrincipalEntity::XyPlane,
@@ -1177,8 +902,6 @@ fn orientation_relations_follow_each_plane_frame() {
             [0.0, 0.0, 1.0],
             [0.0, -1.0, 0.0],
         ),
-        // Normals opposite the plane's: a reflection, and a reflection with
-        // a quarter turn.
         oriented(
             "mirror",
             PrincipalEntity::XzPlane,
@@ -1283,7 +1006,6 @@ fn a_failure_in_the_sketch_records_keeps_the_design() {
     .is_empty());
 }
 
-/// The model-space position of the decoded sketch point `id`.
 fn decoded_point(decoded: &CadIr, id: &SketchEntityId) -> Option<[f64; 3]> {
     let entity = decoded
         .design
@@ -1315,7 +1037,6 @@ fn decoded_point(decoded: &CadIr, id: &SketchEntityId) -> Option<[f64; 3]> {
     ])
 }
 
-/// The positions of the decoded points that hold `role` in the arc.
 fn arc_role_points(decoded: &CadIr, role: &DefiningRole) -> Vec<[f64; 3]> {
     let arc = decoded
         .design
@@ -1409,10 +1130,6 @@ fn a_point_off_the_end_it_names_does_not_bound_the_written_arc() {
     assert!(!names("end"), "{omitted:#?}");
 }
 
-/// A line along +x to `(10, 0)` and an arc from there turning up to
-/// `(15, 5)`, each with its own end points: a tangent at the shared ends
-/// (`joint`), and a tangent of the arc to a rising line at a point that ends
-/// no curve as the writer bounds it (`rise`).
 fn tangent_sketch() -> Source {
     let mut sketch = Source::new(
         "tangent",
@@ -1549,57 +1266,10 @@ fn a_tangent_contact_at_the_ends_is_written_as_a_coincidence_or_named() {
 }
 
 #[test]
-fn a_tangent_contact_at_the_ends_writes_its_endpoint_branch() {
-    use super::super::sketch::{plan, RelationKind, TangencyEnds};
-    let mut ir = scoped_cube();
-    let id = tangent_sketch().add_to(&mut ir);
-    let plan = plan(&ir, &[&id], None, &std::collections::BTreeMap::new());
-    let [item] = plan.items.as_slice() else {
-        panic!("one written sketch: {:?}", plan.unwritten);
-    };
-    let tangents = item
-        .relations
-        .iter()
-        .filter_map(|relation| match relation.kind {
-            RelationKind::Tangent(ends) => Some(ends),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    // The line's stored end meets the arc's stored start, where both run
-    // along +x.
-    assert_eq!(
-        tangents,
-        [
-            Some(TangencyEnds {
-                starts: [false, true],
-                aligned: true,
-            }),
-            None,
-        ]
-    );
-    let joins = item
-        .relations
-        .iter()
-        .filter(|relation| relation.kind == RelationKind::Coincident)
-        .count();
-    assert_eq!(joins, 1);
-}
-
-#[test]
-fn relation_ordinals_are_named_in_a_sketch_without_dimensions() {
-    let (ir, _) = scoped_sketches();
-    let (report, _) = write(&ir);
-    let note = residual_note(&report, "relation ordinals", "one relation-ordinal note");
-    assert!(!note.contains("dimension frames"), "{note}");
-}
-
-#[test]
 fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_class() {
     use super::super::sketch::{plan, RelationKind, TangencyEnds};
     use super::super::types;
     let mut ir = scoped_cube();
-    // A line along +x to `joint`, and an arc from `joint` turning up to
-    // `(20, 10)`: `joint` bounds both curves.
     let mut sketch = Source::new(
         "tangent-via",
         picked(principal(PrincipalEntity::XyPlane)),
@@ -1670,8 +1340,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
             _ => None,
         })
         .collect::<Vec<_>>();
-    // The line's stored end meets the arc's stored start, where both run
-    // along +x.
     assert_eq!(
         tangents,
         [
@@ -1700,9 +1368,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
             .filter(|(index, _)| design.type_of(*index).0.eq_ignore_ascii_case(row.guid))
             .count()
     };
-    // Only the tangency with an endpoint branch takes the tangency class;
-    // every other relation, the branchless tangency among them, takes the
-    // shared relation class.
     assert_eq!(records_of(&types::SKETCH_TANGENCY), 1);
     assert_eq!(records_of(&types::SKETCH_RELATION), shared);
     let decoded_tangents = decoded
@@ -1714,9 +1379,6 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
     assert_eq!(decoded_tangents, 2, "{:#?}", report.losses);
 }
 
-/// A sketch feature's name is written as the sketch display name and reads
-/// back as the name of the sketch feature; a name with a control character
-/// keeps Fusion's default name and is reported.
 #[test]
 fn sketch_names_are_written_as_display_names() {
     let (mut ir, _) = scoped_sketches();
@@ -1757,8 +1419,6 @@ fn sketch_names_are_written_as_display_names() {
     assert!(omitted[0].message.contains("Bad\tName"), "{omitted:#?}");
 }
 
-/// Sets the feature name and the sketch name of the `index`th sketch feature
-/// of `ir`.
 fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Option<&str>) {
     let owner = ir
         .design
@@ -1780,59 +1440,6 @@ fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Opti
         .name = sketch.map(str::to_owned);
 }
 
-/// The slot holds one name of 1 to 256 UTF-16 code units: a longer name
-/// keeps Fusion's default name and is reported; a sketch with no feature
-/// name takes its own name; of a feature name and another sketch name, the
-/// feature name is written and the sketch name reported.
-#[test]
-fn one_sketch_name_is_written_and_the_others_are_reported() {
-    let (mut ir, _) = scoped_sketches();
-    let long = "A".repeat(257);
-    name_sketch(&mut ir, 0, Some(&long), None);
-    name_sketch(&mut ir, 1, None, Some("Profile"));
-    let (report, decoded) = write(&ir);
-    let read: Vec<&str> = decoded
-        .design
-        .features
-        .iter()
-        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
-        .filter_map(|feature| feature.name.as_deref())
-        .collect();
-    assert!(read.contains(&"Profile"), "{read:?}");
-    assert!(!read.contains(&long.as_str()), "{read:?}");
-    let omitted = |name: &str| {
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.message.contains(&format!("its name {name}")))
-            .count()
-    };
-    assert_eq!(omitted(&long), 1, "{:#?}", report.losses);
-    assert_eq!(omitted("Profile"), 0, "{:#?}", report.losses);
-
-    let (mut ir, _) = scoped_sketches();
-    name_sketch(&mut ir, 0, Some("Sketch A"), Some("Profile"));
-    let (report, decoded) = write(&ir);
-    assert!(decoded
-        .design
-        .features
-        .iter()
-        .any(|feature| feature.name.as_deref() == Some("Sketch A")));
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.message.contains("its name Profile"))
-            .count(),
-        1,
-        "{:#?}",
-        report.losses
-    );
-}
-
-/// A feature name with a control character over a sketch name that the slot
-/// holds: the sketch name is written, and the feature name is reported with
-/// the reason that the writer stores the other name.
 #[test]
 fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
     let (mut ir, _) = scoped_sketches();

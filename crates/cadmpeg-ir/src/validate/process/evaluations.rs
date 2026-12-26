@@ -14,13 +14,12 @@ use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::MachiningFeatureId;
+use crate::design::state_chain::ArenaChains;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
 use crate::process::state::{ProcessBase, ProcessState, ProcessStateOf};
 use crate::report::check::Finding;
-use crate::validate::design::evaluations::{
-    check_position, check_resulting_position, state_chains,
-};
+use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use crate::validate::design::records::{DesignRecords, MemberKey, PositionKey};
 use crate::validate::design::resolved::visit::{visit_states, StateView};
 
@@ -37,7 +36,6 @@ pub(super) fn check_evaluations(
     Ok(())
 }
 
-/// Whether `configuration` names a configuration of `scope`.
 fn configuration_of(
     records: &ProcessRecords<'_>,
     configuration: &str,
@@ -143,8 +141,6 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The setup a process state's `of` resolves from, where it names an
-/// existing setup or an operation in one.
 fn setup_of_state<'a>(records: &ProcessRecords<'a>, state: &ProcessState) -> Option<&'a str> {
     match &state.of {
         ProcessStateOf::Stock(setup) => records
@@ -444,92 +440,19 @@ fn check_chains(
     max_chain_depth: u64,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    #[derive(Clone, Copy)]
-    enum Mark {
-        OnChain,
-        Depth(u64),
+    let evaluations = ArenaChains::of_evaluations(&records.ir.design.evaluations);
+    let states = ArenaChains::of_process_states(&records.ir.process.states, &evaluations);
+    for id in states.own_ancestors() {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.process-state-own-ancestor-through-state",
+                "process state is its own ancestor through its state bases; bases form a forest"
+            ),
+        );
     }
-    let design = state_chains(&records.design)
-        .map(|chains| chains.depths)
-        .unwrap_or_default();
-    let below = |state: &ProcessState| -> Result<&str, u64> {
-        let Some(content) = &state.content else {
-            return Err(0);
-        };
-        match &content.base {
-            ProcessBase::State(base) => match records.states.get_key_value(base.as_str()) {
-                Some((key, _)) => Ok(*key),
-                None => Err(1),
-            },
-            ProcessBase::Design(StateBase::Evaluation(base)) => {
-                Err(1 + design.get(base.as_str()).copied().unwrap_or(0))
-            }
-            ProcessBase::Design(StateBase::Empty | StateBase::Current(_)) => Err(1),
-        }
-    };
-    let mut marks: BTreeMap<&str, Mark> = BTreeMap::new();
-    let mut cyclic: BTreeSet<&str> = BTreeSet::new();
-    for &start in records.states.keys() {
-        let mut chain: Vec<&str> = Vec::new();
-        let mut at = start;
-        let tail = loop {
-            match marks.get(at) {
-                Some(Mark::Depth(depth)) => break Some(*depth),
-                Some(Mark::OnChain) => {
-                    let from = chain
-                        .iter()
-                        .position(|&listed| listed == at)
-                        .unwrap_or_default();
-                    cyclic.extend(chain[from..].iter().copied());
-                    break None;
-                }
-                None => {}
-            }
-            match below(records.states[at]) {
-                Err(depth) => {
-                    marks.insert(at, Mark::Depth(depth));
-                    break Some(depth);
-                }
-                Ok(base) => {
-                    marks.insert(at, Mark::OnChain);
-                    chain.push(at);
-                    at = base;
-                }
-            }
-        };
-        let mut depth = tail.unwrap_or_default();
-        for id in chain.into_iter().rev() {
-            depth = match tail.map(|_| depth.checked_add(1)) {
-                Some(Some(next)) => next,
-                Some(None) => {
-                    super::error(
-                        findings,
-                        id,
-                        crate::rule!(
-                            "process.depth-process-state-chain-state-bases",
-                            "the depth of the process state's chain of state bases overflows"
-                        ),
-                    );
-                    0
-                }
-                None => 0,
-            };
-            marks.insert(id, Mark::Depth(depth));
-        }
-    }
-    let mut deepest = 0;
-    for (id, mark) in marks {
-        if cyclic.contains(id) {
-            super::error(
-                findings,
-                id,
-                crate::rule!("process.process-state-own-ancestor-through-state", "process state is its own ancestor through its state bases; bases form a forest"),
-            );
-        } else if let Mark::Depth(depth) = mark {
-            deepest = deepest.max(depth);
-        }
-    }
-    match crate::validate::state_chain_refusal(max_chain_depth, deepest) {
+    match states.refusal(max_chain_depth) {
         Some(refusal) => Err(CodecError::ResourceLimit(refusal)),
         None => Ok(()),
     }
@@ -587,9 +510,6 @@ pub(super) fn check_resolved_states(
     )
 }
 
-/// Visits the resolved state of each evaluation and each process state of
-/// `ir` with content, as the checks of resolved states resolve it
-/// ([`visit_states`]).
 pub(crate) fn visit_resolved_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,

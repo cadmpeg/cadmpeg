@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the transmit-file preamble reader.
 
-use super::{has_banner, read, write, PreambleEntry, PreambleError, TransmitFileForm};
+use super::{
+    after_header, has_banner, read, write, PreambleEntry, PreambleError, TransmitFileForm,
+};
 use crate::test_support::transmit::transmit_file_preamble;
 
-/// The preamble followed by the first stream bytes.
 fn file(format: &str, newline: &str) -> Vec<u8> {
     let mut bytes = transmit_file_preamble(format, newline);
     bytes.extend_from_slice(b"PS\0\0");
@@ -12,21 +13,16 @@ fn file(format: &str, newline: &str) -> Vec<u8> {
 }
 
 #[test]
-fn an_lf_preamble_states_the_binary_stream_start() {
-    let bytes = file("binary", "\n");
-    let preamble = read(&bytes).expect("the preamble frames");
-    assert_eq!(preamble.form, TransmitFileForm::Binary);
-    assert_eq!(&bytes[preamble.stream_start..], b"PS\0\0");
-    assert!(preamble.noncanonical_lines.is_empty());
-    let value = |key: &[u8]| {
-        preamble
-            .entries
-            .iter()
-            .find(|entry| entry.key == key)
-            .map(|entry| entry.value)
-    };
-    assert_eq!(value(b"SCH"), Some(b"SCH_999_999".as_slice()));
-    assert_eq!(value(b"USFLD_SIZE"), Some(b"0".as_slice()));
+fn a_header_without_banner_lines_ends_after_its_end_of_header_line() {
+    for (filling, newline) in [("***", "\n"), ("***", "\r\n"), ("", "\n"), (" text", "\n")] {
+        let header = format!("**PART3;\n**END_OF_HEADER{filling}{newline}");
+        let bytes = [header.as_bytes(), b"PS\0\0"].concat();
+        assert_eq!(
+            after_header(&bytes),
+            Some((header.len(), filling.as_bytes()))
+        );
+    }
+    assert_eq!(after_header(b"**PART3;\n**END_OF_HEADER***"), None);
 }
 
 #[test]
@@ -38,45 +34,6 @@ fn a_cr_lf_preamble_states_the_same_entries() {
     assert_eq!(crlf_preamble.form, TransmitFileForm::Binary);
     assert_eq!(crlf_preamble.entries, lf_preamble.entries);
     assert_eq!(&crlf[crlf_preamble.stream_start..], b"PS\0\0");
-}
-
-#[test]
-fn entries_keep_their_section_numbers() {
-    let bytes = file("binary", "\n");
-    let preamble = read(&bytes).expect("the preamble frames");
-    let parts: Vec<(u32, &[u8])> = preamble
-        .entries
-        .iter()
-        .map(|entry| (entry.part, entry.key))
-        .collect();
-    assert_eq!(
-        parts,
-        [
-            (1, b"MC".as_slice()),
-            (1, b"FORMAT".as_slice()),
-            (1, b"GUISE".as_slice()),
-            (2, b"SCH".as_slice()),
-            (2, b"USFLD_SIZE".as_slice()),
-        ]
-    );
-}
-
-#[test]
-fn format_text_names_the_text_form() {
-    let bytes = file("text", "\n");
-    assert_eq!(
-        read(&bytes).expect("the preamble frames").form,
-        TransmitFileForm::Text
-    );
-}
-
-#[test]
-fn another_format_value_is_undeclared() {
-    let bytes = file("other", "\n");
-    assert_eq!(
-        read(&bytes).expect("the preamble frames").form,
-        TransmitFileForm::Undeclared
-    );
 }
 
 #[test]

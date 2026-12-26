@@ -5,16 +5,20 @@ use super::{
     extrude_operation_at, fixed_guid_end, marked_record_reference, TYPE_GUID_OWNER,
     TYPE_GUID_PLACEMENT, TYPE_GUID_SUPPORT_FACE,
 };
-use crate::bytes::{take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::prefixed_cylinder_header as prefixed;
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
 use crate::layout::typed_cylinder_prefix as typed;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::{DesignCylinderBodies, DesignCylinderConstruction};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::bytes::{
+    take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{
+    DesignCylinderBodies, DesignCylinderConstruction,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const TYPE_GUID_CYLINDER_RESULT: &str = "92112554-B316-46D1-8AFD-C49D91252558";
 const TYPE_GUID_CYLINDER_TAIL: &str = "D26351F0-5940-4D23-AA20-2C35475A6D9E";
@@ -26,16 +30,12 @@ const TYPED_ROLES: [&str; 5] = [
     TYPE_GUID_CYLINDER_RESULT,
 ];
 
-/// The face selection, support placement, two parameter owners and result.
 const CYLINDER_MEMBERS: usize = 5;
 const MARKED_REFERENCE_LEN: usize = 11;
 const LEADING_WORD_LEN: usize = 4;
 /// The GUID count, 36 code units and three zero bytes before the reference
 /// count.
 const GUID_TO_REFERENCE_COUNT: usize = expanded::REFERENCE_COUNT - expanded::GUID_CODE_UNIT_COUNT;
-
-#[cfg(test)]
-mod tests;
 
 pub(super) struct ExtendedCylinderPrologue {
     pub(super) operation: DesignExtrudeOperation,
@@ -131,9 +131,6 @@ pub(super) fn read_extended_prologue(
     })
 }
 
-/// The index of the first of the five cylinder members in the ordered table:
-/// the four prefix references name the last four of them in reverse order,
-/// and the run opens or closes the table.
 fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     let last = members.len().checked_sub(CYLINDER_MEMBERS)?;
     [0, last].into_iter().find(|run| {
@@ -143,9 +140,7 @@ fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     })
 }
 
-/// The three counted reference runs that fill `bytes`: the created bodies, the
-/// consumed bodies and the target body group. A zero u32 can precede them.
-fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
+pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
     [0, LEADING_WORD_LEN]
         .into_iter()
         .filter(|lead| {
@@ -180,7 +175,6 @@ fn counted_references(bytes: &[u8], at: &mut usize) -> Option<Vec<u32>> {
     Some(references)
 }
 
-/// The bytes by which the header moves the fields of the shifted form.
 fn header_shift(window: &[u8]) -> Option<usize> {
     if shifted_header(window).is_some() {
         return Some(0);

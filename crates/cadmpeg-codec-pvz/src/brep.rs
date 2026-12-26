@@ -12,6 +12,7 @@ pub(crate) mod eval;
 pub(crate) mod frames;
 pub(crate) mod model;
 pub(crate) mod records;
+mod residue;
 pub(crate) mod resolve;
 pub(crate) mod topology;
 
@@ -20,7 +21,6 @@ use cadmpeg_core::CodecError;
 
 pub(crate) use emit::emit;
 
-/// Reads the expanded payload of the exact-geometry stream `stream_id`.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     stream_id: u32,

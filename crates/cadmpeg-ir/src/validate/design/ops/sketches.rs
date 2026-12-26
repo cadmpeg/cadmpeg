@@ -17,68 +17,25 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
+    SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
-use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
-use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
 
+use super::super::names::sketch_layout_coordinates;
 use super::super::records::{DesignRecords, MemberKey};
-
-/// The shape of an entity's curve, as far as the rules read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Point,
-    Line,
-    InfiniteLine,
-    Circle,
-    Arc,
-    /// An ellipse, with whether it is bounded.
-    Ellipse(bool),
-    Parabola(bool),
-    Hyperbola(bool),
-    /// A NURBS curve, with whether it is rational, and its pole and knot
-    /// counts.
-    Nurbs {
-        rational: bool,
-        poles: usize,
-        knots: usize,
-    },
-    /// A non-planar curve in a planar sketch.
-    Spatial,
-    Other,
-}
-
-impl Shape {
-    const fn bounded(self) -> bool {
-        matches!(
-            self,
-            Self::Line
-                | Self::Arc
-                | Self::Ellipse(true)
-                | Self::Parabola(true)
-                | Self::Hyperbola(true)
-                | Self::Nurbs { .. }
-                | Self::Spatial
-                | Self::Other
-        )
-    }
-
-    const fn circular(self) -> bool {
-        matches!(self, Self::Circle | Self::Arc)
-    }
-}
+use super::super::sketch_shape::{stated_shape, Shape, Shaped};
 
 /// The ids and curves of one sketch space.
-trait Space: SketchSpace + Sized {
+trait Space: Shaped + Sized {
     const PLANAR: bool;
     const NAME: &'static str;
     fn sketch(id: &Self::Sketch) -> &str;
     fn entity(id: &Self::Entity) -> &str;
     fn constraint(id: &Self::Constraint) -> &str;
-    fn shape(curve: &Self::Curve) -> Shape;
+    /// Whether a sketch of the space holds the curve as one off its plane.
+    fn off_plane(curve: &Self::Curve) -> bool;
     /// Whether the curve is an ellipse whose second radius exceeds its first.
     fn minor_exceeds_major(curve: &Self::Curve) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
@@ -102,23 +59,8 @@ impl Space for Planar {
         id.as_str()
     }
 
-    fn shape(curve: &PlanarCurve) -> Shape {
-        match curve {
-            PlanarCurve::Point(_) => Shape::Point,
-            PlanarCurve::Line { .. } => Shape::Line,
-            PlanarCurve::InfiniteLine { .. } => Shape::InfiniteLine,
-            PlanarCurve::Circle { .. } => Shape::Circle,
-            PlanarCurve::Arc { .. } => Shape::Arc,
-            PlanarCurve::Ellipse { range, .. } => Shape::Ellipse(range.is_some()),
-            PlanarCurve::Parabola { range, .. } => Shape::Parabola(range.is_some()),
-            PlanarCurve::Hyperbola { range, .. } => Shape::Hyperbola(range.is_some()),
-            PlanarCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            PlanarCurve::Spatial(_) => Shape::Spatial,
-        }
+    fn off_plane(curve: &PlanarCurve) -> bool {
+        matches!(curve, PlanarCurve::Spatial(_))
     }
 
     fn minor_exceeds_major(curve: &PlanarCurve) -> bool {
@@ -157,26 +99,8 @@ impl Space for Spatial {
         id.as_str()
     }
 
-    fn shape(curve: &SpatialCurve) -> Shape {
-        let SpatialCurve::Bounded(curve) = curve else {
-            return Shape::Point;
-        };
-        let bounded = curve.range.is_some();
-        match &curve.carrier {
-            InlineCurve::Line(_) if bounded => Shape::Line,
-            InlineCurve::Line(_) => Shape::InfiniteLine,
-            InlineCurve::Circle(_) if bounded => Shape::Arc,
-            InlineCurve::Circle(_) => Shape::Circle,
-            InlineCurve::Ellipse(_) => Shape::Ellipse(bounded),
-            InlineCurve::Parabola(_) => Shape::Parabola(bounded),
-            InlineCurve::Hyperbola(_) => Shape::Hyperbola(bounded),
-            InlineCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => Shape::Other,
-        }
+    fn off_plane(_: &SpatialCurve) -> bool {
+        false
     }
 
     fn minor_exceeds_major(_: &SpatialCurve) -> bool {
@@ -196,11 +120,8 @@ impl Space for Spatial {
     }
 }
 
-/// The entities of one space, by id.
 struct Entities<'a, S: Space> {
     by_id: BTreeMap<&'a str, &'a SketchEntity<S>>,
-    /// Each (of, role) pair, by the role's spelling, with the role and the
-    /// entities that hold it.
     roles: BTreeMap<(&'a str, String), (&'a DefiningRole, Vec<&'a str>)>,
 }
 
@@ -221,9 +142,8 @@ impl<'a, S: Space> Entities<'a, S> {
         Self { by_id, roles }
     }
 
-    /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
+        stated_shape(&self.by_id.get(id)?.definition)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -233,15 +153,10 @@ impl<'a, S: Space> Entities<'a, S> {
         }
     }
 
-    /// Whether the entity is a point entity: its curve is a point, or it is
-    /// derived with no solved curve. An entity whose curve is not stated
-    /// otherwise counts as one.
     fn point(&self, id: &str) -> bool {
         self.shape(id).is_none_or(|shape| shape == Shape::Point)
     }
 
-    /// Whether the entity is a curve: it is no point, no text, and no block
-    /// instance. An entity whose curve is not stated otherwise counts as one.
     fn curve(&self, id: &str) -> bool {
         self.shape(id) != Some(Shape::Point)
             && !matches!(
@@ -250,7 +165,6 @@ impl<'a, S: Space> Entities<'a, S> {
             )
     }
 
-    /// Whether the shape is known and `test` refuses it.
     fn refuses(&self, id: &str, test: impl Fn(Shape) -> bool) -> bool {
         self.shape(id).is_some_and(|shape| !test(shape))
     }
@@ -278,13 +192,9 @@ fn role_key(role: &DefiningRole) -> String {
 }
 
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id)
-        .and_then(|entity| entity.definition.solved_curve())
-        .map(S::shape)
+    stated_shape(&S::entity_by_id(index, id)?.definition)
 }
 
-/// The stated shape of the sketch entity a pick targets. `None` where the
-/// pick targets no sketch entity, or the entity states no curve.
 fn picked_shape(index: &DesignRecords<'_>, target: &PickTarget) -> Option<Shape> {
     match target {
         PickTarget::SketchEntity(id) => shape_in::<Planar>(index, id.as_str()),
@@ -293,23 +203,18 @@ fn picked_shape(index: &DesignRecords<'_>, target: &PickTarget) -> Option<Shape>
     }
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is a point.
 pub(super) fn picks_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target) == Some(Shape::Point)
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is no point.
 pub(super) fn picks_no_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target).is_some_and(|shape| shape != Shape::Point)
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is no circle
-/// or arc.
 pub(super) fn picks_no_circle(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target).is_some_and(|shape| !shape.circular())
 }
 
-/// The sketches of the design, both spaces.
 struct Sketches<'a> {
     planar: BTreeMap<&'a str, &'a crate::design::ops::sketch::Sketch>,
     spatial: BTreeMap<&'a str, &'a crate::design::ops::sketch::SpatialSketch>,
@@ -344,7 +249,6 @@ impl<'a> Sketches<'a> {
         }
     }
 
-    /// The scope of a sketch's owner.
     fn owner_scope<'b>(&self, index: &DesignRecords<'b>, sketch: &str) -> Option<&'b str> {
         let owner = self
             .planar
@@ -387,8 +291,6 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
     }
 }
 
-/// Each sketch's owner exists and owns it by its operation, its overrides,
-/// or its definition; a `Block` sketch is owned by a `Sketch` feature.
 fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &index.ir.design;
     let mut overridden: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -523,8 +425,6 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Whether a feature's definition, or a definition override of it, names
-/// the sketch.
 fn names_sketch<'a>(
     feature: &'a Feature,
     override_defs: &BTreeMap<&'a str, Vec<&'a crate::design::feature::FeatureDefinition>>,
@@ -603,7 +503,7 @@ fn check_entity<S: Space>(
     }
     match &entity.definition {
         EntityDefinition::Free(curve) => {
-            if S::shape(curve) == Shape::Spatial {
+            if S::off_plane(curve) {
                 refuse(crate::rule!(
                     "design.free-entity-planar-sketch-spatial-curve",
                     "a Free entity of a planar sketch has a Spatial curve"
@@ -626,7 +526,7 @@ fn check_entity<S: Space>(
                     "the entity's solved curve is None; only Derived, Text, BlockInstance, and Native forms omit it"
                 ));
             }
-            if shape == Some(Shape::Spatial) && !derived {
+            if curve.is_some_and(S::off_plane) && !derived {
                 refuse(crate::rule!(
                     "design.planarcurve-spatial-occurs-solved-curve-form",
                     "PlanarCurve::Spatial occurs as the solved curve of a form other than Derived"
@@ -834,7 +734,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = holder.definition.solved_curve().map(S::shape);
+    let holder_shape = stated_shape(&holder.definition);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -948,7 +848,6 @@ fn check_role<S: Space>(
     }
 }
 
-/// The `Fit` indices of one spline are 0 to n−1 without gaps.
 fn check_fit_indices<S: Space>(entities: &Entities<'_, S>, findings: &mut Vec<Finding>) {
     let mut fits: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for ((of, _), (role, _)) in &entities.roles {
@@ -974,7 +873,6 @@ fn check_fit_indices<S: Space>(entities: &Entities<'_, S>, findings: &mut Vec<Fi
     }
 }
 
-/// Constraint operands of one sketch, and the classes of entity they name.
 struct Operands<'a, 'b, S: Space> {
     entities: &'b Entities<'a, S>,
     sketch: &'b str,
@@ -1048,8 +946,6 @@ impl<S: Space> Operands<'_, '_, S> {
         }
     }
 
-    /// The operand's shape where it names an entity whose curve is stated;
-    /// a frame axis is a line and the frame origin a point.
     fn shape(&self, operand: &Operand<S>) -> Option<Shape> {
         match operand {
             Operand::Entity(entity) => self.entities.shape(S::entity(entity)),
@@ -1134,88 +1030,6 @@ fn check_constraint<S: Space>(
             id,
             crate::rule!("design.dimension-constraint-binds-parameter-states-name", "a dimension constraint that binds a parameter states a name; the parameter's name is its name"),
         );
-    }
-    if may_bind(&constraint.relation) {
-        check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
-    }
-}
-
-/// Whether a relation has a place that can bind a parameter: a dimension of
-/// its own, or one of a model selection it names.
-fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
-    let model = |operand: &Operand<S>| matches!(operand, Operand::Model(_));
-    match relation {
-        SketchRelation::Coincident { a, b }
-        | SketchRelation::Concentric { a, b }
-        | SketchRelation::Collinear { a, b }
-        | SketchRelation::Parallel { a, b }
-        | SketchRelation::Perpendicular { a, b }
-        | SketchRelation::Tangent { a, b, contact: _ }
-        | SketchRelation::Curvature { a, b, contact: _ } => model(a) || model(b),
-        SketchRelation::Horizontal { a, b } | SketchRelation::Vertical { a, b } => {
-            model(a) || b.as_ref().is_some_and(model)
-        }
-        SketchRelation::Midpoint { point: _, of } | SketchRelation::Fixed { of } => model(of),
-        SketchRelation::Symmetric { a, b, about } => model(a) || model(b) || model(about),
-        SketchRelation::Equal { members } => members.iter().any(model),
-        SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
-        SketchRelation::Pierce { point: _, curve } => model(curve),
-        SketchRelation::Polygon(SketchPolygon {
-            center: _,
-            edges: _,
-            circle: _,
-            inscribed: _,
-        })
-        | SketchRelation::Slot(SketchSlot {
-            kind: _,
-            centers: _,
-            edges: _,
-        })
-        | SketchRelation::FixedLength { of: _ }
-        | SketchRelation::FixedAngle { of: _ } => false,
-        SketchRelation::Distance { .. }
-        | SketchRelation::Angle { .. }
-        | SketchRelation::Radial { .. }
-        | SketchRelation::Length { .. }
-        | SketchRelation::Offset(_)
-        | SketchRelation::Pattern(_)
-        | SketchRelation::Weight { .. }
-        | SketchRelation::Native { .. } => true,
-    }
-}
-
-/// A sketch dimension binds only design parameters of the sketch owner's
-/// scope.
-fn check_bound_scope<T: serde::Serialize>(
-    index: &DesignRecords<'_>,
-    sketches: &Sketches<'_>,
-    id: &str,
-    sketch: &str,
-    value: &T,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(scope) = sketches.owner_scope(index, sketch) else {
-        return;
-    };
-    let Ok(wire) =
-        cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| value.serialize(adapter))
-    else {
-        return;
-    };
-    let bound = super::tagged(&wire, "parameter")
-        .into_iter()
-        .chain(super::tagged(&wire, "negated"))
-        .filter_map(|found| found.get("value")?.as_str());
-    for parameter in bound {
-        if let Some(record) = index.parameters.get(parameter) {
-            if record.scope.as_str() != scope {
-                error(
-                    findings,
-                    id,
-                    crate::rule!("design.sketch-dimension-binds-parameter-another-scope", "the sketch dimension binds {parameter}, a parameter of another scope than the sketch owner's"),
-                );
-            }
-        }
     }
 }
 
@@ -1637,14 +1451,15 @@ fn check_pattern<S: Space>(
                 );
             }
             for axis in directions {
-                body::check_spacing(
+                body::check_sided_spacing(
                     site,
                     "a sketch pattern direction",
-                    &axis.spacing,
+                    (&axis.spacing, axis.sides.as_ref()),
                     RunKind {
                         fit: false,
                         up_to: false,
                     },
+                    false,
                     findings,
                 );
                 match &axis.direction {
@@ -1657,45 +1472,33 @@ fn check_pattern<S: Space>(
             }
         }
         SketchPatternLayout::Circular {
-            center, spacing, ..
+            center,
+            spacing,
+            sides,
         } => {
             ops.operand(center, findings);
-            body::check_spacing(
+            body::check_sided_spacing(
                 site,
                 "a circular sketch pattern",
-                spacing,
+                (spacing, sides.as_ref()),
                 RunKind {
                     fit: true,
                     up_to: false,
                 },
+                false,
                 findings,
             );
         }
         SketchPatternLayout::Native(_) => {}
     }
+    body::check_indices(
+        site,
+        sketch_layout_coordinates(&pattern.layout).as_ref(),
+        pattern.instances.iter().map(|instance| &instance.index),
+        findings,
+    );
     let mut placed = BTreeSet::new();
-    let mut indices = BTreeSet::new();
     for instance in &pattern.instances {
-        if !indices.insert(&instance.index.0) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-repeats",
-                    "sketch pattern instance index {:?} repeats",
-                    instance.index.0
-                ),
-            );
-        }
-        if instance_in_counts(&pattern.layout, &instance.index) == Some(false) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-lies-outside",
-                    "sketch pattern instance index {:?} lies outside its layout's runs",
-                    instance.index.0
-                ),
-            );
-        }
         let suppressed = instance.suppressed == Some(true);
         if !suppressed && instance.entities.len() != pattern.seeds.len() {
             ops.refuse(
@@ -1724,33 +1527,6 @@ fn check_pattern<S: Space>(
     }
 }
 
-/// Whether a sketch pattern instance index has one coordinate per run of the
-/// layout, each in its run's coordinate range (§6.5, Coordinate range), the
-/// seed first. `None` for a `Native` layout, which states no runs.
-fn instance_in_counts<S: SketchSpace>(
-    layout: &SketchPatternLayout<S>,
-    index: &crate::design::names::InstanceIndex,
-) -> Option<bool> {
-    use super::super::names::seed_first_run_admits;
-    let coordinates = &index.0;
-    match layout {
-        SketchPatternLayout::Linear { directions } => Some(
-            coordinates.len() == directions.len()
-                && coordinates.iter().zip(directions).all(|(value, axis)| {
-                    seed_first_run_admits(&axis.spacing, axis.sides.as_ref(), i64::from(*value))
-                }),
-        ),
-        SketchPatternLayout::Circular { spacing, sides, .. } => {
-            Some(match coordinates.as_slice() {
-                [value] => seed_first_run_admits(spacing, sides.as_ref(), i64::from(*value)),
-                _ => false,
-            })
-        }
-        SketchPatternLayout::Native(_) => None,
-    }
-}
-
-/// Block instancing forms no cycle.
 fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut places: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entity in &index.ir.design.sketch_entities {
@@ -1775,10 +1551,6 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// A pick of a region of a sketch: a `SketchRegion` has nonempty boundaries
-/// of non-construction curves of its sketch, and fragments below their
-/// counts; each index of a `SketchLoopRegion` names a loop of the sketch's
-/// loop inventory, and no index occurs twice.
 pub(in crate::validate::design) fn check_region_pick(
     index: &DesignRecords<'_>,
     target: &PickTarget,
@@ -1883,9 +1655,6 @@ fn check_loop_region(
     }
 }
 
-/// Every loop of a sketch's loop inventory: a stated boundary is nonempty,
-/// names non-construction curves of the sketch, and has fragments below
-/// their counts.
 fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Finding>) {
     let at = sketch.id.as_str();
     for (position, profile) in sketch.loops.iter().enumerate() {
@@ -1926,7 +1695,6 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
     }
 }
 
-/// Whether a boundary use names a non-construction curve of `sketch`.
 fn names_region_curve(
     index: &DesignRecords<'_>,
     sketch: &SketchId,
@@ -1938,15 +1706,10 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && entity
-                    .definition
-                    .solved_curve()
-                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && stated_shape(&entity.definition) != Some(Shape::Point)
         })
 }
 
-/// Whether a boundary use's fragment, where it states one, has an index
-/// below its count.
 fn fragment_below_count(boundary: &BoundaryUse) -> bool {
     boundary
         .fragment

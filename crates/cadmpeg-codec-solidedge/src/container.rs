@@ -17,14 +17,11 @@ use crate::dialect;
 use crate::family;
 use crate::loss::SolidEdgeLossCode;
 
-/// Root entries that identify a Solid Edge document.
 const SITES_LIST: &str = "JSitesList";
 const PSM_ROOTS: &str = "PSMroots";
-/// Root entries that identify a family-of-assemblies document.
 const FAMILY_INFO: &str = "FamilyInfo";
 const FAMILY_PUBLISH: &str = "FOAPublishData";
 
-/// Root storage classes of part, sheet-metal, and assembly documents.
 const DOCUMENT_CLASSES: [CompoundClassId; 3] = [
     CompoundClassId::from_guid(
         0x23c5_2e80,
@@ -45,7 +42,6 @@ const DOCUMENT_CLASSES: [CompoundClassId; 3] = [
         [0x95, 0x1a, 0x08, 0x00, 0x36, 0x01, 0xbe, 0x52],
     ),
 ];
-/// Root storage class of a family-of-assemblies document.
 const FAMILY_CLASS: CompoundClassId = CompoundClassId::from_guid(
     0x04d6_13a0,
     0xa322,
@@ -53,8 +49,6 @@ const FAMILY_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xa2, 0xa4, 0x36, 0xca, 0x0d, 0xe6, 0xf5, 0xd9],
 );
 
-/// Whether a directory is that of a document or of a family; `has` states
-/// whether it holds a path.
 fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
     (has(SITES_LIST)
         && has(PSM_ROOTS)
@@ -71,6 +65,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
             Ok(snapshot) if crate::drawing::is_drawing(ctx, &snapshot)? => Confidence::High,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             _ => Confidence::No,
         },
     })
@@ -81,15 +76,8 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) && !crate::drawing::is_drawing(ctx, &snapshot)?
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
+        && !crate::drawing::is_drawing(ctx, &snapshot)?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
@@ -98,19 +86,12 @@ pub(crate) fn open<'a>(
     Ok(snapshot)
 }
 
-/// The storage whose streams make up the document: the root of an ordinary
-/// document, the active member storage of a family of assemblies.
 pub(crate) struct DocStreams<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
-    /// The storage path with its trailing separator; empty at the root. `None`
-    /// when the family names no member storage.
     prefix: Option<String>,
-    /// The occurrences the active family member lists and excludes; `None`
-    /// places every occurrence of the storage and excludes none.
     member: Option<family::Selection>,
 }
 
-/// The bytes of `entry`, or `None` where the stream does not open.
 fn readable<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
@@ -124,26 +105,27 @@ fn readable<'a>(
 }
 
 impl<'s, 'a> DocStreams<'s, 'a> {
-    /// Select the member of `snapshot`. A family document with no readable
-    /// active member adds `family.member-unread` and states no streams.
+    pub(crate) fn root(snapshot: &'s CompoundSnapshot<'a>) -> Self {
+        Self {
+            snapshot,
+            prefix: Some(String::new()),
+            member: None,
+        }
+    }
+
     pub(crate) fn select(
         ctx: &DecodeContext<'a>,
         snapshot: &'s CompoundSnapshot<'a>,
         losses: &mut Vec<LossNote>,
     ) -> Result<Self, CodecError> {
         if snapshot.stream(SITES_LIST).is_some() {
-            return Ok(Self {
-                snapshot,
-                prefix: Some(String::new()),
-                member: None,
-            });
+            return Ok(Self::root(snapshot));
         }
         let name = match snapshot.stream(FAMILY_INFO) {
             Some(entry) => readable(ctx, snapshot, entry)?
                 .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
-        // Lookup ignores case; the prefix takes the spelling of the storage.
         let prefix = name
             .as_deref()
             .filter(|name| !name.contains('/'))
@@ -195,15 +177,12 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         })
     }
 
-    /// Whether the active member places the occurrence object `id`.
     pub(crate) fn lists(&self, id: u32) -> bool {
         self.member
             .as_ref()
             .is_none_or(|member| member.listed.contains(&id))
     }
 
-    /// Charge the occurrence objects on which the record of the active member
-    /// and the references `stored` of the member storage disagree.
     pub(crate) fn charge_mismatch(&self, stored: &[u32], losses: &mut Vec<LossNote>) {
         let Some(member) = &self.member else {
             return;
@@ -228,26 +207,32 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         }
     }
 
-    /// Whether the active member excludes the occurrence object `id`.
     pub(crate) fn excludes(&self, id: u32) -> bool {
         self.member
             .as_ref()
             .is_some_and(|member| member.excluded.contains(&id))
     }
 
-    /// `path` relative to the storage of the member; `None` outside it.
     pub(crate) fn relative<'p>(&self, path: &'p str) -> Option<&'p str> {
         path.strip_prefix(self.prefix.as_deref()?)
     }
 
-    /// The stream `path` of the member.
     pub(crate) fn stream(&self, path: &str) -> Option<&'s CompoundStreamEntry> {
         let prefix = self.prefix.as_deref()?;
         self.snapshot.stream(&format!("{prefix}{path}"))
     }
 
-    /// The document that the storage of site `site` embeds, or `None` where
-    /// the storage holds no object store.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'a>,
+        path: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        match self.stream(path) {
+            Some(entry) => readable(ctx, self.snapshot, entry),
+            None => Ok(None),
+        }
+    }
+
     pub(crate) fn embedded(&self, site: u32) -> Option<Self> {
         let embedded = Self {
             snapshot: self.snapshot,
@@ -257,8 +242,6 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         embedded.stream(PSM_ROOTS).is_some().then_some(embedded)
     }
 
-    /// The number of `JSite<N>` storages, each the site of a referenced
-    /// document.
     pub(crate) fn site_storages(&self) -> usize {
         let Some(prefix) = self.prefix.as_deref() else {
             return 0;
@@ -279,12 +262,10 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             .count()
     }
 
-    /// All directory entries of the compound container.
     pub(crate) fn entries(&self) -> &'s [CompoundEntry] {
         self.snapshot.entries()
     }
 
-    /// Open a stream of the snapshot.
     pub(crate) fn open(
         &self,
         ctx: &DecodeContext<'a>,
@@ -294,15 +275,20 @@ impl<'s, 'a> DocStreams<'s, 'a> {
     }
 }
 
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|_| false)
+        .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
+}
+
 pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = snapshot
-        .deviations()
-        .map(|deviation| SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description()))
-        .collect();
+    let losses = deviation_losses(&snapshot).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,
@@ -320,19 +306,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drawing_directory_identifies_content_without_opening_streams() {
-        let paths = [
-            "PSMroots",
-            "JSitesList",
-            "JDraftViewerInfo/JDraftDocumentInfo",
-        ];
-        assert!(evidence(
-            |path| paths.contains(&path),
-            crate::test_support::OTHER
-        ));
-        assert!(!evidence(
-            |path| paths[..2].contains(&path),
-            crate::test_support::OTHER
-        ));
+    fn a_resource_limit_of_the_second_directory_read_ends_detection() {
+        use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+        let bytes = cadmpeg_test_support::compound::compound_fixture();
+        let mut refused = 0;
+        for limit in 0.. {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_retained_bytes = limit;
+            let read = |detecting: bool| {
+                let arena = DecodeArena::new();
+                let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)?;
+                if detecting {
+                    detect(&ctx, root).map(|_| ())
+                } else {
+                    CompoundSnapshot::new(&ctx, root).map(|_| ())
+                }
+            };
+            if read(false).is_ok() {
+                break;
+            }
+            assert!(matches!(read(true), Err(CodecError::ResourceLimit(_))));
+            refused += 1;
+        }
+        assert!(refused > 0);
     }
 }

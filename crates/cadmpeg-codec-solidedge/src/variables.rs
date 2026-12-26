@@ -9,27 +9,25 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
-};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::edit::parameter_expression_matches;
+use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::extents::MM_PER_M;
 use crate::features::feature_id;
@@ -50,17 +48,10 @@ const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
 const NM_TAG_FEATURE_SUB: u32 = 3;
-/// System `Name Manager object` groups omitted from design parameters:
-/// physical properties (3), weld-bead properties (5), mass/inertia properties
-/// (7), and material thermal/mechanical properties (8).
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 
-/// `Double Value Object` flag marking a shadow copy mirroring a grouped system
-/// variable when listed with `tag == 0`.
 const DVO_FLAG_SHADOW: u16 = 0x0100;
-/// `Double Value Object` flag marking a numeric sheet-metal quantity rather
-/// than an internal option code.
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
@@ -80,7 +71,6 @@ const ASSOC_PORT_COUNT_OFFSET: usize = 6;
 
 const M2_TO_MM2: f64 = 1_000_000.0;
 const M3_TO_MM3: f64 = 1_000_000_000.0;
-const LITERAL_DIGITS: usize = 15;
 
 // resource-cap: MAX_NM_ENTRIES = 1
 const MAX_NM_ENTRIES: usize = 4096;
@@ -96,10 +86,9 @@ const MAX_ASSOC_SIG_BYTES: usize = 256;
 const MAX_ASSOC_TEXT_UNITS: usize = 4096;
 // resource-cap: MAX_JDIM_STR_UNITS = 1
 const MAX_JDIM_STR_UNITS: usize = 128;
-// resource-cap: MAX_EXPR_DEPTH = 1
-const MAX_EXPR_DEPTH: usize = 64;
 
-/// Ownership tag of a `Name Manager object` entry.
+const SAME_VALUE_TOLERANCE: f64 = 1e-9;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OwnerTag {
     None,
@@ -108,7 +97,6 @@ enum OwnerTag {
     FeatureSub { refs: Vec<u32> },
 }
 
-/// One row of the `Name Manager object` variable table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NameEntry {
     object_id: u32,
@@ -116,7 +104,6 @@ struct NameEntry {
     owner: OwnerTag,
 }
 
-/// One parsed `Assoc subsystem Standard Relation implementation` formula.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationFormula {
     output: u32,
@@ -124,25 +111,33 @@ struct RelationFormula {
     text: String,
 }
 
-/// Canonicalized numeric value and raw storage value read from a variable
-/// object.
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
-    raw: f64,
     value: f64,
     comment: Option<String>,
 }
 
-/// Emitted parameter metadata used by formula translation and feature-slot
-/// linking.
 pub(super) struct BoundParam {
     pub(super) id: ParameterId,
-    pub(super) quantity: Option<Quantity>,
+    pub(super) kind: Option<ValueKind>,
     pub(super) value: Option<f64>,
 }
 
-/// A variable entry retained for projection into `ir.design.parameters`.
+impl BoundParam {
+    fn reference(&self) -> ParameterRef {
+        ParameterRef {
+            target: RefTarget::Parameter(self.id.clone()),
+            through: None,
+        }
+    }
+
+    fn holds(&self, stored: f64, quantity: Quantity) -> bool {
+        self.kind == Some(ValueKind::Quantity(quantity))
+            && self.value.is_some_and(|value| same_value(stored, value))
+    }
+}
+
 struct KeptEntry {
     ordinal: u32,
     entry: NameEntry,
@@ -150,12 +145,6 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
-/// Projects named document variables, feature/sketch dimensions, and formula
-/// relations from `cluster` into `ir.design.parameters`.
-///
-/// If the space map, type table, or cluster header fails to parse, returns
-/// `Ok(())` without emitting a duplicate loss (`feature.storage-unread`
-/// already reports unreadable cluster storage).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -183,12 +172,14 @@ pub(crate) fn project(
         }
     };
     let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
-    let kept = filter_entries(ctx, cluster, types, entries, losses);
     let existing_features = features_in_scope(ir, definition);
+    let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
+    let diameters = sketch_diameters(ir, &scope_sketches);
+    let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
         if !formulas.is_empty() || !external_links.is_empty() {
             link_sketch_dimensions(
-                &existing_features,
+                &scope_sketches,
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 &formulas,
@@ -208,25 +199,15 @@ pub(crate) fn project(
     let by_oid: BTreeMap<u32, BoundParam> = kept
         .iter()
         .map(|item| {
-            let (quantity, value) = match &item.read {
-                Some(read) => {
-                    let qty = match &read.kind {
-                        Some(ValueKind::Quantity(q)) => Some(*q),
-                        _ => None,
-                    };
-                    let val = FiniteReal::new(read.value).map(FiniteReal::get);
-                    (qty, val)
-                }
-                None => (None, None),
+            let read = item.read.as_ref();
+            let parameter = BoundParam {
+                id: item.id.clone(),
+                kind: read.and_then(|read| read.kind.clone()),
+                value: read
+                    .map(|read| read.value)
+                    .filter(|value| value.is_finite()),
             };
-            (
-                item.entry.object_id,
-                BoundParam {
-                    id: item.id.clone(),
-                    quantity,
-                    value,
-                },
-            )
+            (item.entry.object_id, parameter)
         })
         .collect();
 
@@ -245,10 +226,6 @@ pub(crate) fn project(
             ),
             None => (None, None),
         };
-        let target_quantity = match &kind {
-            Some(ValueKind::Quantity(q)) => Some(*q),
-            _ => None,
-        };
         if let Some(&rel_id) = external_links.get(&item.entry.object_id) {
             losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
                 "variable object {:#x} is driven by relation object {:#x} with a 0M external link; \
@@ -258,7 +235,7 @@ pub(crate) fn project(
         }
         let expression = match formulas.get(&item.entry.object_id) {
             Some(formula) => {
-                build_formula_expression(formula, &by_oid, target_quantity, &dialect, losses)
+                build_formula_expression(formula, &by_oid, kind.as_ref(), &dialect, losses)
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
@@ -297,10 +274,9 @@ pub(crate) fn project(
     }
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-        ensure_scope(ir, definition);
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
         link_sketch_dimensions(
-            &existing_features,
+            &scope_sketches,
             &dim_links,
             &by_oid,
             &formulas,
@@ -313,57 +289,14 @@ pub(crate) fn project(
 }
 
 fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
-    let containers: BTreeMap<_, _> = ir
-        .design
-        .containers
-        .iter()
-        .map(|container| (container.id(), container))
-        .collect();
-    let mut stack = Vec::new();
-    for scope in &ir.design.scopes {
-        if scope.definition == *definition {
-            stack.extend(scope.roots.iter().cloned());
-        }
-    }
-    let mut seen = BTreeSet::new();
-    let mut features = BTreeSet::new();
-    while let Some(container_id) = stack.pop() {
-        if !seen.insert(container_id.clone()) {
-            continue;
-        }
-        let Some(container) = containers.get(&container_id) else {
-            continue;
-        };
-        for member in container.members() {
-            match member {
-                Member::Feature(id) => {
-                    features.insert(id.clone());
-                }
-                Member::Container(nested) => stack.push(nested.clone()),
-            }
-        }
-    }
-    features
-}
-
-fn ensure_scope(ir: &mut CadIr, definition: &ProductDefinitionId) {
-    if ir
-        .design
+    let timelines = Timelines::new(&ir.design);
+    ir.design
         .scopes
         .iter()
-        .all(|scope| scope.definition != *definition)
-    {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: Vec::new(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: Some(Unstated::Members),
-        });
-    }
+        .filter(|scope| scope.definition == *definition)
+        .flat_map(|scope| timelines.of(scope).features)
+        .map(|at| at.feature.clone())
+        .collect()
 }
 
 fn parameter_id(object_id: u32) -> ParameterId {
@@ -390,14 +323,12 @@ fn feature_owner(
         .then_some(ParameterOwner::Feature(id))
 }
 
-/// Applies the inclusion filter separating user variables and feature/sketch
-/// dimensions from system-computed properties, shadow copies, enum codes, and
-/// unnamed internal constants.
 fn filter_entries(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     entries: Vec<NameEntry>,
+    diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
@@ -488,7 +419,7 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes)
+            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -504,13 +435,6 @@ fn filter_entries(
         });
     }
     kept
-}
-
-fn simple_unit(symbol: UnitSymbol, power: i8) -> Option<Unit> {
-    Some(Unit(vec![UnitFactor {
-        symbol,
-        power: std::num::NonZeroI8::new(power)?,
-    }]))
 }
 
 fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
@@ -530,18 +454,29 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     };
     Some(ReadValue {
         kind,
-        raw,
         value,
         comment: None,
     })
 }
 
-fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
+/// The value of a `CLSID_JDim` object. The header value of a diameter can be
+/// the radius, so without a trailing value the object has the `diameter` in
+/// millimetres that its sketch dimension agrees on with the circle, and only
+/// without that one its header value.
+fn read_dimension_value(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    diameter: Option<&f64>,
+) -> Option<ReadValue> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let raw = match kind_byte {
-        4 | 5 => tail.as_ref().map(|(value, _)| *value).or(primary)?,
+        4 | 5 => tail
+            .as_ref()
+            .map(|(value, _)| *value)
+            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
+            .or(primary)?,
         _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
     };
     if !raw.is_finite() {
@@ -555,7 +490,6 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
     };
     Some(ReadValue {
         kind,
-        raw,
         value,
         comment,
     })
@@ -945,37 +879,25 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
     })
 }
 
-fn significant(value: f64) -> Option<f64> {
-    format!("{value:.*e}", LITERAL_DIGITS - 1)
-        .parse::<f64>()
-        .ok()
-        .filter(|rounded| rounded.is_finite())
-}
-
-fn literal_for_quantity(
-    raw: f64,
-    quantity: Quantity,
-    def_units: Option<&UnitSystem>,
-) -> Option<(f64, Unit)> {
+fn literal_unit(quantity: Quantity, def_units: Option<&UnitSystem>) -> Option<Unit> {
     const MASS: Quantity = Quantity::of(0, 1, 0, 0);
     const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
+    let metres = |power| {
+        Some(Unit(vec![UnitFactor {
+            symbol: UnitSymbol::M,
+            power: std::num::NonZeroI8::new(power)?,
+        }]))
+    };
     match quantity {
-        Quantity::LENGTH => {
-            let symbol = def_units.map_or(UnitSymbol::M, |units| units.length);
-            let scale_from_m = symbol.canonical().0 / MM_PER_M;
-            Some((significant(raw / scale_from_m)?, simple_unit(symbol, 1)?))
-        }
+        Quantity::LENGTH => Some(def_units.map_or(UnitSymbol::M, |units| units.length).into()),
         Quantity::ANGLE => {
-            let symbol = def_units
-                .and_then(|units| units.angle)
-                .unwrap_or(UnitSymbol::Rad);
-            let scale_from_rad = symbol.canonical().0;
-            Some((significant(raw / scale_from_rad)?, simple_unit(symbol, 1)?))
+            let stated = def_units.and_then(|units| units.angle);
+            Some(stated.unwrap_or(UnitSymbol::Rad).into())
         }
-        MASS => Some((significant(raw)?, simple_unit(UnitSymbol::Kg, 1)?)),
-        Quantity::AREA => Some((significant(raw)?, simple_unit(UnitSymbol::M, 2)?)),
-        VOLUME => Some((significant(raw)?, simple_unit(UnitSymbol::M, 3)?)),
-        Quantity::REAL => Some((significant(raw)?, Unit::default())),
+        MASS => Some(UnitSymbol::Kg.into()),
+        Quantity::AREA => metres(2),
+        VOLUME => metres(3),
+        Quantity::REAL => Some(Unit::default()),
         _ => None,
     }
 }
@@ -985,361 +907,113 @@ fn build_literal_expression(
     def_units: Option<&UnitSystem>,
     dialect: &ExpressionDialect,
 ) -> Expression {
-    if let Some(read) = read {
-        if let Some(ValueKind::Quantity(quantity)) = read.kind {
-            if let Some((value, unit)) = literal_for_quantity(read.raw, quantity, def_units) {
-                if let Some(node) = number_node(value, unit) {
-                    return Expression::Neutral(Neutral(node));
-                }
-            }
-        }
-    }
-    Expression::Source {
-        dialect: dialect.clone(),
-        tokens: Vec::new(),
-        unplaced: Vec::new(),
-    }
-}
-
-fn number_node(value: f64, unit: Unit) -> Option<Node<ParameterRef>> {
-    if !value.is_finite() {
-        return None;
-    }
-    if value < 0.0 {
-        let abs = NonNegativeReal::new(-value)?;
-        Some(Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(Node::Number { value: abs, unit }),
-        })
-    } else {
-        Some(Node::Number {
-            value: NonNegativeReal::new(value)?,
-            unit,
-        })
-    }
+    let literal = read.and_then(|read| {
+        let Some(ValueKind::Quantity(quantity)) = read.kind else {
+            return None;
+        };
+        Node::stored(read.value, literal_unit(quantity, def_units)?)
+    });
+    literal.map_or_else(
+        || Expression::unread(dialect.clone()),
+        |node| Expression::Neutral(Neutral(node)),
+    )
 }
 
 fn build_formula_expression(
     formula: &RelationFormula,
     by_oid: &BTreeMap<u32, BoundParam>,
-    target_quantity: Option<Quantity>,
+    kind: Option<&ValueKind>,
     dialect: &ExpressionDialect,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
-    if let (Some(body), Some(target_q)) = (formula.text.strip_prefix("0E"), target_quantity) {
+    if let (Some(body), Some(kind)) = (formula.text.strip_prefix("0E"), kind) {
         let trimmed = body.trim().strip_prefix('=').unwrap_or(body).trim();
-        if let Some((node, q)) = parse_arithmetic(trimmed, &formula.inputs, by_oid) {
-            if q == target_q {
-                return Expression::Neutral(Neutral(node));
-            }
+        if let Some(node) = arithmetic(trimmed, &formula.inputs, by_oid, kind) {
+            return Expression::Neutral(Neutral(node));
         }
     }
     losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
         "the formula for variable object {:#x} stays a native source expression",
         formula.output
     )));
-    Expression::Source {
-        dialect: dialect.clone(),
-        tokens: source_tokens(&formula.text, &formula.inputs, by_oid),
-        unplaced: Vec::new(),
-    }
+    let placed = placed_references(&formula.text, &formula.inputs, by_oid);
+    Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-fn source_tokens(
+fn port_name(text: &str) -> Option<(usize, usize)> {
+    let digits = text.strip_prefix('$')?;
+    let end = digits
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(digits.len());
+    Some((
+        digits[..end].parse::<usize>().ok()?.checked_sub(1)?,
+        1 + end,
+    ))
+}
+
+fn placed_references(
     text: &str,
     inputs: &[u32],
     by_oid: &BTreeMap<u32, BoundParam>,
-) -> Vec<ExpressionToken<ParameterRef>> {
-    let mut tokens = Vec::new();
-    let mut buf = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 1 {
-                if let Ok(one_based) = text[i + 1..j].parse::<usize>() {
-                    if let Some(param) = one_based
-                        .checked_sub(1)
-                        .and_then(|idx| inputs.get(idx))
-                        .and_then(|oid| by_oid.get(oid))
-                    {
-                        if !buf.is_empty() {
-                            tokens.push(ExpressionToken::Text(std::mem::take(&mut buf)));
-                        }
-                        tokens.push(ExpressionToken::Reference(ParameterRef {
-                            target: RefTarget::Parameter(param.id.clone()),
-                            through: None,
-                        }));
-                        i = j;
-                        continue;
-                    }
-                }
-            }
-        }
-        let ch = text[i..].chars().next().unwrap_or('\0');
-        buf.push(ch);
-        i += ch.len_utf8();
-    }
-    if !buf.is_empty() || tokens.is_empty() {
-        tokens.push(ExpressionToken::Text(buf));
-    }
-    tokens
+) -> Vec<(Range<usize>, ParameterRef)> {
+    text.match_indices('$')
+        .filter_map(|(at, _)| {
+            let (port, length) = port_name(&text[at..])?;
+            let parameter = by_oid.get(inputs.get(port)?)?;
+            Some((at..at + length, parameter.reference()))
+        })
+        .collect()
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Tok {
-    Plus,
-    Minus,
-    Star,
-    Slash,
-    LParen,
-    RParen,
-    Ref(usize),
-    Num(f64),
-}
-
-fn tokenize(text: &str) -> Option<Vec<Tok>> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b' ' | b'\t' => i += 1,
-            b'+' => {
-                out.push(Tok::Plus);
-                i += 1;
-            }
-            b'-' => {
-                out.push(Tok::Minus);
-                i += 1;
-            }
-            b'*' => {
-                out.push(Tok::Star);
-                i += 1;
-            }
-            b'/' => {
-                out.push(Tok::Slash);
-                i += 1;
-            }
-            b'(' => {
-                out.push(Tok::LParen);
-                i += 1;
-            }
-            b')' => {
-                out.push(Tok::RParen);
-                i += 1;
-            }
-            b'$' => {
-                let start = i + 1;
-                let mut j = start;
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j == start {
-                    return None;
-                }
-                let index = text[start..j].parse::<usize>().ok()?;
-                if index == 0 {
-                    return None;
-                }
-                out.push(Tok::Ref(index));
-                i = j;
-            }
-            b'0'..=b'9' | b'.' => {
-                let start = i;
-                let mut has_digit = false;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    has_digit = true;
-                    i += 1;
-                }
-                if i < bytes.len() && bytes[i] == b'.' {
-                    i += 1;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        has_digit = true;
-                        i += 1;
-                    }
-                }
-                if !has_digit {
-                    return None;
-                }
-                if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                    i += 1;
-                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-                        i += 1;
-                    }
-                    let exp_start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    if i == exp_start {
-                        return None;
-                    }
-                }
-                let value = text[start..i].parse::<f64>().ok()?;
-                if !value.is_finite() || value < 0.0 {
-                    return None;
-                }
-                out.push(Tok::Num(value));
-            }
-            _ => return None,
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-fn parse_arithmetic(
+fn arithmetic(
     text: &str,
     inputs: &[u32],
     by_oid: &BTreeMap<u32, BoundParam>,
-) -> Option<(Node<ParameterRef>, Quantity)> {
-    let tokens = tokenize(text)?;
-    let mut parser = Parser {
-        tokens: &tokens,
-        pos: 0,
-        inputs,
-        by_oid,
-    };
-    let result = parser.expr(0)?;
-    (parser.pos == tokens.len()).then_some(result)
-}
-
-struct Parser<'a> {
-    tokens: &'a [Tok],
-    pos: usize,
-    inputs: &'a [u32],
-    by_oid: &'a BTreeMap<u32, BoundParam>,
-}
-
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Tok> {
-        self.tokens.get(self.pos)
+    kind: &ValueKind,
+) -> Option<Node<ParameterRef>> {
+    let mut canonical = CanonicalText::default();
+    let mut kinds = BTreeMap::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let length = match first {
+            ' ' | '\t' => 1,
+            '+' | '-' | '*' | '/' | '(' | ')' => {
+                canonical.mark(first);
+                1
+            }
+            '$' => {
+                let (port, length) = port_name(rest)?;
+                let parameter = by_oid.get(inputs.get(port)?)?;
+                kinds.insert(&parameter.id, parameter.kind.as_ref()?);
+                canonical.reference(parameter.reference());
+                length
+            }
+            _ => {
+                let length = number_length(rest.as_bytes())?;
+                canonical.number(rest[..length].parse().ok()?, None).ok()?;
+                length
+            }
+        };
+        rest = &rest[length..];
     }
-
-    fn expr(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, qty) = self.term(depth + 1)?;
-        while let Some(op) = match self.peek() {
-            Some(Tok::Plus) => Some(AddOp::Add),
-            Some(Tok::Minus) => Some(AddOp::Subtract),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.term(depth + 1)?;
-            if rhs_q != qty {
-                return None;
-            }
-            node = Node::add(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn term(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, mut qty) = self.unary(depth + 1)?;
-        while let Some((op, sign)) = match self.peek() {
-            Some(Tok::Star) => Some((MulOp::Multiply, 1_i8)),
-            Some(Tok::Slash) => Some((MulOp::Divide, -1_i8)),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.unary(depth + 1)?;
-            qty = qty.combined(rhs_q, sign)?;
-            node = Node::mul(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn unary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek() {
-            Some(Tok::Plus) => {
-                self.pos += 1;
-                self.unary(depth + 1)
-            }
-            Some(Tok::Minus) => {
-                self.pos += 1;
-                let (operand, qty) = self.unary(depth + 1)?;
-                Some((
-                    Node::Unary {
-                        op: UnaryOp::Negate,
-                        operand: Box::new(operand),
-                    },
-                    qty,
-                ))
-            }
-            _ => self.primary(depth + 1),
-        }
-    }
-
-    fn primary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek()?.clone() {
-            Tok::Num(value) => {
-                self.pos += 1;
-                Some((
-                    Node::Number {
-                        value: NonNegativeReal::new(value)?,
-                        unit: Unit::default(),
-                    },
-                    Quantity::REAL,
-                ))
-            }
-            Tok::Ref(one_based) => {
-                self.pos += 1;
-                let oid = *self.inputs.get(one_based.checked_sub(1)?)?;
-                let param = self.by_oid.get(&oid)?;
-                Some((
-                    Node::Reference(ParameterRef {
-                        target: RefTarget::Parameter(param.id.clone()),
-                        through: None,
-                    }),
-                    param.quantity?,
-                ))
-            }
-            Tok::LParen => {
-                self.pos += 1;
-                let inner = self.expr(depth + 1)?;
-                if !matches!(self.peek(), Some(Tok::RParen)) {
-                    return None;
-                }
-                self.pos += 1;
-                Some(inner)
-            }
-            _ => None,
-        }
-    }
+    let tree = canonical.tree().ok()?;
+    parameter_expression_matches(&tree, kind, &|reference| {
+        kinds.get(reference.local()?).copied()
+    })
+    .then_some(tree)
 }
 
 mod links;
 
-fn single_ref_index(text: &str) -> Option<usize> {
+fn single_port(text: &str) -> Option<usize> {
     let body = text.strip_prefix("0E")?.trim();
-    let trimmed = body.strip_prefix('=').unwrap_or(body).trim();
-    let digits = trimmed.strip_prefix('$')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<usize>().ok()?.checked_sub(1)
+    let name = body.strip_prefix('=').unwrap_or(body).trim();
+    let (port, length) = port_name(name)?;
+    (length == name.len()).then_some(port)
 }
 
-fn within_rel_tol(stored: f64, evaluated: f64) -> bool {
-    if !stored.is_finite() || !evaluated.is_finite() {
-        return false;
-    }
-    let scale = stored.abs().max(evaluated.abs());
-    (stored - evaluated).abs() <= links::EPS_LINK * scale
+fn same_value(left: f64, right: f64) -> bool {
+    (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
 fn apply_formula_to_dim<T>(
@@ -1350,13 +1024,10 @@ fn apply_formula_to_dim<T>(
     by_oid: &BTreeMap<u32, BoundParam>,
     unread_formula_dims: &mut usize,
 ) {
-    let matched = single_ref_index(&formula.text)
-        .and_then(|idx| formula.inputs.get(idx))
+    let matched = single_port(&formula.text)
+        .and_then(|port| formula.inputs.get(port))
         .and_then(|oid| by_oid.get(oid))
-        .filter(|param| {
-            param.quantity == Some(qty)
-                && param.value.is_some_and(|val| within_rel_tol(literal, val))
-        })
+        .filter(|param| param.holds(literal, qty))
         .map(|param| param.id.clone());
     if let Some(param_id) = matched {
         *value = Dimension::Parameter(param_id);
@@ -1365,29 +1036,11 @@ fn apply_formula_to_dim<T>(
     }
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree within relative tolerance `1e-9`; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
-fn link_sketch_dimensions(
+fn sketch_profiles_in_scope(
+    ir: &CadIr,
     scope_features: &BTreeSet<FeatureId>,
-    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
-    by_oid: &BTreeMap<u32, BoundParam>,
-    formulas: &BTreeMap<u32, RelationFormula>,
-    external_links: &BTreeMap<u32, u32>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) {
-    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
-        return;
-    }
-    let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
-        .design
+) -> BTreeMap<SketchId, BTreeSet<u32>> {
+    ir.design
         .sketches
         .iter()
         .filter(|sketch| scope_features.contains(&sketch.owner))
@@ -1398,7 +1051,54 @@ fn link_sketch_dimensions(
             )
         })
         .filter(|(_, profiles): &(_, BTreeSet<u32>)| !profiles.is_empty())
-        .collect();
+        .collect()
+}
+
+fn constraint_member(
+    constraint: &SketchConstraint<Planar>,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> Option<u32> {
+    let profiles = scope_sketches.get(&constraint.sketch)?;
+    let (_, key) = constraint.id.as_str().rsplit_once('#')?;
+    let (profile, member) = key.split_once('-')?;
+    let (profile, member) = (profile.parse::<u32>().ok()?, member.parse::<u32>().ok()?);
+    (profiles.contains(&profile) && constraint.id == constraint_id(profile, member))
+        .then_some(member)
+}
+
+fn sketch_diameters(
+    ir: &CadIr,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> BTreeMap<u32, f64> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| {
+            let SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Literal(value),
+                ..
+            } = &constraint.relation
+            else {
+                return None;
+            };
+            Some((constraint_member(constraint, scope_sketches)?, value.get()))
+        })
+        .collect()
+}
+
+fn link_sketch_dimensions(
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    formulas: &BTreeMap<u32, RelationFormula>,
+    external_links: &BTreeMap<u32, u32>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
+        return;
+    }
     if scope_sketches.is_empty() {
         return;
     }
@@ -1408,24 +1108,10 @@ fn link_sketch_dimensions(
         if constraint.name.is_some() {
             continue;
         }
-        let Some(profiles) = scope_sketches.get(&constraint.sketch) else {
+        let Some(member) = constraint_member(constraint, scope_sketches) else {
             continue;
         };
-        let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
-            continue;
-        };
-        let Some((profile_s, member_s)) = key.split_once('-') else {
-            continue;
-        };
-        let (Ok(id_profile), Ok(member)) = (profile_s.parse::<u32>(), member_s.parse::<u32>())
-        else {
-            continue;
-        };
-        if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
-            continue;
-        }
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
-            let tol = links::EPS_LINK * param_val.abs().max(1.0);
             match (&mut constraint.relation, *qty) {
                 (
                     SketchRelation::Distance {
@@ -1439,7 +1125,7 @@ fn link_sketch_dimensions(
                     Quantity::LENGTH,
                 ) => {
                     if let Dimension::Literal(len) = *value {
-                        if (len.get() - param_val).abs() <= tol {
+                        if same_value(len.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
                         }
                     }
@@ -1452,7 +1138,7 @@ fn link_sketch_dimensions(
                     Quantity::ANGLE,
                 ) => {
                     if let Dimension::Literal(ang) = *value {
-                        if (ang.get() - param_val).abs() <= tol {
+                        if same_value(ang.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
                         }
                     }

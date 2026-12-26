@@ -10,21 +10,19 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::paths::LocalOccurrencePaths;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignCopyPasteComponentOperation,
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
-use crate::records::feature::occurrence_transfer::{
-    DesignOccurrenceTransfer, DesignOccurrenceTransferSource,
+use cadmpeg_f3d_native::records::feature::patterns::{
+    DesignComponentPatternRun, DesignRectangularPatternConstruction,
+    DesignRectangularPatternInstances,
 };
-use crate::records::feature::patterns::{
-    DesignRectangularPatternConstruction, DesignRectangularPatternInstances,
-};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::xref::{XrefPlacementTransform, XrefReference};
 
-/// The records and projected occurrences that the joins read.
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
     pub(crate) paths: &'a LocalOccurrencePaths,
@@ -40,7 +38,6 @@ impl Sources<'_> {
     }
 }
 
-/// Join the occurrences that each scope of `timeline_scopes` places.
 pub(crate) fn read(
     scopes: &mut [DesignParameterScope],
     timeline_scopes: &HashSet<String>,
@@ -52,6 +49,10 @@ pub(crate) fn read(
             continue;
         }
         let placed = match scope.payload() {
+            _ if scope.component_pattern.is_some() => scope
+                .component_pattern
+                .as_ref()
+                .and_then(|run| repeated(scope, run, sources)),
             DesignScopePayload::ComponentInsert(_) => inserted(scope, sources, &mut losses),
             DesignScopePayload::DerivedInstance(stored) => {
                 Some(derived(scope, stored.as_ref(), sources, &mut losses))
@@ -59,10 +60,7 @@ pub(crate) fn read(
             DesignScopePayload::CopyPaste(Some(operation)) => {
                 copied(scope, operation, sources, &mut losses)
             }
-            DesignScopePayload::CopyPaste(None) => scope
-                .occurrence_transfer
-                .as_ref()
-                .and_then(|transfer| transferred(scope, transfer, sources)),
+            DesignScopePayload::CopyPaste(None) => pasted(scope, sources, &mut losses),
             DesignScopePayload::RPattern(Some(stored))
             | DesignScopePayload::RectangularPattern(Some(stored)) => {
                 patterned(scope, stored, sources)
@@ -74,8 +72,6 @@ pub(crate) fn read(
     losses
 }
 
-/// The occurrence of a Component Insert: the one that its container reference
-/// expands to, else the one that its own placement projects.
 fn inserted(
     scope: &DesignParameterScope,
     sources: &Sources<'_>,
@@ -112,14 +108,13 @@ fn inserted(
     })
 }
 
-/// The occurrences of the sources of a derived instance.
 fn derived(
     scope: &DesignParameterScope,
     stored: Option<&DesignDerivedInstanceConstruction>,
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> DesignPlacedOccurrences {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap_or_default();
     let mut placed = DesignPlacedOccurrences::default();
     if stored.is_none() {
         placed.unjoined.extend(
@@ -166,14 +161,14 @@ fn derived(
     placed
 }
 
-/// The copy that a paste of a local component names.
 fn copied(
     scope: &DesignParameterScope,
     operation: &DesignCopyPasteComponentOperation,
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     let named =
         crate::record_ids::neutral_component_occurrence_id(&operation.copied_occurrence_guid);
     let occurrence = sources.paths.expanded(stream, &named);
@@ -186,51 +181,115 @@ fn copied(
     occurrence.map(DesignPlacedOccurrences::joined)
 }
 
-/// The occurrence of a paste whose record is the copy of an earlier first
-/// occurrence of one component, at the placement that the paste stores.
-fn transferred(
+fn pasted(
     scope: &DesignParameterScope,
-    transfer: &DesignOccurrenceTransfer,
     sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
-    let DesignOccurrenceTransferSource::Copy { .. } = &transfer.source else {
-        return None;
-    };
-    let stream = crate::ids::native_stream(&scope.id)?;
-    let mut carriers = sources
-        .carriers
-        .iter()
-        .filter(|carrier| crate::ids::native_stream(&carrier.id) == Some(stream));
-    let mut named = carriers
-        .clone()
-        .filter(|carrier| carrier.record_index == transfer.occurrence_record_index);
-    let (Some(copied), None) = (named.next(), named.next()) else {
-        return None;
-    };
-    let mut projected = sources.occurrences.iter().filter(|occurrence| {
-        occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            == Some(copied.id.as_str())
+    let intent = scope.occurrence_transfer_intent.as_ref()?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    let record = intent.occurrence_record_index?;
+    let mut carriers = sources.carriers.iter().filter(|carrier| {
+        cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream)
+            && carrier.record_index == record
     });
-    let (Some(output), None) = (projected.next(), projected.next()) else {
+    let local = carriers.next();
+    if carriers.next().is_some() {
+        return None;
+    }
+    let local = local
+        .filter(|carrier| {
+            intent
+                .component_record_index
+                .is_none_or(|component| component == carrier.component_record_index)
+        })
+        .map(|carrier| {
+            let stored = carrier
+                .transform()
+                .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
+            (carrier.id.as_str(), stored.rows())
+        });
+    let external = sources
+        .references
+        .iter()
+        .filter(|reference| {
+            reference.placement_source.as_ref().is_some_and(|source| {
+                source.stream == stream && source.carrier_record_index == u64::from(record)
+            })
+        })
+        .map(|reference| {
+            let stored = reference
+                .transform
+                .map_or(crate::xref::IDENTITY_ROWS, XrefPlacementTransform::rows);
+            (reference.id.as_str(), stored)
+        });
+    let mut joined = local
+        .into_iter()
+        .chain(external)
+        .flat_map(|(native, stored)| {
+            sources
+                .occurrences
+                .iter()
+                .filter(move |occurrence| {
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(native)
+                })
+                .map(move |occurrence| (occurrence, stored))
+        });
+    let (Some((occurrence, stored)), None) = (joined.next(), joined.next()) else {
         return None;
     };
-    let placement = copied
-        .transform()
-        .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
-    (placement == transfer.target_transform
-        && copied.component_record_index == transfer.component_record_index
-        && carriers.any(|source| {
-            source.byte_offset() < copied.byte_offset()
-                && source.occurrence_ordinal() == 1
-                && source.component_record_index == copied.component_record_index
-        }))
-    .then(|| DesignPlacedOccurrences::joined(output.id.clone()))
+    let reason = match intent.target_transform {
+        None => Some("which does not read"),
+        Some(target) => (Some(target.rows()) != Some(stored))
+            .then_some("which is not the placement that its occurrence stores"),
+    };
+    if let Some(reason) = reason {
+        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state the pasted placement, {reason}.",
+            crate::record_ids::neutral_feature_id(scope)
+        )));
+    }
+    Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
 }
 
-/// The seed and then the generated instances of a component pattern.
+fn repeated(
+    scope: &DesignParameterScope,
+    run: &DesignComponentPatternRun,
+    sources: &Sources<'_>,
+) -> Option<DesignPlacedOccurrences> {
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+    let joined = |key: &DesignOccurrenceKey| {
+        let named = crate::record_ids::neutral_component_occurrence_id(key);
+        sources
+            .paths
+            .expanded(stream, &named)
+            .filter(|id| sources.projected(id))
+    };
+    let mut placed = DesignPlacedOccurrences::default();
+    placed
+        .occurrences
+        .extend(run.seeds.iter().map(joined).collect::<Option<Vec<_>>>()?);
+    let copies = || run.instances.iter().flat_map(|instance| &instance.copies);
+    match copies()
+        .map(|copy| joined(&copy.occurrence_guid))
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(occurrences) => placed.occurrences.extend(occurrences),
+        None => placed
+            .unjoined
+            .extend(copies().map(|copy| u64::from(copy.step_record_index))),
+    }
+    placed
+        .unjoined
+        .extend(run.unlisted_steps.iter().map(|step| u64::from(*step)));
+    Some(placed)
+}
+
 fn patterned(
     scope: &DesignParameterScope,
     stored: &DesignRectangularPatternConstruction,
@@ -242,7 +301,8 @@ fn patterned(
     else {
         return None;
     };
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     let occurrences = std::iter::once(seed)
         .chain(generated)
         .map(|instance| {

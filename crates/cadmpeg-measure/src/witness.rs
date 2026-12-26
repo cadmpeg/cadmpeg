@@ -49,17 +49,14 @@ use crate::report::{NormalReading, RegionRule, Witness, WitnessKind};
 use crate::tolerance::TANGENT_WITNESS_ANGLE;
 use crate::MIN_PARALLEL_ITEMS;
 
-/// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) pass: &'a PassAllowance,
     pub(crate) eval: Eval<'a, 'ir>,
-    /// The placement of each body.
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
 }
 
-/// The sign of an oriented normal reading.
 fn sign(reading: NormalReading) -> f64 {
     match reading {
         NormalReading::Reversed => -1.0,
@@ -67,8 +64,7 @@ fn sign(reading: NormalReading) -> f64 {
     }
 }
 
-/// Whether a face's reading is established.
-fn established(result: &FaceResult<'_>) -> bool {
+pub(crate) fn established(result: &FaceResult<'_>) -> bool {
     match result.verdict {
         Verdict::Confirmed => true,
         Verdict::Settled => {
@@ -79,33 +75,23 @@ fn established(result: &FaceResult<'_>) -> bool {
     }
 }
 
-/// One edge's vote on a face's declared reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vote {
     Agree,
     Disagree,
 }
 
-/// The votes the witness passes computed, by edge and by the two faces in
-/// the order the vote reads them.
 type Votes<'ir> = FastMap<VoteKey<'ir>, KnownVote>;
 
-/// A vote computed before it is asked again.
 struct KnownVote {
     vote: Option<Vote>,
-    /// Work a worker thread did for the vote that the pass has not charged
-    /// yet: the first ask charges it.
     due: usize,
 }
 
-/// An edge and the two faces it votes on, in the order the vote reads them.
 type VoteKey<'ir> = (&'ir str, &'ir str, &'ir str);
 
-/// One face side of a vote: its chart, allowance and declared normal sign.
 type Side<'ir> = (Chart<'ir>, f64, f64);
 
-/// The unit oriented normal of a face at a model point, or `None` at a
-/// singular point or where the point does not invert onto the chart.
 fn normal(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -132,8 +118,6 @@ fn normal(
 }
 
 impl<'ir> WitnessInput<'_, 'ir> {
-    /// Settle every unconfirmed face that a tangent edge or its shell's
-    /// sign decides.
     pub(crate) fn run(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -164,13 +148,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(())
     }
 
-    /// Keep the votes that `tangent` asks of `pending` faces against their
-    /// neighbours established now, computed on worker threads while the pass
-    /// can fund a full face slice. Each vote runs under a full face slice
-    /// from the context's current state, and is kept where its slice and
-    /// session refused nothing. `vote_of` charges its work when the vote is
-    /// first asked, so that the pass charges the same work in the same order
-    /// for every number of worker threads.
     fn prefill_tangent_votes(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -219,8 +196,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         votes.extend(computed.into_iter().flatten());
     }
 
-    /// The votes `face_id` asks: one per edge it shares with an established
-    /// face, in the order of its boundary coedges, with the two faces' sides.
     fn asked_votes<'s>(
         &'s self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -270,7 +245,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         asked
     }
 
-    /// The tangent-edge verdict of one unconfirmed face, if its edges vote.
     fn tangent(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -305,8 +279,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }))
     }
 
-    /// Settle the unconfirmed faces of one sphere that their shared edges
-    /// link. Returns whether any face settled.
     fn shared_spheres(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -391,8 +363,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(settled)
     }
 
-    /// The other face of a non-seam edge that exactly two coedges with
-    /// opposite senses use.
     fn opposite_face(
         &self,
         face_id: &str,
@@ -412,7 +382,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         (other_face != face_id).then_some(other_face)
     }
 
-    /// The vote of an edge on two faces under their declared normals.
     fn linked_vote(
         &self,
         votes: &mut Votes<'ir>,
@@ -442,8 +411,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         self.vote_of(votes, key, edge, &sides)
     }
 
-    /// The vote of `key`'s edge: the known one, else computed under a face
-    /// slice of its own and kept where nothing was refused.
     fn vote_of(
         &self,
         votes: &mut Votes<'ir>,
@@ -471,8 +438,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(vote)
     }
 
-    /// Settle the one unconfirmed face of each closed shell whose other
-    /// faces are established, by the sign of the shell's volume.
     fn shell_signs(&self, faces: &mut FastMap<&'ir str, FaceResult<'ir>>) {
         let mut shells: BTreeSet<&'ir str> = BTreeSet::new();
         for (id, result) in faces.iter() {
@@ -523,7 +488,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }
     }
 
-    /// The shell-sign verdict of a shell's one unconfirmed face.
     fn shell_sign(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -580,7 +544,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
     }
 }
 
-/// The representative of a face's linked group.
 fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir str {
     let mut current = face;
     while let Some(parent) = groups.get(current).filter(|parent| **parent != current) {
@@ -589,7 +552,6 @@ fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir 
     current
 }
 
-/// Whether two faces rest on one sphere within their boundary allowances.
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (&first.chart, &second.chart) else {
         return false;
@@ -598,7 +560,6 @@ fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     a.center.distance(b.center) <= allowance && (a.radius.abs() - b.radius.abs()).abs() <= allowance
 }
 
-/// The reading the total area of linked faces of one sphere leaves.
 fn shared_sphere_verdict(
     faces: &FastMap<&str, FaceResult<'_>>,
     members: &[&str],
@@ -630,9 +591,6 @@ fn shared_sphere_verdict(
     }
 }
 
-/// The vote of one edge: its two vertices and its midpoint, each with both
-/// faces' oriented normals. A singular point is skipped except the
-/// midpoint, which every vote needs.
 fn edge_vote(
     eval: &Eval<'_, '_>,
     edge: &EdgeGeometry<'_>,
@@ -717,7 +675,6 @@ mod tests {
         let sides = [1.0e-6; 2].map(|alpha| (chart.clone(), alpha, 1.0));
         let key = (record.id.as_str(), "first", "second");
         let (edges, placements) = (fast_map(), fast_map());
-        // What asking the vote twice gives, each time under a pass of `allowance`.
         let ask_twice = |allowance: usize, known: Option<KnownVote>| {
             let mut votes = fast_map();
             votes.extend(known.map(|known| (key, known)));

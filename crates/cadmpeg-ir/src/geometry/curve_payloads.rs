@@ -907,6 +907,13 @@ pub struct SilhouetteCurveConstruction {
     cast_surface: SurfaceId,
     /// Native model-space light direction.
     light_direction: FiniteVector3,
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
 }
 
 #[derive(Deserialize)]
@@ -921,6 +928,9 @@ struct SilhouetteCurveConstructionWire {
     cast_surface: SurfaceId,
     /// Native model-space light direction.
     light_direction: Vector3,
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(default, deserialize_with = "deserialize_cache")]
+    cache: Option<LegacyCache>,
 }
 
 impl SilhouetteCurveConstruction {
@@ -931,12 +941,14 @@ impl SilhouetteCurveConstruction {
         silhouette: SilhouetteKind,
         cast_surface: SurfaceId,
         light_direction: crate::units::UnitVector3,
+        cache: Option<LegacyCache>,
     ) -> Self {
         Self {
             context,
             silhouette,
             cast_surface,
             light_direction: light_direction.into(),
+            cache,
         }
     }
 
@@ -946,6 +958,7 @@ impl SilhouetteCurveConstruction {
         silhouette: SilhouetteKind,
         cast_surface: SurfaceId,
         light_direction: Vector3,
+        cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
         const DEGENERATE: ProceduralGeometryError = ProceduralGeometryError::Payload(
             "silhouette fields are not finite or the light direction is degenerate",
@@ -959,6 +972,7 @@ impl SilhouetteCurveConstruction {
             silhouette,
             cast_surface,
             light_direction,
+            cache,
         })
     }
     /// Return the support context.
@@ -987,11 +1001,11 @@ impl TryFrom<SilhouetteCurveConstructionWire> for SilhouetteCurveConstruction {
             wire.silhouette,
             wire.cast_surface,
             wire.light_direction,
+            wire.cache,
         )
     }
 }
 
-/// The support sides a context-first spring layout states.
 fn spring_context_sides<R>(
     supports: &[SpringSupport<R>; 2],
     first_pcurve: &SpringPcurve<R>,
@@ -1131,6 +1145,14 @@ pub struct ThreeSurfaceIntersectionCurvePayload {
     selector: i64,
 
     third: IntcurveSupportSide,
+
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1144,6 +1166,10 @@ struct ThreeSurfaceIntersectionCurvePayloadWire {
 
     /// Third support side of the intersection.
     third: IntcurveSupportSide,
+
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(default, deserialize_with = "deserialize_cache")]
+    cache: Option<LegacyCache>,
 }
 impl ThreeSurfaceIntersectionCurvePayload {
     /// Admit the construction parameters.
@@ -1151,6 +1177,7 @@ impl ThreeSurfaceIntersectionCurvePayload {
         context: IntcurveSupportContext,
         selector: i64,
         third: IntcurveSupportSide,
+        cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
         if third
             .pcurve
@@ -1166,6 +1193,7 @@ impl ThreeSurfaceIntersectionCurvePayload {
             context,
             selector,
             third,
+            cache,
         })
     }
     /// Return the context.
@@ -1184,7 +1212,7 @@ impl ThreeSurfaceIntersectionCurvePayload {
 impl TryFrom<ThreeSurfaceIntersectionCurvePayloadWire> for ThreeSurfaceIntersectionCurvePayload {
     type Error = ProceduralGeometryError;
     fn try_from(wire: ThreeSurfaceIntersectionCurvePayloadWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.context, wire.selector, wire.third)
+        Self::try_new(wire.context, wire.selector, wire.third, wire.cache)
     }
 }
 
@@ -1201,6 +1229,14 @@ pub struct ProjectionCurvePayload {
     source: CurveId,
 
     tail: ProjectionTail<FiniteReal>,
+
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1217,6 +1253,10 @@ struct ProjectionCurvePayloadWire {
 
     /// Native projection tail.
     tail: ProjectionTail,
+
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(default, deserialize_with = "deserialize_cache")]
+    cache: Option<LegacyCache>,
 }
 impl ProjectionCurvePayload {
     /// Admit the construction parameters.
@@ -1225,6 +1265,7 @@ impl ProjectionCurvePayload {
         discontinuity_flag: bool,
         source: CurveId,
         tail: ProjectionTail,
+        cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
         let tail = tail
             .admit()
@@ -1242,6 +1283,7 @@ impl ProjectionCurvePayload {
             discontinuity_flag,
             source,
             tail,
+            cache,
         })
     }
     /// Return the context.
@@ -1269,6 +1311,7 @@ impl TryFrom<ProjectionCurvePayloadWire> for ProjectionCurvePayload {
             wire.discontinuity_flag,
             wire.source,
             wire.tail,
+            wire.cache,
         )
     }
 }
@@ -1289,7 +1332,6 @@ impl SubsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1302,7 +1344,6 @@ impl VectorOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1315,7 +1356,6 @@ impl SpatialOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1328,7 +1368,42 @@ impl TwoSidedOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
+    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
+        &mut self.cache
+    }
+}
+
+impl SilhouetteCurveConstruction {
+    /// Solved-cache fit contract this construction states.
+    #[must_use]
+    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache
+    }
+
+    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
+        &mut self.cache
+    }
+}
+
+impl ThreeSurfaceIntersectionCurvePayload {
+    /// Solved-cache fit contract this construction states.
+    #[must_use]
+    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache
+    }
+
+    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
+        &mut self.cache
+    }
+}
+
+impl ProjectionCurvePayload {
+    /// Solved-cache fit contract this construction states.
+    #[must_use]
+    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache
+    }
+
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1344,8 +1419,6 @@ impl SpringCurvePayload {
         }
     }
 
-    /// Mutable legacy solved-cache slot of the context-first layout. The
-    /// cache-first layout states its tolerance in its cache form.
     pub(super) fn legacy_cache_slot_mut(
         &mut self,
     ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
@@ -1363,8 +1436,6 @@ impl SurfaceOffsetCurveConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(
         &mut self,
     ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
@@ -1372,7 +1443,6 @@ impl SurfaceOffsetCurveConstruction {
     }
 }
 
-/// Whether an admitted pair is ordered.
 fn ordered(range: &[FiniteReal; 2]) -> bool {
     range[0] <= range[1]
 }
@@ -1384,7 +1454,6 @@ mod support_reversal;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_range, CurveOffsetRange, "range");
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
 

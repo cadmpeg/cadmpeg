@@ -159,9 +159,6 @@ pub(super) fn check_dimension_statements(
     }
 }
 
-/// `Tolerance::General` occurs only where the annotation's targets name one
-/// context definition, whose general tolerance states the rule for the
-/// dimension's quantity, and that rule states an entry for it.
 fn check_general(
     context: Option<&Context<'_>>,
     parameters: &BoundParameters<'_>,
@@ -227,8 +224,6 @@ fn check_general(
     }
 }
 
-/// The absolute value `Iso2768` looks up: a literal nominal, or the `Number`
-/// value of the parameter a bound nominal names. A missing number is no entry.
 fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) -> Option<f64> {
     match dimension.nominal.as_ref()? {
         Dimension::Literal(value) => Some(value.value.get()),
@@ -242,8 +237,6 @@ fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) ->
     }
 }
 
-/// A tolerance in the opposite sign: its lower and upper exchanged and
-/// negated (part 10, D61). A fit keeps its designations.
 fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
     let flip = |deviations: &Deviations| {
         Some(Deviations {
@@ -275,7 +268,6 @@ fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
     })
 }
 
-/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     annotation: &str,
     what: &str,

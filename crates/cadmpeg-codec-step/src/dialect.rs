@@ -38,8 +38,9 @@
 //!
 //! # Alternate encodings
 //!
-//! Three rows — Part 28 XML, the AP242 BO-Model XML sidecar, and the Part 26
-//! HDF5 encoding — are structural refusals below decode.
+//! Four rows — Part 28 XML, the AP242 BO-Model XML sidecar, the AP242 Domain
+//! Model XML, and the Part 26 HDF5 encoding — are structural refusals below
+//! decode.
 //! [`refuse_alternate_encoding`] returns [`CodecError::UnsupportedDialect`]
 //! before any exchange structure is read. The error carries the refused row's
 //! [`DialectMatch`] even though no decode report exists.
@@ -55,21 +56,11 @@ use std::collections::BTreeMap;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_E2, STEP_PART26_HDF5, STEP_PART28_XML,
-    STEP_UNKNOWN,
+    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E2,
+    STEP_PART26_HDF5, STEP_PART28_XML, STEP_UNKNOWN,
 };
 
-/// Key of the `FILE_SCHEMA` identifier the row keys on, in
-/// [`DialectMatch::declared`].
-///
-/// Verbatim as read, object-identifier braces included. Absent when the header
-/// declares no readable `FILE_SCHEMA` identifier at all.
 const DECLARED_FILE_SCHEMA_IDENTIFIER: &str = "file_schema_identifier";
-/// Key of the whole `FILE_SCHEMA` list, in [`DialectMatch::declared`], present
-/// only when the list declares more than one identifier.
-///
-/// The identifiers verbatim as read, joined with `,`. See
-/// [`StepDialect::classify`] for why one entry of the list is the identity.
 const DECLARED_FILE_SCHEMA_IDENTIFIERS: &str = "file_schema_identifiers";
 /// Key of the object-identifier arcs of the classified identifier, in
 /// [`DialectMatch::declared`]. Absent when the identifier carries none.
@@ -79,11 +70,6 @@ const DECLARED_FILE_SCHEMA_IDENTIFIERS: &str = "file_schema_identifiers";
 /// evidence, not a join key: `crates/cadmpeg-registry/docs/dialects.toml` writes the same arcs trimmed
 /// under `long_form_arcs`, and the resolved id is what a consumer compares.
 const DECLARED_LONG_FORM_ARCS: &str = "long_form_arcs";
-/// Key of the `FILE_DESCRIPTION` implementation level, in
-/// [`DialectMatch::declared`]. Absent when the header declares no readable one.
-///
-/// Verbatim as read: `"2;1"`, `"4;2"`. Evidence only. The parser branches on
-/// this value (`crate::parse::ImplementationLevel`) but no row here does.
 const DECLARED_IMPLEMENTATION_LEVEL: &str = "implementation_level";
 
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `step` namespace.
@@ -94,22 +80,28 @@ pub(crate) enum StepDialect {
     Unknown,
 }
 
-/// A structurally identified STEP encoding this codec refuses before decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AlternateEncoding {
     Part28Xml,
     Ap242BoModelXml,
+    Ap242DomainModelXml,
     Part26Hdf5,
 }
 
 impl AlternateEncoding {
     #[cfg(test)]
-    const ALL: [Self; 3] = [Self::Part28Xml, Self::Ap242BoModelXml, Self::Part26Hdf5];
+    const ALL: [Self; 4] = [
+        Self::Part28Xml,
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
+        Self::Part26Hdf5,
+    ];
 
     const fn id(self) -> DialectId {
         match self {
             Self::Part28Xml => STEP_PART28_XML,
             Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
+            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Part26Hdf5 => STEP_PART26_HDF5,
         }
     }
@@ -119,6 +111,7 @@ impl AlternateEncoding {
             Self::Part26Hdf5 => "STEP Part 26 binary/HDF5 encoding",
             Self::Part28Xml => "STEP Part 28 XML encoding",
             Self::Ap242BoModelXml => "AP242 BO-Model XML sidecar",
+            Self::Ap242DomainModelXml => "AP242 Domain Model XML encoding",
         }
     }
 
@@ -127,11 +120,8 @@ impl AlternateEncoding {
     }
 }
 
-/// The rows a Part 21 `FILE_SCHEMA` identifier can name. Every row here has a
-/// canonical identifier, so [`Part21Dialect::schema_identifier`] is total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part21Dialect {
-    /// A writable schema row.
     Schema(StepSchema),
     /// The edition-unspecified AP242 row: the schema name with no object
     /// identifier.
@@ -139,7 +129,6 @@ pub(crate) enum Part21Dialect {
 }
 
 impl Part21Dialect {
-    /// The registry-generated id for this row.
     const fn id(self) -> DialectId {
         match self {
             Self::Schema(schema) => schema.id(),
@@ -147,7 +136,6 @@ impl Part21Dialect {
         }
     }
 
-    /// The canonical `FILE_SCHEMA` identifier for this row.
     const fn schema_identifier(self) -> &'static str {
         match self {
             Self::Schema(schema) => schema.file_schema(),
@@ -177,7 +165,6 @@ const AP214_COMMITTEE_DRAFT_SCHEMA_NAME: &str = "AUTOMOTIVE_DESIGN_CC2";
 const AP242_MODULE_EDITION_2: &[u64] = &[1, 0, 10303, 442, 2, 1, 4];
 
 impl StepDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 8] = [
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition1)),
@@ -190,7 +177,6 @@ impl StepDialect {
         Self::Unknown,
     ];
 
-    /// The registry-generated id for this variant.
     const fn id(self) -> DialectId {
         match self {
             Self::Part21(row) => row.id(),
@@ -358,7 +344,7 @@ pub(crate) fn schema_edition_loss(
     )))
 }
 
-/// Refuses the three alternate encodings this codec identifies and does not
+/// Refuses the four alternate encodings this codec identifies and does not
 /// decode.
 ///
 /// Structural refusal below decode: it runs before the ISO-10303-21 magic test
@@ -384,6 +370,8 @@ pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> 
         AlternateEncoding::Part28Xml
     } else if crate::codec::is_ap242_bo_model_xml(bytes) {
         AlternateEncoding::Ap242BoModelXml
+    } else if crate::codec::is_ap242_domain_model_xml(bytes) {
+        AlternateEncoding::Ap242DomainModelXml
     } else {
         return Ok(());
     };

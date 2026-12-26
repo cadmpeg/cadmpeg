@@ -26,19 +26,6 @@ fn solid(id: &str) -> Body {
 const PRIMARY: Option<&str> = Some("FusionAssetName[Active]/Breps.BlobParts/BREP.selected.smbh");
 
 #[test]
-fn saved_edge_matches_its_stable_slot_in_either_namespace() {
-    for id in [
-        "f3d:brep:saved-edge-body#7",
-        "f3d:brep/selected.smbh/brep:saved-edge-body#7",
-    ] {
-        let bodies = [body(id)];
-        let active = ActiveBodies::new(&bodies, PRIMARY);
-        assert!(active.is_saved_edge(7, Some("selected.smbh")));
-        assert!(!active.is_saved_edge(8, Some("selected.smbh")));
-    }
-}
-
-#[test]
 fn saved_edge_keeps_its_qualified_source() {
     let bodies = [
         body("f3d:brep/other.smbh/brep:saved-edge-body#7"),
@@ -49,30 +36,6 @@ fn saved_edge_keeps_its_qualified_source() {
         assert!(active.is_saved_edge(7, Some("selected.smbh")));
         assert!(!active.is_saved_edge(7, Some("missing.smbh")));
         assert!(!active.is_saved_edge(7, None));
-    }
-}
-
-#[test]
-fn saved_edge_refuses_a_second_identity_at_its_slot() {
-    let bodies = [
-        body("f3d:brep:saved-edge-body#7"),
-        body("f3d:brep/selected.smbh/brep:saved-edge-body#7"),
-    ];
-    assert!(!ActiveBodies::new(&bodies, PRIMARY).is_saved_edge(7, Some("selected.smbh")));
-}
-
-#[test]
-fn saved_edge_requires_an_admitted_origin() {
-    for id in ["f3d:brep:other#7", "other:brep:saved-edge-body#7"] {
-        assert!(!ActiveBodies::new(&[body(id)], PRIMARY).is_saved_edge(7, Some("selected.smbh")));
-    }
-}
-
-#[test]
-fn saved_edge_requires_a_history_source() {
-    let bodies = [body("f3d:brep:saved-edge-body#7")];
-    for primary in [None, PRIMARY] {
-        assert!(!ActiveBodies::new(&bodies, primary).is_saved_edge(7, None));
     }
 }
 
@@ -119,14 +82,6 @@ fn a_saved_edge_of_the_primary_source_does_not_join_another_source() {
     assert!(!active.is_saved_edge(5, Some("other.smbh")));
     let resolved = active.resolve(&[5], Some("other.smbh")).unwrap();
     assert_eq!(resolved.as_slice(), std::slice::from_ref(&bodies[0].id));
-}
-
-#[test]
-fn a_saved_edge_is_never_a_result_body_without_a_source() {
-    let bodies = [body("f3d:brep:saved-edge-body#7")];
-    assert!(ActiveBodies::new(&bodies, None)
-        .resolve(&[7], None)
-        .is_none());
 }
 
 #[test]

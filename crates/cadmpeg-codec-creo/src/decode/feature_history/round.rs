@@ -30,109 +30,81 @@ const EPS_ROUND_CAP_PARALLEL: f64 = 1.0e-10;
 const EPS_ROUND_RADIUS_RECONCILIATION: f64 = 1.0e-9;
 const EPS_ROUND_SUPPORT_ORTHOGONAL: f64 = 1.0e-9;
 
-#[cfg(test)]
-pub(in super::super) fn parallel_support_radius(planes: &[PlaneEquation]) -> Option<f64> {
-    parallel_support_radius_from_iter(&(planes.iter().copied().map(Some)))
+fn parallel_gap(
+    first: PlaneEquation,
+    second: PlaneEquation,
+    parallel_tolerance: f64,
+) -> Option<([f64; 3], f64)> {
+    let normal = normalize(first.normal)?;
+    let second_normal = normalize(second.normal)?;
+    if (dot(normal, second_normal).abs() - 1.0).abs() > parallel_tolerance {
+        return None;
+    }
+    let gap = dot(
+        normal,
+        std::array::from_fn(|index| second.origin[index] - first.origin[index]),
+    )
+    .abs();
+    let scale = first
+        .origin
+        .iter()
+        .chain(&second.origin)
+        .map(|value| value.abs())
+        .fold(1.0, f64::max);
+    (gap > EPS_ROUND_CAP_GAP * scale).then_some((normal, gap))
 }
 
-fn parallel_support_radius_from_iter(
-    planes: &(impl Iterator<Item = Option<PlaneEquation>> + Clone),
-) -> Option<f64> {
-    let mut first_radius: Option<f64> = None;
-    let mut agrees = true;
-    for (first_index, first) in (*planes).clone().enumerate() {
-        for second in (*planes).clone().skip(first_index + 1) {
-            let first = first?;
-            let second = second?;
-            let first_normal = normalize(first.normal)?;
-            let second_normal = normalize(second.normal)?;
-            let alignment = first_normal
-                .iter()
-                .zip(second_normal)
-                .map(|(first, second)| first * second)
-                .sum::<f64>();
-            if alignment.abs() < 1.0 - EPS_GEOMETRY_AGREEMENT {
-                continue;
-            }
-            let gap = second
-                .origin
-                .iter()
-                .zip(first.origin)
-                .zip(first_normal)
-                .map(|((second, first), normal)| (second - first) * normal)
-                .sum::<f64>()
-                .abs();
-            let scale = first
-                .origin
-                .iter()
-                .chain(&second.origin)
-                .map(|value| value.abs())
-                .fold(1.0, f64::max);
-            if gap > EPS_GEOMETRY_AGREEMENT * scale {
-                let candidate = 0.5 * gap;
-                if let Some(radius) = first_radius {
-                    agrees &= (candidate - radius).abs()
-                        <= EPS_GEOMETRY_AGREEMENT * radius.abs().max(1.0);
-                } else {
-                    first_radius = Some(candidate);
-                }
-            }
-        }
-    }
-    let radius = first_radius?;
-    (agrees && radius.is_finite()).then_some(radius)
+struct SupportPair {
+    planes: [PlaneEquation; 2],
+    normal: [f64; 3],
+    radius: f64,
+}
+
+fn support_pairs(
+    supports: &[PlaneEquation],
+    parallel_tolerance: f64,
+) -> impl Iterator<Item = SupportPair> + '_ {
+    supports.iter().enumerate().flat_map(move |(index, first)| {
+        supports[index + 1..].iter().filter_map(move |second| {
+            let (normal, gap) = parallel_gap(*first, *second, parallel_tolerance)?;
+            Some(SupportPair {
+                planes: [*first, *second],
+                normal,
+                radius: 0.5 * gap,
+            })
+        })
+    })
+}
+
+pub(in super::super) fn parallel_support_radius(supports: &[PlaneEquation]) -> Option<f64> {
+    let mut radii = support_pairs(supports, EPS_GEOMETRY_AGREEMENT).map(|pair| pair.radius);
+    let radius = radii.next()?;
+    (radii.all(|other| (other - radius).abs() <= EPS_GEOMETRY_AGREEMENT * radius.max(1.0))
+        && radius.is_finite())
+    .then_some(radius)
 }
 
 pub(in super::super) fn slot_fillet_cylinder(
     cap_planes: [PlaneEquation; 2],
     support_planes: &[PlaneEquation],
 ) -> Option<CylinderEquation> {
-    let axis = normalize(cap_planes[0].normal)?;
-    let second_cap_normal = normalize(cap_planes[1].normal)?;
-    if (dot(axis, second_cap_normal).abs() - 1.0).abs() > EPS_NORMAL_ALIGNMENT {
-        return None;
-    }
-    let cap_gap = dot(
-        axis,
-        std::array::from_fn(|index| cap_planes[1].origin[index] - cap_planes[0].origin[index]),
-    )
-    .abs();
-    if cap_gap <= EPS_GEOMETRY_AGREEMENT {
-        return None;
-    }
-    let mut midplanes = Vec::<(PlaneEquation, f64)>::new();
-    for first in 0..support_planes.len() {
-        let first_normal = normalize(support_planes[first].normal)?;
-        if dot(first_normal, axis).abs() > EPS_GEOMETRY_AGREEMENT {
-            return None;
-        }
-        for second in first + 1..support_planes.len() {
-            let second_normal = normalize(support_planes[second].normal)?;
-            if (dot(first_normal, second_normal).abs() - 1.0).abs() > EPS_NORMAL_ALIGNMENT {
-                continue;
-            }
-            let gap = dot(
-                first_normal,
-                std::array::from_fn(|index| {
-                    support_planes[second].origin[index] - support_planes[first].origin[index]
+    let (axis, _) = parallel_gap(cap_planes[0], cap_planes[1], EPS_ROUND_CAP_PARALLEL)?;
+    support_planes
+        .iter()
+        .all(|plane| supports_round_cap(axis, *plane))
+        .then_some(())?;
+    let midplanes = support_pairs(support_planes, EPS_NORMAL_ALIGNMENT)
+        .map(|pair| {
+            let [first, second] = pair.planes;
+            let middle = PlaneEquation {
+                origin: std::array::from_fn(|index| {
+                    0.5 * (first.origin[index] + second.origin[index])
                 }),
-            )
-            .abs();
-            if gap <= EPS_GEOMETRY_AGREEMENT {
-                continue;
-            }
-            midplanes.push((
-                PlaneEquation {
-                    origin: std::array::from_fn(|index| {
-                        0.5 * (support_planes[first].origin[index]
-                            + support_planes[second].origin[index])
-                    }),
-                    normal: first_normal,
-                },
-                0.5 * gap,
-            ));
-        }
-    }
+                normal: pair.normal,
+            };
+            (middle, pair.radius)
+        })
+        .collect::<Vec<_>>();
     let mut first_candidate: Option<CylinderEquation> = None;
     for first in 0..midplanes.len() {
         for second in first + 1..midplanes.len() {
@@ -486,15 +458,8 @@ pub(in super::super) fn round_constant_radius(
     }
     let cylinder_radii = round_placed_cylinder_radii(scan, ir, source_carriers, feature_id);
     if differing_positive_lengths(&cylinder_radii) {
-        // Independent placed cylinder samples remain decisive when an
-        // unresolved toroidal sibling prevents the complete mixed-family
-        // witness from being assembled.
         return Ok(None);
     }
-    // A complete placed set of generated cylinder carriers is an independent
-    // radius witness when the remaining generated rows are cap or support
-    // planes. A toroidal or other rolling carrier still needs its own family
-    // proof, so it must not be hidden by the cylinder subset.
     let non_radius_rows_are_planes = generated_rows.iter().all(|row| {
         matches!(
             row.kind,
@@ -670,7 +635,6 @@ fn round_cylinder_radius(
         .or_else(|| round_placed_cylinder_radius(ir, row, source_carriers))
 }
 
-/// The two distinct cap faces, then the support faces, of a round's geometry.
 fn round_cap_and_support_ids<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
@@ -686,35 +650,49 @@ fn round_cap_and_support_ids<'a>(
     (first_cap_id != second_cap_id).then_some(([*first_cap_id, *second_cap_id], support_ids))
 }
 
-/// Both cap planes, when they are parallel with a gap between them, and the
-/// first cap's unit normal.
-fn parallel_round_caps(
-    local_planes: &std::collections::BTreeMap<u32, PlaneEquation>,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    [first_cap_id, second_cap_id]: [u32; 2],
-) -> Option<([PlaneEquation; 2], [f64; 3])> {
-    let first_cap = reconciled_model_plane(local_planes, ir, source_carriers, first_cap_id)?;
-    let second_cap = reconciled_model_plane(local_planes, ir, source_carriers, second_cap_id)?;
-    let first_cap_normal = normalize(first_cap.normal)?;
-    let second_cap_normal = normalize(second_cap.normal)?;
-    if (dot(first_cap_normal, second_cap_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
-        return None;
-    }
-    let cap_gap = dot(
-        first_cap_normal,
-        std::array::from_fn(|index| second_cap.origin[index] - first_cap.origin[index]),
-    )
-    .abs();
-    if cap_gap <= EPS_ROUND_CAP_GAP {
-        return None;
-    }
-    Some(([first_cap, second_cap], first_cap_normal))
-}
-
 fn supports_round_cap(cap_normal: [f64; 3], support: PlaneEquation) -> bool {
     normalize(support.normal)
         .is_some_and(|normal| dot(cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL)
+}
+
+struct RoundSupportPlanes {
+    caps: [PlaneEquation; 2],
+    axis: [f64; 3],
+    cap_gap: f64,
+    supports: Vec<PlaneEquation>,
+    complete: bool,
+}
+
+fn round_support_planes(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+) -> Result<Option<RoundSupportPlanes>, cadmpeg_core::CodecError> {
+    let Some(([first_cap, second_cap], support_ids)) = round_cap_and_support_ids(scan, feature_id)
+    else {
+        return Ok(None);
+    };
+    let local_planes = placed_planes(scan)?;
+    let plane = |id| reconciled_model_plane(&local_planes, ir, source_carriers, id);
+    Ok((|| {
+        let caps = [plane(first_cap)?, plane(second_cap)?];
+        let (axis, cap_gap) = parallel_gap(caps[0], caps[1], EPS_ROUND_CAP_PARALLEL)?;
+        let supports = support_ids
+            .iter()
+            .filter_map(|id| plane(*id))
+            .collect::<Vec<_>>();
+        supports
+            .iter()
+            .all(|support| supports_round_cap(axis, *support))
+            .then_some(RoundSupportPlanes {
+                caps,
+                axis,
+                cap_gap,
+                complete: supports.len() == support_ids.len(),
+                supports,
+            })
+    })())
 }
 
 pub(in super::super) fn round_support_radius(
@@ -723,25 +701,10 @@ pub(in super::super) fn round_support_radius(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<f64>, cadmpeg_core::CodecError> {
-    let Some((cap_ids, support_ids)) = round_cap_and_support_ids(scan, feature_id) else {
-        return Ok(None);
-    };
-    let local_planes = placed_planes(scan)?;
-    Ok((|| {
-        let (_, cap_normal) = parallel_round_caps(&local_planes, ir, source_carriers, cap_ids)?;
-        support_ids
-            .iter()
-            .all(|id| {
-                reconciled_model_plane(&local_planes, ir, source_carriers, *id)
-                    .is_some_and(|plane| supports_round_cap(cap_normal, plane))
-            })
-            .then_some(())?;
-        parallel_support_radius_from_iter(
-            &(support_ids
-                .iter()
-                .map(|id| reconciled_model_plane(&local_planes, ir, source_carriers, *id))),
-        )
-    })())
+    let planes = round_support_planes(scan, ir, source_carriers, feature_id)?;
+    Ok(planes
+        .filter(|planes| planes.complete)
+        .and_then(|planes| parallel_support_radius(&planes.supports)))
 }
 
 pub(in super::super) fn round_support_envelope_cylinder(
@@ -753,75 +716,31 @@ pub(in super::super) fn round_support_envelope_cylinder(
 ) -> Result<Option<crate::surface::PositionalCylinderFrame>, cadmpeg_core::CodecError> {
     let Some(RoundSupportPlanes {
         caps: [first_cap, second_cap],
-        support_ids,
-        local_planes,
-    }) = resolved_round_support_planes(scan, ir, source_carriers, feature_id)?
+        axis,
+        cap_gap,
+        supports,
+        complete: _,
+    }) = round_support_planes(scan, ir, source_carriers, feature_id)?
     else {
         return Ok(None);
     };
     Ok((|| {
-        let axis = normalize(first_cap.normal)?;
-        let second_cap_normal = normalize(second_cap.normal)?;
-        if (dot(axis, second_cap_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
-            return None;
-        }
-        let cap_gap = dot(
-            axis,
-            std::array::from_fn(|index| second_cap.origin[index] - first_cap.origin[index]),
-        )
-        .abs();
-        if cap_gap <= EPS_ROUND_CAP_GAP {
-            return None;
-        }
-
         let mut agreed_pair: Option<([f64; 3], f64, f64)> = None;
-        for (first_index, first_id) in support_ids.iter().enumerate() {
-            let Some(first) = reconciled_model_plane(&local_planes, ir, source_carriers, *first_id)
-            else {
-                continue;
-            };
-            let first_normal = normalize(first.normal)?;
-            for second_id in support_ids.iter().skip(first_index + 1) {
-                let Some(second) =
-                    reconciled_model_plane(&local_planes, ir, source_carriers, *second_id)
-                else {
-                    continue;
-                };
-                let second_normal = normalize(second.normal)?;
-                if (dot(first_normal, second_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
-                    continue;
-                }
-                let gap = dot(
-                    first_normal,
-                    std::array::from_fn(|index| second.origin[index] - first.origin[index]),
-                )
-                .abs();
-                if gap <= EPS_ROUND_CAP_GAP {
-                    continue;
-                }
-                if dot(first_normal, axis).abs() > EPS_ROUND_SUPPORT_ORTHOGONAL {
+        for pair in support_pairs(&supports, EPS_ROUND_CAP_PARALLEL) {
+            let [first, second] = pair.planes;
+            let midpoint = 0.5 * (dot(pair.normal, first.origin) + dot(pair.normal, second.origin));
+            if let Some((support_normal, radius, support_midpoint)) = agreed_pair {
+                let scale = radius.max(cap_gap).max(1.0);
+                if !((pair.radius - radius).abs() <= EPS_ROUND_RADIUS_RECONCILIATION * scale
+                    && (dot(pair.normal, support_normal).abs() - 1.0).abs()
+                        <= EPS_ROUND_CAP_PARALLEL
+                    && (midpoint - support_midpoint).abs()
+                        <= EPS_ROUND_RADIUS_RECONCILIATION * scale)
+                {
                     return None;
                 }
-                let first_offset = dot(first_normal, first.origin);
-                let second_offset = dot(first_normal, second.origin);
-                let pair = (
-                    first_normal,
-                    0.5 * gap,
-                    0.5 * (first_offset + second_offset),
-                );
-                if let Some((support_normal, radius, support_midpoint)) = agreed_pair {
-                    let scale = radius.max(cap_gap).max(1.0);
-                    if !((pair.1 - radius).abs() <= EPS_ROUND_RADIUS_RECONCILIATION * scale
-                        && (dot(pair.0, support_normal).abs() - 1.0).abs()
-                            <= EPS_ROUND_CAP_PARALLEL
-                        && (pair.2 - support_midpoint).abs()
-                            <= EPS_ROUND_RADIUS_RECONCILIATION * scale)
-                    {
-                        return None;
-                    }
-                } else {
-                    agreed_pair = Some(pair);
-                }
+            } else {
+                agreed_pair = Some((pair.normal, pair.radius, midpoint));
             }
         }
         let (support_normal, radius, support_midpoint) = agreed_pair?;
@@ -872,41 +791,6 @@ pub(in super::super) fn round_support_envelope_cylinder(
             radius,
             Some(cap_gap),
         )
-    })())
-}
-
-struct RoundSupportPlanes<'a> {
-    caps: [PlaneEquation; 2],
-    support_ids: &'a [u32],
-    local_planes: std::collections::BTreeMap<u32, PlaneEquation>,
-}
-
-fn resolved_round_support_planes<'a>(
-    scan: &'a ContainerScan<'_>,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    feature_id: u32,
-) -> Result<Option<RoundSupportPlanes<'a>>, cadmpeg_core::CodecError> {
-    let Some((cap_ids, support_ids)) = round_cap_and_support_ids(scan, feature_id) else {
-        return Ok(None);
-    };
-    let local_planes = placed_planes(scan)?;
-    Ok((|| {
-        let (caps, cap_normal) = parallel_round_caps(&local_planes, ir, source_carriers, cap_ids)?;
-        let mut resolved_count = 0;
-        support_ids
-            .iter()
-            .filter_map(|id| reconciled_model_plane(&local_planes, ir, source_carriers, *id))
-            .all(|plane| {
-                resolved_count += 1;
-                supports_round_cap(cap_normal, plane)
-            })
-            .then_some(())?;
-        (resolved_count >= 2).then_some(RoundSupportPlanes {
-            caps,
-            support_ids,
-            local_planes,
-        })
     })())
 }
 

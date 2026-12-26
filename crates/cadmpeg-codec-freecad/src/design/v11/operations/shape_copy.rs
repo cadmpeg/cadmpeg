@@ -22,7 +22,6 @@ use super::{
     FinitePoint3, Length, LossNote, Members, NativeOption, OperationFamily, Stating,
 };
 
-/// The design mirror of `read`, and whether a stored operand is not in it.
 pub(super) fn mirror(
     read: &ReadMirror,
     stating: &Stating<'_>,
@@ -62,9 +61,6 @@ pub(super) fn mirror(
     (operation, false)
 }
 
-/// The design scale of `read`, and whether a stored operand is not in it. A
-/// reflection is no scale, so its operands are the options of an unresolved
-/// transformation.
 pub(super) fn scale(
     read: &ReadScale,
     stating: &Stating<'_>,
@@ -140,9 +136,6 @@ pub(super) fn scale(
     (operation, false)
 }
 
-/// The design offset of `read`, and whether a stored operand is not in it. The
-/// offset of a wire in its plane moves no face, so its operands are the options
-/// of an unresolved offset.
 pub(super) fn offset(
     read: &ReadOffset,
     stating: &Stating<'_>,

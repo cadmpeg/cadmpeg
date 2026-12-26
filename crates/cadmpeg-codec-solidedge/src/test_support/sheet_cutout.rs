@@ -7,12 +7,9 @@ use super::{
     EXTENT_CLASSES,
 };
 
-/// The object identifier of the base tab, which the navigator lists first.
 const BASE_TAB: u32 = 9;
-/// The object identifier of the cutout.
 const CUTOUT: u32 = 10;
 
-/// The first of the slot objects of the base tab and of the cutout.
 const BASE_SLOT: u32 = 400;
 const CUTOUT_SLOT: u32 = 410;
 
@@ -22,7 +19,6 @@ const FRAME: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// Store each slot object and its identifier at its distance from `end`.
 fn store(body: &mut [u8], end: usize, first: u32, slots: &[(usize, Slot)], out: &mut Vec<Object>) {
     for (index, &(after, slot)) in slots.iter().enumerate() {
         let id = first + u32::try_from(index).unwrap();
@@ -34,10 +30,6 @@ fn store(body: &mut [u8], end: usize, first: u32, slots: &[(usize, Slot)], out: 
     }
 }
 
-/// A part with a base tab of state word `base` and a through-all cutout of
-/// function `function` and `count` circular profiles, whose slot 352 bytes
-/// after the function name names `option`. The slot moves by 20 bytes for each
-/// further profile. `None` leaves out the base tab.
 pub(crate) fn sheet_cutout_document(
     function: &str,
     count: usize,

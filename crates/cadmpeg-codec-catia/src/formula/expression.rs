@@ -3,53 +3,37 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 
 use super::value::unit;
 use crate::native::comment_length;
 
-/// Nesting depth of an expression.
 // resource-cap: MAX_NESTING_DEPTH = 2
 const MAX_NESTING_DEPTH: usize = 128;
 
-/// Arguments of one call.
 // resource-cap: MAX_CALL_ARGUMENTS = 2
 const MAX_CALL_ARGUMENTS: usize = 128;
 
-/// Depth of an operand that an identity can repeat. The result of each
-/// identity is deeper, so nested identities do not multiply the tree.
 const REPEATED_OPERAND_DEPTH: usize = 3;
 
 type Tree = Node<ParameterRef>;
 
-/// What a relation symbol names.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operand {
     Parameter(ParameterRef, ValueKind),
-    /// An entity whose value is not read, such as measured geometry.
     Unread,
 }
 
-/// An expression whose complete text the grammar covers.
 #[derive(Debug, PartialEq)]
 pub(super) enum Reading {
-    Tree {
-        tree: Tree,
-        /// The tree states every construct under the source's semantics, at
-        /// a depth that a document can hold.
-        exact: bool,
-    },
-    /// The text holds an operand or a function without a neutral form.
+    Tree { tree: Tree, exact: bool },
     Opaque,
 }
 
-/// The reading of `text` as a value of the kind `result`. `None` where the
-/// grammar does not cover the text or an operand has another type than its
-/// operator takes.
 pub(super) fn read(
     text: &str,
     operands: &HashMap<&str, &Operand>,
@@ -60,7 +44,6 @@ pub(super) fn read(
     reader.is_at_end().then_some(reading)
 }
 
-/// `term` as a value of the kind `result`.
 fn typed(term: Term, result: &ValueKind) -> Option<Reading> {
     let (tree, exact) = match (result, term) {
         (_, Term::Opaque) => return Some(Reading::Opaque),
@@ -80,12 +63,10 @@ fn typed(term: Term, result: &ValueKind) -> Option<Reading> {
     Some(Reading::Tree { tree, exact })
 }
 
-/// A typed subexpression.
 enum Term {
     Number(Number),
     Boolean(Tree),
     Text(Tree),
-    /// A valid subexpression without a neutral form.
     Opaque,
 }
 
@@ -106,13 +87,10 @@ impl Term {
 struct Number {
     tree: Tree,
     quantity: Quantity,
-    /// Its type admits only whole values.
     whole: bool,
 }
 
 impl Number {
-    /// The number as a value of `quantity`. The source uses an angle as its
-    /// number of radians, and a dimensionless number as an angle.
     fn into_quantity(self, quantity: Quantity) -> Option<Self> {
         if self.quantity == quantity {
             return Some(self);
@@ -127,7 +105,7 @@ impl Number {
         } else {
             MulOp::Divide
         };
-        let radians = literal(1.0, &[(UnitSymbol::Rad, power.checked_abs()?)])?;
+        let radians = Node::literal(1.0, unit(&[(UnitSymbol::Rad, power.checked_abs()?)]))?;
         Some(Self {
             tree: Node::mul(self.tree, op, radians),
             quantity,
@@ -136,8 +114,6 @@ impl Number {
     }
 }
 
-/// Numbers that one operator takes as values of one quantity: the first that
-/// has an angle, or the first.
 fn alike(numbers: Vec<Number>) -> Option<Vec<Number>> {
     let quantity = numbers
         .iter()
@@ -155,24 +131,6 @@ fn pair(left: Number, right: Number) -> Option<(Number, Number)> {
     Some((numbers.next()?, numbers.next()?))
 }
 
-fn scaled(quantity: Quantity, by: i8) -> Option<Quantity> {
-    Some(Quantity::of(
-        quantity.length.checked_mul(by)?,
-        quantity.mass.checked_mul(by)?,
-        quantity.angle.checked_mul(by)?,
-        quantity.time.checked_mul(by)?,
-    ))
-}
-
-fn product(left: Quantity, right: Quantity) -> Option<Quantity> {
-    Some(Quantity::of(
-        left.length.checked_add(right.length)?,
-        left.mass.checked_add(right.mass)?,
-        left.angle.checked_add(right.angle)?,
-        left.time.checked_add(right.time)?,
-    ))
-}
-
 fn square_root(quantity: Quantity) -> Option<Quantity> {
     let root = Quantity::of(
         quantity.length / 2,
@@ -180,14 +138,7 @@ fn square_root(quantity: Quantity) -> Option<Quantity> {
         quantity.angle / 2,
         quantity.time / 2,
     );
-    (scaled(root, 2)? == quantity).then_some(root)
-}
-
-fn literal(value: f64, factors: &[(UnitSymbol, i8)]) -> Option<Tree> {
-    Some(Node::Number {
-        value: NonNegativeReal::new(value)?,
-        unit: unit(factors),
-    })
+    (Quantity::REAL.combined(root, 2)? == quantity).then_some(root)
 }
 
 fn call(function: Function, argument: Tree) -> Tree {
@@ -204,19 +155,8 @@ fn negated(tree: Tree) -> Tree {
     }
 }
 
-/// The exponent that `tree` states as a whole literal.
 fn whole_exponent(tree: &Tree) -> Option<i8> {
-    let (sign, tree) = match tree {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => (-1.0, operand.as_ref()),
-        tree => (1.0, tree),
-    };
-    let Node::Number { value, unit } = tree else {
-        return None;
-    };
-    let value = sign * value.get();
+    let (value, unit) = tree.as_literal()?;
     (unit.0.is_empty() && value.fract() == 0.0)
         .then(|| cadmpeg_core::convert::truncate_f64_to_i32(value))
         .flatten()
@@ -230,7 +170,7 @@ fn power(base: Number, exponent: Number) -> Option<Term> {
         return Some(Term::real(raise(base.tree, exponent.tree)));
     }
     if let Some(by) = whole_exponent(&exponent.tree) {
-        let quantity = scaled(base.quantity, by)?;
+        let quantity = Quantity::REAL.combined(base.quantity, by)?;
         return Some(Term::number(
             raise(base.tree, exponent.tree),
             quantity,
@@ -251,7 +191,6 @@ fn sum(left: Term, op: AddOp, right: Term) -> Option<Term> {
                 left.whole && right.whole,
             ))
         }
-        // `+` joins two texts, and `-` removes the second from the first.
         (Term::Text(_), Term::Text(_) | Term::Opaque)
         | (Term::Opaque, Term::Text(_) | Term::Number(_) | Term::Opaque)
         | (Term::Number(_), Term::Opaque) => Some(Term::Opaque),
@@ -263,7 +202,7 @@ fn multiplied(left: Term, op: MulOp, right: Term) -> Option<Term> {
     match (left, right) {
         (Term::Number(left), Term::Number(right)) => {
             let divisor = if op == MulOp::Divide { -1 } else { 1 };
-            let quantity = product(left.quantity, scaled(right.quantity, divisor)?)?;
+            let quantity = left.quantity.combined(right.quantity, divisor)?;
             Some(Term::number(
                 Node::mul(left.tree, op, right.tree),
                 quantity,
@@ -284,22 +223,10 @@ fn compared(op: BinaryOp, left: Term, right: Term) -> Option<Term> {
             let (left, right) = pair(left, right)?;
             Some(Term::Boolean(Node::binary(op, left.tree, right.tree)))
         }
-        (Term::Text(left), Term::Text(right)) if equality => {
+        (Term::Text(left), Term::Text(right)) | (Term::Boolean(left), Term::Boolean(right))
+            if equality =>
+        {
             Some(Term::Boolean(Node::binary(op, left, right)))
-        }
-        (Term::Boolean(left), Term::Boolean(right)) if equality => {
-            if right.depth() > REPEATED_OPERAND_DEPTH {
-                return Some(Term::Opaque);
-            }
-            let inverse = Node::Unary {
-                op: UnaryOp::Not,
-                operand: Box::new(right.clone()),
-            };
-            Some(Term::Boolean(if op == BinaryOp::Equal {
-                Node::branch(left, right, inverse)
-            } else {
-                Node::branch(left, inverse, right)
-            }))
         }
         (Term::Opaque, _) | (_, Term::Opaque) => Some(Term::Opaque),
         _ => None,
@@ -344,7 +271,6 @@ fn branched(predicate: Term, then: Term, otherwise: Term) -> Option<Term> {
     }
 }
 
-/// The value of the call `name(arguments)`.
 fn called(name: &str, arguments: Vec<Term>) -> Option<Term> {
     let mut numbers = Vec::with_capacity(arguments.len());
     for argument in arguments {
@@ -430,7 +356,6 @@ fn called(name: &str, arguments: Vec<Term>) -> Option<Term> {
     })
 }
 
-/// Whether `name` is a function of numbers that a tree can state.
 fn is_numeric_function(name: &str) -> bool {
     matches!(
         name,
@@ -473,8 +398,6 @@ fn extremum(function: Function, numbers: Vec<Number>) -> Option<Term> {
     Some(Term::number(Node::Call { function, args }, quantity, whole))
 }
 
-/// `start + (end - start) * w`, where `w` is the fraction `f`, or
-/// `f^2 * (3 - 2 * f)` for the cubic form.
 fn interpolation(start: Number, end: Number, fraction: Number, cubic: bool) -> Option<Term> {
     let (start, end) = pair(start, end)?;
     let fraction = fraction.into_quantity(Quantity::REAL)?.tree;
@@ -485,12 +408,13 @@ fn interpolation(start: Number, end: Number, fraction: Number, cubic: bool) -> O
     }
     let width = Node::add(end.tree, AddOp::Subtract, start.tree.clone());
     let weighted = if cubic {
-        let square = Node::binary(BinaryOp::Power, fraction.clone(), literal(2.0, &[])?);
-        let twice = Node::mul(literal(2.0, &[])?, MulOp::Multiply, fraction);
+        let two = Node::literal(2.0, Unit::default())?;
+        let square = Node::binary(BinaryOp::Power, fraction.clone(), two.clone());
+        let twice = Node::mul(two, MulOp::Multiply, fraction);
         Node::mul(
             Node::mul(width, MulOp::Multiply, square),
             MulOp::Multiply,
-            Node::add(literal(3.0, &[])?, AddOp::Subtract, twice),
+            Node::add(Node::literal(3.0, Unit::default())?, AddOp::Subtract, twice),
         )
     } else {
         Node::mul(width, MulOp::Multiply, fraction)
@@ -502,7 +426,6 @@ fn interpolation(start: Number, end: Number, fraction: Number, cubic: bool) -> O
     ))
 }
 
-/// A hyperbolic function by its exponential or logarithmic identity.
 fn hyperbolic(name: &str, x: Tree) -> Option<Tree> {
     let exponentials = |x: Tree, op: AddOp| {
         Node::add(
@@ -511,8 +434,8 @@ fn hyperbolic(name: &str, x: Tree) -> Option<Tree> {
             call(Function::Exp, negated(x)),
         )
     };
-    let one = literal(1.0, &[])?;
-    let two = literal(2.0, &[])?;
+    let one = Node::literal(1.0, Unit::default())?;
+    let two = Node::literal(2.0, Unit::default())?;
     let inverse = |x: Tree, op: AddOp| {
         let square = Node::binary(BinaryOp::Power, x.clone(), two.clone());
         let root = call(Function::Sqrt, Node::add(square, op, one.clone()));
@@ -537,7 +460,6 @@ fn hyperbolic(name: &str, x: Tree) -> Option<Tree> {
     })
 }
 
-/// The length or angle unit that the word `word` names.
 fn unit_symbol(word: &str) -> Option<UnitSymbol> {
     Some(match word.to_ascii_lowercase().as_str() {
         "micron" => UnitSymbol::Um,
@@ -556,7 +478,6 @@ fn unit_symbol(word: &str) -> Option<UnitSymbol> {
     })
 }
 
-/// A reader of one text from its start.
 pub(super) struct Reader<'a> {
     text: &'a str,
     at: usize,
@@ -572,17 +493,14 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The next expression, as a value of the kind `result`.
     pub(super) fn value(&mut self, result: &ValueKind) -> Option<Reading> {
         typed(self.conditional(0)?, result)
     }
 
-    /// Takes the next expression, of any kind.
     pub(super) fn skip_value(&mut self) -> Option<()> {
         self.conditional(0).map(|_| ())
     }
 
-    /// Whether only whitespace and comments are left.
     pub(super) fn is_at_end(&mut self) -> bool {
         self.skip_whitespace();
         self.at == self.text.len()
@@ -592,7 +510,6 @@ impl<'a> Reader<'a> {
         self.text.get(self.at..).unwrap_or_default()
     }
 
-    /// Steps over whitespace and comments.
     fn skip_whitespace(&mut self) {
         loop {
             self.take_while(|character| character.is_ascii_whitespace());
@@ -603,7 +520,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Takes `token` after optional whitespace.
     pub(super) fn take(&mut self, token: &str) -> bool {
         self.skip_whitespace();
         let found = self.rest().starts_with(token);
@@ -613,7 +529,6 @@ impl<'a> Reader<'a> {
         found
     }
 
-    /// Takes the longest prefix of the rest whose characters satisfy `part`.
     fn take_while(&mut self, part: impl Fn(char) -> bool) -> &'a str {
         let rest = self.rest();
         let end = rest
@@ -623,7 +538,6 @@ impl<'a> Reader<'a> {
         rest.get(..end).unwrap_or_default()
     }
 
-    /// The name at the reading position, not taken.
     pub(super) fn name(&self) -> &'a str {
         let rest = self.rest();
         let end = rest
@@ -638,8 +552,6 @@ impl<'a> Reader<'a> {
         self.take_name(|name| name == keyword).is_some()
     }
 
-    /// Takes the next name after optional whitespace, where it satisfies
-    /// `admits`.
     pub(super) fn take_name(&mut self, admits: impl Fn(&str) -> bool) -> Option<&'a str> {
         self.skip_whitespace();
         let name = self.name();
@@ -698,7 +610,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Takes a minus sign: the ASCII hyphen or U+2212.
     fn take_minus(&mut self) -> bool {
         self.take("-") || self.take("\u{2212}")
     }
@@ -775,7 +686,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A primary value and the methods that the text calls on it.
     fn postfix(&mut self, depth: usize) -> Option<Term> {
         let mut value = self.primary(depth)?;
         while self.take(".") || self.take("->") {
@@ -804,7 +714,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Takes the symbol `#<digits>_` after optional whitespace.
     pub(super) fn take_symbol(&mut self) -> Option<&'a str> {
         self.skip_whitespace();
         let start = self.at;
@@ -840,28 +749,9 @@ impl<'a> Reader<'a> {
             .then(|| Term::Text(Node::Text(text.to_owned())))
     }
 
-    /// A number and its optional unit word.
     fn number(&mut self) -> Option<Term> {
         let start = self.at;
-        let digits = |reader: &mut Self| {
-            reader
-                .take_while(|character| character.is_ascii_digit())
-                .len()
-        };
-        let mut count = digits(self);
-        if self.rest().starts_with('.') {
-            self.at += 1;
-            count += digits(self);
-        }
-        (count > 0).then_some(())?;
-        if self.rest().starts_with(['e', 'E']) {
-            let mantissa_end = self.at;
-            self.at += 1;
-            self.at += usize::from(self.rest().starts_with(['+', '-']));
-            if digits(self) == 0 {
-                self.at = mantissa_end;
-            }
-        }
+        self.at += number_length(self.rest().as_bytes())?;
         let value = self.text.get(start..self.at)?.parse::<f64>().ok()?;
         self.skip_whitespace();
         let word = self.name();
@@ -869,15 +759,13 @@ impl<'a> Reader<'a> {
         if symbol.is_some() {
             self.at += word.len();
         }
-        let factors = symbol.map(|symbol| (symbol, 1));
         Some(Term::number(
-            literal(value, factors.as_slice())?,
+            Node::literal(value, symbol.map(Unit::from).unwrap_or_default())?,
             symbol.map_or(Quantity::REAL, |symbol| symbol.canonical().1),
             symbol.is_none() && value.fract() == 0.0,
         ))
     }
 
-    /// A constant, or a function call.
     fn named(&mut self, depth: usize) -> Option<Term> {
         let name = self.name();
         (!name.is_empty()).then_some(())?;
@@ -894,14 +782,12 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Takes a call of `name` that is no value.
     pub(super) fn take_call(&mut self, name: &str) -> Option<()> {
         self.take_name(|stated| stated == name)?;
         self.take("(").then_some(())?;
         self.arguments(0).map(|_| ())
     }
 
-    /// The arguments of a call, after its opening parenthesis.
     fn arguments(&mut self, depth: usize) -> Option<Vec<Term>> {
         let mut arguments = Vec::new();
         if self.take(")") {

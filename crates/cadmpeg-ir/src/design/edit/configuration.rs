@@ -6,12 +6,13 @@
 //! incoming configuration's evaluation at the same position, and keeps every
 //! state the document holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::states::{reached, remove, upsert, State};
+use super::state_view::ResolvedState;
+use super::states::{State, ADMITTED_CHAINS};
 use super::wire::{exchange_constructions, rewrite};
 use super::{malformed, EditError};
 use crate::design::container::Container;
@@ -20,21 +21,20 @@ use crate::design::evaluation::{
 };
 use crate::design::ids::EvaluationId;
 use crate::design::ids::{ConfigurationId, ContainerId};
-use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::design::normalize::states::{
+    each_target, each_target_state_mut, place_in_states, Reach, States,
+};
+use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
+use crate::design::selection::OccurrencePath;
 use crate::document::Process;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;
 
-/// What one current state exchanges.
 struct Exchange {
-    /// The current state's index in its scope.
     index: usize,
-    /// The outgoing extent.
     outgoing: State,
-    /// The incoming configuration's evaluation at the state's position, and
-    /// its resolved state.
-    incoming: Option<(EvaluationId, State)>,
+    incoming: Option<(EvaluationId, ResolvedState)>,
 }
 
 struct StateMove {
@@ -43,20 +43,16 @@ struct StateMove {
     ids: BTreeSet<String>,
 }
 
-/// The key part of an id: the text after its `#`.
 fn key(id: &str) -> &str {
     id.split_once('#').map_or(id, |(_, key)| key)
 }
 
-/// The `<format>:<scope>:` prefix of an id.
 fn namespace(id: &str) -> Option<String> {
     let (space, _) = id.split_once('#')?;
     let mut parts = space.splitn(3, ':');
     Some(format!("{}:{}:", parts.next()?, parts.next()?))
 }
 
-/// Rebases every process state based on the design state `from` onto `to`,
-/// which holds the same resolved state.
 fn rebase_process(process: &mut Process, from: &StateBase, to: &StateBase) {
     for state in &mut process.states {
         if let Some(ProcessContent {
@@ -76,16 +72,6 @@ fn position_key(at: &Position) -> String {
         Position::After(Member::Feature(feature)) => key(feature.as_str()).to_owned(),
         Position::After(Member::Container(container)) => key(container.as_str()).to_owned(),
         Position::Start(container) => format!("start.{}", key(container.as_str())),
-    }
-}
-
-/// Appends to `bodies` each of `incoming` that it does not hold yet.
-fn push_missing(bodies: &mut Vec<BodyId>, incoming: impl IntoIterator<Item = BodyId>) {
-    let mut held: HashSet<BodyId> = bodies.iter().cloned().collect();
-    for body in incoming {
-        if held.insert(body.clone()) {
-            bodies.push(body);
-        }
     }
 }
 
@@ -109,20 +95,9 @@ impl CadIr {
         else {
             return None;
         };
-        Some(
-            members
-                .iter()
-                .rev()
-                .find(|member| matches!(member, Member::Feature(_)))
-                .map_or_else(
-                    || Position::Start(id.clone()),
-                    |feature| Position::After(feature.clone()),
-                ),
-        )
+        Some(Position::after_members(id, members))
     }
 
-    /// A new evaluation id for the outgoing configuration's state at a
-    /// position, in the configuration id's namespace.
     fn mint_evaluation(
         &self,
         configuration: &ConfigurationId,
@@ -153,8 +128,6 @@ impl CadIr {
         EvaluationId::mint(candidate).map_err(malformed)
     }
 
-    /// [`Editor::set_active_configuration`](super::Editor::set_active_configuration)
-    /// on the document itself.
     pub(super) fn set_active_configuration(
         &mut self,
         scope: &ProductDefinitionId,
@@ -192,6 +165,7 @@ impl CadIr {
                 stored.entry(&evaluation.of).or_insert(&evaluation.id);
             }
         }
+        let mut states = self.evaluation_resolver();
         let mut exchanges = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
             let incoming = stored
@@ -204,7 +178,7 @@ impl CadIr {
                 .cloned();
             let incoming = match incoming {
                 Some(id) => {
-                    let state = self.resolved(&id)?;
+                    let state = states.resolve(&id, &ADMITTED_CHAINS)?;
                     Some((id, state))
                 }
                 None => None,
@@ -227,14 +201,14 @@ impl CadIr {
                     .map(|body| body.id.clone())
             })
             .collect();
-        let staying: Vec<BodyId> = self
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .filter(|body| !leaving.contains(body))
-            .collect();
-        let kept = reached(&self.geometry, &staying)?;
+        let leaving = self.reached_only_by(&leaving)?;
+        let listings = self.listings_of(exchanges.iter().flat_map(|exchange| {
+            let incoming = exchange.incoming.iter();
+            incoming
+                .flat_map(|(_, state)| &state.records().bodies)
+                .chain(&exchange.outgoing.records.bodies)
+                .map(|body| &body.id)
+        }));
         let moves = outgoing.as_ref().map_or_else(Vec::new, |outgoing| {
             self.prepare_model_moves(scope, outgoing, &exchanges)
         });
@@ -246,11 +220,20 @@ impl CadIr {
             .position(|candidate| &candidate.definition == scope)
             .ok_or_else(|| EditError::UnknownScope(scope.clone()))?;
         for exchange in &exchanges {
-            self.retire(scope, scope_at, outgoing.as_ref(), exchange, &kept)?;
+            let current = self.design.scopes[scope_at].current[exchange.index].clone();
+            if let Some(outgoing) = &outgoing {
+                self.write_outgoing(scope, outgoing, exchange, &current)?;
+            }
+            if exchange.incoming.is_none() {
+                self.design.scopes[scope_at].current[exchange.index].status =
+                    EvaluationStatus::Stale;
+            }
         }
+        self.drop_current_records(&leaving);
         for exchange in exchanges {
             self.install(scope, scope_at, exchange);
         }
+        self.keep_stored_owners(scope, &listings);
         if let Some(outgoing) = &outgoing {
             self.exchange_scope_constructions(scope, outgoing, configuration)?;
         }
@@ -330,50 +313,45 @@ impl CadIr {
     }
 
     fn retarget_outgoing_model(&mut self, moves: &[StateMove]) -> Result<(), EditError> {
-        let states = crate::design::normalize::states::States::new(&self.design);
-        let reach = crate::design::normalize::states::Reach::new(&states, self);
-        let mut reached = Vec::new();
-        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
-            reached.push(
-                moves
-                    .iter()
-                    .map(|movement| state.is_none() && reach.reached(path, &movement.outgoing))
-                    .collect::<Vec<_>>(),
-            );
-        });
-        let mut reached = reached.into_iter();
-        crate::design::normalize::states::each_target_entity_mut(
-            &mut self.model,
-            |_, entity, _, state| {
-                let flags = reached.next().unwrap_or_default();
-                let ids = super::wire::entity_ids(entity);
-                if let Some(movement) = moves.iter().zip(flags).find_map(|(movement, reached)| {
-                    (reached && !ids.is_empty() && ids.iter().all(|id| movement.ids.contains(id)))
-                        .then_some(movement)
-                }) {
-                    *state = Some(movement.outgoing.clone());
-                }
-            },
-        )
-        .map_err(malformed)?;
-        for mesh in &mut self.model.tessellations {
-            if mesh.state.is_none() {
-                if let Some(movement) = moves
-                    .iter()
-                    .find(|movement| movement.ids.contains(mesh.id.as_str()))
-                {
-                    mesh.state = Some(movement.outgoing.clone());
+        let states = States::new(&self.design);
+        let reach = Reach::new(&states, self);
+        let reached = |path: Option<&OccurrencePath>| -> Vec<bool> {
+            moves
+                .iter()
+                .map(|movement| reach.reached(path, &movement.outgoing))
+                .collect()
+        };
+        let current = reached(None);
+        let mut placed: BTreeMap<OccurrencePath, Vec<bool>> = BTreeMap::new();
+        each_target(&self.model, |_, path, state| {
+            if let (Some(path), None) = (path, state) {
+                if !placed.contains_key(path) {
+                    placed.insert(path.clone(), reached(Some(path)));
                 }
             }
-        }
-        Ok(())
+        });
+        place_in_states(&mut self.model, |path, id| {
+            let reached = match path {
+                None => &current,
+                Some(path) => placed.get(path)?,
+            };
+            moves
+                .iter()
+                .zip(reached)
+                .find(|(movement, reached)| **reached && movement.ids.contains(id))
+                .map(|(movement, _)| InState {
+                    state: &movement.outgoing,
+                    id: None,
+                })
+        })
+        .map_err(malformed)
     }
 
     fn retarget_incoming_model(&mut self, moves: &[StateMove]) {
-        let states = crate::design::normalize::states::States::new(&self.design);
-        let reach = crate::design::normalize::states::Reach::new(&states, self);
+        let states = States::new(&self.design);
+        let reach = Reach::new(&states, self);
         let mut reached = Vec::new();
-        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
+        each_target(&self.model, |_, path, state| {
             reached.push(state.as_ref().is_some_and(|state| {
                 moves
                     .iter()
@@ -381,7 +359,7 @@ impl CadIr {
             }));
         });
         let mut reached = reached.into_iter();
-        crate::design::normalize::states::each_target_state_mut(&mut self.model, |_, _, state| {
+        each_target_state_mut(&mut self.model, |_, _, state| {
             if reached.next() == Some(true) {
                 *state = None;
             }
@@ -397,62 +375,6 @@ impl CadIr {
         }
     }
 
-    /// Writes one current state's outgoing extent into an evaluation of the
-    /// outgoing configuration, rebases the evaluations based on that state
-    /// onto it, and, where an incoming state replaces it, removes from the
-    /// geometry the outgoing records that no staying body reaches, with
-    /// their names and owners.
-    fn retire(
-        &mut self,
-        scope: &ProductDefinitionId,
-        scope_at: usize,
-        outgoing: Option<&ConfigurationId>,
-        exchange: &Exchange,
-        kept: &BTreeSet<String>,
-    ) -> Result<(), EditError> {
-        let current = self.design.scopes[scope_at].current[exchange.index].clone();
-        if let Some(outgoing) = outgoing {
-            self.write_outgoing(scope, outgoing, exchange, &current)?;
-        }
-        if exchange.incoming.is_none() {
-            self.design.scopes[scope_at].current[exchange.index].status = EvaluationStatus::Stale;
-            return Ok(());
-        }
-        let leaving: BTreeSet<String> = super::states::ids(&exchange.outgoing.records)
-            .into_iter()
-            .filter(|record| !kept.contains(record))
-            .collect();
-        remove(&mut self.geometry, &leaving);
-        self.design
-            .names
-            .entries_mut()
-            .retain(|entity, _| !leaving.contains(entity.id()));
-        let outgoing_bodies: BTreeSet<&BodyId> = exchange
-            .outgoing
-            .records
-            .bodies
-            .iter()
-            .map(|body| &body.id)
-            .collect();
-        for definition in &mut self.model.product_definitions {
-            definition.bodies.retain(|body| {
-                !(outgoing_bodies.contains(body) && leaving.contains(body.as_str()))
-            });
-            for entry in &mut definition.instance_bodies {
-                entry.bodies.retain(|body| !leaving.contains(body.as_str()));
-            }
-            definition
-                .instance_bodies
-                .retain(|entry| !entry.bodies.is_empty());
-        }
-        Ok(())
-    }
-
-    /// Writes one current state's outgoing extent into an evaluation of the
-    /// outgoing configuration at the state's position, and rebases the
-    /// evaluations and process states based on that state onto it. An alias of
-    /// the current state gives its place and its dependents to the written
-    /// evaluation.
     fn write_outgoing(
         &mut self,
         scope: &ProductDefinitionId,
@@ -485,7 +407,7 @@ impl CadIr {
                         .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
                         .collect(),
                     owners,
-                    members: std::collections::BTreeMap::new(),
+                    members: BTreeMap::new(),
                     instance_bodies: exchange
                         .outgoing
                         .instance_bodies
@@ -529,10 +451,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Installs the incoming state of one current state: its records into
-    /// the geometry, its names, its bodies' owners, and its poses; lists its
-    /// bodies in the current state; removes its evaluation; and rebases the
-    /// evaluations based on that evaluation onto the current state.
     fn install(&mut self, scope: &ProductDefinitionId, scope_at: usize, exchange: Exchange) {
         let Some((incoming, state)) = exchange.incoming else {
             return;
@@ -543,62 +461,13 @@ impl CadIr {
                 .clone(),
         );
         let bodies: Vec<BodyId> = state
-            .records
+            .records()
             .bodies
             .iter()
             .map(|body| body.id.clone())
             .collect();
-        upsert(&mut self.geometry, state.records);
-        self.design.names.entries_mut().extend(state.names);
-        let instance_bodies: BTreeSet<&BodyId> = state.instance_bodies.values().flatten().collect();
-        let mut owned: BTreeMap<&ProductDefinitionId, Vec<&BodyId>> = BTreeMap::new();
-        for body in &bodies {
-            if !instance_bodies.contains(body) {
-                let owner = state.owners.get(body).unwrap_or(scope);
-                owned.entry(owner).or_default().push(body);
-            }
-        }
-        for definition in &mut self.model.product_definitions {
-            if let Some(owned) = owned.remove(&definition.id) {
-                push_missing(&mut definition.bodies, owned.into_iter().cloned());
-            }
-        }
-        for (path, incoming_bodies) in state.instance_bodies {
-            let owner = path
-                .0
-                .first()
-                .and_then(|step| match &step.occurrence {
-                    crate::design::selection::StepRef::Occurrence(id) => {
-                        state.members.get(id).cloned().or_else(|| {
-                            crate::products::owner(&self.model.product_definitions, id)
-                                .map(|owner| owner.id.clone())
-                        })
-                    }
-                    crate::design::selection::StepRef::Native(_) => None,
-                })
-                .unwrap_or_else(|| scope.clone());
-            if let Some(definition) = self
-                .model
-                .product_definitions
-                .iter_mut()
-                .find(|definition| definition.id == owner)
-            {
-                if let Some(entry) = definition
-                    .instance_bodies
-                    .iter_mut()
-                    .find(|entry| entry.occurrence == path)
-                {
-                    push_missing(&mut entry.bodies, incoming_bodies);
-                } else {
-                    definition
-                        .instance_bodies
-                        .push(crate::products::InstanceBodies {
-                            occurrence: path,
-                            bodies: incoming_bodies,
-                        });
-                }
-            }
-        }
+        let poses = state.poses().clone();
+        self.install_state(scope, state);
         let (status, native_ref) = self
             .design
             .evaluations
@@ -621,14 +490,11 @@ impl CadIr {
         rebase_process(&mut self.process, &to_current, &from_current);
         let target = &mut self.design.scopes[scope_at].current[exchange.index];
         target.bodies = bodies;
-        target.poses = state.poses;
+        target.poses = poses;
         target.status = status;
         target.native_ref = native_ref;
     }
 
-    /// Exchanges the cached `resolved` value of every construction of a
-    /// scope's design: its features, containers, sketches, sheet-metal
-    /// rules, and the overrides of its configurations and arrangements.
     fn exchange_scope_constructions(
         &mut self,
         scope: &ProductDefinitionId,

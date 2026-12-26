@@ -5,14 +5,13 @@ pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
 pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
+pub(crate) mod external_part;
 pub(crate) mod revolved_wedge;
 pub(crate) mod two_cubes;
 pub(crate) mod validated_part;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// A desktop-limit context for a test that drives the writer without an
-/// encode plan.
 pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
     Box::leak(Box::new(DecodeContext::new(
@@ -40,12 +39,11 @@ pub(crate) fn with_policy_context<T>(
     use_context(bytes, &ctx)
 }
 
-/// Tokenize one complete clear-text exchange structure.
 pub(crate) fn lex(
     input: &[u8],
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<crate::lex::Token>, crate::lex::LexError> {
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+) -> Result<Vec<cadmpeg_ir::part21::lex::Token>, cadmpeg_ir::part21::lex::LexError> {
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next_token()? {
         tokens.push(token);
@@ -55,7 +53,6 @@ pub(crate) fn lex(
 
 pub(crate) mod pmi_limits;
 
-/// The `name` attribute the decoder states for the carrier `id`.
 pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) -> Option<&'a str> {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     ir.model.attributes.iter().find_map(|attribute| {
@@ -75,12 +72,10 @@ pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) ->
     })
 }
 
-/// Whether a loss message of the decode report contains `text`.
 pub(crate) fn reports_loss(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
     report.losses.iter().any(|loss| loss.message.contains(text))
 }
 
-/// Whether the decode keeps the STEP record `id` as unknown.
 #[track_caller]
 pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
     ir.native_unknowns("step")
@@ -89,8 +84,6 @@ pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
         .any(|record| record.id.as_str() == id)
 }
 
-/// Whether the decode keeps a STEP record numbered `number`, of any entity, as
-/// unknown.
 #[track_caller]
 pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool {
     let suffix = format!("#{number}");
@@ -100,14 +93,18 @@ pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool
         .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
-/// Fail unless the neutral model validates.
 #[track_caller]
 pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// Fail if neutral validation finds the carrier `id` unreachable.
+#[track_caller]
+pub(crate) fn assert_valid_case(case: &str, ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{case}: {:#?}", validation.findings);
+}
+
 #[track_caller]
 pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
@@ -117,7 +114,6 @@ pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
     }));
 }
 
-/// Fail unless the decode keeps each STEP record of `ids` as unknown.
 #[track_caller]
 pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
     for id in ids {
@@ -125,7 +121,6 @@ pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
     }
 }
 
-/// Fail unless an unknown STEP record retains the source of each of `statements`.
 #[track_caller]
 pub(crate) fn assert_retains_source(
     result: &cadmpeg_test_support::EditableDecodeResult,
@@ -149,27 +144,18 @@ pub(crate) fn assert_retains_source(
     }
 }
 
-/// The error that `walk` returns on the exchange of `source` under the
-/// recursion depth limit `depth_limit`.
-#[track_caller]
-pub(crate) fn depth_refusal<T: std::fmt::Debug>(
-    source: &[u8],
-    depth_limit: u64,
-    walk: impl FnOnce(
-        &crate::parse::Exchange,
-        &DecodeContext<'_>,
-    ) -> Result<T, cadmpeg_core::CodecError>,
-) -> cadmpeg_core::CodecError {
-    let (exchange, _) =
-        with_service_context(source, crate::parse::parse_inner).expect("valid exchange");
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    with_policy_context(source, &policy, |_, ctx| {
-        walk(&exchange, ctx).expect_err("the walk exceeds the limit")
-    })
+/// One minimal Part 21 exchange with the given implementation `level` and
+/// post-HEADER `body` sections.
+pub(crate) fn p21_exchange(level: &str, body: &str) -> String {
+    format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'{level}');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;{body}END-ISO-10303-21;"
+    )
 }
 
-/// Whether a loss of kind `code` has a message with each of `fragments`.
+/// One minimal Part 21 2;1 exchange with `data` as its DATA section.
+pub(crate) fn p21_data(data: &str) -> String {
+    p21_exchange("2;1", &format!("DATA;{data}ENDSEC;"))
+}
 pub(crate) fn has_loss(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: cadmpeg_ir::report::loss::LossKind,
@@ -183,7 +169,6 @@ pub(crate) fn has_loss(
     })
 }
 
-/// The reflection in the plane x = 0 followed by the move by (`tx`, `ty`, `tz`).
 pub(crate) fn mirror_x_with_translation(
     tx: f64,
     ty: f64,
@@ -197,8 +182,6 @@ pub(crate) fn mirror_x_with_translation(
     .expect("finite mirror")
 }
 
-/// The root definition `id`, stored in the root file, that places
-/// `occurrences`.
 pub(crate) fn root_definition(
     id: &str,
     occurrences: &[&str],
