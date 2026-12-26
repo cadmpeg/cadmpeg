@@ -246,13 +246,17 @@ the opaque prefix and name-extension fields.
 
 **Note.** The automation interface requires additional selections for alternate flange kinds. The attempted legacy creation route fails before saving.
 
-### DR-1056. Base contour flange corner relief
+### DR-1056. Base contour flange control code
 
-**Question.** Which slot of §15.5 states the corner relief of a base contour flange?
+**Question.** What does the code at base contour offset 292 control?
 
-**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+**Known.** The base contour flange stores code `57` at offset 292. The later
+slots state the miter controls of §15.5. The base feature omits the four
+bend-relief and corner-relief slots of the attached contour layout.
 
-**Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
+**Need.** Save a base contour flange with one control changed per save.
+Compare the code at offset 292 with the miter and bend-method objects.
+
 
 ### DR-1102. Member record fields and activation in larger families
 
@@ -483,7 +487,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** Undecoded or unstated sheet-metal fields cover the sheet-metal rule, bend method, bend operand, bend value, corner relief, base tab, flange options, hem options, contour-flange options, and corner options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`).
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.8. Exact document-variable relations select the rule values. Close-corner relief slots are stated in §15.7. Unresolved sheet-metal fields include native miter and corner treatments, corner wall references, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`).
 
 **Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
 
@@ -906,3 +910,21 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-TODO. Close-corner wall selections and contour end controls
+
+**Question.** Which persistent references name both wall edges of a close
+corner, and which directions do the contour miter side codes select?
+
+**Known.** A close corner names one sheet-edge topology proxy at function-name
+end plus 68. CADIR requires a pair of wall-edge selections for a corner seam.
+The closure codes are `103` and `104`. The contour miter side codes are `1`
+and `2`; the paired type and angle fields state the two end controls. An
+attached contour stores an additional scalar at offset 856 whose role is
+not established. Codes at attached offsets 320, 600, 628, 712 and 772 are
+not read. Base contour offset 292 stores `57`.
+
+**Need.** Save a closed corner with one adjacent bend changed per save.
+Compare the proxy references and persistent names. Save a contour flange
+with one end's miter side changed, then its cut type changed. Compare the
+end fields and the corner gap with unequal bend angles.

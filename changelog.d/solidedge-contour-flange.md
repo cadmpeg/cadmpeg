@@ -1,0 +1,1 @@
+Read Solid Edge contour-flange bend methods, miter controls, bend relief dimensions and corner controls. Use exact document-variable relations for inherited values. State close corners as corner seams with typed supported reliefs. Retain unsupported controls as native options and report unresolved wall selections.

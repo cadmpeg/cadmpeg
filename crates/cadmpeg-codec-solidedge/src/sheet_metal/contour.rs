@@ -58,6 +58,7 @@ pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
+    variables: &super::VariableObjects,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -270,7 +271,32 @@ pub(crate) fn project(
                         }
                     }
                 });
+        let mut controls = super::contour_controls::Reader {
+            cluster,
+            types,
+            object: &object,
+            end,
+            options: NativeOptions::new(),
+            unread: Vec::new(),
+            native: Vec::new(),
+        };
+        let rule_named = controls.method(false, variables, !ir.design.sheet_metal_rules.is_empty());
+        let has_controls = crate::extents::slot(&object, end, contour_slots::MITER_POSITION)
+            .is_ok_and(|id| id != 0);
+        if has_controls {
+            controls.miter(false);
+            match controls.code(contour_slots::FIRST_CODE, "contour_code") {
+                Some(57) => {}
+                Some(code) => controls.unread.push(format!("unknown contour code {code}")),
+                None => {}
+            }
+        }
+        for reason in &controls.unread {
+            unread(losses, entry, reason);
+        }
+        native_options.extend(controls.options);
         let incomplete = losses.len() != loss_start;
+        losses.extend(controls.native);
         losses.extend(assumed);
         if incomplete {
             if let Some(feature) = feature_indices
@@ -298,12 +324,11 @@ pub(crate) fn project(
         } else {
             "its neutral factor is not stated"
         };
-        losses.push(
-            SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
-                "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; \
-                 {neutral_factor_note}; its reliefs and width are not stated"
-            )),
-        );
+        if !has_controls {
+            losses.push(SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
+                "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; {neutral_factor_note}; its end controls are not stated"
+            )));
+        }
         if let Some(feature) = feature_indices
             .get(&id)
             .and_then(|&i| ir.design.features.get_mut(i))
@@ -335,7 +360,7 @@ pub(crate) fn project(
                             relief: None,
                         },
                         vertex_bends: Vec::new(),
-                        rule: None,
+                        rule: rule_named.then(|| ir.design.sheet_metal_rules[0].id.clone()),
                     },
                     allowance: None,
                     native_options,

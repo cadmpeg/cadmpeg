@@ -7213,7 +7213,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/contour.rs"
 section = "15.5"
 anchor = "`JMBaseContourFlangeFunction`"
-size = 268
+size = 688
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
@@ -7311,6 +7311,174 @@ offset = 264
 type = "u32"
 source = "spec"
 anchor = "| 264 | `Double Value Object` neutral factor |"
+
+[[record.gap]]
+offset = 268
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "first_code"
+offset = 292
+type = "u32"
+source = "spec"
+anchor = "| 292 | `Double Value Object` first code; `57` is stored |"
+
+[[record.gap]]
+offset = 296
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_position"
+offset = 320
+type = "u32"
+source = "spec"
+anchor = "| 320 | `Double Value Object` miter position code |"
+
+[[record.gap]]
+offset = 324
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_type_1"
+offset = 348
+type = "u32"
+source = "spec"
+anchor = "| 348 | `Double Value Object` first miter type code |"
+
+[[record.gap]]
+offset = 352
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_type_2"
+offset = 376
+type = "u32"
+source = "spec"
+anchor = "| 376 | `Double Value Object` second miter type code |"
+
+[[record.gap]]
+offset = 380
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_side_1"
+offset = 404
+type = "u32"
+source = "spec"
+anchor = "| 404 | `Double Value Object` first miter side code |"
+
+[[record.gap]]
+offset = 408
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_side_2"
+offset = 432
+type = "u32"
+source = "spec"
+anchor = "| 432 | `Double Value Object` second miter side code |"
+
+[[record.gap]]
+offset = 436
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_value_kind_1"
+offset = 460
+type = "u32"
+source = "spec"
+anchor = "| 460 | `Double Value Object` kind code of the first miter angle |"
+
+[[record.gap]]
+offset = 464
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_value_kind_2"
+offset = 488
+type = "u32"
+source = "spec"
+anchor = "| 488 | `Double Value Object` kind code of the second miter angle |"
+
+[[record.gap]]
+offset = 492
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_angle_1"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "| 516 | `Double Value Object` first miter angle |"
+
+[[record.gap]]
+offset = 520
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_angle_2"
+offset = 544
+type = "u32"
+source = "spec"
+anchor = "| 544 | `Double Value Object` second miter angle |"
+
+[[record.gap]]
+offset = 548
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_cut_type"
+offset = 572
+type = "u32"
+source = "spec"
+anchor = "| 572 | `Double Value Object` miter cut type code |"
+
+[[record.gap]]
+offset = 576
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_method"
+offset = 628
+type = "u32"
+source = "spec"
+anchor = "| 628 | `Double Value Object` bend method |"
+
+[[record.gap]]
+offset = 632
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_deduction"
+offset = 656
+type = "u32"
+source = "spec"
+anchor = "| 656 | `Double Value Object` bend deduction |"
+
+[[record.gap]]
+offset = 660
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_allowance"
+offset = 684
+type = "u32"
+source = "spec"
+anchor = "| 684 | `Double Value Object` bend allowance |"
 
 [[record]]
 name = "unfold_slots"
@@ -7537,12 +7705,24 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/corner.rs"
 section = "15.7"
 anchor = "`JMCloseCornerAssocFunction`"
-size = 276
+size = 424
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 124
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "edge"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the `CLSID_JMTopologyProxy` selection of the corner |"
+
+[[record.gap]]
+offset = 72
+size = 52
 note = "Other feature fields."
 
 [[record.field]]
@@ -7599,6 +7779,42 @@ offset = 272
 type = "u32"
 source = "spec"
 anchor = "| 272 | `Double Value Object` overlap ratio |"
+
+[[record.gap]]
+offset = 276
+size = 88
+note = "Other feature fields."
+
+[[record.field]]
+name = "offset"
+offset = 364
+type = "u32"
+source = "spec"
+anchor = "| 364 | `Double Value Object` relief offset |"
+
+[[record.gap]]
+offset = 368
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "angle"
+offset = 392
+type = "u32"
+source = "spec"
+anchor = "| 392 | `Double Value Object` cut angle |"
+
+[[record.gap]]
+offset = 396
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "side"
+offset = 420
+type = "u32"
+source = "spec"
+anchor = "| 420 | `Double Value Object` square side |"
 
 [[record]]
 name = "helix_options"
@@ -10660,3 +10876,324 @@ offset = 408
 type = "u32"
 source = "spec"
 anchor = "point count `n`\n(`u32`) at offset 408"
+
+[[record]]
+name = "attached_contour_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/attached_contour.rs"
+section = "15.8"
+anchor = "`JMContourFlangeFunction`"
+size = 972
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the `CLSID_JProfile` open profile (§5.3) |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "edge"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | the `CLSID_JMTopologyProxy` first edge (§7.6) |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness_side"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | `Double Value Object` thickness side |"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "| 152 | `Double Value Object` sheet thickness |"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "| 180 | `Double Value Object` extent kind |"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "projection_side"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "| 208 | `Double Value Object` projection side |"
+
+[[record.gap]]
+offset = 212
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "distance"
+offset = 236
+type = "u32"
+source = "spec"
+anchor = "| 236 | `CLSID_JDim` extent distance |"
+
+[[record.gap]]
+offset = 240
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "radius"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 | `Double Value Object` inside bend radius |"
+
+[[record.gap]]
+offset = 268
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "neutral_factor"
+offset = 292
+type = "u32"
+source = "spec"
+anchor = "| 292 | `Double Value Object` neutral factor |"
+
+[[record.gap]]
+offset = 296
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_type"
+offset = 348
+type = "u32"
+source = "spec"
+anchor = "| 348 | `Double Value Object` relief type |"
+
+[[record.gap]]
+offset = 352
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_width"
+offset = 376
+type = "u32"
+source = "spec"
+anchor = "| 376 | `Double Value Object` relief width |"
+
+[[record.gap]]
+offset = 380
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_length"
+offset = 404
+type = "u32"
+source = "spec"
+anchor = "| 404 | `Double Value Object` relief length |"
+
+[[record.gap]]
+offset = 408
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "corner_relief"
+offset = 432
+type = "u32"
+source = "spec"
+anchor = "| 432 | `Double Value Object` corner relief kind |"
+
+[[record.gap]]
+offset = 436
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_position"
+offset = 460
+type = "u32"
+source = "spec"
+anchor = "| 460 | `Double Value Object` miter position code |"
+
+[[record.gap]]
+offset = 464
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_type_1"
+offset = 488
+type = "u32"
+source = "spec"
+anchor = "| 488 | `Double Value Object` first miter type code |"
+
+[[record.gap]]
+offset = 492
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_type_2"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "| 516 | `Double Value Object` second miter type code |"
+
+[[record.gap]]
+offset = 520
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_side_1"
+offset = 544
+type = "u32"
+source = "spec"
+anchor = "| 544 | `Double Value Object` first miter side code |"
+
+[[record.gap]]
+offset = 548
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_side_2"
+offset = 572
+type = "u32"
+source = "spec"
+anchor = "| 572 | `Double Value Object` second miter side code |"
+
+[[record.gap]]
+offset = 576
+size = 80
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_angle_1"
+offset = 656
+type = "u32"
+source = "spec"
+anchor = "| 656 | `Double Value Object` first miter angle |"
+
+[[record.gap]]
+offset = 660
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "miter_angle_2"
+offset = 684
+type = "u32"
+source = "spec"
+anchor = "| 684 | `Double Value Object` second miter angle |"
+
+[[record.gap]]
+offset = 688
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "more_edges"
+offset = 740
+type = "u32"
+source = "spec"
+anchor = "| 740 | the `CLSID_JMTopologyProxy` further edges (§7.6) |"
+
+[[record.gap]]
+offset = 744
+size = 84
+note = "Other feature fields."
+
+[[record.field]]
+name = "corner_treatment"
+offset = 828
+type = "u32"
+source = "spec"
+anchor = "| 828 | `Double Value Object` corner treatment code |"
+
+[[record.gap]]
+offset = 832
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "corner_gap"
+offset = 884
+type = "u32"
+source = "spec"
+anchor = "| 884 | `Double Value Object` corner gap |"
+
+[[record.gap]]
+offset = 888
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_method"
+offset = 912
+type = "u32"
+source = "spec"
+anchor = "| 912 | `Double Value Object` bend method |"
+
+[[record.gap]]
+offset = 916
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_deduction"
+offset = 940
+type = "u32"
+source = "spec"
+anchor = "| 940 | `Double Value Object` bend deduction |"
+
+[[record.gap]]
+offset = 944
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_allowance"
+offset = 968
+type = "u32"
+source = "spec"
+anchor = "| 968 | `Double Value Object` bend allowance |"

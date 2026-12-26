@@ -76,6 +76,7 @@ const METHOD_BEND_DEDUCTION: f64 = 1.0;
 const METHOD_BEND_ALLOWANCE: f64 = 2.0;
 
 type Variables = [Option<f64>; SLOTS];
+pub(crate) type VariableObjects = [Option<u32>; SLOTS];
 
 fn rule_id() -> SheetMetalRuleId {
     SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
@@ -108,6 +109,7 @@ fn decode_key(key: u32) -> Option<TableKey> {
 
 struct Table {
     sheet_metal: Variables,
+    objects: VariableObjects,
     density: Option<(f64, u16)>,
 }
 
@@ -130,6 +132,7 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
         ));
     }
     let mut found: Variables = [None; SLOTS];
+    let mut objects = [None; SLOTS];
     let mut density = None;
     let mut seen_physical = 0_u32;
     for ordinal in 0..count {
@@ -168,6 +171,7 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
                 let Some(slot) = found.get_mut(id) else {
                     continue;
                 };
+                objects[id] = Some(object);
                 if slot.replace(value).is_some() {
                     return Err(format!("sheet-metal key {key:#x} is listed twice"));
                 }
@@ -177,6 +181,7 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
     }
     Ok(Table {
         sheet_metal: found,
+        objects,
         density,
     })
 }
@@ -673,7 +678,26 @@ fn code_of(value: f64) -> Option<i64> {
         .map(i64::from)
 }
 
+pub(crate) fn document_variables<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Result<VariableObjects, CodecError> {
+    let Some(entry) = snapshot.stream(STREAM) else {
+        return Ok([None; SLOTS]);
+    };
+    let stream = match snapshot.open(ctx, entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok([None; SLOTS]),
+    };
+    Ok(read_table(stream.window())
+        .map(|table| table.objects)
+        .unwrap_or([None; SLOTS]))
+}
+
+pub(crate) mod attached_contour;
 pub(crate) mod contour;
+mod contour_controls;
 pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod hem;
