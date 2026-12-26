@@ -35,9 +35,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -56,7 +54,7 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             return false;
         };
         held.insert(limit.group_record_index)
-            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && group.extrude_face_role().is_some()
             && matches!(group.members(), [member] if member.value == limit.record_index)
             && group.frame.auxiliary_records.len() == 2
             && !limit.own.is_same_occurrence(&limit.target)

@@ -2633,14 +2633,15 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
     ) -> Option<PlaneValue> {
         if let Some(limit) = Self::limit_face(scope, group) {
-            self.limit_reach(limit, None)?;
-            let placement = limit.target.placement_in(&limit.own)?;
-            let plane = plane_outward(&limit.face)?;
-            return Some(PlaneValue {
-                origin: placement.apply_point(plane.origin.get())?,
-                normal: placement.apply_unit_normal(plane.normal)?,
-                x_axis: placement.apply_unit_normal(plane.x_axis)?,
-            });
+            if self.limit_reach(limit, None).is_some() {
+                let placement = limit.target.placement_in(&limit.own)?;
+                let plane = plane_outward(&limit.face)?;
+                return Some(PlaneValue {
+                    origin: placement.apply_point(plane.origin.get())?,
+                    normal: placement.apply_unit_normal(plane.normal)?,
+                    x_axis: placement.apply_unit_normal(plane.x_axis)?,
+                });
+            }
         }
         let [member] = group.members() else {
             return None;

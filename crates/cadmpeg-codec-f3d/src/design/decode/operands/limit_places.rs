@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components that the termination and profile groups of an Extrude, and
-//! the operand groups of the other features that sweep a profile, name
+//! The components that the start, termination and profile groups of an Extrude,
+//! and the operand groups of the other features that sweep a profile, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 use std::collections::hash_map::Entry;
@@ -32,9 +32,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 /// Bytes of one row-major 4 x 4 f64 matrix.
@@ -47,6 +45,7 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
+/// The two places of a start or termination group that selects a face in another
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
@@ -65,10 +64,12 @@ impl LimitPlaces {
 
 #[derive(Debug, Default)]
 pub(crate) struct GroupPlaces {
+    /// The places of each start or termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
 }
 
+/// The places of each start or termination group with one member whose two locators name
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
@@ -146,8 +147,7 @@ pub(crate) fn selects_operand(group: &DesignConstructionOperandGroup) -> bool {
 }
 
 fn selects_limit(group: &DesignConstructionOperandGroup) -> bool {
-    group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
-        && group.members().len() == 1
+    group.extrude_face_role().is_some() && group.members().len() == 1
 }
 
 pub(crate) fn selects_profile(group: &DesignConstructionOperandGroup) -> bool {
@@ -185,6 +185,8 @@ impl<'a> Reader<'a> {
         }))
     }
 
+    /// different ones: two occurrences for a start or termination group, two
+    /// components for the other groups. `operand` is whether a scope that
     fn group(
         &self,
         group: &DesignConstructionOperandGroup,
