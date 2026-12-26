@@ -101,6 +101,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+#[cfg(test)]
 use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -513,8 +514,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
         ir,
         records,
         walk,
-        scope,
-        (tails, &owned),
+        (scope, tails, &owned),
         run,
         &mut scope_index,
     )?;
@@ -557,8 +557,7 @@ pub(crate) fn add_owned_states(
             ir,
             records,
             walk,
-            scope,
-            (tails, owned),
+            (scope, tails, owned),
             run,
             &mut scope_index,
         )
@@ -635,14 +634,12 @@ struct Attempt {
     projection: PreparedScopeProjection,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attempt(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
-    scope: &Scope,
-    (tails, owned): (&Tails<'_>, &owned::Items<'_>),
+    (scope, tails, owned): (&Scope, &Tails<'_>, &owned::Items<'_>),
     (workers, shared_ids): (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
 ) -> Result<(BTreeMap<usize, String>, Attempt), CodecError> {
@@ -3727,6 +3724,7 @@ impl<'r> Reader<'r, '_> {
                 outer_workers.max(1)
             };
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
+            let active_pool = crate::history::archive_pool::active_pool();
 
             if use_heavy_first {
                 let heavy_work = reader.work.remaining();
@@ -3739,30 +3737,35 @@ impl<'r> Reader<'r, '_> {
                     &heavy_indices,
                     |&index| u64_from_index(histories[index].blob.len()),
                     |ctx, &index| {
-                        active_outer.fetch_add(1, Relaxed);
-                        let _guard = OuterGuard(&active_outer);
-                        let reader = stored_states::StateReader::with_budget(
-                            ir.tolerances,
-                            WorkBudget::drawing_from(&heavy_state_pool, heavy_work),
-                        );
-                        let revision = Rc::new(WorkBudget::drawing_from(
-                            &heavy_revision_pool,
-                            heavy_revisions,
-                        ));
-                        let result = read(
-                            ctx,
-                            &reader,
-                            &revision,
-                            index,
-                            Reach(heavy_shared.load(Relaxed)),
-                            Some(&heavy_shared),
-                            heavy_inner_workers,
+                        crate::history::archive_pool::with_optional_active_pool(
+                            active_pool.as_ref(),
+                            || {
+                                active_outer.fetch_add(1, Relaxed);
+                                let _guard = OuterGuard(&active_outer);
+                                let reader = stored_states::StateReader::with_budget(
+                                    ir.tolerances,
+                                    WorkBudget::drawing_from(&heavy_state_pool, heavy_work),
+                                );
+                                let revision = Rc::new(WorkBudget::drawing_from(
+                                    &heavy_revision_pool,
+                                    heavy_revisions,
+                                ));
+                                let result = read(
+                                    ctx,
+                                    &reader,
+                                    &revision,
+                                    index,
+                                    Reach(heavy_shared.load(Relaxed)),
+                                    Some(&heavy_shared),
+                                    heavy_inner_workers,
+                                )
+                                .ok()?;
+                                if reader.work.exhausted() || revision.exhausted() {
+                                    return None;
+                                }
+                                Some((result, reader.work.consumed(), revision.consumed()))
+                            },
                         )
-                        .ok()?;
-                        if reader.work.exhausted() || revision.exhausted() {
-                            return None;
-                        }
-                        Some((result, reader.work.consumed(), revision.consumed()))
                     },
                 );
                 let mut heavy_pending = heavy_forks.into_iter();
@@ -3792,38 +3795,46 @@ impl<'r> Reader<'r, '_> {
                             wave_slice,
                             |&index| u64_from_index(histories[index].blob.len()),
                             |ctx, &index| {
-                                active_outer.fetch_add(1, Relaxed);
-                                let _guard = OuterGuard(&active_outer);
-                                let reader = stored_states::StateReader::with_budget(
-                                    ir.tolerances,
-                                    WorkBudget::drawing_from(&state_pool, work),
-                                );
-                                let revision =
-                                    Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
-                                let active = active_outer.load(Relaxed).max(1);
-                                let item_workers =
-                                    if active < outer_workers && wave_slice.len() < outer_workers {
-                                        (outer_workers / active).clamp(1, 4)
-                                    } else {
-                                        1
-                                    };
-                                let result = read(
-                                    ctx,
-                                    &reader,
-                                    &revision,
-                                    index,
-                                    Reach(shared.load(Relaxed)),
-                                    Some(&shared),
-                                    item_workers,
+                                crate::history::archive_pool::with_optional_active_pool(
+                                    active_pool.as_ref(),
+                                    || {
+                                        active_outer.fetch_add(1, Relaxed);
+                                        let _guard = OuterGuard(&active_outer);
+                                        let reader = stored_states::StateReader::with_budget(
+                                            ir.tolerances,
+                                            WorkBudget::drawing_from(&state_pool, work),
+                                        );
+                                        let revision = Rc::new(WorkBudget::drawing_from(
+                                            &revision_pool,
+                                            revisions,
+                                        ));
+                                        let active = active_outer.load(Relaxed).max(1);
+                                        let item_workers = if active < outer_workers
+                                            && wave_slice.len() < outer_workers
+                                        {
+                                            (outer_workers / active).clamp(1, 4)
+                                        } else {
+                                            1
+                                        };
+                                        let result = read(
+                                            ctx,
+                                            &reader,
+                                            &revision,
+                                            index,
+                                            Reach(shared.load(Relaxed)),
+                                            Some(&shared),
+                                            item_workers,
+                                        )
+                                        .ok()?;
+                                        if reader.work.exhausted() || revision.exhausted() {
+                                            return None;
+                                        }
+                                        if !result.cancelled {
+                                            shared.fetch_min(result.stop, Relaxed);
+                                        }
+                                        Some((result, reader.work.consumed(), revision.consumed()))
+                                    },
                                 )
-                                .ok()?;
-                                if reader.work.exhausted() || revision.exhausted() {
-                                    return None;
-                                }
-                                if !result.cancelled {
-                                    shared.fetch_min(result.stop, Relaxed);
-                                }
-                                Some((result, reader.work.consumed(), revision.consumed()))
                             },
                         );
                         let done = forks.len() == wave_slice.len();
@@ -3910,39 +3921,48 @@ impl<'r> Reader<'r, '_> {
                         &indices[start..end],
                         |&index| u64_from_index(histories[index].blob.len()),
                         |ctx, &index| {
-                            active_outer.fetch_add(1, Relaxed);
-                            let _guard = OuterGuard(&active_outer);
-                            let reader = stored_states::StateReader::with_budget(
-                                ir.tolerances,
-                                WorkBudget::drawing_from(&state_pool, work),
-                            );
-                            let revision =
-                                Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
-                            let active = active_outer.load(Relaxed).max(1);
-                            let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
-                                heavy_inner_workers
-                            } else if active < outer_workers && end - start < outer_workers {
-                                (outer_workers / active).clamp(1, 4)
-                            } else {
-                                1
-                            };
-                            let result = read(
-                                ctx,
-                                &reader,
-                                &revision,
-                                index,
-                                Reach(shared.load(Relaxed)),
-                                Some(&shared),
-                                item_workers,
+                            crate::history::archive_pool::with_optional_active_pool(
+                                active_pool.as_ref(),
+                                || {
+                                    active_outer.fetch_add(1, Relaxed);
+                                    let _guard = OuterGuard(&active_outer);
+                                    let reader = stored_states::StateReader::with_budget(
+                                        ir.tolerances,
+                                        WorkBudget::drawing_from(&state_pool, work),
+                                    );
+                                    let revision = Rc::new(WorkBudget::drawing_from(
+                                        &revision_pool,
+                                        revisions,
+                                    ));
+                                    let active = active_outer.load(Relaxed).max(1);
+                                    let item_workers = if histories[index].blob.len() >= HEAVY_BYTES
+                                    {
+                                        heavy_inner_workers
+                                    } else if active < outer_workers && end - start < outer_workers
+                                    {
+                                        (outer_workers / active).clamp(1, 4)
+                                    } else {
+                                        1
+                                    };
+                                    let result = read(
+                                        ctx,
+                                        &reader,
+                                        &revision,
+                                        index,
+                                        Reach(shared.load(Relaxed)),
+                                        Some(&shared),
+                                        item_workers,
+                                    )
+                                    .ok()?;
+                                    if reader.work.exhausted() || revision.exhausted() {
+                                        return None;
+                                    }
+                                    if !result.cancelled {
+                                        shared.fetch_min(result.stop, Relaxed);
+                                    }
+                                    Some((result, reader.work.consumed(), revision.consumed()))
+                                },
                             )
-                            .ok()?;
-                            if reader.work.exhausted() || revision.exhausted() {
-                                return None;
-                            }
-                            if !result.cancelled {
-                                shared.fetch_min(result.stop, Relaxed);
-                            }
-                            Some((result, reader.work.consumed(), revision.consumed()))
                         },
                     );
                     let complete = forks.len() == end - start;
@@ -4508,6 +4528,7 @@ fn geometry_id_set(topology: &Topology) -> PackedIdSet {
 }
 
 const DIGEST_CACHE_ENTRY_MAX_BYTES: usize = 64 * 1024;
+// resource-cap: MAX_DIGEST_CACHE_BYTES = N
 const MAX_DIGEST_CACHE_BYTES: usize = 16 << 20;
 
 const RETAIN_SMBH_HISTORIES_LIMIT: usize = 4;
@@ -4532,10 +4553,8 @@ impl Default for DigestCache {
     }
 }
 
-fn digest_entry_bytes(id_len: usize, payload_len: usize, digest_len: usize) -> usize {
-    id_len
-        .saturating_add(payload_len)
-        .saturating_add(digest_len)
+fn digest_entry_bytes(id_len: usize, payload_len: usize, digest_len: usize) -> Option<usize> {
+    id_len.checked_add(payload_len)?.checked_add(digest_len)
 }
 
 impl DigestCache {
@@ -4571,7 +4590,9 @@ impl DigestCache {
             }
         }
         let digest = cadmpeg_ir::hash::sha256_hex(bytes);
-        let entry_bytes = digest_entry_bytes(id.len(), bytes.len(), digest.len());
+        let Some(entry_bytes) = digest_entry_bytes(id.len(), bytes.len(), digest.len()) else {
+            return digest;
+        };
         if entry_bytes > self.inner.cap_bytes {
             return digest;
         }
@@ -4586,13 +4607,16 @@ impl DigestCache {
                 return existing_digest.clone();
             }
             let old_bytes =
-                digest_entry_bytes(id.len(), existing_bytes.len(), existing_digest.len());
-            let next_total = current_total
-                .saturating_sub(old_bytes)
-                .saturating_add(entry_bytes);
-            if next_total <= self.inner.cap_bytes {
-                guard.insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
-                self.inner.total_bytes.store(next_total, Relaxed);
+                digest_entry_bytes(id.len(), existing_bytes.len(), existing_digest.len())
+                    .unwrap_or(0);
+            if let Some(next_total) = current_total
+                .checked_sub(old_bytes)
+                .and_then(|base| base.checked_add(entry_bytes))
+            {
+                if next_total <= self.inner.cap_bytes {
+                    guard.insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+                    self.inner.total_bytes.store(next_total, Relaxed);
+                }
             }
         } else if current_total
             .checked_add(entry_bytes)
@@ -5191,14 +5215,17 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             }
         }
     }
+    let active_pool = crate::history::archive_pool::active_pool();
     let ids = Schedule::default().map(blobs.len(), |at| {
-        let blob = &blobs[at];
-        if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
-            return Some(states.clone());
-        }
-        blob.with_blob(|b| Ok(stored_states::state_ids(b)))
-            .ok()
-            .flatten()
+        crate::history::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+            let blob = &blobs[at];
+            if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
+                return Some(states.clone());
+            }
+            blob.with_blob(|b| Ok(stored_states::state_ids(b)))
+                .ok()
+                .flatten()
+        })
     });
     let mut out = Vec::new();
     for (mut blob, states) in blobs.into_iter().zip(ids) {

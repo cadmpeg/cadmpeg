@@ -34,7 +34,9 @@ pub(crate) struct DefinitionPayload {
     nominal_size: String,
     designation: String,
     standard: String,
-    controls: [u32; 6],
+    controls_prefix: [u32; 4],
+    control_text: String,
+    controls_suffix: u32,
     class: String,
     values: [String; 8],
 }
@@ -53,7 +55,9 @@ pub(crate) fn parse(
     let nominal_size = cursor.utf16(ctx, "thread nominal size")?;
     let designation = cursor.utf16(ctx, "thread designation")?;
     let standard = cursor.utf16(ctx, "thread standard")?;
-    let controls = cursor.u32_array("thread definition controls")?;
+    let controls_prefix = cursor.u32_array("thread definition controls prefix")?;
+    let control_text = cursor.utf16(ctx, "thread definition control text")?;
+    let controls_suffix = cursor.u32("thread definition controls suffix")?;
     let class = cursor.utf16(ctx, "thread class")?;
     let values = [
         cursor.utf16(ctx, "thread table value 0")?,
@@ -72,7 +76,9 @@ pub(crate) fn parse(
         nominal_size,
         designation,
         standard,
-        controls,
+        controls_prefix,
+        control_text,
+        controls_suffix,
         class,
         values,
     })
@@ -228,9 +234,10 @@ fn definition<'a>(
 
 impl DefinitionPayload {
     fn sizing(&self) -> Option<Sizing> {
-        let [zero, form, a, b, c, d] = self.controls;
+        let [zero, form, a, b] = self.controls_prefix;
         if !sizing_version_supported(self.save_version_major)
-            || [zero, a, b, c, d] != [0; 5]
+            || [zero, a, b, self.controls_suffix] != [0; 4]
+            || !self.control_text.is_empty()
             || (self.save_version_major == 21
                 && (self.standard != "ANSI Metric M Profile" || !matches!(form, 0x10ea | 0x10ee)))
         {
