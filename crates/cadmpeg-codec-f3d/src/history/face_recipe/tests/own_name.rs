@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::ids::brep_face_id;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 fn own_name(operand: &DesignFaceOperand, topology: &AsmHistoricalTopology) -> Option<i64> {
     FaceRecipeIndex::new(topology)
@@ -54,6 +54,26 @@ fn the_comparison_of_named_faces_stops_at_its_work_limit() {
         &WorkBudget::new(1),
     );
     assert!(matches!(read, Err(BudgetExhausted)));
+}
+
+#[test]
+fn a_deleted_face_that_a_recipe_names_alone_needs_no_further_work() {
+    let mut topology = tetrahedron_topology();
+    topology.persistent_subentity_tags = vec![face_name_tag(100, "face0", &[0])].into();
+    let operand = changed_boundary_operand();
+    let index = FaceRecipeIndex::new(&topology);
+    let work = (1..10_000)
+        .find(|&work| {
+            let work = WorkBudget::new(work);
+            index.resolve_own_name(&operand, &topology, &work).is_ok()
+        })
+        .unwrap();
+    for (deleted, sole) in [(100, true), (101, false)] {
+        let deleted = HashSet::from([deleted]);
+        let work = WorkBudget::new(work);
+        let read = index.resolve_deleted_own_name(&operand, &topology, &deleted, &work);
+        assert!(matches!(read, Ok(Some((100, found))) if found == sole));
+    }
 }
 
 #[test]

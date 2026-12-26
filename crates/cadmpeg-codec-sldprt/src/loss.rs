@@ -451,6 +451,9 @@ pub(crate) enum SldprtLossCode {
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
+    /// Wraps whose kind byte is `0`, taken to raise the sketch: the application
+    /// has three kinds, and the other two have their own bytes.
+    DesignWrapKindAssumed,
     DesignBodyRetentionAssumed,
     DesignExtrudeSecondDepthAssumed,
     DesignExtrudeReversalTravelDiffers,
@@ -468,6 +471,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// A dimension takes a parameter of its name that no feature object holds.
+    DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
@@ -500,6 +505,9 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// Drafts whose pull the decoder takes to run along the normal of the plane
+    /// or the face that gives it.
+    DesignDraftPullSenseAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -940,6 +948,7 @@ impl SldprtLossCode {
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
+            Self::DesignWrapKindAssumed => "design.wrap-kind-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -957,6 +966,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
@@ -978,6 +988,7 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1330,6 +1341,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -1346,6 +1358,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1367,6 +1380,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1572,6 +1586,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -1588,6 +1603,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1609,6 +1625,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2241,6 +2258,7 @@ mod tests {
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",
+                "design.wrap-kind-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
@@ -2257,6 +2275,7 @@ mod tests {
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
@@ -2278,6 +2297,7 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-pull-sense-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

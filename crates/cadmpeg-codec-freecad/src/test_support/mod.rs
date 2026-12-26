@@ -5,6 +5,7 @@ use cadmpeg_core::serde_erase::json;
 
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
+pub(crate) mod two_point_line;
 
 pub(crate) fn recipe(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

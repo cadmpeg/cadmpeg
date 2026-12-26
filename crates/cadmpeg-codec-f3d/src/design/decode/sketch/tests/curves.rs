@@ -293,6 +293,12 @@ fn a_curve_construction_flag_stays_within_its_primary_frame() {
             .count(),
         1
     );
+    for loss in losses.iter().filter(|loss| {
+        loss.code == crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()
+    }) {
+        assert!(loss.message.contains(&curves[0].id));
+        assert!(!loss.message.contains(&curves[1].id));
+    }
 }
 
 #[test]
@@ -320,10 +326,8 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(fixed_losses.len(), 1, "{losses:?}");
-    let scope = cadmpeg_f3d_native::ids::native_scope("Design/BulkStream.dat");
-    assert!(fixed_losses[0]
-        .message
-        .starts_with(&format!("1 sketch curve(s) in {scope} store")));
+    assert!(fixed_losses[0].message.contains(&curves[1].id));
+    assert!(!fixed_losses[0].message.contains(&curves[0].id));
 }
 
 #[test]
@@ -360,6 +364,9 @@ fn a_fixed_byte_with_another_display_colour_keeps_its_assumed_loss() {
             let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
             let expected = code.kind();
             assert_eq!(codes, if charged { vec![&expected] } else { vec![] });
+            for loss in &losses {
+                assert!(loss.message.contains(&curves[0].id));
+            }
         }
     }
 }
@@ -773,4 +780,26 @@ fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
     assert_eq!(curves[0].construction, Some(true));
     assert_eq!(curves[1].construction, Some(false));
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn an_open_construction_value_names_the_curve_it_assumes() {
+    let mut bytes = curve_record(41);
+    bytes.extend_from_slice(&curve_members_bytes(9, &[10, 11], &[], 2, 0, 1));
+    let (curves, losses, given_up) = decode_curve_records(
+        &bytes,
+        super::super::CURRENT_SKETCH_LINE_TYPE,
+        Some(9),
+        &[(41, 0)],
+    );
+    assert!(given_up.is_empty());
+    assert_eq!(curves[0].construction, Some(false));
+    let [loss] = losses.as_slice() else {
+        panic!("one construction loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()
+    );
+    assert!(loss.message.contains(&curves[0].id));
 }

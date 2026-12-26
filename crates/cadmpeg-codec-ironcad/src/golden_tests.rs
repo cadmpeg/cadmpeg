@@ -59,7 +59,19 @@ fn golden_output_is_deterministic() {
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let inputs = inputs();
-    let summary =
-        cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&IronCadCodec, &inputs);
+    let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full_omitting(
+        &IronCadCodec,
+        &inputs,
+        // A stored state is a design record, so a geometry decode holds no
+        // attribute of one.
+        |_, _, full_outside| {
+            if let Some(attributes) = full_outside
+                .pointer_mut("/model/attributes")
+                .and_then(|attributes| attributes.as_array_mut())
+            {
+                attributes.retain(|attribute| attribute.pointer("/target/state").is_none());
+            }
+        },
+    );
     assert_eq!(summary.cut, inputs.len(), "{summary:?}");
 }
