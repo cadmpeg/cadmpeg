@@ -736,6 +736,43 @@ impl WalkedEntity {
     }
 }
 
+/// The motion of a move or copy of bodies, and where its data object starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedBodyMove {
+    pub(crate) at: usize,
+    pub(crate) motion: BodyMotion,
+}
+
+/// The motion that the transform block of a move or copy of bodies states, in metres and radians.
+/// A point *p* goes to *pR* + *t* with the rotation *R* and the shift *t*.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BodyMotion {
+    /// The rows of the rotation, which multiplies a row vector from the right.
+    pub(crate) rotation: [[f64; 3]; 3],
+    /// The shift after the rotation.
+    pub(crate) shift_m: [f64; 3],
+    /// The center of the bodies, through which the axes of the turns run unless the feature names
+    /// a point or a line.
+    pub(crate) center_m: [f64; 3],
+    /// The turns about axes along x, y and z.
+    pub(crate) angles: [f64; 3],
+    /// The move along x, y and z.
+    pub(crate) delta_m: [f64; 3],
+    /// The number of copies, where the feature copies the bodies.
+    pub(crate) copies: Option<u32>,
+    /// The point or the line that the feature turns about, where it names one.
+    pub(crate) reference: Option<TurnReference>,
+}
+
+/// The point or the line that a move or copy of bodies turns about.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TurnReference {
+    /// Whether it is a line.
+    pub(crate) line: bool,
+    /// What it names.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedList {
     pub(crate) at: usize,
@@ -926,6 +963,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) lines: Vec<WalkedLine>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The motions of the moves and copies of bodies read, in stream order.
+    pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
     pub(crate) turn_ends: Vec<(usize, u32)>,
     /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
@@ -1087,6 +1126,7 @@ pub(crate) struct Snapshot {
     lines: usize,
     thread_values: usize,
     thin_walls: usize,
+    body_moves: usize,
     turn_ends: usize,
     surface_turns: usize,
     chamfers: usize,
@@ -1187,6 +1227,7 @@ impl<'b> Reader<'b> {
             lines: Vec::new(),
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            body_moves: Vec::new(),
             turn_ends: Vec::new(),
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
@@ -1328,6 +1369,7 @@ impl<'b> Reader<'b> {
             lines: self.lines.len(),
             thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
+            body_moves: self.body_moves.len(),
             turn_ends: self.turn_ends.len(),
             surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
@@ -1417,6 +1459,7 @@ impl<'b> Reader<'b> {
         self.lines.truncate(snapshot.lines);
         self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
+        self.body_moves.truncate(snapshot.body_moves);
         self.turn_ends.truncate(snapshot.turn_ends);
         self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);

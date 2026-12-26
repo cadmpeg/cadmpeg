@@ -27,10 +27,11 @@ use crate::pmdc::{
     PmDcReference, PmDcReferenceList,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{push_record, Located, RecordPayload};
+use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
 
+pub(crate) mod block;
 pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
 pub(crate) mod curve;
@@ -190,6 +191,7 @@ const CIRCLE_STATE_ARC: u8 = 0;
 const CIRCLE_STATE_FULL: u8 = 1;
 
 pub(crate) mod member_curve;
+pub(crate) mod pattern;
 pub(crate) mod spline;
 pub(crate) mod stored_curve;
 
@@ -294,6 +296,9 @@ pub(crate) struct SketchInventory {
     pub(crate) edge_items: Vec<Located<projection::EdgeItemPayload>>,
     pub(crate) selector_sources: Vec<Located<projection::SelectorSourcePayload>>,
     pub(crate) text_members: Vec<text::TextMember>,
+    pub(crate) patterns: Vec<pattern::PmDcSketchPattern>,
+    pub(crate) block_definitions: Vec<block::PmDcBlockDefinition>,
+    pub(crate) block_folders: Vec<crate::record_identity::RecordIdentity>,
     pub(crate) issues: Vec<RecordIssue>,
 }
 
@@ -483,6 +488,9 @@ pub(crate) struct SketchProjection {
     pub(crate) relation_map_native: usize,
     pub(crate) relation_parameter_native: usize,
     pub(crate) native_spline_points: usize,
+    /// Native identifiers of the entity records without a curve that a
+    /// neutral relation or entity states in full.
+    pub(crate) stated_records: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -797,6 +805,9 @@ pub(crate) fn inventory(
         edge_items: Vec::new(),
         selector_sources: Vec::new(),
         text_members: Vec::new(),
+        patterns: Vec::new(),
+        block_definitions: Vec::new(),
+        block_folders: Vec::new(),
         issues: Vec::new(),
     };
     for segment in &document.segments {
@@ -810,6 +821,17 @@ pub(crate) fn inventory(
             continue;
         };
         for record in &table.records {
+            if segment.kind == SegmentKind::PmDc && record.type_id == block::FOLDER_TYPE {
+                push_identity(
+                    ctx,
+                    &mut inventory.block_folders,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc sketch block folder",
+                )?;
+                continue;
+            }
             if text::is_text_member_type(record.type_id) {
                 ctx.charge_entities(1, "admit Inventor PmDc sketch text member")?;
                 inventory.text_members.push(text::TextMember {
@@ -988,6 +1010,36 @@ pub(crate) fn inventory(
                         Err(CodecError::NotImplemented(_)) => continue,
                         Err(error) => Err(error),
                     }
+                }
+                SketchRecordTag::Pattern => match pattern::parse(record.payload, version) {
+                    Ok(value) => push_record(
+                        ctx,
+                        &mut inventory.patterns,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc sketch pattern record",
+                    ),
+                    Err(CodecError::NotImplemented(_)) => continue,
+                    Err(error) => Err(error),
+                },
+                SketchRecordTag::BlockDefinition => {
+                    // The block definitions of an assembly sketch stay native.
+                    if segment.kind != SegmentKind::PmDc {
+                        continue;
+                    }
+                    block::parse_definition(record.payload, version).and_then(|value| {
+                        push_record(
+                            ctx,
+                            &mut inventory.block_definitions,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor PmDc sketch block definition record",
+                        )
+                    })
                 }
                 SketchRecordTag::Constraint(constraint) => {
                     parse_constraint(constraint, record.payload, version).and_then(|value| {
@@ -1178,6 +1230,8 @@ enum SketchRecordTag {
     ProjectionLink,
     EdgeItem,
     SelectorSource,
+    Pattern,
+    BlockDefinition,
     Entity(SketchEntityTag),
     Constraint(SketchConstraintTag),
 }
@@ -1193,6 +1247,8 @@ impl SketchRecordTag {
             projection::TYPE => Some(Self::ProjectionLink),
             projection::EDGE_ITEM_TYPE => Some(Self::EdgeItem),
             crate::feature::edge_selection::SELECTOR_TYPE => Some(Self::SelectorSource),
+            pattern::TYPE => Some(Self::Pattern),
+            block::DEFINITION_TYPE => Some(Self::BlockDefinition),
             _ => SketchEntityTag::from_type_id(type_id)
                 .map(Self::Entity)
                 .or_else(|| SketchConstraintTag::from_type_id(type_id).map(Self::Constraint)),
@@ -1836,6 +1892,15 @@ pub(crate) fn project(
         })
         .filter(|key| !polygons.line_relations.contains(key))
         .collect::<HashSet<_>>();
+    let block_definitions = unique_index(inventory.block_definitions.iter().map(|record| {
+        (
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            ),
+            record,
+        )
+    }));
     let circle_parameter_keys = circle_parameter::admitted_keys(inventory);
     let text_keys = inventory
         .text_members
@@ -1901,6 +1966,28 @@ pub(crate) fn project(
             ordinals,
         );
     }
+    let block_members = inventory
+        .block_definitions
+        .iter()
+        .map(|definition| {
+            definition
+                .entities
+                .references()
+                .iter()
+                .filter_map(|reference| reference.record_ordinal())
+                .collect::<HashSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    for (definition, ordinals) in inventory.block_definitions.iter().zip(&block_members) {
+        members_by_key.insert(
+            (
+                definition.identity.segment_token.as_str(),
+                definition.identity.record_ordinal,
+            ),
+            ordinals,
+        );
+    }
+    let mut placed_instances = Vec::new();
     for entity in &inventory.entities {
         let key = (
             entity.identity.segment_token.as_str(),
@@ -1914,9 +2001,16 @@ pub(crate) fn project(
             unresolved_entities += 1;
             continue;
         };
-        let Some(sketch) = raw_sketches
-            .get(&(entity.identity.segment_token.as_str(), sketch_ordinal))
+        let sketch_key = (entity.identity.segment_token.as_str(), sketch_ordinal);
+        let block = block_definitions
+            .get(&sketch_key)
             .and_then(Option::as_ref)
+            .map(|definition| &definition.identity);
+        let Some(sketch) = raw_sketches
+            .get(&sketch_key)
+            .and_then(Option::as_ref)
+            .map(|sketch| &sketch.identity)
+            .or(block)
         else {
             unresolved_entities += 1;
             continue;
@@ -1930,6 +2024,9 @@ pub(crate) fn project(
         }
         if curve::is_non_geometric(entity) {
             unresolved_entities += 1;
+            if block.is_some() {
+                continue;
+            }
             if let Some(id) = sketch_id(sketch) {
                 let curves = match entity.kind {
                     PmDcSketchEntityKind::BlockInstance { definition, .. } => definitions
@@ -1951,6 +2048,12 @@ pub(crate) fn project(
                             .or_default()
                             .push(block_curves.len());
                     }
+                    placed_instances.push(block::PlacedInstance {
+                        record: entity,
+                        sketch: id.clone(),
+                        curves,
+                        complete: native.is_empty(),
+                    });
                     block_curves.push(placed);
                     for decision in native {
                         match decision {
@@ -2085,7 +2188,7 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         };
-        let Some(id) = sketch_id(sketch) else {
+        let Some(id) = sketch_id(&sketch.identity) else {
             unresolved_sketches += 1;
             continue;
         };
@@ -2129,9 +2232,18 @@ pub(crate) fn project(
         });
     }
     drop(read_by_native);
+    let block_ids = block_definitions
+        .iter()
+        .filter_map(|(key, definition)| {
+            let definition = definition.as_ref()?;
+            Some((*key, sketch_id(&definition.identity)?))
+        })
+        .collect::<HashMap<_, _>>();
+    let block_sketch_ids = block_ids.values().collect::<HashSet<_>>();
     let read_sketch_ids = read_sketches
         .iter()
         .map(|sketch| &sketch.id)
+        .chain(block_ids.values())
         .collect::<HashSet<_>>();
     let previous_entity_count = read_entities.len();
     read_entities.retain(|entity| read_sketch_ids.contains(&entity.sketch));
@@ -2156,6 +2268,8 @@ pub(crate) fn project(
             );
         }
     }
+    let links = block::linked_curves(inventory, &raw_entities, &block_curves);
+    read_by_key.extend(links.iter().map(|(key, curve)| (*key, *curve)));
     let axis_lines = inventory
         .entities
         .iter()
@@ -2171,13 +2285,22 @@ pub(crate) fn project(
             constraint.identity.segment_token.as_str(),
             constraint.identity.record_ordinal,
         );
-        if !native_constraint_keys.contains(&key)
+        let names_link = operand_references(&constraint.kind)
+            .iter()
+            .filter_map(|(_, reference)| reference.record_ordinal())
+            .any(|ordinal| links.contains_key(&(key.0, ordinal)));
+        if (names_link || !native_constraint_keys.contains(&key))
             && raw_constraints.get(&key).and_then(Option::as_ref).is_some()
         {
             if let Some(projected) =
                 project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
                     .transpose()?
             {
+                if projected.fallback.is_some()
+                    && block_sketch_ids.contains(&projected.relation.sketch)
+                {
+                    continue;
+                }
                 projected_constraint_keys.insert(key);
                 match projected.fallback {
                     Some(NativeFallback::Map) => relation_map_native += 1,
@@ -2194,6 +2317,34 @@ pub(crate) fn project(
         .checked_sub(relations.len())
         .ok_or_else(|| CodecError::malformed("Inventor constraints exceed inventory"))?;
     let projected_entity_keys = read_by_key.keys().copied().collect::<HashSet<_>>();
+    let stated_blocks = block_ids
+        .iter()
+        .filter(|((token, ordinal), _)| {
+            let Some(definition) = block_definitions
+                .get(&(*token, *ordinal))
+                .and_then(Option::as_ref)
+            else {
+                return false;
+            };
+            let mut seen = HashSet::new();
+            definition.entities.references().iter().all(|reference| {
+                reference.record_ordinal().is_some_and(|member| {
+                    let key = (*token, member);
+                    seen.insert(member)
+                        && (projected_entity_keys.contains(&key)
+                            || projected_constraint_keys.contains(&key))
+                })
+            })
+        })
+        .map(|(key, id)| (*key, id.clone()))
+        .collect::<HashMap<_, _>>();
+    let block_instances = block::state_instances(
+        inventory,
+        &placed_instances,
+        &links,
+        &stated_blocks,
+        |key| projected_constraint_keys.contains(&key),
+    );
     let mut raw_sketch_by_native = HashMap::new();
     for sketch in &inventory.sketches {
         raw_sketch_by_native.insert(sketch.id(), sketch);
@@ -2245,6 +2396,11 @@ pub(crate) fn project(
         .iter()
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
+    let kept_sketch_ids = closed_sketch_ids
+        .iter()
+        .copied()
+        .chain(stated_blocks.values())
+        .collect::<HashSet<_>>();
     let partial_ids = partial_sketches
         .iter()
         .map(|sketch| &sketch.id)
@@ -2255,7 +2411,7 @@ pub(crate) fn project(
         .cloned()
         .collect::<Vec<_>>();
     let previous_entity_count = read_entities.len();
-    read_entities.retain(|entity| closed_sketch_ids.contains(&entity.sketch));
+    read_entities.retain(|entity| kept_sketch_ids.contains(&entity.sketch));
     unresolved_entities = count_removed(
         unresolved_entities,
         previous_entity_count,
@@ -2273,13 +2429,18 @@ pub(crate) fn project(
     }
     let mut members_by_id = HashMap::new();
     for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
-        if let Some(id) = sketch_id(sketch) {
+        if let Some(id) = sketch_id(&sketch.identity) {
+            members_by_id.insert(id, ordinals);
+        }
+    }
+    for (definition, ordinals) in inventory.block_definitions.iter().zip(&block_members) {
+        if let Some(id) = sketch_id(&definition.identity) {
             members_by_id.insert(id, ordinals);
         }
     }
     let previous_constraint_count = relations.len();
     relations.retain(|constraint| {
-        if !closed_sketch_ids.contains(&constraint.sketch) {
+        if !kept_sketch_ids.contains(&constraint.sketch) {
             return false;
         }
         let Some(raw_constraint) = raw_constraint_by_native
@@ -2334,6 +2495,65 @@ pub(crate) fn project(
     let (paired, unprojected_paired) =
         project_paired_points(ctx, inventory, &raw_entities, &read_entities)?;
     relations.extend(paired);
+    let mut stated_records = HashSet::new();
+    let block_instances = block_instances
+        .into_iter()
+        .filter(|instance| closed_sketch_ids.contains(&instance.sketch))
+        .collect::<Vec<_>>();
+    for instance in &block_instances {
+        unresolved_entities = release_admitted(unresolved_entities, 1 + instance.links.len())?;
+        unresolved_constraints = release_admitted(unresolved_constraints, 1)?;
+        stated_records.insert(instance.native_ref.clone());
+        stated_records.extend(instance.links.iter().cloned());
+    }
+    let stated_patterns = {
+        let read_by_native = read_entities
+            .iter()
+            .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
+            .collect::<HashMap<_, _>>();
+        let read_by_key = inventory
+            .entities
+            .iter()
+            .filter_map(|raw| {
+                let read = *read_by_native.get(raw.id().as_str())?;
+                let identity = &raw.identity;
+                Some((
+                    (identity.segment_token.as_str(), identity.record_ordinal),
+                    read,
+                ))
+            })
+            .collect::<HashMap<_, _>>();
+        pattern::transfer(
+            inventory,
+            &raw_entities,
+            &read_by_key,
+            |token, reference| {
+                let native = parameter_native_id(token, reference)?;
+                let id = parameter_index.get(&native)?;
+                Some((id.clone(), *parameter_numbers.get(id)?))
+            },
+        )
+    };
+    for stated in stated_patterns {
+        let anchor = &stated.anchor.identity;
+        let Ok(id) = SketchConstraintId::mint(format!(
+            "inventor:design:sketch-constraint#{}-{}",
+            anchor.segment_token, anchor.record_ordinal
+        )) else {
+            continue;
+        };
+        ctx.charge_entities(1, "project Inventor sketch pattern")?;
+        unresolved_entities = release_admitted(unresolved_entities, 1)?;
+        unresolved_constraints = release_admitted(unresolved_constraints, stated.relations.len())?;
+        stated_records.insert(stated.anchor.id());
+        relations.push(read::PendingConstraint {
+            decision: read::RelationDecision::Typed(stated.relation),
+            orientation: None,
+            id,
+            sketch: stated.sketch,
+            native_ref: stated.anchor.id(),
+        });
+    }
     let native_carrier_conflicts = carrier_conflicts
         .iter()
         .filter(|sketch| closed_sketch_ids.contains(sketch))
@@ -2349,10 +2569,11 @@ pub(crate) fn project(
     let unresolved_construction = read_entities
         .iter()
         .filter(|entity| {
-            entity
-                .native_ref
-                .as_deref()
-                .is_some_and(|native| construction_unresolved.contains(native))
+            closed_sketch_ids.contains(&entity.sketch)
+                && entity
+                    .native_ref
+                    .as_deref()
+                    .is_some_and(|native| construction_unresolved.contains(native))
         })
         .count();
     let raw_by_id = inventory
@@ -2364,7 +2585,7 @@ pub(crate) fn project(
         .iter()
         .map(|entity| (&entity.id, entity))
         .collect::<HashMap<_, _>>();
-    let read_constraints = relations
+    let mut read_constraints = relations
         .iter()
         .map(|pending| {
             let mut read = read::design_constraint(
@@ -2384,7 +2605,50 @@ pub(crate) fn project(
             });
             read
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mut block_entities = HashMap::<_, Vec<_>>::new();
+    let mut block_constraints = HashMap::<_, Vec<_>>::new();
+    if !stated_blocks.is_empty() {
+        let stated = stated_blocks.values().collect::<HashSet<_>>();
+        let (inside, outside) = read_entities
+            .into_iter()
+            .partition::<Vec<_>, _>(|entity| stated.contains(&entity.sketch));
+        read_entities = outside;
+        for entity in inside {
+            block_entities
+                .entry(entity.sketch.clone())
+                .or_default()
+                .push(entity);
+        }
+        let (inside, outside) = read_constraints.into_iter().partition::<Vec<_>, _>(
+            |constraint: &read::ReadConstraint| stated.contains(&constraint.design.sketch),
+        );
+        read_constraints = outside;
+        for constraint in inside {
+            block_constraints
+                .entry(constraint.design.sketch.clone())
+                .or_default()
+                .push(constraint);
+        }
+    }
+    let mut blocks = Vec::new();
+    for (key, id) in stated_blocks {
+        let Some(definition) = block_definitions.get(&key).and_then(Option::as_ref) else {
+            continue;
+        };
+        ctx.charge_entities(1, "project Inventor sketch block")?;
+        blocks.push(read::ReadBlock {
+            entities: block_entities.remove(&id).unwrap_or_default(),
+            constraints: block_constraints.remove(&id).unwrap_or_default(),
+            owner: crate::feature::history_feature_id(&definition.identity)?,
+            record: definition.identity.clone(),
+            name: None,
+            folder: None,
+            native_ref: definition.id(),
+            id,
+        });
+    }
+    blocks.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(SketchProjection {
         reads: read::SketchReads {
             sketches: read_sketches,
@@ -2393,6 +2657,8 @@ pub(crate) fn project(
             open_entities,
             constraints: read_constraints,
             projected_edges,
+            blocks,
+            block_instances,
         },
         unresolved_sketches,
         unresolved_entities,
@@ -2409,6 +2675,7 @@ pub(crate) fn project(
         relation_map_native,
         relation_parameter_native,
         native_spline_points,
+        stated_records,
     })
 }
 
@@ -2523,6 +2790,23 @@ pub(crate) fn exclude_face_placed(
             })
             .count()
     };
+    let face_entity_records = inventory
+        .entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch.record_ordinal().is_some_and(|ordinal| {
+                inventory.sketches.iter().any(|sketch| {
+                    sketch.identity.segment_token == entity.identity.segment_token
+                        && sketch.identity.record_ordinal == ordinal
+                        && face_records.contains(&sketch.id())
+                })
+            })
+        })
+        .map(Located::id)
+        .collect::<HashSet<_>>();
+    projection
+        .stated_records
+        .retain(|record| !face_entity_records.contains(record));
     let entities_before = reads.entities.len();
     reads
         .entities
@@ -3275,12 +3559,13 @@ fn resolve_parameter(
     reference: PmDcReference,
     parameters: &HashMap<String, ParameterId>,
 ) -> Option<ParameterId> {
-    let ordinal = reference.index().checked_sub(1)?;
-    let native = format!(
-        "inventor:pmdc:parameter#{}-{}",
-        constraint.identity.segment_token, ordinal
-    );
+    let native = parameter_native_id(constraint.identity.segment_token.as_str(), reference)?;
     parameters.get(&native).cloned()
+}
+
+fn parameter_native_id(token: &str, reference: PmDcReference) -> Option<String> {
+    let ordinal = reference.record_ordinal()?;
+    Some(format!("inventor:pmdc:parameter#{token}-{ordinal}"))
 }
 
 fn native_operand(
@@ -4073,10 +4358,10 @@ fn place_block_curves(
     Some((placed, native))
 }
 
-fn sketch_id(sketch: &PmDcSketch) -> Option<SketchId> {
+fn sketch_id(sketch: &crate::record_identity::RecordIdentity) -> Option<SketchId> {
     SketchId::mint(format!(
         "inventor:design:sketch#{}-{}",
-        sketch.identity.segment_token, sketch.identity.record_ordinal
+        sketch.segment_token, sketch.record_ordinal
     ))
     .ok()
 }
@@ -4234,6 +4519,9 @@ pub(crate) mod tests {
             directions: Vec::new(),
             constraints: Vec::new(),
             text_members: Vec::new(),
+            patterns: Vec::new(),
+            block_definitions: Vec::new(),
+            block_folders: Vec::new(),
             issues: Vec::new(),
         }
     }
@@ -4327,6 +4615,9 @@ pub(crate) mod tests {
             )],
             constraints: Vec::new(),
             text_members: Vec::new(),
+            patterns: Vec::new(),
+            block_definitions: Vec::new(),
+            block_folders: Vec::new(),
             issues: Vec::new(),
         };
         let arena = DecodeArena::new();
@@ -4591,6 +4882,9 @@ pub(crate) mod tests {
             directions: vec![direction],
             constraints: Vec::new(),
             text_members: Vec::new(),
+            patterns: Vec::new(),
+            block_definitions: Vec::new(),
+            block_folders: Vec::new(),
             issues: Vec::new(),
         };
         (inventory, sketch)
@@ -5386,6 +5680,7 @@ pub(crate) mod tests {
 
     mod amdc;
     mod axis_distance;
+    pub(crate) mod block;
     mod block_splines;
     mod box_member;
     mod carrier_conflict;
@@ -5398,6 +5693,7 @@ pub(crate) mod tests {
     mod member_curve;
     mod native_fallback;
     mod non_geometric;
+    mod pattern;
     mod point_tail_projection;
     mod projection_link;
     mod solver_hint;

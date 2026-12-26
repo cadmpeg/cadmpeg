@@ -2355,6 +2355,44 @@ pub(crate) mod weldment_feature_own_bytes {
     pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
 }
 
+/// Byte offsets for the `body_move_transform` record.
+///
+/// Spec §2. Record length 204 B.
+///
+/// ```text
+/// Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres.
+/// ```
+pub(crate) mod body_move_transform {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 204;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §2.
+    pub(crate) const ROTATION: usize = 0;
+    /// Offset of `shift` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const SHIFT: usize = 80;
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 104;
+    /// Stated value of `unit` (`f64`). Spec §2.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
+    /// Offset of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS: usize = 112;
+    /// Stated value of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `center` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const CENTER: usize = 120;
+    /// Offset of `zero` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO: usize = 144;
+    /// Stated value of `zero` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `angles` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const ANGLES: usize = 148;
+    /// Offset of `delta` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const DELTA: usize = 172;
+    /// Offset of `copy` (`u32`, little-endian). Spec §2.
+    pub(crate) const COPY: usize = 196;
+    /// Offset of `copies` (`u32`, little-endian). Spec §2.
+    pub(crate) const COPIES: usize = 200;
+}
+
 /// Byte offsets for the `revolution_turn_block` record.
 ///
 /// Spec §Extrusion feature objects. Record length 9 B.
