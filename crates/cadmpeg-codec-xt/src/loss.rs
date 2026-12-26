@@ -338,9 +338,6 @@ pub(crate) fn give_up_note(fact: &XtLoss) -> LossNote {
 
 pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use XtLossCode as Code;
-    if !fact.states_loss() {
-        return None;
-    }
     let code = match fact {
         XtLoss::PrimaryFamilyUnread { kind, .. } if TRANSFERRED_FAMILIES.contains(kind) => {
             return None

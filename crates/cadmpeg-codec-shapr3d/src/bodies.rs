@@ -1059,7 +1059,6 @@ fn decode_one_body(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {fact}")));
     }

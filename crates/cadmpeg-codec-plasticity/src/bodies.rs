@@ -525,7 +525,6 @@ fn decode_one_item(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {fact}")));
     }

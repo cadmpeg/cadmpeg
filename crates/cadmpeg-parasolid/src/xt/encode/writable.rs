@@ -81,9 +81,7 @@ use crate::xt::carrier::pcurves::{
     ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget, pcurve_parameter_range,
     PcurveEndpointCheck,
 };
-use crate::xt::project::{
-    canonical_trim_range, edge_range_allowance, orient_range_by_ends, polyline_vertex_range,
-};
+use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
@@ -315,13 +313,10 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
         ) else {
             continue;
         };
-        let allowance = edge_range_allowance(
-            [
-                edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-                start.1,
-                end.1,
-                None,
-            ],
+        let ends = EdgeEnds::new(
+            [*start, *end],
+            edge.tolerance,
+            None,
             ir.tolerances.linear.get(),
         );
         let domain = curve
@@ -335,24 +330,12 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
                 _ => None,
             });
         if let Some(domain) = domain {
-            let mut ends = [None; 2];
-            for (slot, parameter) in ends.iter_mut().zip(domain) {
-                *slot = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                    EvaluationAdmission::Standard,
-                    &curve.geometry,
-                    parameter,
-                ))?
-                .map(cadmpeg_ir::units::FinitePoint3::get);
-            }
-            if let [Some(first), Some(second)] = ends {
-                if orient_range_by_ends(domain, [first, second], [start.0, end.0], allowance)
-                    .is_some()
-                {
-                    continue;
-                }
+            let at = range_points(domain, |parameter| curve_point(&curve.geometry, parameter))?;
+            if at.is_some_and(|at| ends.orient(domain, at).is_some()) {
+                continue;
             }
         }
-        if polyline_vertex_range(&curve.geometry, [start.0, end.0], allowance).is_some() {
+        if polyline_vertex_range(&curve.geometry, &ends).is_some() {
             edges.push(edge.id.to_string());
         }
     }
@@ -897,6 +880,17 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
     Ok((Cow::Owned(owned), reduced, dropped_edge_intervals))
 }
 
+fn curve_point(
+    geometry: &CurveGeometry,
+    parameter: f64,
+) -> Result<Option<FinitePoint3>, ResourceLimit> {
+    finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+        EvaluationAdmission::Standard,
+        geometry,
+        parameter,
+    ))
+}
+
 struct EdgeIntervals<'a> {
     ir: &'a CadIr,
     index: Option<EdgeIntervalIndex<'a>>,
@@ -923,14 +917,6 @@ impl<'a> EdgeIntervals<'a> {
             return Ok(Vec::new());
         };
         let geometry = CurveGeometry::Solved(written.clone());
-        let point = |parameter: f64| -> Result<Option<Point3>, ResourceLimit> {
-            Ok(finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                EvaluationAdmission::Standard,
-                &geometry,
-                parameter,
-            ))?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
-        };
         let mut dropped = Vec::new();
         for edge in edges {
             let EdgeCarrier::Bounded(_, interval) = &edge.carrier else {
@@ -943,22 +929,16 @@ impl<'a> EdgeIntervals<'a> {
                 continue;
             };
             let kept = match canonical_trim_range(&geometry, interval.endpoints()) {
-                Some(range) => match (point(range[0])?, point(range[1])?) {
-                    (Some(first), Some(second)) => {
-                        let allowance = edge_range_allowance(
-                            [
-                                edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-                                start.1,
-                                end.1,
-                                None,
-                            ],
-                            ir.tolerances.linear.get(),
-                        );
-                        orient_range_by_ends(range, [first, second], [start.0, end.0], allowance)
-                            .is_some()
-                    }
-                    _ => false,
-                },
+                Some(range) => {
+                    let ends = EdgeEnds::new(
+                        [*start, *end],
+                        edge.tolerance,
+                        None,
+                        ir.tolerances.linear.get(),
+                    );
+                    range_points(range, |parameter| curve_point(&geometry, parameter))?
+                        .is_some_and(|at| ends.orient(range, at).is_some())
+                }
                 None => false,
             };
             if !kept {

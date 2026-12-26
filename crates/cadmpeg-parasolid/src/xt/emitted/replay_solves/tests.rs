@@ -410,7 +410,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_ne!(
         solves.support_surface_stamp(&surface_a),
         solves.support_surface_stamp(&surface_neg_zero),
-        "signed zero in surface origin must change SupportStamp"
+        "signed zero in surface origin must change the key"
     );
 
     let calls = Cell::new(0_usize);
@@ -536,7 +536,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         }
     });
 
-    let endpoint_key = |doc: &cadmpeg_ir::CadIr, at: &ReplaySolves| -> SupportEndpointKey {
+    let endpoint_key = |doc: &cadmpeg_ir::CadIr| -> CompactInputKey {
         let index = ModelIndex::build(doc);
         let owner = index.curves(int_curve_id.as_str(), StandardIndex).unwrap();
         let proc_curve = &doc.geometry.procedural_curves[proc_slot];
@@ -546,12 +546,12 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             panic!("expected intersection curve");
         };
         let cache_fit = cache.as_ref().map(|c| c.fit_tolerance().get());
-        SupportEndpointKey::from_inputs(at, &index, owner, context, cache_fit).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, cache_fit).unwrap()
     };
 
     let ok_policy = DecodePolicy::default();
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
-    let key1 = endpoint_key(&ir, &s1);
+    let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
     s1.record_support_endpoint_check(&ok_ctx, Some(key1), 0b11);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
@@ -559,7 +559,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let key_tol = endpoint_key(&ir_tol, &s2);
+    let key_tol = endpoint_key(&ir_tol);
     assert_ne!(key_tol, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 
@@ -585,7 +585,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             .unwrap();
         }
     });
-    let key_pcurve = endpoint_key(&ir_pcurve, &s2);
+    let key_pcurve = endpoint_key(&ir_pcurve);
     assert_ne!(key_pcurve, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_pcurve), None);
 
@@ -605,7 +605,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         .find(|s| s.id == target_surface_id)
         .unwrap();
     surface_slot.geometry = surface_b;
-    let key_surface = endpoint_key(&ir_surface, &s2);
+    let key_surface = endpoint_key(&ir_surface);
     assert_ne!(key_surface, key1);
     assert_eq!(
         s2.cached_support_endpoint_check(&ok_ctx, &key_surface),

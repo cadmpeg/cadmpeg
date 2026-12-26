@@ -732,7 +732,7 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .min(inputs.len());
     let permit = solves
         .filter(|_| workers > 1)
-        .map(|shared| shared.blend_workers(workers));
+        .map(|shared| shared.fit_workers(workers));
     let workers = permit.as_ref().map_or(workers, |lease| lease.count);
     let schedule = if inputs.len() >= 8 {
         Schedule::at_once(workers)

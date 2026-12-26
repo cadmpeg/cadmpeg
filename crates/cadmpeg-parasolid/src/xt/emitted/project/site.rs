@@ -12,7 +12,7 @@ use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::blend_fit::FacePoints;
 use crate::xt::emitted::blend_surface::ProjectedSpine;
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, EdgeSpan, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, EdgeSpan, KeySink, ReplaySolves, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -4302,7 +4302,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                 .cache_fit_tolerance()
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
             let key = solves.and_then(|solves| {
-                SupportEndpointKey::from_inputs(solves, &index, owner, context, tolerance)
+                CompactInputKey::from_support_endpoints(&index, owner, context, tolerance)
             });
             if let (Some(solves), Some(key)) = (solves, key) {
                 if let Some(mask) = solves.cached_support_endpoint_check(ctx, &key) {

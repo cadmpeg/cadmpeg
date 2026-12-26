@@ -177,20 +177,13 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(
-        facts
-            .primary
-            .iter()
-            .filter(|fact| fact.states_loss())
-            .map(ToString::to_string),
-    );
+    losses.extend(facts.primary.iter().map(ToString::to_string));
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts
             .native
             .iter()
             .chain(&facts.transfer)
-            .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
     losses.extend(

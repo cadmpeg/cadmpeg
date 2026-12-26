@@ -1018,22 +1018,6 @@ impl XtLoss {
             | Self::BodyResolutionUnread { .. } => None,
         }
     }
-
-    /// Whether the fact names content that the decode does not transfer or
-    /// transfers by assumption. A wire-topology fact with zero counts names
-    /// none.
-    #[must_use]
-    pub fn states_loss(&self) -> bool {
-        !matches!(
-            self,
-            Self::WireTopologyNotTransferred {
-                bodies: 0,
-                edges: 0,
-                vertices: 0,
-                ..
-            }
-        )
-    }
 }
 
 /// The host-neutral loss text of one fact.
