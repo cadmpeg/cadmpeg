@@ -236,6 +236,7 @@ impl ArchiveSession {
             path,
             workers,
             std::sync::Arc::clone(&self.history_pool),
+            true,
         )?;
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
@@ -261,6 +262,7 @@ impl ArchiveSession {
                 path,
                 workers,
                 std::sync::Arc::clone(&self.history_pool),
+                false,
             )?;
             work(local, &scan)
         })
