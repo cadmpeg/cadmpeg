@@ -33,7 +33,7 @@ impl std::fmt::Display for BrepRejectionDetails<'_> {
             if !first_reason {
                 f.write_str(", ")?;
             }
-            write!(f, "{}={} (sample faces: ", reason.label(), count)?;
+            write!(f, "{}={} (sample faces: ", reason.names().label, count)?;
             for (index, detail) in samples.enumerate() {
                 if index != 0 {
                     f.write_str(",")?;

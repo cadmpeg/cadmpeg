@@ -17,6 +17,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::decode::CoverageKey;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
@@ -24,6 +25,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::coverage;
 use crate::topology::{HalfEdgeId, Side};
 
 use super::super::expanded::half_edge_ref;
@@ -104,56 +106,61 @@ impl FaceAdmissionRejection {
         Self::LoopOrdering,
     ];
 
-    const fn key(self) -> &'static str {
-        match self {
-            Self::MissingSurfaceCarrier => "missing_surface_carrier",
-            Self::MissingOrientation => "missing_orientation",
-            Self::AmbiguousSurfaceCarrier => "ambiguous_surface_carrier",
-            Self::MissingLoops => "missing_loops",
-            Self::UnresolvedBoundaryVertices => "unresolved_boundary_vertices",
-            Self::AmbiguousBoundaryCurve => "ambiguous_boundary_curve",
-            Self::TwoEdgeParameterProof => "two_edge_parameter_proof",
-            Self::LoopOrdering => "loop_ordering",
+    pub(in super::super) const fn names(self) -> FaceAdmissionRejectionNames {
+        let (key, label, coverage) = match self {
+            Self::MissingSurfaceCarrier => (
+                "missing_surface_carrier",
+                "missing surface carrier",
+                coverage::BREP_REJECTED_FACE_MISSING_SURFACE_CARRIER_COUNT,
+            ),
+            Self::MissingOrientation => (
+                "missing_orientation",
+                "missing orientation",
+                coverage::BREP_REJECTED_FACE_MISSING_ORIENTATION_COUNT,
+            ),
+            Self::AmbiguousSurfaceCarrier => (
+                "ambiguous_surface_carrier",
+                "ambiguous surface carrier",
+                coverage::BREP_REJECTED_FACE_AMBIGUOUS_SURFACE_CARRIER_COUNT,
+            ),
+            Self::MissingLoops => (
+                "missing_loops",
+                "missing loops",
+                coverage::BREP_REJECTED_FACE_MISSING_LOOPS_COUNT,
+            ),
+            Self::UnresolvedBoundaryVertices => (
+                "unresolved_boundary_vertices",
+                "unresolved boundary vertices",
+                coverage::BREP_REJECTED_FACE_UNRESOLVED_BOUNDARY_VERTICES_COUNT,
+            ),
+            Self::AmbiguousBoundaryCurve => (
+                "ambiguous_boundary_curve",
+                "ambiguous boundary curve",
+                coverage::BREP_REJECTED_FACE_AMBIGUOUS_BOUNDARY_CURVE_COUNT,
+            ),
+            Self::TwoEdgeParameterProof => (
+                "two_edge_parameter_proof",
+                "two-edge parameter proof",
+                coverage::BREP_REJECTED_FACE_TWO_EDGE_PARAMETER_PROOF_COUNT,
+            ),
+            Self::LoopOrdering => (
+                "loop_ordering",
+                "loop ordering",
+                coverage::BREP_REJECTED_FACE_LOOP_ORDERING_COUNT,
+            ),
+        };
+        FaceAdmissionRejectionNames {
+            key,
+            label,
+            coverage,
         }
     }
+}
 
-    const fn coverage_key(self) -> cadmpeg_ir::report::decode::CoverageKey {
-        match self {
-            Self::MissingSurfaceCarrier => {
-                crate::coverage::BREP_REJECTED_FACE_MISSING_SURFACE_CARRIER_COUNT
-            }
-            Self::MissingOrientation => {
-                crate::coverage::BREP_REJECTED_FACE_MISSING_ORIENTATION_COUNT
-            }
-            Self::AmbiguousSurfaceCarrier => {
-                crate::coverage::BREP_REJECTED_FACE_AMBIGUOUS_SURFACE_CARRIER_COUNT
-            }
-            Self::MissingLoops => crate::coverage::BREP_REJECTED_FACE_MISSING_LOOPS_COUNT,
-            Self::UnresolvedBoundaryVertices => {
-                crate::coverage::BREP_REJECTED_FACE_UNRESOLVED_BOUNDARY_VERTICES_COUNT
-            }
-            Self::AmbiguousBoundaryCurve => {
-                crate::coverage::BREP_REJECTED_FACE_AMBIGUOUS_BOUNDARY_CURVE_COUNT
-            }
-            Self::TwoEdgeParameterProof => {
-                crate::coverage::BREP_REJECTED_FACE_TWO_EDGE_PARAMETER_PROOF_COUNT
-            }
-            Self::LoopOrdering => crate::coverage::BREP_REJECTED_FACE_LOOP_ORDERING_COUNT,
-        }
-    }
-
-    pub(in super::super) const fn label(self) -> &'static str {
-        match self {
-            Self::MissingSurfaceCarrier => "missing surface carrier",
-            Self::MissingOrientation => "missing orientation",
-            Self::AmbiguousSurfaceCarrier => "ambiguous surface carrier",
-            Self::MissingLoops => "missing loops",
-            Self::UnresolvedBoundaryVertices => "unresolved boundary vertices",
-            Self::AmbiguousBoundaryCurve => "ambiguous boundary curve",
-            Self::TwoEdgeParameterProof => "two-edge parameter proof",
-            Self::LoopOrdering => "loop ordering",
-        }
-    }
+pub(in super::super) struct FaceAdmissionRejectionNames {
+    key: &'static str,
+    pub(in super::super) label: &'static str,
+    coverage: CoverageKey,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -268,7 +275,7 @@ impl BrepTransferDiagnostics {
         for diagnostic in &self.face_rejection_diagnostics {
             faces
                 .entry(diagnostic.detail.face_id)
-                .or_insert(diagnostic.reason.key());
+                .or_insert(diagnostic.reason.names().key);
         }
         faces
             .into_iter()
@@ -299,7 +306,7 @@ impl BrepTransferDiagnostics {
             records.push(CreoFaceAdmissionRejectionRecord {
                 id,
                 face_id: detail.face_id,
-                reason: diagnostic.reason.key(),
+                reason: diagnostic.reason.names().key,
                 boundary_half_edges,
                 vertex_ids,
             });
@@ -312,86 +319,80 @@ impl BrepTransferDiagnostics {
         coverage: &mut cadmpeg_ir::report::decode::Coverage,
     ) {
         coverage.record(
-            crate::coverage::BREP_CANDIDATE_FACE_COUNT,
+            coverage::BREP_CANDIDATE_FACE_COUNT,
             self.candidate_face_count,
         );
+        coverage.record(coverage::BREP_ADMITTED_FACE_COUNT, self.admitted_face_count);
+        coverage.record(coverage::BREP_EMITTED_FACE_COUNT, self.emitted_face_count);
         coverage.record(
-            crate::coverage::BREP_ADMITTED_FACE_COUNT,
-            self.admitted_face_count,
-        );
-        coverage.record(
-            crate::coverage::BREP_EMITTED_FACE_COUNT,
-            self.emitted_face_count,
-        );
-        coverage.record(
-            crate::coverage::BREP_BOUNDARY_CURVE_COUNT,
+            coverage::BREP_BOUNDARY_CURVE_COUNT,
             self.boundary_curve_count,
         );
         coverage.record(
-            crate::coverage::BREP_BOUNDARY_CURVE_MISSING_INCIDENCE_COUNT,
+            coverage::BREP_BOUNDARY_CURVE_MISSING_INCIDENCE_COUNT,
             self.boundary_curve_missing_incidence_count,
         );
         coverage.record(
-            crate::coverage::BREP_BOUNDARY_CURVE_UNSOLVED_VERTEX_COUNT,
+            coverage::BREP_BOUNDARY_CURVE_UNSOLVED_VERTEX_COUNT,
             self.boundary_curve_unsolved_vertex_count,
         );
         if self.legacy_nonvisible_face_reference_count > 0 {
             coverage.record(
-                crate::coverage::BREP_LEGACY_NONVISIBLE_FACE_REFERENCE_COUNT,
+                coverage::BREP_LEGACY_NONVISIBLE_FACE_REFERENCE_COUNT,
                 self.legacy_nonvisible_face_reference_count,
             );
         }
         coverage.record(
-            crate::coverage::BREP_VERTEX_TOPOLOGICAL_COUNT,
+            coverage::BREP_VERTEX_TOPOLOGICAL_COUNT,
             self.vertex_solve.topological_vertices,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_INCIDENT_COUNT,
+            coverage::BREP_VERTEX_CARRIER_INCIDENT_COUNT,
             self.vertex_solve.carrier_incident_vertices,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_PAIR_INTERSECTION_CANDIDATE_COUNT,
+            coverage::BREP_VERTEX_CARRIER_PAIR_INTERSECTION_CANDIDATE_COUNT,
             self.vertex_solve.carrier_pair_candidates,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_TRIPLE_INTERSECTION_CANDIDATE_COUNT,
+            coverage::BREP_VERTEX_CARRIER_TRIPLE_INTERSECTION_CANDIDATE_COUNT,
             self.vertex_solve.carrier_triple_candidates,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_VALID_INTERSECTION_CANDIDATE_COUNT,
+            coverage::BREP_VERTEX_CARRIER_VALID_INTERSECTION_CANDIDATE_COUNT,
             self.vertex_solve.carrier_valid_candidates,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_ZERO_CANDIDATE_COUNT,
+            coverage::BREP_VERTEX_CARRIER_ZERO_CANDIDATE_COUNT,
             self.vertex_solve.carrier_no_geometric_candidate_vertices
                 + self.vertex_solve.carrier_no_valid_candidate_vertices,
         );
         if self.vertex_solve.carrier_no_geometric_candidate_vertices != 0 {
             coverage.record(
-                crate::coverage::BREP_VERTEX_CARRIER_NO_GEOMETRIC_CANDIDATE_COUNT,
+                coverage::BREP_VERTEX_CARRIER_NO_GEOMETRIC_CANDIDATE_COUNT,
                 self.vertex_solve.carrier_no_geometric_candidate_vertices,
             );
         }
         if self.vertex_solve.carrier_no_valid_candidate_vertices != 0 {
             coverage.record(
-                crate::coverage::BREP_VERTEX_CARRIER_NO_VALID_CANDIDATE_COUNT,
+                coverage::BREP_VERTEX_CARRIER_NO_VALID_CANDIDATE_COUNT,
                 self.vertex_solve.carrier_no_valid_candidate_vertices,
             );
         }
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_AMBIGUOUS_CANDIDATE_COUNT,
+            coverage::BREP_VERTEX_CARRIER_AMBIGUOUS_CANDIDATE_COUNT,
             self.vertex_solve.carrier_ambiguous_candidate_vertices,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_CARRIER_POINT_COUNT,
+            coverage::BREP_VERTEX_CARRIER_POINT_COUNT,
             self.vertex_solve.carrier_points,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_RECORD_COUNT,
+            coverage::BREP_PCURVE_RECORD_COUNT,
             self.vertex_solve.pcurve.records,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_PATH_COUNT,
+            coverage::BREP_PCURVE_PATH_COUNT,
             self.vertex_solve.pcurve.paths(),
         );
         let pcurve = &self.vertex_solve.pcurve;
@@ -401,32 +402,32 @@ impl BrepTransferDiagnostics {
             || pcurve.topology_mismatch_records > 0
         {
             coverage.record(
-                crate::coverage::BREP_PCURVE_INACTIVE_PATH_COUNT,
+                coverage::BREP_PCURVE_INACTIVE_PATH_COUNT,
                 pcurve.inactive_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_INACTIVE_RECORD_COUNT,
+                coverage::BREP_PCURVE_INACTIVE_RECORD_COUNT,
                 pcurve.inactive_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_PARTIAL_RECORD_COUNT,
+                coverage::BREP_PCURVE_PARTIAL_RECORD_COUNT,
                 pcurve.partial_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TOPOLOGY_MISMATCH_RECORD_COUNT,
+                coverage::BREP_PCURVE_TOPOLOGY_MISMATCH_RECORD_COUNT,
                 pcurve.topology_mismatch_records,
             );
         }
         coverage.record(
-            crate::coverage::BREP_PCURVE_MISSING_SURFACE_PATH_COUNT,
+            coverage::BREP_PCURVE_MISSING_SURFACE_PATH_COUNT,
             self.vertex_solve.pcurve.missing_surfaces,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_UNEVALUABLE_PATH_COUNT,
+            coverage::BREP_PCURVE_UNEVALUABLE_PATH_COUNT,
             self.vertex_solve.pcurve.unevaluable_paths,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_MAPPED_PATH_COUNT,
+            coverage::BREP_PCURVE_MAPPED_PATH_COUNT,
             self.vertex_solve.pcurve.mapped_paths,
         );
         if pcurve.carrier_validated_paths > 0
@@ -435,173 +436,173 @@ impl BrepTransferDiagnostics {
             || pcurve.carrier_rejected_records > 0
         {
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_VALIDATED_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_VALIDATED_PATH_COUNT,
                 pcurve.carrier_validated_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_REJECTED_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_REJECTED_PATH_COUNT,
                 pcurve.carrier_rejected_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_PATH_COUNT,
                 pcurve.carrier_unknown_paths(),
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_MISSING_SURFACE_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_MISSING_SURFACE_PATH_COUNT,
                 pcurve.carrier_unknown_missing_surface_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_MISSING_CARRIER_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_MISSING_CARRIER_PATH_COUNT,
                 pcurve.carrier_unknown_missing_carrier_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_UNSUPPORTED_PAIR_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_UNSUPPORTED_PAIR_PATH_COUNT,
                 pcurve.carrier_unknown_unsupported_pair_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_PARALLEL_PLANE_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_PARALLEL_PLANE_PATH_COUNT,
                 pcurve.carrier_unknown_parallel_plane_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_UNKNOWN_UNSUPPORTED_PATH_COUNT,
+                coverage::BREP_PCURVE_CARRIER_UNKNOWN_UNSUPPORTED_PATH_COUNT,
                 pcurve.carrier_unknown_unsupported_path_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_CARRIER_REJECTED_RECORD_COUNT,
+                coverage::BREP_PCURVE_CARRIER_REJECTED_RECORD_COUNT,
                 pcurve.carrier_rejected_records,
             );
         }
         coverage.record(
-            crate::coverage::BREP_PCURVE_UNMAPPED_RECORD_COUNT,
+            coverage::BREP_PCURVE_UNMAPPED_RECORD_COUNT,
             self.vertex_solve.pcurve.unmapped_records,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_INCONSISTENT_RECORD_COUNT,
+            coverage::BREP_PCURVE_INCONSISTENT_RECORD_COUNT,
             self.vertex_solve.pcurve.inconsistent_records,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_ACCEPTED_RECORD_COUNT,
+            coverage::BREP_PCURVE_ACCEPTED_RECORD_COUNT,
             self.vertex_solve.pcurve.accepted_records,
         );
         coverage.record(
-            crate::coverage::BREP_PCURVE_COMPLETE_RECORD_COUNT,
+            coverage::BREP_PCURVE_COMPLETE_RECORD_COUNT,
             self.vertex_solve.pcurve.complete_records,
         );
         if self.vertex_solve.pcurve.two_chart_records > 0 {
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_MAPPED_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_MAPPED_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_mapped_records(),
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_COMPLETE_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_COMPLETE_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_complete_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_PARTIAL_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_PARTIAL_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_partial_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_MISSING_SURFACE_PATH_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_MISSING_SURFACE_PATH_COUNT,
                 self.vertex_solve.pcurve.two_chart_missing_surface_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_UNEVALUABLE_PATH_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_UNEVALUABLE_PATH_COUNT,
                 self.vertex_solve.pcurve.two_chart_unevaluable_paths,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_SURFACE_MISMATCH_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_SURFACE_MISMATCH_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_surface_mismatch_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_NO_SAMPLE_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_NO_SAMPLE_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_no_sample_records,
             );
             coverage.record(
-                crate::coverage::BREP_PCURVE_TWO_CHART_UNMAPPED_RECORD_COUNT,
+                coverage::BREP_PCURVE_TWO_CHART_UNMAPPED_RECORD_COUNT,
                 self.vertex_solve.pcurve.two_chart_unmapped_records,
             );
         }
         coverage.record(
-            crate::coverage::BREP_PCURVE_CONFLICTING_CURVE_COUNT,
+            coverage::BREP_PCURVE_CONFLICTING_CURVE_COUNT,
             self.vertex_solve.pcurve.conflicting_curves,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_PCURVE_ENDPOINT_EVIDENCE_COUNT,
+            coverage::BREP_VERTEX_PCURVE_ENDPOINT_EVIDENCE_COUNT,
             self.vertex_solve.pcurve.evidence,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_COMPLETE_PCURVE_ENDPOINT_EVIDENCE_COUNT,
+            coverage::BREP_VERTEX_COMPLETE_PCURVE_ENDPOINT_EVIDENCE_COUNT,
             self.vertex_solve.pcurve.complete_evidence,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_PCURVE_CONSTRAINT_COUNT,
+            coverage::BREP_VERTEX_PCURVE_CONSTRAINT_COUNT,
             self.vertex_solve.pcurve_constraints,
         );
         if self.vertex_solve.pcurve_fixed_endpoint_conflicts > 0 {
             coverage.record(
-                crate::coverage::BREP_VERTEX_PCURVE_FIXED_ENDPOINT_CONFLICT_COUNT,
+                coverage::BREP_VERTEX_PCURVE_FIXED_ENDPOINT_CONFLICT_COUNT,
                 self.vertex_solve.pcurve_fixed_endpoint_conflicts,
             );
         }
         if self.vertex_solve.pcurve_ambiguous_endpoint_vertices > 0 {
             coverage.record(
-                crate::coverage::BREP_VERTEX_PCURVE_AMBIGUOUS_ENDPOINT_VERTEX_COUNT,
+                coverage::BREP_VERTEX_PCURVE_AMBIGUOUS_ENDPOINT_VERTEX_COUNT,
                 self.vertex_solve.pcurve_ambiguous_endpoint_vertices,
             );
         }
         coverage.record(
-            crate::coverage::BREP_VERTEX_DIRECTED_ENDPOINT_ASSIGNMENT_COUNT,
+            coverage::BREP_VERTEX_DIRECTED_ENDPOINT_ASSIGNMENT_COUNT,
             self.vertex_solve.directed_endpoint_assignments,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_DIRECTED_ENDPOINT_CONFLICT_COUNT,
+            coverage::BREP_VERTEX_DIRECTED_ENDPOINT_CONFLICT_COUNT,
             self.vertex_solve.directed_endpoint_conflicts,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_NURBS_ENDPOINT_CONSTRAINT_COUNT,
+            coverage::BREP_VERTEX_NURBS_ENDPOINT_CONSTRAINT_COUNT,
             self.vertex_solve.nurbs_endpoint_constraints,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_ANALYTIC_DOMAIN_COUNT,
+            coverage::BREP_VERTEX_ANALYTIC_DOMAIN_COUNT,
             self.vertex_solve.analytic_domain_vertices,
         );
         coverage.record(
-            crate::coverage::BREP_VERTEX_SOLVED_COUNT,
+            coverage::BREP_VERTEX_SOLVED_COUNT,
             self.vertex_solve.solved_vertices,
         );
         coverage.record(
-            crate::coverage::BREP_REJECTED_FACE_COUNT,
+            coverage::BREP_REJECTED_FACE_COUNT,
             self.face_rejection_diagnostics.len(),
         );
         for reason in FaceAdmissionRejection::ALL {
-            coverage.record(reason.coverage_key(), self.evidence(reason).0);
+            coverage.record(reason.names().coverage, self.evidence(reason).0);
         }
         coverage.record(
-            crate::coverage::BREP_BODY_COUNT_MISMATCH_COUNT,
+            coverage::BREP_BODY_COUNT_MISMATCH_COUNT,
             usize::from(self.body_count_mismatch),
         );
         coverage.record(
-            crate::coverage::BREP_LEGACY_BODY_OWNERSHIP_AMBIGUOUS_COUNT,
+            coverage::BREP_LEGACY_BODY_OWNERSHIP_AMBIGUOUS_COUNT,
             usize::from(self.legacy_body_ownership_ambiguous),
         );
         coverage.record(
-            crate::coverage::BREP_EMPTY_COMPONENT_COUNT,
+            coverage::BREP_EMPTY_COMPONENT_COUNT,
             self.empty_component_count,
         );
         coverage.record(
-            crate::coverage::BREP_ADMITTED_COMPONENT_COUNT,
+            coverage::BREP_ADMITTED_COMPONENT_COUNT,
             self.admitted_component_count,
         );
         coverage.record(
-            crate::coverage::BREP_SELECTED_BODY_COUNT,
+            coverage::BREP_SELECTED_BODY_COUNT,
             self.selected_body_count.unwrap_or_default(),
         );
         coverage.record(
-            crate::coverage::BREP_SELECTED_BODY_COUNT_UNRESOLVED,
+            coverage::BREP_SELECTED_BODY_COUNT_UNRESOLVED,
             usize::from(self.selected_body_count.is_none()),
         );
     }
@@ -648,6 +649,12 @@ impl std::fmt::Display for FaceRegionKey {
 struct NeutralShellSpec {
     faces: Vec<FaceRegionKey>,
     wire_curves: BTreeSet<u32>,
+}
+
+impl NeutralShellSpec {
+    fn is_empty(&self) -> bool {
+        self.faces.is_empty() && self.wire_curves.is_empty()
+    }
 }
 
 fn report_incomplete_compact_frame_components(
@@ -3206,6 +3213,49 @@ fn used_brep_vertices(
     used_vertices
 }
 
+fn loop_id(face: FaceRegionKey, index: usize) -> Result<LoopId, cadmpeg_core::CodecError> {
+    let namespace = &crate::identity::VISIBGEOM_LOOP;
+    match index {
+        0 => crate::identity::compose_checked(namespace, face),
+        _ => crate::identity::compose_checked(namespace, format_args!("{face}:{index}")),
+    }
+}
+
+fn coedge_id(half_edge: HalfEdgeId) -> Result<CoedgeId, cadmpeg_core::CodecError> {
+    crate::identity::compose_checked(
+        &crate::identity::VISIBGEOM_COEDGE,
+        format_args!("{}:{}", half_edge.curve_id, half_edge.side.index()),
+    )
+}
+
+fn pcurve_id(curve_id: u32, face_id: u32) -> Result<PcurveId, cadmpeg_core::CodecError> {
+    crate::identity::compose_checked(
+        &crate::identity::VISIBGEOM_PCURVE,
+        format_args!("{curve_id}:{face_id}"),
+    )
+}
+
+/// The identities of the body, the region and the shells of the component at
+/// `index`.
+fn component_ids(
+    index: usize,
+    shell_count: usize,
+) -> Result<(BodyId, RegionId, Vec<ShellId>), cadmpeg_core::CodecError> {
+    use crate::identity::{compose_checked, VISIBGEOM_BODY, VISIBGEOM_REGION, VISIBGEOM_SHELL};
+    let number = index + 1;
+    let shells = (0..shell_count)
+        .map(|shell| match shell {
+            0 => compose_checked(&VISIBGEOM_SHELL, number),
+            _ => compose_checked(&VISIBGEOM_SHELL, format_args!("{number}:{}", shell + 1)),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((
+        compose_checked(&VISIBGEOM_BODY, number)?,
+        compose_checked(&VISIBGEOM_REGION, number)?,
+        shells,
+    ))
+}
+
 struct GatedComponents<'a, 'b> {
     namespaces: &'a NativeSurfaceNamespaces<'b>,
     body_components: &'a [NeutralShellSpec],
@@ -3246,27 +3296,14 @@ impl GatedComponents<'_, '_> {
                     .get(face_key)
                     .map_or(&[][..], Vec::as_slice);
                 for (loop_index, native_loop) in loops.iter().enumerate() {
-                    records.push(if loop_index == 0 {
-                        compose_checked(&crate::identity::VISIBGEOM_LOOP, face_key)?
-                    } else {
-                        compose_checked(
-                            &crate::identity::VISIBGEOM_LOOP,
-                            format_args!("{face_key}:{loop_index}"),
-                        )?
-                    });
+                    records.push(loop_id(*face_key, loop_index)?.into());
                     for half_edge in native_loop.half_edges() {
-                        records.push(compose_checked(
-                            &crate::identity::VISIBGEOM_COEDGE,
-                            format_args!("{}:{}", half_edge.curve_id, half_edge.side.index()),
-                        )?);
+                        records.push(coedge_id(*half_edge)?.into());
                         if self
                             .native_pcurves
                             .contains_key(&(half_edge.curve_id, face_key.source))
                         {
-                            records.push(compose_checked(
-                                &crate::identity::VISIBGEOM_PCURVE,
-                                format_args!("{}:{}", half_edge.curve_id, face_key.source),
-                            )?);
+                            records.push(pcurve_id(half_edge.curve_id, face_key.source)?.into());
                         }
                         records.extend(edge_records(half_edge.curve_id)?);
                     }
@@ -3289,28 +3326,14 @@ impl GatedComponents<'_, '_> {
                 &topology.face_vertices,
                 self.edge_vertices,
             );
-            let mut records = Vec::new();
-            for (shell_index, shell) in shells.iter().enumerate() {
-                if shell.faces.is_empty() && shell.wire_curves.is_empty() {
-                    continue;
-                }
-                records.push(if shell_index == 0 {
-                    compose_checked(&crate::identity::VISIBGEOM_SHELL, component_index + 1)?
-                } else {
-                    compose_checked(
-                        &crate::identity::VISIBGEOM_SHELL,
-                        format_args!("{}:{}", component_index + 1, shell_index + 1),
-                    )?
-                });
-            }
-            records.push(compose_checked(
-                &crate::identity::VISIBGEOM_REGION,
-                component_index + 1,
-            )?);
-            records.push(compose_checked(
-                &crate::identity::VISIBGEOM_BODY,
-                component_index + 1,
-            )?);
+            let (body, region, shell_ids) = component_ids(component_index, shells.len())?;
+            let mut records = shells
+                .iter()
+                .zip(shell_ids)
+                .filter(|(shell, _)| !shell.is_empty())
+                .map(|(_, id)| Identity::from(id))
+                .collect::<Vec<_>>();
+            records.extend([region.into(), body.into()]);
             for curve_id in &topology.wire_curves {
                 records.extend(edge_records(*curve_id)?);
             }
@@ -3428,15 +3451,7 @@ impl BrepFaceReferences {
         let shell_id = crate::identity::copy_checked_id(shell_id.as_str())?;
         let mut loop_ids = Vec::new();
         for index in 0..loop_count {
-            let id: LoopId = if index == 0 {
-                crate::identity::compose_checked(&crate::identity::VISIBGEOM_LOOP, face_id)?
-            } else {
-                crate::identity::compose_checked(
-                    &crate::identity::VISIBGEOM_LOOP,
-                    format_args!("{face_id}:{index}"),
-                )?
-            };
-            loop_ids.push(id);
+            loop_ids.push(loop_id(face_id, index)?);
         }
         let face_loops = match loop_ids.split_first() {
             Some((outer, inner)) => {
@@ -3530,10 +3545,7 @@ fn native_loop_ring(
 ) -> Result<cadmpeg_ir::topology::LoopRing, cadmpeg_core::CodecError> {
     let mut coedge_ids = Vec::new();
     for half_edge in native_loop.half_edges().iter().rev() {
-        coedge_ids.push(crate::identity::compose_checked::<CoedgeId>(
-            &crate::identity::VISIBGEOM_COEDGE,
-            format_args!("{}:{}", half_edge.curve_id, half_edge.side.index()),
-        )?);
+        coedge_ids.push(coedge_id(*half_edge)?);
     }
     match cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) {
         Ok(ring) => Ok(ring),
@@ -4708,16 +4720,6 @@ pub(in super::super) fn transfer_native_brep(
     for (component_index, component) in body_components.iter().enumerate() {
         let faces = &component.faces;
         let component_curves = &component.wire_curves;
-        let body_id = crate::identity::compose_checked::<BodyId>(
-            &crate::identity::VISIBGEOM_BODY,
-            component_index + 1,
-        )?;
-        let region_id = crate::identity::compose_checked::<RegionId>(
-            &crate::identity::VISIBGEOM_REGION,
-            component_index + 1,
-        )?;
-        annotations.exactness(&body_id, Exactness::Derived);
-        annotations.exactness(&region_id, Exactness::Derived);
         let BrepComponentTopology {
             component_face_curves,
             wire_curves,
@@ -4739,23 +4741,16 @@ pub(in super::super) fn transfer_native_brep(
 
         let shell_specs =
             split_neutral_component_shells(faces, &wire_curves, &face_vertices, &edge_vertices);
+        let (body_id, region_id, composed_shell_ids) =
+            component_ids(component_index, shell_specs.len())?;
+        annotations.exactness(&body_id, Exactness::Derived);
+        annotations.exactness(&region_id, Exactness::Derived);
 
         let mut face_shell_ids = BTreeMap::<FaceRegionKey, ShellId>::new();
         let mut shell_ids = Vec::new();
-        for (shell_index, shell) in shell_specs.iter().enumerate() {
-            let shell_id = if shell_index == 0 {
-                crate::identity::compose_checked::<ShellId>(
-                    &crate::identity::VISIBGEOM_SHELL,
-                    component_index + 1,
-                )?
-            } else {
-                crate::identity::compose_checked::<ShellId>(
-                    &crate::identity::VISIBGEOM_SHELL,
-                    format_args!("{}:{}", component_index + 1, shell_index + 1),
-                )?
-            };
+        for (shell, shell_id) in shell_specs.iter().zip(composed_shell_ids) {
             annotations.exactness(&shell_id, Exactness::Derived);
-            if shell.faces.is_empty() && shell.wire_curves.is_empty() {
+            if shell.is_empty() {
                 diagnostics.empty_component_count += 1;
                 continue;
             }
@@ -4934,19 +4929,13 @@ pub(in super::super) fn transfer_native_brep(
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
                 });
                 for half_edge in native_loop.half_edges() {
-                    let id = crate::identity::compose_checked::<CoedgeId>(
-                        &crate::identity::VISIBGEOM_COEDGE,
-                        format_args!("{}:{}", half_edge.curve_id, half_edge.side.index()),
-                    )?;
+                    let id = coedge_id(*half_edge)?;
                     let twin = HalfEdgeId {
                         curve_id: half_edge.curve_id,
                         side: half_edge.side.flip(),
                     };
                     let radial_next = if emitted_half_edges.contains(&twin) {
-                        crate::identity::compose_checked::<CoedgeId>(
-                            &crate::identity::VISIBGEOM_COEDGE,
-                            format_args!("{}:{}", twin.curve_id, twin.side.index()),
-                        )?
+                        coedge_id(twin)?
                     } else {
                         crate::identity::copy_checked_id(id.as_str())?
                     };
@@ -5203,11 +5192,7 @@ pub(in super::super) fn transfer_native_brep(
                                 parameter_range,
                                 None,
                             );
-                            let pcurve
-                                = crate::identity::compose_checked::<PcurveId>(
-                                    &crate::identity::VISIBGEOM_PCURVE,
-                                    format_args!("{}:{face_id}", half_edge.curve_id)
-                                )?;
+                            let pcurve = pcurve_id(half_edge.curve_id, *face_id)?;
                             if !exact_pcurves.contains(pcurve.as_str()) {
                                 annotate(annotations, &pcurve, "VisibGeom", cadmpeg_core::decode::u64_from_index(offset), tag, Exactness::Derived)?;
                                 ctx.charge_entities(1, "admit Creo model pcurves")?;
