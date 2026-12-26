@@ -20,12 +20,13 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
+use crate::carchive::reader::{PatternBodyCarrier, TablePatternData, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -37,7 +38,7 @@ mod copies;
 mod sketch;
 
 /// Whether a pattern of the class `class` writes a copy hop of the class
-/// `code` (`docs/formats/sldprt.md` §5).
+/// `code` (`docs/formats/sldprt.md` 搂5).
 fn writes_copy(class: &str, code: u32) -> bool {
     match class {
         "moLPattern_c" => code == code::LINEAR_PATTERN,
@@ -70,6 +71,9 @@ fn length(value: f64) -> Option<Length> {
 const CIRCULAR_STEP: &str = "D2";
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
 const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
+
+/// Metres to the millimetres of the model.
+const NATIVE_TO_IR: f64 = 1000.0;
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
@@ -710,6 +714,121 @@ impl Reader<'_> {
             stitch_tolerance: None,
         })
     }
+
+    fn walked_coordinate_system(&self, source: u32) -> Option<&records::Feature> {
+        let mut matching = self
+            .context
+            .read
+            .histories
+            .iter()
+            .filter(|history| history.id == self.record.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| {
+                record.source_value() == Some(source)
+                    && classify(record) == Some(FeatureClass::CoordinateSystem)
+            });
+        let csys = matching.next()?;
+        matching.next().is_none().then_some(csys)
+    }
+
+    fn read_table_pattern(&mut self, native_options: &mut NativeOptions) {
+        let table = self
+            .context
+            .read
+            .seeds(self.record)
+            .and_then(|(_, list)| list.table_pattern.clone());
+        if let Some(table) = table {
+            self.table_pattern_options(&table, native_options);
+        } else {
+            self.table_pattern_unread("the coordinates of a table-driven pattern");
+            self.table_pattern_unread("the coordinate system of a table-driven pattern");
+            self.table_pattern_unread("the reference point of a table-driven pattern");
+        }
+    }
+
+    fn table_pattern_options(
+        &mut self,
+        table: &TablePatternData,
+        native_options: &mut NativeOptions,
+    ) {
+        let option_name = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name);
+        let points = table
+            .points
+            .iter()
+            .map(|&[x, y]| {
+                FinitePoint3::new(Point3::new(x * NATIVE_TO_IR, y * NATIVE_TO_IR, 0.0))
+                    .map(NativeOption::Point)
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|rows| !rows.is_empty());
+        match points.and_then(|rows| Some((option_name("table_pattern_points")?, rows))) {
+            Some((key, rows)) => {
+                native_options.insert(key, NativeOption::List(rows));
+            }
+            None => self.table_pattern_unread("the coordinates of a table-driven pattern"),
+        }
+
+        let csys_bound = table
+            .coordinate_system
+            .and_then(|source| self.walked_coordinate_system(source))
+            .and_then(|record| {
+                let feature = self.context.features.get(&record.id)?;
+                self.context
+                    .precedes(feature, &self.feature.id)
+                    .then_some((record.id.clone(), feature.clone()))
+            });
+        if let Some((csys_record_id, csys_feature)) = csys_bound {
+            if let Some((key, picked)) =
+                option_name("table_pattern_coordinate_system").zip(picks::named(std::iter::once(
+                    Some(Picked::new(PickTarget::FeatureResult(csys_feature))),
+                )))
+            {
+                let selection = self.selection(picked);
+                native_options.insert(key, NativeOption::OrderedSelection(selection));
+            } else {
+                self.table_pattern_unread("the coordinate system of a table-driven pattern");
+            }
+            let frame = self
+                .context
+                .read
+                .datums
+                .frames
+                .get(&csys_record_id)
+                .and_then(|frame| datum::frame_value(*frame, &self.context.read.tolerances));
+            match frame.and_then(|frame| {
+                Some((option_name("table_pattern_coordinate_system_frame")?, frame))
+            }) {
+                Some((key, frame)) => {
+                    native_options.insert(key, NativeOption::Frame(frame));
+                }
+                None => self
+                    .table_pattern_unread("the coordinate system frame of a table-driven pattern"),
+            }
+        } else {
+            self.table_pattern_unread("the coordinate system of a table-driven pattern");
+        }
+
+        let [rx, ry, rz] = table.reference_point.map(|v| v * NATIVE_TO_IR);
+        let reference_point = FinitePoint3::new(Point3::new(rx, ry, rz));
+        match reference_point
+            .and_then(|point| Some((option_name("table_pattern_reference_point")?, point)))
+        {
+            Some((key, point)) => {
+                native_options.insert(key, NativeOption::Point(point));
+            }
+            None => self.table_pattern_unread("the reference point of a table-driven pattern"),
+        }
+
+        if table.has_selected_reference_point {
+            self.table_pattern_unread("the selected reference point of a table-driven pattern");
+        } else if let Some(key) = option_name("table_pattern_reference_mode") {
+            native_options.insert(key, NativeOption::text("centroid"));
+        }
+
+        if table.has_skipped_instances {
+            self.table_pattern_unread("the skipped instances of a table-driven pattern");
+        }
+    }
 }
 
 fn stored_axis(axis: &AxisValue) -> impl Iterator<Item = (CodecName, NativeOption)> {
@@ -788,6 +907,9 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
                 sketch::read(&mut reader, operands)
             } else {
                 reader.unread("the layout of a pattern");
+                if record.input_class.as_deref() == Some("moTablePattern_c") {
+                    reader.read_table_pattern(&mut native_options);
+                }
                 PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
             }
         }

@@ -295,12 +295,16 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
-            if node.char("blend_type") == Some(b'E') {
-                losses.push(
-                    SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
-                        "BLEND_SURF subtype E uses the shared constant circular canal reading",
-                    ),
-                );
+            let rolls_on_edge = supports.iter().any(|support| {
+                nodes.get(support).is_some_and(|node| {
+                    node.kind() == kind::BLEND_SURF
+                        && node.real_array::<2>("range") == Some([0.0; 2])
+                })
+            });
+            if subtype != Some(b'R') && !rolls_on_edge {
+                losses.push(SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
+                    "no support of a BLEND_SURF of subtype E is the zero-radius canal of an edge; the surface uses the shared constant circular canal reading",
+                ));
             }
             ProceduralSurfaceDefinition::Blend(payload)
         }

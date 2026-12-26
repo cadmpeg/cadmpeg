@@ -18,6 +18,7 @@ use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
@@ -28,7 +29,7 @@ const PINNED_OCCURRENCE: &str = "occurrence";
 #[derive(Default)]
 struct Pins {
     fixed: BTreeMap<OccurrenceId, Vec<FeatureId>>,
-    unread: BTreeMap<String, usize>,
+    unread: BTreeMap<String, NamedRecords>,
 }
 
 pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
@@ -41,7 +42,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .filter_map(|occurrence| occurrence.native_ref.as_ref())
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<BTreeSet<_>>();
-    let mut unstated = BTreeMap::<&str, usize>::new();
+    let mut unstated = BTreeMap::<&str, NamedRecords>::new();
     let local = records
         .design_component_occurrences
         .iter()
@@ -57,16 +58,23 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .filter_map(|(id, to_parent)| {
             let document = document_prefix(id);
             if !to_parent && !fixed.contains(id) && pins.unread.contains_key(document) {
-                *unstated.entry(document).or_default() += 1;
+                unstated.entry(document).or_default().push(id);
                 return None;
             }
             Some((id, to_parent))
         })
         .collect::<HashMap<_, _>>();
     for (document, unread) in &pins.unread {
-        let unstated = unstated.get(document.as_str()).copied().unwrap_or_default();
+        let unstated = unstated.get(document.as_str()).cloned().unwrap_or_default();
         losses.push(F3dLossCode::AssemblyOccurrencePinNative.note(format!(
-            "{unread} pin feature(s) keep the occurrence they fix as native references; {unstated} occurrence(s) of the same document that are not grounded to their parent have no stated grounding."
+            "{} pin feature(s) keep the occurrence they fix as native references; {} occurrence(s) of the same document that are not grounded to their parent have no stated grounding. Pins: {unread}.{}",
+            unread.count(),
+            unstated.count(),
+            if unstated.is_empty() {
+                String::new()
+            } else {
+                format!(" Records: {unstated}.")
+            }
         )));
     }
     let grounded = ir
@@ -133,21 +141,18 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
 
 fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let mut pins = Pins::default();
+    let mut stored = Vec::new();
     for registered in &records.design_types {
-        let count = registered.entities.values().count();
-        if count > 0
-            && registered
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(PIN_TYPE_GUID)
+        if registered
+            .type_guid
+            .as_str()
+            .eq_ignore_ascii_case(PIN_TYPE_GUID)
         {
-            *pins
-                .unread
-                .entry(document_prefix(registered.id()).to_owned())
-                .or_default() += count;
+            let (stream, _) = registered.table_position();
+            stored.extend(registered.entities.values().map(|entity| (stream, *entity)));
         }
     }
-    if pins.unread.is_empty() {
+    if stored.is_empty() {
         return pins;
     }
     let paths = LocalOccurrencePaths::new(
@@ -168,7 +173,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     );
     let mut assumed = Vec::new();
     let mut linked = Vec::new();
-    let mut read = BTreeMap::<&str, usize>::new();
+    let mut read = BTreeSet::<(&str, u64)>::new();
     for timeline in &records.design_feature_timelines {
         let Some(stream) = native_stream(timeline.id()) else {
             continue;
@@ -190,7 +195,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
             let mut picked = (OccurrencePath(Vec::new()), keys.as_slice());
             let target = Target::of(&paths, &places, scope, stream, &keys);
             if let Some(target) = target {
-                *read.entry(document_prefix(stream)).or_default() += 1;
+                read.insert((segment(stream), pin.record_index));
                 let state = timeline.item_tail(pin.record_index);
                 let released = state.is_some_and(|state| state.suppressed() || state.rolled_back);
                 if state.is_none() {
@@ -224,16 +229,14 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
             }
         }
     }
-    pins.unread.retain(|document, count| {
-        let read = read.get(document.as_str()).copied().unwrap_or_default();
-        match count.checked_sub(read) {
-            Some(unread) if unread != 0 => {
-                *count = unread;
-                true
-            }
-            _ => false,
+    for (stream, entity) in stored {
+        if !read.contains(&(segment(stream), entity)) {
+            pins.unread
+                .entry(document_prefix(stream).to_owned())
+                .or_default()
+                .push(&format!("{stream} entity {entity}"));
         }
-    });
+    }
     if !assumed.is_empty() {
         losses.push(F3dLossCode::AssemblyOccurrencePinStateAssumed.note(format!(
             "{} pin feature(s) have no read state and are assumed to be in force: {}",
@@ -249,6 +252,12 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
         )));
     }
     pins
+}
+
+fn segment(stream: &str) -> &str {
+    stream
+        .rsplit_once('/')
+        .map_or(stream, |(segment, _)| segment)
 }
 
 fn list(features: &[FeatureId]) -> String {
@@ -333,3 +342,6 @@ fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption>
     .ok()
     .map(NativeOption::Selection)
 }
+
+#[cfg(test)]
+mod tests;

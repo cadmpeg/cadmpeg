@@ -89,6 +89,13 @@ fn feature(key: &str) -> FeatureId {
     FeatureId::mint(format!("nx:feature-history:feature#{key}")).unwrap()
 }
 
+fn writer(key: &str, family: WriterFamily) -> Writer {
+    Writer {
+        feature: feature(key),
+        family,
+    }
+}
+
 fn birth(history: &PartitionHistory) -> Option<Birth> {
     Some(Birth {
         entity: history.created(FACE_XMT)?,
@@ -114,6 +121,15 @@ fn member(group: u32) -> ParasolidGroupMember {
 }
 
 fn lineage(face: usize, surface: usize, groups: &[Held]) -> Option<EntityLineage> {
+    lineage_of(face, surface, groups, |_| WriterFamily::Other)
+}
+
+fn lineage_of(
+    face: usize,
+    surface: usize,
+    groups: &[Held],
+    family: impl Fn(u32) -> WriterFamily,
+) -> Option<EntityLineage> {
     let history = history(face, surface, groups);
     Claims {
         birth: birth(&history),
@@ -123,7 +139,7 @@ fn lineage(face: usize, surface: usize, groups: &[Held]) -> Option<EntityLineage
                 Claim::of(
                     &history,
                     &member(held.group),
-                    &feature(&held.group.to_string()),
+                    &writer(&held.group.to_string(), family(held.group)),
                 )
             })
             .collect(),
@@ -165,6 +181,30 @@ fn groups_of_one_change_have_no_order() {
     assert_eq!(lineage(1, 1, &later), None);
 }
 
+fn package_10(group: u32) -> WriterFamily {
+    if group == 10 {
+        WriterFamily::HolePackage
+    } else {
+        WriterFamily::Hole
+    }
+}
+
+#[test]
+fn a_hole_package_collects_what_its_hole_operation_makes_in_one_change() {
+    let made = [held(10, 1, 1), held(11, 1, 1)];
+    assert_eq!(
+        lineage_of(1, 1, &made, package_10),
+        Some(expected(11, &[], &[10]))
+    );
+    let modified = [held(12, 1, 1), held(10, 2, 2), held(11, 2, 2)];
+    assert_eq!(
+        lineage_of(1, 1, &modified, package_10),
+        Some(expected(12, &[11], &[10]))
+    );
+    let two_holes = [held(10, 1, 1), held(11, 1, 1), held(12, 1, 1)];
+    assert_eq!(lineage_of(1, 1, &two_holes, package_10), None);
+}
+
 #[test]
 fn an_entity_older_than_each_of_its_groups_has_no_maker() {
     assert_eq!(lineage(1, 1, &[held(10, 2, 2), held(11, 3, 3)]), None);
@@ -198,7 +238,7 @@ fn written(
         .collect::<Vec<_>>();
     let writers = writes
         .iter()
-        .filter_map(|(write, _, key)| Some((*write, feature((*key)?))))
+        .filter_map(|(write, _, key)| Some((*write, writer((*key)?, WriterFamily::Other))))
         .collect();
     let records = [member(10), member(11)];
     let members = records

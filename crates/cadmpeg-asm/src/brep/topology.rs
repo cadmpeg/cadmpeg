@@ -137,7 +137,6 @@ pub(super) fn keep_faces_and_carriers_dense(
     let mut decoded = super::FastSet::default();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Faces, r.index);
         if view.ref_at(pos, r, 5).is_none() {
             continue;
         }
@@ -302,7 +301,7 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.mark_unknown_surface(surf_pos);
             reach.insert(surf_pos, R_UNDECODED_CARRIER);
             if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
-                if !reach.neutral && out.order.is_none() && sentinels.insert(surf_rec.index) {
+                if !reach.neutral && !reach.unit && sentinels.insert(surf_rec.index) {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -735,7 +734,6 @@ pub(super) fn collect_wire_topology_dense(
     let mut walked_coedges = FastSet::default();
     for &shell_pos in &view.shells {
         let shell = records[shell_pos].as_ref();
-        out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = view.indices[shell_pos];
         let mut wire_guard = FastSet::default();
         let mut shell_edges = FastSet::default();
@@ -828,7 +826,7 @@ pub(super) fn collect_wire_topology_dense(
                         }
                     }
                 }
-                if let Some(side) = side.filter(|_| !reach.neutral && out.order.is_none()) {
+                if let Some(side) = side.filter(|_| !reach.neutral && !reach.unit) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),

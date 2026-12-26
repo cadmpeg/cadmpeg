@@ -2,7 +2,7 @@
 //! The helix feature (`moHelix_c`).
 
 use super::{displays, f64s, feature, isblob, len_v, list, ptrs, sketch, BLOB_MARK};
-use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::reader::{bad, HelixWords, Reader, Res, V};
 
 /// The values of the u32 word that follows the block after a helix's u32 `6`.
 pub(super) const HELIX_FLAG_WORDS: [u32; 2] = [0, 1];
@@ -84,7 +84,18 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     if flag == 0 && first > 1 {
         return Err(bad(format!("helix flags {first} {flag}")));
     }
+    let pitch_m = reader.pf64(reader.p + size_of::<f64>())?;
     let value = f64s(reader, 5)?;
+    let number = reader.open.last().map(|(_, at)| *at);
+    let number = number.and_then(|at| reader.feature_numbers.get(&at).copied());
+    if let (Some(feature), true) = (number, first <= 1) {
+        reader.helices.push(HelixWords {
+            feature,
+            along_normal: first == 1,
+            clockwise: flag == 1,
+            pitch_m,
+        });
+    }
     skip_helix_zeros(reader)?;
     let records = helix_table(reader)?;
     if records != 0 {
