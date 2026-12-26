@@ -1957,16 +1957,12 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
         else {
             continue;
         };
-        if let Some(selected) = by_tag.get_mut(&tag) {
-            *selected = None;
-            continue;
-        }
         let candidate = (!matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         ))
         .then(|| surface.id.clone());
-        by_tag.insert(tag, candidate);
+        cadmpeg_core::decode::insert_unique_with(&mut by_tag, tag, || candidate);
     }
     by_tag
 }

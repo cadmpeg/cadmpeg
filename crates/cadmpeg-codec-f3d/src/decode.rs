@@ -129,10 +129,11 @@ fn container_only_dimension_parameters(
         {
             let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                 .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-            dimensions
-                .entry((stream, parameter.record_index))
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(parameter));
+            cadmpeg_core::decode::insert_unique(
+                &mut dimensions,
+                (stream, parameter.record_index),
+                parameter,
+            );
         }
     }
     let mut parameters_by_id = std::collections::HashSet::new();
@@ -1556,7 +1557,7 @@ fn try_decode_text_model(
                     header,
                     terminator: stream.terminator,
                 }),
-                sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+                sha256: Some(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)),
                 history_boundary: None,
                 cached_history_header: None,
                 lazy: false,
@@ -6654,6 +6655,7 @@ struct MetadataIr {
 }
 
 fn append_metadata_unknown(
+    scan: &ContainerScan<'_>,
     unknowns: &mut Vec<UnknownRecord>,
     brep: &BrepFacts,
 ) -> Result<(), CodecError> {
@@ -6665,7 +6667,14 @@ fn append_metadata_unknown(
             "F3D BREP name cannot form an unknown-record identity: {error}"
         ))
     })?;
-    let digest = brep.sha256.as_str().to_owned();
+    let digest = match &brep.sha256 {
+        Some(sha) => sha.as_str().to_owned(),
+        None => scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)
+                .as_str()
+                .to_owned())
+        })?,
+    };
     unknowns.push(UnknownRecord::unavailable(
         id,
         0,
@@ -6684,7 +6693,7 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
     ir.tolerances = tolerances;
     if let Some(brep) = brep {
-        append_metadata_unknown(&mut unknowns, brep)?;
+        append_metadata_unknown(scan, &mut unknowns, brep)?;
     }
 
     Ok(MetadataIr {

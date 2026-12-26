@@ -1618,20 +1618,12 @@ fn numbered(
         .iter()
         .map(|(entity, sketch)| (&sketch.id, *entity))
         .collect::<HashMap<_, _>>();
-    let mut elements = HashMap::new();
-    let mut repeated = HashSet::new();
-    for element in recorded.values() {
-        let number = named
-            .record(graph, element.entity)
-            .and_then(|record| record.properties().integers("ReportName")?.pop());
-        if let (Some(owner), Some(number)) = (owners.get(&element.pick.sketch), number) {
-            if elements.insert((*owner, number), element.clone()).is_some() {
-                repeated.insert((*owner, number));
-            }
-        }
-    }
-    elements.retain(|element, _| !repeated.contains(element));
-    elements
+    cadmpeg_core::decode::unique_entries(recorded.values().filter_map(|element| {
+        let record = named.record(graph, element.entity)?;
+        let number = record.properties().integers("ReportName")?.pop()?;
+        let owner = *owners.get(&element.pick.sketch)?;
+        Some(((owner, number), element.clone()))
+    }))
 }
 
 fn bounding_kind(class: &str) -> Option<NameKind> {
