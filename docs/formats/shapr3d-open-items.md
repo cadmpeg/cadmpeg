@@ -90,13 +90,13 @@
 
 **Need.** Build a sketch in a legacy typed-table workspace with fixed points, projected references, arcs, and splines, and inspect `PlaceholderSketchCurves` and `ConstraintPoints.Type` across edits.
 
-### SH-12. Split-body disambiguation and copy instantiation
+### SH-12. Split-body disambiguation and copy metadata inheritance
 
-**Question.** How do split pieces sharing the same `made_of` set and copied instances from `PersistedCalls` slot 3 resolve to distinct display names, folders, and visibility rows without geometric guessing?
+**Question.** How do split pieces sharing the same `made_of` set resolve to distinct display names, folders, and visibility rows, and do copied instances inherit visibility or material assignments from their source instance when no copy-step assignment exists?
 
-**Known.** `PersistedCalls` 6-slot slot 3 records `[tag, [true, sourceTag], moveOpt]` for copied instances sharing a source partition, and split operations produce multiple live tags referencing the same canonical `HistoryNames` set.
+**Known.** `PersistedCalls` 6-slot slot 3 records `[tag, [true, sourceTag], moveOpt]` for copied instances sharing a source partition. Copied instances can carry a `Type = 0` (`qualifier = 4`) row in `HistoryNames` whose `sourceTopologyNames` resolves to the source body name set, supplying a distinct copy name and folder handle. Split operations still produce multiple live tags referencing the same canonical `HistoryNames` set.
 
-**Need.** Save a part containing one split block (with renamed halves) and one moved copy of an extruded block, then compare `PersistedCalls` slots 2–5, `HistoryNames`, `Metadata`, and `MetadataAssignments` across both halves and the copy.
+**Need.** Save a part containing one split block (with renamed halves) and one moved copy of a hidden, painted block, then compare `PersistedCalls` slots 2–5, `HistoryNames`, `Metadata`, and `MetadataAssignments` across both halves and the copy.
 
 ### SH-13. Native per-face material lineage and `Type = 20` references
 

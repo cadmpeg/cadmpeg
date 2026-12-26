@@ -12,9 +12,9 @@
 //! a loss for that body without aborting the workspace.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
+use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -49,19 +49,16 @@ use cadmpeg_parasolid::xt::stream::{
 };
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
-use rmp::decode;
-use rmp::Marker;
 
 use crate::dialect;
 use crate::history::refs::PartitionTopology;
 use crate::items::BodySourceRef;
 use crate::loss::Shapr3dLossCode;
-use crate::names::CallTable;
+use crate::msgpack;
+use crate::names::{self, ReplayResult};
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
-const METRES_TO_MM: f64 = 1000.0;
 const STABLE_PHASE: i64 = 2;
-const TRANSFORM_TOL: f64 = 1e-9;
 
 #[derive(Debug, Default)]
 pub(crate) struct BodyDecodeOutcome {
@@ -75,10 +72,11 @@ pub(crate) struct BodyDecodeOutcome {
 struct BodySource {
     label: String,
     scope: String,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     visible: Option<bool>,
     transform: Option<Transform>,
     partition_id: Option<i64>,
+    instance_tag: Option<i64>,
     shape_id: Option<String>,
     import_body_id: Option<i64>,
 }
@@ -96,14 +94,14 @@ struct DecodeSink {
 pub(crate) fn decode_bodies(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
-    calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
     collect_history_topology: bool,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
     losses: &mut Vec<LossNote>,
 ) -> Result<BodyDecodeOutcome, CodecError> {
     let mut scan_capped = false;
-    let sources = collect_body_sources(ctx, db, calls, losses, &mut scan_capped)?;
+    let sources = collect_body_sources(ctx, db, replay, losses, &mut scan_capped)?;
 
     let mut sink = DecodeSink {
         unknowns: Vec::new(),
@@ -147,18 +145,29 @@ pub(crate) fn decode_bodies(
 fn collect_body_sources(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
-    calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
 ) -> Result<Vec<BodySource>, CodecError> {
     if db.table_has_rows("BodyRevisionBlocks")? {
-        return collect_chunked_revisions(ctx, db, calls, losses, scan_capped);
+        let (sources, has_live_rows) =
+            collect_chunked_revisions(ctx, db, replay, losses, scan_capped)?;
+        if has_live_rows {
+            return Ok(sources);
+        }
     }
     if db.table_has_rows("BodyRevisionPartitions")? {
-        return collect_single_partitions(ctx, db, calls, losses, scan_capped);
+        let (sources, has_live_rows) =
+            collect_single_partitions(ctx, db, replay, losses, scan_capped)?;
+        if has_live_rows {
+            return Ok(sources);
+        }
     }
     if db.table_has_rows("Shapes")? {
-        return collect_shapes(db, losses, scan_capped);
+        let (sources, has_live_rows) = collect_shapes(db, losses, scan_capped)?;
+        if has_live_rows {
+            return Ok(sources);
+        }
     }
     if db.table_has_rows("HistoryImportedBodies")? {
         return collect_imported_bodies(db, losses, scan_capped);
@@ -169,10 +178,10 @@ fn collect_body_sources(
 fn collect_chunked_revisions(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
-    calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
-) -> Result<Vec<BodySource>, CodecError> {
+) -> Result<(Vec<BodySource>, bool), CodecError> {
     let allowance = usize::try_from(ctx.per_expand_allowance()).ok();
     let mut stable_chunks: BTreeMap<i64, Vec<(i64, Vec<u8>)>> = BTreeMap::new();
     let mut uncommitted_pids: BTreeSet<i64> = BTreeSet::new();
@@ -213,11 +222,19 @@ fn collect_chunked_revisions(
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
 
-    if has_phase_col && stable_chunks.is_empty() && !uncommitted_pids.is_empty() {
-        losses.push(Shapr3dLossCode::BodyRevisionUncommitted.note(format!(
-            "{} partition(s) exist only in uncommitted revision phases (< {STABLE_PHASE})",
-            uncommitted_pids.len()
-        )));
+    if has_phase_col {
+        let uncommitted_only = uncommitted_pids
+            .iter()
+            .filter(|pid| !stable_chunks.contains_key(pid))
+            .count();
+        if uncommitted_only > 0 {
+            losses.push(Shapr3dLossCode::BodyRevisionUncommitted.note(format!(
+                "{uncommitted_only} partition(s) exist only in uncommitted revision phases (< {STABLE_PHASE})"
+            )));
+        }
+    }
+    if stable_chunks.is_empty() {
+        return Ok((Vec::new(), false));
     }
 
     let mut delta_chunks: BTreeMap<i64, Vec<(i64, Vec<u8>)>> = BTreeMap::new();
@@ -246,10 +263,9 @@ fn collect_chunked_revisions(
         *scan_capped |= outcome == ScanOutcome::Capped;
     }
 
-    let removed = calls.map(CallTable::removed_partitions).unwrap_or_default();
     let mut sources = Vec::new();
     for (pid, chunks) in stable_chunks {
-        if removed.contains(&pid) {
+        if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
             continue;
         }
         let Some(bytes) = assemble_chunks(pid, "Block", chunks, allowance, losses) else {
@@ -272,18 +288,9 @@ fn collect_chunked_revisions(
                 }
             }
         }
-        sources.push(BodySource {
-            label: format!("partition {pid}"),
-            scope: signed_scope('p', pid),
-            bytes,
-            visible: None,
-            transform: None,
-            partition_id: Some(pid),
-            shape_id: None,
-            import_body_id: None,
-        });
+        push_partition_sources(&mut sources, pid, Arc::from(bytes), replay);
     }
-    Ok(sources)
+    Ok((sources, true))
 }
 
 fn assemble_chunks(
@@ -330,30 +337,104 @@ fn assemble_chunks(
     Some(out)
 }
 
+fn push_partition_sources(
+    sources: &mut Vec<BodySource>,
+    pid: i64,
+    bytes: Arc<[u8]>,
+    replay: Option<&ReplayResult>,
+) {
+    let instances = replay
+        .map(|r| r.live_instances_for_partition(pid))
+        .unwrap_or_default();
+    match instances.as_slice() {
+        [] => sources.push(BodySource {
+            label: format!("partition {pid}"),
+            scope: signed_scope('p', pid),
+            bytes,
+            visible: None,
+            transform: None,
+            partition_id: Some(pid),
+            instance_tag: None,
+            shape_id: None,
+            import_body_id: None,
+        }),
+        [only] => sources.push(BodySource {
+            label: format!("partition {pid}"),
+            scope: signed_scope('p', pid),
+            bytes,
+            visible: None,
+            transform: None,
+            partition_id: Some(pid),
+            instance_tag: Some(only.tag),
+            shape_id: None,
+            import_body_id: None,
+        }),
+        many => {
+            let pid_scope = signed_scope('p', pid);
+            for inst in many {
+                let tag_scope = signed_scope('t', inst.tag);
+                sources.push(BodySource {
+                    label: format!("partition {pid} instance {}", inst.tag),
+                    scope: format!("{pid_scope}{tag_scope}"),
+                    bytes: Arc::clone(&bytes),
+                    visible: None,
+                    transform: None,
+                    partition_id: Some(pid),
+                    instance_tag: Some(inst.tag),
+                    shape_id: None,
+                    import_body_id: None,
+                });
+            }
+        }
+    }
+}
+
 fn collect_single_partitions(
     _ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
-    calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
-) -> Result<Vec<BodySource>, CodecError> {
-    struct PartitionRow {
-        phase: Option<i64>,
+) -> Result<(Vec<BodySource>, bool), CodecError> {
+    struct PartitionPayload {
         block: Vec<u8>,
         deltas: Option<Vec<u8>>,
     }
 
+    struct PartitionRow {
+        phase: Option<i64>,
+        payload: Option<PartitionPayload>,
+    }
+
     let mut rows: BTreeMap<i64, PartitionRow> = BTreeMap::new();
     let outcome = db.scan_table("BodyRevisionPartitions", |row| {
-        if row.has_column("IsDeleted") && row.get_bool("IsDeleted").unwrap_or(false) {
-            return Ok(());
-        }
         let Some(pid) = row.get_i64("PartitionID") else {
             return Ok(());
         };
+        let is_deleted = row.has_column("IsDeleted") && row.get_bool("IsDeleted").unwrap_or(false);
         let phase = row
             .has_column("Phase")
             .then(|| row.get_i64("Phase").unwrap_or(0));
+        let replace = match (rows.get(&pid), phase) {
+            (None, _) => true,
+            (Some(existing), Some(new_phase)) => existing
+                .phase
+                .is_none_or(|old| new_phase > old || (new_phase == old && is_deleted)),
+            (Some(_), None) => is_deleted,
+        };
+        if !replace {
+            return Ok(());
+        }
+        if is_deleted {
+            rows.insert(
+                pid,
+                PartitionRow {
+                    phase,
+                    payload: None,
+                },
+            );
+            return Ok(());
+        }
         let Some(block) = row.get_bytes("Block") else {
             losses.push(
                 Shapr3dLossCode::BodyUnreadable
@@ -368,29 +449,30 @@ fn collect_single_partitions(
             .get_bytes("Deltas")
             .filter(|b| !b.is_empty())
             .map(<[u8]>::to_vec);
-        let replace = match (rows.get(&pid), phase) {
-            (None, _) => true,
-            (Some(existing), Some(new_phase)) => existing.phase.is_none_or(|old| new_phase > old),
-            (Some(_), None) => false,
-        };
-        if replace {
-            rows.insert(
-                pid,
-                PartitionRow {
-                    phase,
+        rows.insert(
+            pid,
+            PartitionRow {
+                phase,
+                payload: Some(PartitionPayload {
                     block: block.to_vec(),
                     deltas,
-                },
-            );
-        }
+                }),
+            },
+        );
         Ok(())
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
 
-    let removed = calls.map(CallTable::removed_partitions).unwrap_or_default();
+    let live_rows: Vec<(i64, PartitionPayload)> = rows
+        .into_iter()
+        .filter_map(|(pid, entry)| Some((pid, entry.payload?)))
+        .collect();
+    if live_rows.is_empty() {
+        return Ok((Vec::new(), false));
+    }
     let mut sources = Vec::new();
-    for (pid, entry) in rows {
-        if removed.contains(&pid) {
+    for (pid, entry) in live_rows {
+        if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
             continue;
         }
         if let Some(delta_bytes) = entry.deltas {
@@ -400,31 +482,24 @@ fn collect_single_partitions(
                 );
             }
         }
-        sources.push(BodySource {
-            label: format!("partition {pid}"),
-            scope: signed_scope('p', pid),
-            bytes: entry.block,
-            visible: None,
-            transform: None,
-            partition_id: Some(pid),
-            shape_id: None,
-            import_body_id: None,
-        });
+        push_partition_sources(&mut sources, pid, Arc::from(entry.block), replay);
     }
-    Ok(sources)
+    Ok((sources, true))
 }
 
 fn collect_shapes(
     db: &SqliteDb<'_>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
-) -> Result<Vec<BodySource>, CodecError> {
+) -> Result<(Vec<BodySource>, bool), CodecError> {
     let mut sources = Vec::new();
     let mut index = 0usize;
+    let mut saw_payload = false;
     let outcome = db.scan_table("Shapes", |row| {
         let key = shape_key(&row, index);
         index += 1;
         let Some(bytes) = row.get_bytes("ShapeData") else {
+            saw_payload = true;
             losses.push(
                 Shapr3dLossCode::BodyUnreadable
                     .note(format!("shape {key} has a null ShapeData payload")),
@@ -434,6 +509,7 @@ fn collect_shapes(
         if bytes.is_empty() {
             return Ok(());
         }
+        saw_payload = true;
         let visible = row
             .has_column("Hidden")
             .then(|| row.get_bool("Hidden"))
@@ -442,17 +518,18 @@ fn collect_shapes(
         sources.push(BodySource {
             label: format!("shape {key}"),
             scope: format!("s{key}"),
-            bytes: bytes.to_vec(),
+            bytes: Arc::from(bytes.to_vec()),
             visible,
             transform: None,
             partition_id: None,
+            instance_tag: None,
             shape_id: Some(key),
             import_body_id: None,
         });
         Ok(())
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
-    Ok(sources)
+    Ok((sources, saw_payload))
 }
 
 fn collect_imported_bodies(
@@ -460,7 +537,7 @@ fn collect_imported_bodies(
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
 ) -> Result<Vec<BodySource>, CodecError> {
-    let mut prototypes: BTreeMap<i64, Vec<u8>> = BTreeMap::new();
+    let mut prototypes: BTreeMap<i64, Arc<[u8]>> = BTreeMap::new();
     if db.table_has_rows("HistoryImportedPrototypes")? {
         let outcome = db.scan_table("HistoryImportedPrototypes", |row| {
             let Some(proto_id) = row.get_i64("ImportedPrototypeID") else {
@@ -468,7 +545,7 @@ fn collect_imported_bodies(
             };
             if let Some(bytes) = row.get_bytes("BodyData") {
                 if !bytes.is_empty() {
-                    prototypes.insert(proto_id, bytes.to_vec());
+                    prototypes.insert(proto_id, Arc::from(bytes.to_vec()));
                 }
             }
             Ok(())
@@ -481,26 +558,25 @@ fn collect_imported_bodies(
         let Some(import_id) = row.get_i64("ImportedBodyID") else {
             return Ok(());
         };
-        let bytes = if row.has_column("ImportedPrototypeID") {
-            let Some(proto_id) = row.get_i64("ImportedPrototypeID") else {
-                losses.push(
-                    Shapr3dLossCode::BodyUnreadable
-                        .note(format!("import {import_id} is missing ImportedPrototypeID")),
-                );
-                return Ok(());
-            };
+        let bytes = if let Some(proto_id) = row.get_i64("ImportedPrototypeID") {
             let Some(data) = prototypes.get(&proto_id) else {
                 losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
                     "import {import_id} references missing prototype {proto_id}"
                 )));
                 return Ok(());
             };
-            data.clone()
+            Arc::clone(data)
         } else if let Some(data) = row.get_bytes("BodyData") {
             if data.is_empty() {
                 return Ok(());
             }
-            data.to_vec()
+            Arc::from(data.to_vec())
+        } else if row.has_column("ImportedPrototypeID") {
+            losses.push(
+                Shapr3dLossCode::BodyUnreadable
+                    .note(format!("import {import_id} is missing ImportedPrototypeID")),
+            );
+            return Ok(());
         } else {
             losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
                 "import {import_id} has neither ImportedPrototypeID nor BodyData"
@@ -533,6 +609,7 @@ fn collect_imported_bodies(
             visible: None,
             transform,
             partition_id: None,
+            instance_tag: None,
             shape_id: None,
             import_body_id: Some(import_id),
         });
@@ -575,87 +652,15 @@ fn signed_scope(prefix: char, id: i64) -> String {
 }
 
 fn decode_transform_matrix(bytes: &[u8]) -> Result<Option<Transform>, String> {
-    let mut cursor = Cursor::new(bytes);
-    let len = decode::read_array_len(&mut cursor)
-        .map_err(|err| format!("transform is not a MessagePack array: {err}"))?;
-    if len != 16 {
-        return Err(format!("transform array has {len} elements; expected 16"));
+    let value = msgpack::decode(bytes).map_err(|err| format!("transform decode failed: {err}"))?;
+    let mat = names::rigid_mat4_from_msgpack(&value)
+        .ok_or_else(|| "transform is not a rigid 4x4 MessagePack matrix".to_owned())?;
+    if names::is_identity_mat4(&mat) {
+        return Ok(None);
     }
-    let mut m = [0.0_f64; 16];
-    for slot in &mut m {
-        *slot = read_msgpack_f64(&mut cursor)?;
-        if !slot.is_finite() {
-            return Err("transform contains a non-finite entry".to_owned());
-        }
-    }
-    if usize::try_from(cursor.position()).ok() != Some(bytes.len()) {
-        return Err("transform contains trailing MessagePack bytes".to_owned());
-    }
-    // Shapr3D stores column-major 4x4 matrices in metres.
-    if m[3].abs() > TRANSFORM_TOL
-        || m[7].abs() > TRANSFORM_TOL
-        || m[11].abs() > TRANSFORM_TOL
-        || (m[15] - 1.0).abs() > TRANSFORM_TOL
-    {
-        return Err("transform bottom row is not affine [0, 0, 0, 1]".to_owned());
-    }
-    let rows = [
-        [m[0], m[4], m[8], m[12] * METRES_TO_MM],
-        [m[1], m[5], m[9], m[13] * METRES_TO_MM],
-        [m[2], m[6], m[10], m[14] * METRES_TO_MM],
-    ];
-    let transform = Transform::affine(rows)
+    let transform = names::mat4_meters_to_transform(&mat)
         .ok_or_else(|| "transform produced non-finite mm entries".to_owned())?;
-    if transform.agrees_with(Transform::identity(), TRANSFORM_TOL, TRANSFORM_TOL) {
-        Ok(None)
-    } else {
-        Ok(Some(transform))
-    }
-}
-
-fn read_msgpack_f64(cursor: &mut Cursor<&[u8]>) -> Result<f64, String> {
-    let marker = decode::read_marker(cursor)
-        .map_err(|err| format!("transform element marker failed: {err:?}"))?;
-    let pos = usize::try_from(cursor.position()).map_err(|_| "cursor overflow".to_owned())?;
-    let buf = *cursor.get_ref();
-    let tail = buf
-        .get(pos..)
-        .ok_or_else(|| "cursor past end of transform buffer".to_owned())?;
-    let mut view = View::over_retained(tail);
-    let value = match marker {
-        Marker::F64 => view.f64_be().ok_or_else(|| "truncated f64".to_owned())?,
-        Marker::F32 => f64::from(view.f32_be().ok_or_else(|| "truncated f32".to_owned())?),
-        Marker::FixPos(v) => f64::from(v),
-        Marker::FixNeg(v) => f64::from(v),
-        Marker::U8 => f64::from(view.u8().ok_or_else(|| "truncated u8".to_owned())?),
-        Marker::U16 => f64::from(view.u16_be().ok_or_else(|| "truncated u16".to_owned())?),
-        Marker::U32 => f64::from(view.u32_be().ok_or_else(|| "truncated u32".to_owned())?),
-        Marker::I8 => {
-            let b = view.u8().ok_or_else(|| "truncated i8".to_owned())?;
-            let signed = if b < 128 {
-                i16::from(b)
-            } else {
-                i16::from(b) - 256
-            };
-            f64::from(signed)
-        }
-        Marker::I16 => f64::from(view.i16_be().ok_or_else(|| "truncated i16".to_owned())?),
-        Marker::I32 => {
-            let raw = view.u32_be().ok_or_else(|| "truncated i32".to_owned())?;
-            if let Ok(pos) = i32::try_from(raw) {
-                f64::from(pos)
-            } else {
-                f64::from(raw) - 4_294_967_296.0
-            }
-        }
-        other => return Err(format!("unsupported transform element marker {other:?}")),
-    };
-    let consumed = view.position();
-    cursor.set_position(u64_from_index(
-        pos.checked_add(consumed)
-            .ok_or_else(|| "transform offset overflow".to_owned())?,
-    ));
-    Ok(value)
+    Ok(Some(transform))
 }
 
 fn delta_state_assumption(delta_bytes: &[u8]) -> Result<Option<String>, CodecError> {
@@ -884,7 +889,7 @@ fn decode_one_body(
     let losses = &mut sink.losses;
     let label = &source.label;
     let payload = if source.bytes.starts_with(b"PS") {
-        source.bytes.as_slice()
+        &source.bytes[..]
     } else if let Some((start, _)) = cadmpeg_parasolid::xt::file::after_header(&source.bytes) {
         &source.bytes[start..]
     } else {
@@ -977,7 +982,10 @@ fn decode_one_body(
         mesh_file: None,
     }];
     let collect_topology = collect_history_topology
-        && (source.partition_id.is_some() || source.import_body_id.is_some());
+        && (source
+            .partition_id
+            .is_some_and(|pid| source.scope == signed_scope('p', pid))
+            || source.import_body_id.is_some());
     let mut host = BodyHost {
         name: name.clone(),
         scope: source.scope.clone(),
@@ -1104,6 +1112,7 @@ fn decode_one_body(
         body_sources.push(BodySourceRef {
             body_id: body.id.clone(),
             partition_id: source.partition_id,
+            instance_tag: source.instance_tag,
             shape_id: source.shape_id.clone(),
             import_body_id: source.import_body_id,
             faces,

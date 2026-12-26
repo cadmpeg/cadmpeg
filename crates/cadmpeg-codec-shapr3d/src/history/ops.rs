@@ -357,6 +357,20 @@ pub(crate) fn read_imported_bodies(ctx: &mut HistoryContext<'_>, step: &StepNode
     let bodies = ctx
         .imported_body_outputs(&imported_ids)
         .filter(|list| !list.is_empty());
+    if let Some(removed) = ctx.removed_imported_body_ids(&imported_ids) {
+        if !removed.is_empty() {
+            insert_native_option(
+                &mut native_options,
+                "removed_imported_body_ids",
+                NativeOption::List(
+                    removed
+                        .into_iter()
+                        .map(|id| NativeOption::text(format!("import:{id}")))
+                        .collect(),
+                ),
+            );
+        }
+    }
     StepOutcome::new(FeatureOperation::Stored {
         bodies,
         tessellations: Vec::new(),

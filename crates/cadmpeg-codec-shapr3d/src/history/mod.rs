@@ -28,7 +28,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
-use crate::names::{CallTable, HistoryNameTable};
+use crate::names::{CallTable, HistoryNameTable, ReplayResult};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext, OutputCtx};
@@ -43,13 +43,14 @@ use self::value::insert_native_option;
 pub(crate) struct HistoryInputs<'a> {
     pub(crate) names: &'a HistoryNameTable,
     pub(crate) calls: Option<&'a CallTable>,
-    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+    pub(crate) replay: Option<&'a ReplayResult>,
+    pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
     pub(crate) active_partitions: Option<ActivePartitions>,
 }
 
 /// Decode `HistoryTreeNodes` into CADIR design containers, parameters, and
-/// features using already-loaded `HistoryNames` and call tables so the shared
-/// `SQLite` work budget is not consumed twice.
+/// features using already-loaded `HistoryNames`, call tables, and replay state
+/// so the shared `SQLite` work budget is not consumed twice.
 /// Returns `Ok(true)` when a `HistoryTreeNodes` table was present.
 pub(crate) fn decode_into(
     db: &SqliteDb<'_>,
@@ -86,26 +87,30 @@ pub(crate) fn decode_into(
 
     let names = inputs.names;
     let calls = inputs.calls;
-    let bodies_by_partition = inputs.bodies_by_partition;
+    let replay = inputs.replay;
+    let bodies_by_instance = inputs.bodies_by_instance;
 
-    if names.scan_capped() {
-        losses
-            .push(Shapr3dLossCode::HistoryTreeIncomplete.note(
-                "HistoryNames scan reached the local work cap; references may be incomplete",
-            ));
+    if names.scan_capped() || names.dedup_capped() {
+        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+            "HistoryNames scan or deduplication reached its local cap; references may be incomplete",
+        ));
     }
     if calls.is_some_and(|table| table.scan_capped) {
         losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
             "cached modeling call scan reached the local work cap; outputs may be incomplete",
         ));
     }
-    let step_outputs = calls.map(|table| StepOutputs::from_calls(table, Some(names)));
+    let step_outputs = replay.map(StepOutputs::from_replay);
 
     let active = match inputs.active_partitions {
         Some(prebuilt) => prebuilt,
-        None => load_active_partitions(db, calls)?,
+        None => load_active_partitions(db, replay)?,
     };
-    if names.scan_capped() || calls.is_some_and(|table| table.scan_capped) || active.scan_capped {
+    if names.scan_capped()
+        || names.dedup_capped()
+        || calls.is_some_and(|table| table.scan_capped)
+        || active.scan_capped
+    {
         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
             "history reference or partition scan reached its work bound; references may be incomplete",
         ));
@@ -123,7 +128,7 @@ pub(crate) fn decode_into(
         &vars,
         &OutputCtx {
             outputs: step_outputs.as_ref(),
-            bodies_by_partition,
+            bodies_by_instance,
         },
         losses,
     );
@@ -232,7 +237,7 @@ pub(crate) fn decode_into(
                 &tree.steps,
                 &step_output_map,
                 &import_step_ids,
-                bodies_by_partition,
+                bodies_by_instance,
                 &scope_id,
                 ir,
             );

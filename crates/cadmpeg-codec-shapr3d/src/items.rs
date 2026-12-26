@@ -12,16 +12,17 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use serde_json::Value as JsonValue;
 
 use crate::loss::Shapr3dLossCode;
 use crate::material::{MaterialColor, MaterialTable};
-use crate::names::{self, is_identity_mat4, CallKind, CallTable, HistoryNameTable, IDENTITY_MAT4};
+use crate::names::{
+    is_identity_mat4, mat4_meters_to_transform, CallTable, HistoryNameTable, ReplayResult,
+    IDENTITY_MAT4,
+};
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
-const MM_PER_METER: f64 = 1000.0;
 // resource-cap: MAX_FOLDER_DEPTH = 1
 const MAX_FOLDER_DEPTH: usize = 128;
 
@@ -39,6 +40,7 @@ const FOLDER_CHILD_ITEM: i64 = 6;
 pub(crate) struct BodySourceRef {
     pub(crate) body_id: BodyId,
     pub(crate) partition_id: Option<i64>,
+    pub(crate) instance_tag: Option<i64>,
     pub(crate) shape_id: Option<String>,
     pub(crate) import_body_id: Option<i64>,
     /// `(face_id, import_face_identifier)` for faces whose source identifier is known.
@@ -78,23 +80,25 @@ pub(crate) struct DocumentUnit {
 /// Complete item, material, folder, placement, and unit facts extracted from a workspace.
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceItems {
+    pub(crate) body_items_by_instance: BTreeMap<(i64, i64), BodyItem>,
     pub(crate) body_items_by_partition: BTreeMap<i64, BodyItem>,
     pub(crate) body_items_by_shape: BTreeMap<String, BodyItem>,
     pub(crate) imported_face_colors: BTreeMap<(i64, i64), MaterialColor>,
     pub(crate) folders: Vec<FolderRecord>,
     pub(crate) units: Option<DocumentUnit>,
     pub(crate) deleted_partitions: BTreeSet<i64>,
-    pub(crate) call_kind: CallKind,
-    pub(crate) call_chain_complete: bool,
-    pub(crate) unapplied_moves: usize,
-    pub(crate) unapplied_copies: usize,
+    pub(crate) has_unrecognized_calls: bool,
+    pub(crate) shared_partitions: usize,
+    pub(crate) shared_instances: usize,
+    pub(crate) unresolved_placements: usize,
     pub(crate) split_ambiguous: usize,
     pub(crate) unnamed_bodies: usize,
     pub(crate) unresolved_material_definitions: usize,
+    pub(crate) missing_body_materials: usize,
+    pub(crate) missing_face_materials: usize,
     pub(crate) unresolved_native_face_materials: usize,
     pub(crate) unparsed_material_instances: usize,
     pub(crate) folder_issues: usize,
-    pub(crate) color_space_assumed: bool,
     pub(crate) scan_capped: bool,
 }
 
@@ -106,24 +110,15 @@ struct MetadataRows {
     folder_handle: Option<i64>,
 }
 
-/// Read item metadata, materials, folders, call-derived placements, and units.
-#[cfg(test)]
-pub(crate) fn read_workspace_items(
-    db: &SqliteDb<'_>,
-    settings: &BTreeMap<String, String>,
-) -> Result<WorkspaceItems, CodecError> {
-    let names = HistoryNameTable::load(db)?;
-    let calls = names::read_calls(db)?;
-    read_workspace_items_with_history(db, settings, &names, &calls)
-}
-
-/// Read item metadata using already-loaded `HistoryNames` and call tables so
-/// callers avoid rescanning those tables against the shared `SQLite` work budget.
+/// Read item metadata using already-loaded `HistoryNames`, call table, and
+/// unified call replay so callers avoid rescanning those tables against the
+/// shared `SQLite` work budget.
 pub(crate) fn read_workspace_items_with_history(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
     names: &HistoryNameTable,
     calls: &CallTable,
+    replay: &ReplayResult,
 ) -> Result<WorkspaceItems, CodecError> {
     let mut items = WorkspaceItems {
         units: parse_document_units(settings),
@@ -131,12 +126,11 @@ pub(crate) fn read_workspace_items_with_history(
     };
 
     let materials = MaterialTable::load(db)?;
-    items.scan_capped |= names.scan_capped() || calls.scan_capped || materials.scan_capped();
+    items.scan_capped |=
+        names.scan_capped() || names.dedup_capped() || calls.scan_capped || materials.scan_capped();
     items.unparsed_material_instances = materials.unparsed_instances();
-    items.call_kind = calls.kind;
-
-    let replay = names::replay_instances(calls, names);
-    items.call_chain_complete = replay.complete;
+    items.has_unrecognized_calls = replay.has_unrecognized_records;
+    items.unresolved_placements = replay.unresolved_placements;
     items
         .deleted_partitions
         .clone_from(&replay.deleted_partitions);
@@ -149,7 +143,7 @@ pub(crate) fn read_workspace_items_with_history(
 
     // History-based metadata (ModelerEffects and PersistedCalls workspaces).
     if db.has_table("Metadata") && db.has_table("MetadataAssignments") && !names.is_empty() {
-        read_history_metadata(db, names, &materials, &replay, &folder_by_meta, &mut items)?;
+        read_history_metadata(db, names, &materials, replay, &folder_by_meta, &mut items)?;
     }
 
     // Legacy Shapes table (and hybrid Shapes + Folders/ShapeGroups workspaces).
@@ -172,7 +166,7 @@ fn read_history_metadata(
     db: &SqliteDb<'_>,
     names: &HistoryNameTable,
     materials: &MaterialTable,
-    replay: &names::ReplayResult,
+    replay: &ReplayResult,
     folder_by_meta: &HashMap<i64, String>,
     items: &mut WorkspaceItems,
 ) -> Result<(), CodecError> {
@@ -264,6 +258,8 @@ fn read_history_metadata(
                     items
                         .imported_face_colors
                         .insert((body_id, face_id), mat.color);
+                } else {
+                    checked_inc(&mut items.missing_face_materials)?;
                 }
             } else {
                 checked_inc(&mut items.unresolved_native_face_materials)?;
@@ -271,80 +267,79 @@ fn read_history_metadata(
         }
     }
 
-    // Detect non-unique made_of sets among non-copy instances (split pieces sharing a name set).
+    // Detect non-unique made_of sets among live instances (split pieces sharing a name set).
     let mut made_of_counts: HashMap<&BTreeSet<i64>, usize> = HashMap::new();
     for inst in replay.instances.values() {
-        if inst.copied_by.is_none() && !inst.made_of.is_empty() {
+        if !inst.made_of.is_empty() {
             *made_of_counts.entry(&inst.made_of).or_insert(0) += 1;
         }
     }
 
-    // Bind live instances to partitions strictly when a partition maps to a single live instance.
-    let mut instances_by_pid: BTreeMap<i64, Vec<&names::BodyInstance>> = BTreeMap::new();
-    for inst in replay.instances.values() {
-        if inst.copied_by.is_some() {
-            checked_inc(&mut items.unapplied_copies)?;
-        }
-        instances_by_pid
-            .entry(inst.partition_id)
-            .or_default()
-            .push(inst);
-    }
-
-    for (pid, group) in instances_by_pid {
+    for (&pid, tags) in &replay.instances_by_partition {
         if items.deleted_partitions.contains(&pid) {
             continue;
         }
-        let non_copy: Vec<&names::BodyInstance> = group
-            .into_iter()
-            .filter(|inst| inst.copied_by.is_none())
+        let group: Vec<_> = tags
+            .iter()
+            .filter_map(|tag| replay.instances.get(tag))
             .collect();
-        let [inst] = non_copy.as_slice() else {
-            continue;
-        };
-        let mut item = BodyItem {
-            import_body_id: inst.import_body_id,
-            unbaked_transform: if inst.placement_baked {
-                IDENTITY_MAT4
-            } else {
-                inst.motion
-            },
-            ..BodyItem::default()
-        };
-        if !is_identity_mat4(&item.unbaked_transform) {
-            checked_inc(&mut items.unapplied_moves)?;
-        }
-        if inst.made_of.is_empty() {
-            checked_inc(&mut items.unnamed_bodies)?;
-            items.body_items_by_partition.insert(pid, item);
+        if group.is_empty() {
             continue;
         }
-        if made_of_counts.get(&inst.made_of).copied().unwrap_or(0) > 1 {
-            checked_inc(&mut items.split_ambiguous)?;
-            checked_inc(&mut items.unnamed_bodies)?;
-            items.body_items_by_partition.insert(pid, item);
-            continue;
+        if group.len() > 1 {
+            checked_inc(&mut items.shared_partitions)?;
+            items.shared_instances = items
+                .shared_instances
+                .checked_add(group.len())
+                .ok_or_else(|| CodecError::malformed("Shapr3D item counter overflow"))?;
         }
-        if let Some(meta_rows) = rows_by_body.get(&inst.made_of) {
-            item.name = meta_rows.name.as_ref().map(|(_, s)| s.clone());
-            item.visible = meta_rows.hidden.map(|(_, h)| !h);
-            item.folder_id = meta_rows
-                .folder_handle
-                .and_then(|mid| folder_by_meta.get(&mid).cloned());
-            if let Some((_, mat_id)) = meta_rows.material {
-                item.material_instance_id = Some(mat_id);
-                if let Some(mat) = materials.get(mat_id) {
-                    if mat.color == MaterialColor::DefinitionRequired {
-                        checked_inc(&mut items.unresolved_material_definitions)?;
+        for inst in &group {
+            let mut item = BodyItem {
+                import_body_id: inst.import_body_id,
+                unbaked_transform: if inst.placement_baked {
+                    IDENTITY_MAT4
+                } else {
+                    inst.motion
+                },
+                ..BodyItem::default()
+            };
+            if inst.made_of.is_empty() {
+                checked_inc(&mut items.unnamed_bodies)?;
+            } else if made_of_counts.get(&inst.made_of).copied().unwrap_or(0) > 1 {
+                checked_inc(&mut items.split_ambiguous)?;
+                checked_inc(&mut items.unnamed_bodies)?;
+            } else if let Some(meta_rows) = rows_by_body.get(&inst.made_of) {
+                item.name = meta_rows
+                    .name
+                    .as_ref()
+                    .map(|(_, s)| s.clone())
+                    .filter(|s| !s.is_empty());
+                item.visible = meta_rows.hidden.map(|(_, h)| !h);
+                item.folder_id = meta_rows
+                    .folder_handle
+                    .and_then(|mid| folder_by_meta.get(&mid).cloned());
+                if let Some((_, mat_id)) = meta_rows.material {
+                    item.material_instance_id = Some(mat_id);
+                    if let Some(mat) = materials.get(mat_id) {
+                        if mat.color == MaterialColor::DefinitionRequired {
+                            checked_inc(&mut items.unresolved_material_definitions)?;
+                        }
+                        item.color = Some(mat.color);
+                    } else {
+                        checked_inc(&mut items.missing_body_materials)?;
                     }
-                    item.color = Some(mat.color);
                 }
+                if item.name.is_none() {
+                    checked_inc(&mut items.unnamed_bodies)?;
+                }
+            } else {
+                checked_inc(&mut items.unnamed_bodies)?;
             }
+            if group.len() == 1 {
+                items.body_items_by_partition.insert(pid, item.clone());
+            }
+            items.body_items_by_instance.insert((pid, inst.tag), item);
         }
-        if item.name.is_none() {
-            checked_inc(&mut items.unnamed_bodies)?;
-        }
-        items.body_items_by_partition.insert(pid, item);
     }
 
     Ok(())
@@ -527,6 +522,7 @@ fn read_json_folder_table(
 
     let mut rows: HashMap<String, JsonFolderRow> = HashMap::new();
     let mut root_ids: Vec<String> = Vec::new();
+    let mut row_issues = 0_usize;
 
     let outcome = db.scan_table(table_name, |row| {
         let Some(folder_id) = row.get_text("FolderID") else {
@@ -535,23 +531,25 @@ fn read_json_folder_table(
         let folder_name = row.get_text("FolderName").unwrap_or_default();
         let hidden = row.get_bool("Hidden").unwrap_or(false);
         let mut children = Vec::new();
-        if let Some(bytes) = row.get_bytes(children_col) {
-            if let Ok(text) = std::str::from_utf8(bytes) {
-                if let Ok(json) = serde_json::from_str::<JsonValue>(text) {
-                    if let Some(elements) = json.get("elements").and_then(JsonValue::as_array) {
-                        for el in elements {
-                            let Some(ty) = el.get("type").and_then(JsonValue::as_i64) else {
-                                continue;
-                            };
-                            let id = match el.get("id") {
-                                Some(JsonValue::String(s)) => s.clone(),
-                                Some(JsonValue::Number(n)) => n.to_string(),
-                                _ => continue,
-                            };
-                            children.push((id, ty));
-                        }
-                    }
+        if let Some(bytes) = row.get_bytes(children_col).filter(|b| !b.is_empty()) {
+            let parsed = std::str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| serde_json::from_str::<JsonValue>(text).ok())
+                .and_then(|json| json.get("elements").and_then(JsonValue::as_array).cloned());
+            if let Some(elements) = parsed {
+                for el in elements {
+                    let Some(ty) = el.get("type").and_then(JsonValue::as_i64) else {
+                        continue;
+                    };
+                    let id = match el.get("id") {
+                        Some(JsonValue::String(s)) => s.clone(),
+                        Some(JsonValue::Number(n)) => n.to_string(),
+                        _ => continue,
+                    };
+                    children.push((id, ty));
                 }
+            } else {
+                checked_inc(&mut row_issues)?;
             }
         }
         if folder_name == "root" {
@@ -568,7 +566,7 @@ fn read_json_folder_table(
         Ok(())
     })?;
 
-    let mut issues = 0_usize;
+    let mut issues = row_issues;
     let [root_id] = root_ids.as_slice() else {
         checked_inc(&mut issues)?;
         return Ok((Vec::new(), issues, outcome == ScanOutcome::Capped));
@@ -662,7 +660,8 @@ pub(crate) fn apply_to_ir(
     > = HashMap::new();
     let mut color_space_used = false;
     let mut applied_unbaked_moves = 0_usize;
-    let mut unresolved_placements = 0_usize;
+    let mut unresolved_placements = items.unresolved_placements;
+    let mut unrecognized_unresolved = 0_usize;
 
     let unique_import_items: HashMap<i64, &BodyItem> = {
         let mut counts: HashMap<i64, usize> = HashMap::new();
@@ -685,20 +684,25 @@ pub(crate) fn apply_to_ir(
         let Some(&b_idx) = body_pos.get(source.body_id.as_str()) else {
             continue;
         };
-        let resolved = source
-            .partition_id
-            .and_then(|pid| items.body_items_by_partition.get(&pid))
-            .or_else(|| {
-                source
-                    .shape_id
-                    .as_deref()
-                    .and_then(|sid| items.body_items_by_shape.get(sid))
-            })
-            .or_else(|| {
-                source
-                    .import_body_id
-                    .and_then(|imp_id| unique_import_items.get(&imp_id).copied())
-            });
+        let resolved = match (source.partition_id, source.instance_tag) {
+            (Some(pid), Some(tag)) => items
+                .body_items_by_instance
+                .get(&(pid, tag))
+                .or_else(|| items.body_items_by_partition.get(&pid)),
+            (Some(pid), None) => items.body_items_by_partition.get(&pid),
+            (None, _) => source
+                .shape_id
+                .as_deref()
+                .and_then(|sid| items.body_items_by_shape.get(sid))
+                .or_else(|| {
+                    source
+                        .import_body_id
+                        .and_then(|imp_id| unique_import_items.get(&imp_id).copied())
+                }),
+        };
+        if resolved.is_none() && items.has_unrecognized_calls && source.partition_id.is_some() {
+            checked_inc(&mut unrecognized_unresolved)?;
+        }
 
         if let Some(item) = resolved {
             if let Some(body) = ir.geometry.bodies.get_mut(b_idx) {
@@ -821,10 +825,7 @@ pub(crate) fn apply_to_ir(
             )));
         }
     } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
-        let root_id = cadmpeg_ir::ids::ProductDefinitionId::from(Identity::compose(
-            &cadmpeg_ir::identity_namespace!("shapr3d", "document", "root"),
-            0,
-        ));
+        let root_id = crate::decode::root_definition_id();
         let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
         if let Some(unit) = items.units {
@@ -843,15 +844,18 @@ pub(crate) fn apply_to_ir(
         ir.model.product_definitions.push(root);
     }
 
-    if color_space_used || items.color_space_assumed {
+    if color_space_used {
         losses.push(Shapr3dLossCode::MaterialColorSpaceAssumed.note(
             "Shapr3D material baseColor RGBA bytes were decoded as sRGB with linear alpha without a rendered reference",
         ));
     }
-    if items.unnamed_bodies > 0 {
+    if items.unnamed_bodies > 0 || unrecognized_unresolved > 0 {
+        let total = items
+            .unnamed_bodies
+            .checked_add(unrecognized_unresolved)
+            .ok_or_else(|| CodecError::malformed("Shapr3D item counter overflow"))?;
         losses.push(Shapr3dLossCode::ItemNameUnresolved.note(format!(
-            "{} body item(s) could not be linked to an exact name row",
-            items.unnamed_bodies
+            "{total} body item(s) could not be linked to an exact name row"
         )));
     }
     if items.split_ambiguous > 0 {
@@ -865,22 +869,33 @@ pub(crate) fn apply_to_ir(
             "{applied_unbaked_moves} PersistedCalls slot-3 rigid transform(s) were applied as unbaked placements"
         )));
     }
-    if items.unapplied_copies > 0 || unresolved_placements > 0 {
-        losses.push(Shapr3dLossCode::ItemPlacementUnresolved.note(format!(
-            "{} copied instance(s) and {} non-rigid placement(s) were not applied",
-            items.unapplied_copies, unresolved_placements
+    if items.shared_instances > 0 {
+        losses.push(Shapr3dLossCode::ItemPlacementAssumed.note(format!(
+            "{} body instance(s) across {} shared partition(s) were duplicated with replayed placements",
+            items.shared_instances, items.shared_partitions
         )));
     }
-    if items.unresolved_material_definitions > 0 {
+    if unresolved_placements > 0 || (items.has_unrecognized_calls && unrecognized_unresolved > 0) {
+        losses.push(Shapr3dLossCode::ItemPlacementUnresolved.note(format!(
+            "{unresolved_placements} non-rigid or unresolved placement(s) and {unrecognized_unresolved} unrecognized-call body item(s) were not placed"
+        )));
+    }
+    if items.unresolved_material_definitions > 0 || items.missing_body_materials > 0 {
         losses.push(Shapr3dLossCode::MaterialDefinitionUnresolved.note(format!(
-            "{} material assignment(s) use the definition placeholder without an attribute color in MaterialDefinitions",
-            items.unresolved_material_definitions
+            "{} material assignment(s) use the definition placeholder without an attribute color in MaterialDefinitions and {} reference a missing MaterialInstances row",
+            items.unresolved_material_definitions, items.missing_body_materials
         )));
     }
     if items.unresolved_native_face_materials > 0 {
         losses.push(Shapr3dLossCode::MaterialFaceUnresolved.note(format!(
             "{} native per-face material assignment(s) could not be bound without face-lineage replay",
             items.unresolved_native_face_materials
+        )));
+    }
+    if items.missing_face_materials > 0 {
+        losses.push(Shapr3dLossCode::MaterialFaceUnresolved.note(format!(
+            "{} imported per-face material assignment(s) reference a missing MaterialInstances row",
+            items.missing_face_materials
         )));
     }
     if items.unparsed_material_instances > 0 {
@@ -929,14 +944,6 @@ fn push_appearance(
     ir.model.appearance_bindings.push(binding);
 }
 
-fn mat4_meters_to_transform(m: &[f64; 16]) -> Option<Transform> {
-    Transform::affine([
-        [m[0], m[4], m[8], m[12] * MM_PER_METER],
-        [m[1], m[5], m[9], m[13] * MM_PER_METER],
-        [m[2], m[6], m[10], m[14] * MM_PER_METER],
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -946,11 +953,19 @@ mod tests {
     use cadmpeg_ir::design::units::UnitSymbol;
     use cadmpeg_ir::topology::Color;
 
-    use super::{apply_to_ir, read_workspace_items, BodySourceRef};
+    use super::{apply_to_ir, read_workspace_items_with_history, BodySourceRef, WorkspaceItems};
     use crate::loss::Shapr3dLossCode;
     use crate::msgpack::test_encode;
+    use crate::names::{self, HistoryNameTable};
     use crate::sqlite::SqliteDb;
     use crate::test_support::{sqlite_db_with_tables, Field, TableData};
+
+    fn read_items(db: &SqliteDb<'_>, settings: &BTreeMap<String, String>) -> WorkspaceItems {
+        let names = HistoryNameTable::load(db).unwrap();
+        let calls = names::read_calls(db).unwrap();
+        let replay = names::replay_instances(&calls, &names).unwrap();
+        read_workspace_items_with_history(db, settings, &names, &calls, &replay).unwrap()
+    }
 
     fn mp_bytes(build: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut out = Vec::new();
@@ -1103,8 +1118,10 @@ mod tests {
                     (4, vec![Field::Int(4), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":9001}"#), Field::Int(95)]),
                     (5, vec![Field::Int(5), Field::Int(0), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[4]}"#), Field::Int(95)]),
                     (6, vec![Field::Int(6), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[1]},"nameToAnchor":5}"#), Field::Int(95)]),
-                    (7, vec![Field::Int(7), Field::Int(1), Field::Text(r#"{"callKeyPrefix":{"nodeID":99,"entropyPrefix":[0]},"qualifier":0}"#), Field::Int(95)]),
+                    (7, vec![Field::Int(7), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":9002}"#), Field::Int(95)]),
                     (8, vec![Field::Int(8), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":99,"entropy":[0]},"nameToAnchor":7}"#), Field::Int(95)]),
+                    (9, vec![Field::Int(9), Field::Int(1), Field::Text(r#"{"callKeyPrefix":{"nodeID":99,"entropyPrefix":[0]},"qualifier":0}"#), Field::Int(95)]),
+                    (10, vec![Field::Int(10), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":99,"entropy":[0]},"nameToAnchor":9}"#), Field::Int(95)]),
                 ],
             },
             TableData {
@@ -1153,6 +1170,7 @@ mod tests {
                     (5, vec![Field::Int(3), Field::Int(104)]),
                     (6, vec![Field::Int(6), Field::Int(105)]),
                     (7, vec![Field::Int(8), Field::Int(106)]),
+                    (8, vec![Field::Int(10), Field::Int(105)]),
                 ],
             },
             TableData {
@@ -1176,7 +1194,7 @@ mod tests {
             "UISerialization".to_owned(),
             r#"{"WorkspaceKey":{"UnitKey":3}}"#.to_owned(),
         );
-        let ws = read_workspace_items(&db, &settings).unwrap();
+        let ws = read_items(&db, &settings);
         assert_eq!(ws.units.map(|u| u.symbol), Some(UnitSymbol::In));
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -1187,7 +1205,14 @@ mod tests {
             1,
         ));
         unnamed_body.name = None;
+        let mut copied_body = ir.geometry.bodies[0].clone();
+        copied_body.id = cadmpeg_ir::ids::BodyId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("shapr3d", "test", "body"),
+            2,
+        ));
+        copied_body.name = None;
         ir.geometry.bodies.push(unnamed_body.clone());
+        ir.geometry.bodies.push(copied_body.clone());
         ir.geometry.bodies[0].name = None;
         let first_face_id = ir.geometry.faces[0].id.clone();
 
@@ -1195,13 +1220,23 @@ mod tests {
             BodySourceRef {
                 body_id: first_body_id.clone(),
                 partition_id: Some(200),
+                instance_tag: Some(1),
                 shape_id: None,
                 import_body_id: Some(5),
                 faces: vec![(first_face_id.clone(), Some(9001))],
             },
             BodySourceRef {
+                body_id: copied_body.id.clone(),
+                partition_id: Some(200),
+                instance_tag: Some(3),
+                shape_id: None,
+                import_body_id: Some(5),
+                faces: Vec::new(),
+            },
+            BodySourceRef {
                 body_id: unnamed_body.id.clone(),
                 partition_id: Some(201),
+                instance_tag: Some(2),
                 shape_id: None,
                 import_body_id: Some(6),
                 faces: Vec::new(),
@@ -1223,6 +1258,7 @@ mod tests {
         let xf = ir.geometry.bodies[0].transform.unwrap();
         assert!((xf.rows()[0][3] - 50.0).abs() < 1e-9);
         assert_eq!(ir.geometry.bodies[1].name, None);
+        assert_eq!(ir.geometry.bodies[2].name, None);
 
         assert_eq!(ir.model.presentation_layers.len(), 2);
         let outer = &ir.model.presentation_layers[0];
@@ -1241,7 +1277,7 @@ mod tests {
         for code in [
             Shapr3dLossCode::ItemNameUnresolved,
             Shapr3dLossCode::ItemPlacementAssumed,
-            Shapr3dLossCode::ItemPlacementUnresolved,
+            Shapr3dLossCode::MaterialDefinitionUnresolved,
             Shapr3dLossCode::MaterialFaceUnresolved,
             Shapr3dLossCode::MaterialUnreadable,
             Shapr3dLossCode::MaterialColorSpaceAssumed,
@@ -1296,6 +1332,7 @@ mod tests {
         let sources = vec![BodySourceRef {
             body_id,
             partition_id: None,
+            instance_tag: None,
             shape_id: None,
             import_body_id: Some(5),
             faces: Vec::new(),
@@ -1398,7 +1435,7 @@ mod tests {
         let (ctx, root) =
             DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default()).unwrap();
         let db = SqliteDb::open(root, &ctx).unwrap();
-        let ws = read_workspace_items(&db, &BTreeMap::new()).unwrap();
+        let ws = read_items(&db, &BTreeMap::new());
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let body_id = ir.geometry.bodies[0].id.clone();
         ir.geometry.bodies[0].name = None;
@@ -1410,6 +1447,7 @@ mod tests {
             &[BodySourceRef {
                 body_id,
                 partition_id: Some(101),
+                instance_tag: Some(101),
                 shape_id: None,
                 import_body_id: Some(5),
                 faces: Vec::new(),
@@ -1429,6 +1467,106 @@ mod tests {
         assert!(!losses
             .iter()
             .any(|note| Shapr3dLossCode::ItemPlacementAssumed.matches(note)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn filters_empty_names_and_reports_missing_face_material_and_invalid_folder_json() {
+        let db_bytes = sqlite_db_with_tables(&[
+            TableData {
+                name: "HistoryTreeNodes",
+                sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                ],
+            },
+            TableData {
+                name: "HistoryNames",
+                sql: "CREATE TABLE HistoryNames(NameID INTEGER PRIMARY KEY, Type INTEGER, Data BLOB, Version INTEGER)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":null}"#), Field::Int(37)]),
+                    (2, vec![Field::Int(2), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[0]},"nameToAnchor":1}"#), Field::Int(37)]),
+                    (3, vec![Field::Int(3), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":99}"#), Field::Int(37)]),
+                    (4, vec![Field::Int(4), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[0]},"nameToAnchor":3}"#), Field::Int(37)]),
+                ],
+            },
+            TableData {
+                name: "ModelerEffects",
+                sql: "CREATE TABLE ModelerEffects(CallKey BLOB, Effects BLOB)",
+                without_rowid: false,
+                rows: vec![(
+                    1,
+                    vec![
+                        Field::Blob(&[0x92, 10, 0x91, 0]),
+                        Field::Blob(&[
+                            0x94, 0x91, 0x92, 0x65, 1, 0x90, 0x91, 0x95, 0, 0x91, 0xc2, 0x91,
+                            0xc3, 0x91, 1, 0x91, 1, 0,
+                        ]),
+                    ],
+                )],
+            },
+            TableData {
+                name: "Metadata",
+                sql: "CREATE TABLE Metadata(MetadataID INTEGER PRIMARY KEY, MetadataTypeID INTEGER, Data TEXT)",
+                without_rowid: false,
+                rows: vec![
+                    (100, vec![Field::Int(100), Field::Int(0), Field::Text("")]),
+                    (101, vec![Field::Int(101), Field::Int(2), Field::Text("777")]),
+                ],
+            },
+            TableData {
+                name: "MetadataAssignments",
+                sql: "CREATE TABLE MetadataAssignments(NameID INTEGER, MetadataID INTEGER)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(2), Field::Int(100)]),
+                    (2, vec![Field::Int(4), Field::Int(101)]),
+                ],
+            },
+            TableData {
+                name: "HistoryFolders",
+                sql: "CREATE TABLE HistoryFolders(FolderID TEXT, FolderName TEXT, Hidden INTEGER, NamedChildren BLOB)",
+                without_rowid: false,
+                rows: vec![(
+                    1,
+                    vec![
+                        Field::Text("root"),
+                        Field::Text("root"),
+                        Field::Int(0),
+                        Field::Text("{invalid-json"),
+                    ],
+                )],
+            },
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default()).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let ws = read_items(&db, &BTreeMap::new());
+        assert_eq!(ws.unnamed_bodies, 1);
+        assert_eq!(ws.missing_face_materials, 1);
+        assert_eq!(ws.folder_issues, 1);
+        assert_eq!(
+            ws.body_items_by_partition
+                .get(&101)
+                .and_then(|b| b.name.as_deref()),
+            None
+        );
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let mut losses = Vec::new();
+        apply_to_ir(&ws, &[], &mut ir, &mut losses).unwrap();
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::ItemNameUnresolved.matches(n)));
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::MaterialFaceUnresolved.matches(n)));
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::FolderStructureNoncanonical.matches(n)));
         ctx.finish_session().unwrap();
     }
 }

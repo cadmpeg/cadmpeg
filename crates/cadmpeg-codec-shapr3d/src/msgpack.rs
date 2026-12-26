@@ -73,30 +73,11 @@ impl MsgPackValue {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn as_bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Bin(bytes) => Some(bytes.as_slice()),
-            Self::Str(text) => Some(text.as_bytes()),
-            _ => None,
-        }
-    }
-
     pub(crate) fn as_array(&self) -> Option<&[Self]> {
         match self {
             Self::Array(items) => Some(items.as_slice()),
             _ => None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn get(&self, index: usize) -> Option<&Self> {
-        self.as_array()?.get(index)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_nil(&self) -> bool {
-        matches!(self, Self::Nil)
     }
 }
 
@@ -508,23 +489,14 @@ mod tests {
                 MsgPackValue::Bin(vec![1, 2, 3]),
             ])
         );
-        assert_eq!(
-            value.get(0).and_then(MsgPackValue::as_u64),
-            Some(0xa0a0_a4ff)
-        );
-        assert_eq!(value.get(1).and_then(MsgPackValue::as_f64), Some(1337.0));
-        assert_eq!(value.get(2).and_then(MsgPackValue::as_bool), Some(false));
-        assert!(value.get(3).is_some_and(MsgPackValue::is_nil));
-        assert_eq!(value.get(4).and_then(MsgPackValue::as_i64), Some(-42));
-        assert_eq!(value.get(5).and_then(MsgPackValue::as_str), Some("Body"));
-        assert_eq!(
-            value.get(6).and_then(MsgPackValue::as_bytes),
-            Some(&[1_u8, 2, 3][..])
-        );
-        assert_eq!(
-            value.get(5).and_then(MsgPackValue::as_bytes),
-            Some(b"Body".as_slice())
-        );
+        let items = value.as_array().unwrap();
+        assert_eq!(items[0].as_u64(), Some(0xa0a0_a4ff));
+        assert_eq!(items[1].as_f64(), Some(1337.0));
+        assert_eq!(items[2].as_bool(), Some(false));
+        assert!(matches!(items[3], MsgPackValue::Nil));
+        assert_eq!(items[4].as_i64(), Some(-42));
+        assert_eq!(items[5].as_str(), Some("Body"));
+        assert_eq!(items[6], MsgPackValue::Bin(vec![1, 2, 3]));
 
         let mut map_buf = Vec::new();
         test_encode::write_map_len(&mut map_buf, 1);

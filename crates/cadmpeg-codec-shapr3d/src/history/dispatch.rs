@@ -68,7 +68,7 @@ impl StepOutcome {
 /// Output attribution inputs passed into [`HistoryContext::new`].
 pub(crate) struct OutputCtx<'a> {
     pub(crate) outputs: Option<&'a StepOutputs>,
-    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+    pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
 }
 
 /// Shared context passed to every step reader.
@@ -83,7 +83,7 @@ pub(crate) struct HistoryContext<'a> {
     pub(crate) vars: &'a VariableScope,
     pub(crate) extra_params: Vec<DesignParameter>,
     pub(crate) outputs: Option<&'a StepOutputs>,
-    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+    pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
 }
 
 impl<'a> HistoryContext<'a> {
@@ -99,7 +99,7 @@ impl<'a> HistoryContext<'a> {
         let mut step_outputs = BTreeMap::new();
         if let Some(step_out) = output_ctx.outputs {
             for step in &tree.steps {
-                let bodies = step_out.bodies_for_step(step.id, output_ctx.bodies_by_partition);
+                let bodies = step_out.bodies_for_step(step.id, output_ctx.bodies_by_instance);
                 if !bodies.is_empty() {
                     step_outputs.insert(step.id, bodies);
                 }
@@ -116,7 +116,7 @@ impl<'a> HistoryContext<'a> {
             vars,
             extra_params: Vec::new(),
             outputs: output_ctx.outputs,
-            bodies_by_partition: output_ctx.bodies_by_partition,
+            bodies_by_instance: output_ctx.bodies_by_instance,
         }
     }
 
@@ -136,10 +136,16 @@ impl<'a> HistoryContext<'a> {
     }
 
     /// Resolve exact live [`BodyId`] outputs for a `MaterializeImportedBodies`
-    /// step from cached call records.
+    /// step from the shared call replay.
     pub(crate) fn imported_body_outputs(&self, imported_ids: &[u64]) -> Option<Vec<BodyId>> {
         let outputs = self.outputs?;
-        Some(outputs.imported_bodies(imported_ids, self.bodies_by_partition))
+        Some(outputs.imported_bodies(imported_ids, self.bodies_by_instance))
+    }
+
+    /// Return the subset of `imported_ids` known to have been deleted or used up.
+    pub(crate) fn removed_imported_body_ids(&self, imported_ids: &[u64]) -> Option<Vec<u64>> {
+        let outputs = self.outputs?;
+        Some(outputs.removed_imported_ids(imported_ids))
     }
 }
 
