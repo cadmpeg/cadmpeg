@@ -2,6 +2,7 @@
 //! Bind axial assembly operand targets and joint-origin frames from assemblies.
 
 use super::combine::{take_external_reference_identity, take_external_selector_head};
+use super::component_constructions::component_insert_is_active;
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
@@ -197,6 +198,7 @@ pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut bindings = Vec::new();
     for (ordinal, scope) in scopes.iter().enumerate() {
@@ -211,16 +213,22 @@ pub(super) fn bind_axial_assembly_operand_targets(
         else {
             continue;
         };
-        let Some(first) =
+        let Some((first, first_chosen)) =
             exact_assembly_axial_operand_target(bytes, records, scope, &frames[0], scopes)?
         else {
             continue;
         };
-        let Some(second) =
+        let Some((second, second_chosen)) =
             exact_assembly_axial_operand_target(bytes, records, scope, &frames[1], scopes)?
         else {
             continue;
         };
+        if first_chosen || second_chosen {
+            losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note(format!(
+                "{}: several Component Inserts carry the role of a joint operand; the operand is assumed to be the occurrence of the one that is neither suppressed nor rolled back (open item DR-4567)",
+                scope.id
+            )));
+        }
 
         bindings.push((
             ordinal,
@@ -259,17 +267,20 @@ struct ExactIndexedRecordPair {
     paired_byte_offset: usize,
 }
 
+/// The target of one operand of `assembly`, with whether it is the one active
+/// insert among several of its role.
 fn exact_assembly_axial_operand_target(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     assembly: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
     scopes: &[DesignParameterScope],
-) -> Result<Option<DesignAssemblyAxialOperandTarget>, CodecError> {
+) -> Result<Option<(DesignAssemblyAxialOperandTarget, bool)>, CodecError> {
+    let mut chosen = false;
     let component = exact_assembly_axial_component_operand(bytes, records, assembly, frame)?
         .and_then(|component| {
             let role = &component.selectors[0].occurrence_role;
-            let mut matches = scopes.iter().filter(|scope| {
+            let carries_role = |scope: &&DesignParameterScope| {
                 scope.kind() == scope::DesignFeatureKind::ComponentInsert
                     && scope
                         .component_insert_construction()
@@ -278,11 +289,21 @@ fn exact_assembly_axial_operand_target(
                                 .neutron_role
                                 .eq_ignore_ascii_case(role.as_str())
                         })
-            });
-            let component_insert = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            };
+            let inserts = scopes.iter().filter(carries_role).collect::<Vec<_>>();
+            let component_insert = if let [insert] = inserts.as_slice() {
+                *insert
+            } else {
+                let mut active = inserts
+                    .into_iter()
+                    .filter(|insert| component_insert_is_active(bytes, records, insert));
+                let insert = active.next()?;
+                if active.next().is_some() {
+                    return None;
+                }
+                chosen = true;
+                insert
+            };
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                     component_insert_scope_record_index: component_insert.record_index,
@@ -312,7 +333,8 @@ fn exact_assembly_axial_operand_target(
         _ => None,
     };
     Ok(match (component, root) {
-        (Some(target), None) | (None, Some(target)) => Some(target),
+        (Some(target), None) => Some((target, chosen)),
+        (None, Some(target)) => Some((target, false)),
         _ => None,
     })
 }

@@ -500,11 +500,8 @@ fn read(
         }
         other => other,
     };
-    let design_new_components = if full_design {
-        crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?
-    } else {
-        Vec::new()
-    };
+    let design_new_components =
+        crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?;
     let design_timeline_groups = if full_design {
         crate::design::decode::timeline_group::decode(ctx, scan, &mut design_record_losses)?
     } else {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::derived_instance::construction;
+use crate::design::decode::scopes::derived_instance::{construction, occurrence_step};
 use crate::test_support::optional_reference;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::records::feature::assembly_features::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use std::collections::{BTreeMap, BTreeSet};
+
 const COMPONENT: &str = "11111111-2222-4333-8444-555555555555";
 const OCCURRENCE: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const TRAILER: &str = "12345678-1234-4234-8234-123456789abc";
@@ -18,6 +19,7 @@ const IDENTITY: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 0.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
+
 fn read(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -28,6 +30,55 @@ fn read(
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     construction(&ctx, bytes, &records, scope, occurrences).unwrap()
 }
+
+/// A relation stores the no-result and rolled-back flags of its item, after
+/// the scope-member byte where the segment has one.
+#[test]
+fn a_suppressed_or_rolled_back_relation_names_the_same_carrier() {
+    let (bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
+    let flags_at = crate::layout::derived_instance_prefix::REFERENCE_MARKER
+        + crate::layout::derived_instance_reference::LEN;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for member_byte in [false, true] {
+        for flags in [[0, 0], [1, 0], [0, 1], [1, 1], [2, 0], [0, 2]] {
+            let mut stored = bytes.clone();
+            let mut length = 57;
+            stored[relation_at + flags_at..relation_at + flags_at + 2].copy_from_slice(&flags);
+            if member_byte {
+                stored.insert(relation_at + flags_at, 1);
+                length += 1;
+            }
+            let admitted = flags.iter().all(|flag| *flag < 2);
+            let step = occurrence_step(
+                &ctx,
+                &stored[relation_at..relation_at + length],
+                scope.record_index,
+                "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
+            )
+            .unwrap()
+            .map(|step| {
+                let target = step.relation.carrier_reference.target;
+                (target, step.member_byte, step.flags)
+            });
+            let stated = flags.map(|flag| flag == 1);
+            assert_eq!(
+                step,
+                admitted.then_some((800, member_byte, stated)),
+                "{flags:?}"
+            );
+            let construction = read(&stored, &scope, &occurrences).unwrap();
+            let carrier = construction.sources[0]
+                .relation
+                .as_ref()
+                .and_then(|relation| relation.carrier.as_ref());
+            assert_eq!(carrier.is_some(), admitted, "{flags:?}");
+        }
+    }
+}
+
 fn fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,
@@ -39,6 +90,7 @@ fn fixture(
 ) {
     reference_fixture(placements, context, extended, false)
 }
+
 fn reference_fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,
@@ -51,6 +103,7 @@ fn reference_fixture(
 ) {
     flagged_fixture(placements, context, extended, typed, false)
 }
+
 fn flagged_fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,
@@ -209,6 +262,7 @@ fn flagged_fixture(
     header(&mut bytes, b"735", 1002);
     (bytes, scope, occurrences)
 }
+
 fn header(bytes: &mut Vec<u8>, tag: &[u8; 3], record: u32) {
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(tag);
@@ -225,6 +279,7 @@ fn placement(bytes: &mut Vec<u8>, matrix: Option<[[f64; 4]; 4]>) {
         }
     }
 }
+
 fn set_construction(
     scope: &mut DesignParameterScope,
     construction: DesignDerivedInstanceConstruction,
@@ -236,6 +291,7 @@ fn set_construction(
         *slot = Some(construction);
     }
 }
+
 fn local_paths(
     occurrences: &[DesignComponentOccurrence],
     projection: &crate::design::components::LocalComponentProjection,
@@ -249,6 +305,7 @@ fn local_paths(
         scopes,
     )
 }
+
 #[test]
 fn a_reference_guid_budget_refusal_is_not_a_native_form_fallback() {
     let (bytes, scope, occurrences) = reference_fixture(&[(700, None)], None, false, true);
@@ -260,6 +317,7 @@ fn a_reference_guid_budget_refusal_is_not_a_native_form_fallback() {
     let error = construction(&ctx, &bytes, &records, &scope, &occurrences).unwrap_err();
     assert!(matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)));
 }
+
 #[test]
 fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() {
     use cadmpeg_f3d_native::records::feature::assembly_features::{

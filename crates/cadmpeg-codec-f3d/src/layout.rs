@@ -6451,6 +6451,8 @@ pub(crate) mod component_insert_relation_345_57 {
     pub(crate) const FIRST_MARKER_VALUE: u8 = 1;
     /// Offset of `first_carrier_record_index` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_CARRIER_RECORD_INDEX: usize = 22;
+    /// Offset of `no_result_flag` (`u8`). Spec §3.1.
+    pub(crate) const NO_RESULT_FLAG: usize = 32;
     /// Offset of `second_marker` (`u8`). Spec §3.1.
     pub(crate) const SECOND_MARKER: usize = 34;
     /// Stated value of `second_marker` (`u8`). Spec §3.1.
@@ -8436,8 +8438,8 @@ pub(crate) mod component_insert_typed_relation_177 {
     pub(crate) const ZERO_PREFIX: usize = 11;
     /// Offset of `carrier_reference` (`bytes[51]`). Spec §3.1.
     pub(crate) const CARRIER_REFERENCE: usize = 21;
-    /// Offset of `zero_after_carrier` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_AFTER_CARRIER: usize = 72;
+    /// Offset of `no_result_flag` (`u8`). Spec §3.1.
+    pub(crate) const NO_RESULT_FLAG: usize = 72;
     /// Offset of `companion_reference` (`bytes[51]`). Spec §3.1.
     pub(crate) const COMPANION_REFERENCE: usize = 74;
     /// Offset of `zero_after_companion` (`u8`). Spec §3.1.

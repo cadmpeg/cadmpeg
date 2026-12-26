@@ -260,6 +260,39 @@ pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote
         })
 }
 
+/// The suppression that the item tail `tail` gives the feature of an item
+/// whose own scope is `item` and whose feature has the scope `feature`. A
+/// suppression that the item's scope stores, or that the active configuration
+/// gives either scope, stands. Clear state bytes state none beside a feature
+/// scope that stores its own, or for an `Assemble` feature, whose joint can
+/// store another suppression.
+pub(crate) fn tail_suppression(
+    tail: &DesignScopeTailFlags,
+    item: Option<&DesignParameterScope>,
+    feature: Option<&DesignParameterScope>,
+) -> Option<bool> {
+    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
+    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
+    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
+        return None;
+    }
+    let suppressed = tail.suppressed();
+    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
+    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
+    (suppressed || !kept).then_some(suppressed)
+}
+
+/// Whether the timeline item whose tail is `tail` and whose scope is `scope`
+/// is suppressed, by the rule that its feature takes. An item that neither
+/// states a suppression for is active.
+pub(crate) fn item_suppressed(
+    tail: Option<&DesignScopeTailFlags>,
+    scope: Option<&DesignParameterScope>,
+) -> bool {
+    tail.and_then(|tail| tail_suppression(tail, scope, scope))
+        .unwrap_or_else(|| scope.is_some_and(|scope| suppressed(scope, &mut Vec::new())))
+}
+
 fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
     matches!(
         family,

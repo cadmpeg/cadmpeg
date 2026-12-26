@@ -4,6 +4,7 @@
 pub(crate) mod owners;
 pub(crate) mod paths;
 pub(crate) mod placed;
+pub(crate) mod suppressed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2684,6 +2685,7 @@ mod tests {
     mod legacy_inserts;
     mod owners;
     mod path_poses;
+    mod suppressed_items;
 
     use crate::design::test_support::identity_matrix;
     use crate::loss::F3dLossCode;

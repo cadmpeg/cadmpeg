@@ -498,7 +498,12 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_axial_assembly_operand_targets(
+            bytes,
+            &records,
+            &mut out[stream_scope_start..],
+            &mut losses,
+        )?;
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],

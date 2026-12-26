@@ -39,6 +39,7 @@ mod inline_meshes;
 mod operand_group_carrier;
 mod repro_fragments;
 mod subentity_tags;
+mod timeline;
 mod xref;
 
 #[track_caller]

@@ -40,30 +40,39 @@ fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
     Some(view.take(count)?.iter().all(|byte| *byte == 0))
 }
 
-/// Read an occurrence relation. A `CopyPaste` relation can also take the
-/// 58-byte form, which stores byte `1` after the carrier reference.
+/// The scope that an occurrence relation names, where its carrier reference
+/// ends at `after_carrier` and its frame at `end`. The 58-byte form stores the
+/// scope-member byte `1` before the no-result and rolled-back flags of the
+/// item; the end of the frame tells that byte from a set flag.
+fn relation_scope(bytes: &[u8], after_carrier: usize, end: usize) -> Option<u32> {
+    [0, 1].into_iter().find_map(|member_bytes| {
+        let mut view = View::over_retained(bytes);
+        view.seek(after_carrier)?;
+        if view.take(member_bytes)?.iter().any(|byte| *byte != 1)
+            || view.take(2)?.iter().any(|flag| *flag > 1)
+        {
+            return None;
+        }
+        reference(&mut view)?;
+        zeros(&mut view, 1)?;
+        let scope = reference(&mut view)?;
+        (view.position() == end).then_some(scope)
+    })
+}
+
+/// Read an occurrence relation.
 fn relation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     index: u32,
-    admit_marked_gap: bool,
 ) -> Option<(usize, u32, u32, u64)> {
     let at = records.first_at_or_after(0, index)?;
     let mut view = View::over_retained(bytes);
     view.seek(at + 11)?;
     zeros(&mut view, 10)?;
     let occurrence = reference(&mut view)?;
-    if admit_marked_gap && bytes.get(view.position()) == Some(&1) {
-        view.take(1)?;
-    }
-    zeros(&mut view, 2)?;
-    reference(&mut view)?;
-    zeros(&mut view, 1)?;
-    let scope = reference(&mut view)?;
-    let paired = view.position();
-    if next_indexed_record_offset(bytes, at + 1)? != paired {
-        return None;
-    }
+    let paired = next_indexed_record_offset(bytes, at + 1)?;
+    let scope = relation_scope(bytes, view.position(), paired)?;
     Some((at, occurrence, scope, paired_owner(bytes, paired, index)?))
 }
 
@@ -354,7 +363,7 @@ pub(super) fn exact_occurrence_transfer(
     };
     let relation_index = *scope.reference_members().values().next()?;
     let (relation_at, occurrence_index, scope_index, target_owner) =
-        relation(bytes, records, relation_index, true)?;
+        relation(bytes, records, relation_index)?;
     if scope_index != scope.record_index || relation_at >= start {
         return None;
     }
@@ -390,7 +399,7 @@ pub(super) fn exact_occurrence_transfer(
         let paired = records.first_at_or_after(removal + 11, removal_index)?;
         let source_owner = paired_owner(bytes, paired, removal_index)?;
         let (source_at, source_occurrence, _, source_relation_owner) =
-            relation(bytes, records, source_relation, true)?;
+            relation(bytes, records, source_relation)?;
         if source_at >= relation_at
             || source_occurrence != occurrence_index
             || source_relation_owner != source_owner
@@ -495,7 +504,6 @@ pub(crate) fn occurrence_transfer_intent(
                 types,
                 relation,
                 Some(scope.record_index),
-                true,
                 scope_at,
             )
         })
@@ -710,7 +718,6 @@ fn relation_targets(
     types: &crate::design::decode::meta::StreamTypes<'_>,
     index: u32,
     expected_scope: Option<u32>,
-    admit_marked_gap: bool,
     scope_at: usize,
 ) -> Option<RelationTargets> {
     let mut found = None;
@@ -725,25 +732,16 @@ fn relation_targets(
         let Some(occurrence_record_index) = reference(&mut view) else {
             continue;
         };
-        if bytes.get(view.position()) == Some(&1) && (!admit_marked_gap || view.take(1).is_none()) {
+        let Some(paired) = next_indexed_record_offset(bytes, at.checked_add(1)?) else {
             continue;
-        }
-        if zeros(&mut view, 2).is_none()
-            || reference(&mut view).is_none()
-            || zeros(&mut view, 1).is_none()
-        {
-            continue;
-        }
-        let Some(scope_record_index) = reference(&mut view) else {
+        };
+        let Some(scope_record_index) = relation_scope(bytes, view.position(), paired) else {
             continue;
         };
         if expected_scope.is_some_and(|expected| expected != scope_record_index) {
             continue;
         }
-        let paired = view.position();
-        if next_indexed_record_offset(bytes, at.checked_add(1)?) != Some(paired)
-            || records.first_at_or_after(at.checked_add(1)?, index) != Some(paired)
-        {
+        if records.first_at_or_after(at.checked_add(1)?, index) != Some(paired) {
             continue;
         }
         let owner_collection = paired_owner(bytes, paired, index).filter(|collection| {
@@ -909,15 +907,9 @@ fn cut_source_owner_component(
         {
             continue;
         }
-        let Some(source_relation) = relation_targets(
-            bytes,
-            records,
-            types,
-            source_relation_index,
-            None,
-            true,
-            scope_at,
-        ) else {
+        let Some(source_relation) =
+            relation_targets(bytes, records, types, source_relation_index, None, scope_at)
+        else {
             continue;
         };
         if source_relation.byte_offset >= target_relation.byte_offset
@@ -947,6 +939,9 @@ fn cut_source_owner_component(
     }
     found
 }
+
+#[cfg(test)]
+mod tests;
 
 fn cut_source_world_placement(
     bytes: &[u8],

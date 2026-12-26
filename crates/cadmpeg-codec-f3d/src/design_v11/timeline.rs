@@ -35,13 +35,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
 use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
-use crate::design::features::Feature as Stored;
+use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 #[derive(Default)]
@@ -500,22 +498,6 @@ fn beside_thread_companions(
         .map(|(record, _)| record)
         .zip((0..).filter(|position| !companions.contains(position)))
         .collect()
-}
-
-fn tail_suppression(
-    tail: &DesignScopeTailFlags,
-    item: Option<&DesignParameterScope>,
-    feature: Option<&DesignParameterScope>,
-) -> Option<bool> {
-    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
-    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
-        return None;
-    }
-    let suppressed = tail.suppressed();
-    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
-    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
-    (suppressed || !kept).then_some(suppressed)
 }
 
 fn resolved_item(stored: &Stored<'_>) -> Feature {
