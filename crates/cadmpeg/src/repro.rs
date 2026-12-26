@@ -72,18 +72,13 @@ pub(crate) struct ReproArgs {
 }
 
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
-    let seconds: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return Err(format!(
-            "{text} is not a finite number of seconds greater than 0"
-        ));
-    }
-    if Duration::try_from_secs_f64(seconds).is_err() {
-        return Err(format!("{text} is outside the time budget range"));
-    }
-    Ok(seconds)
+    crate::parse_f64(
+        text,
+        |seconds| {
+            (seconds > 0.0 && Duration::try_from_secs_f64(seconds).is_ok()).then_some(seconds)
+        },
+        "a number of seconds greater than 0 in the time budget range",
+    )
 }
 
 pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {

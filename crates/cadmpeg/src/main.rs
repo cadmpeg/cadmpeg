@@ -114,13 +114,26 @@ struct DecodePolicyArgs {
     /// Fail if required content cannot be decoded. Salvage is off.
     #[arg(long)]
     no_salvage: bool,
+    #[command(flatten)]
+    limits: LimitArgs,
+}
+
+/// The resource ceilings of a read.
+#[derive(Debug, Clone, Copy, Args)]
+struct LimitArgs {
     /// Resource-limit profile: `desktop` (generous, the default) or `service`
     /// (tight ceilings for unattended use).
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
+    #[arg(id = "limits", long, value_enum, default_value_t = LimitProfile::Desktop)]
+    profile: LimitProfile,
     /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
+}
+
+impl LimitArgs {
+    const fn resource_limits(self) -> cadmpeg_core::decode::ResourceLimits {
+        self.profile.limits(self.max_input_bytes)
+    }
 }
 
 /// The `--missing-states` values.
@@ -173,7 +186,7 @@ impl DecodePolicyArgs {
         cadmpeg_ir::DecodeOptions {
             demand,
             policy: cadmpeg_core::decode::DecodePolicy {
-                limits: self.limits.limits(self.max_input_bytes),
+                limits: self.limits.resource_limits(),
             },
             strictness: cadmpeg_ir::report::strictness::Strictness {
                 pinned: self.no_salvage,
@@ -505,7 +518,16 @@ enum Command {
     )]
     Check {
         /// Read a reproduction bundle and check its fragment document.
-        #[arg(long)]
+        #[arg(
+            long,
+            conflicts_with_all = [
+                "input_format",
+                "container_only",
+                "no_salvage",
+                "limits",
+                "max_input_bytes",
+            ]
+        )]
         fragment: bool,
         #[command(flatten)]
         file: inspect::FileArg,
@@ -656,80 +678,72 @@ enum Command {
 }
 
 impl Command {
-    const fn verbose(&self) -> bool {
+    /// Whether the terminal lists every entry, and the input that `-` spools.
+    fn startup_handles(&mut self) -> (bool, Option<&mut inspect::FileArg>) {
         match self {
+            Self::Convert { file, listing, .. }
+            | Self::Edit { file, listing, .. }
+            | Self::Dump { file, listing, .. }
+            | Self::Check { file, listing, .. }
+            | Self::Measure { file, listing, .. } => (listing.verbose, Some(file)),
+            Self::Inspect(args) => (false, args.file_mut()),
             #[cfg(feature = "sldprt")]
-            Self::Scrub(_) => false,
-            Self::Convert { listing, .. }
-            | Self::Edit { listing, .. }
-            | Self::Dump { listing, .. }
-            | Self::Check { listing, .. }
-            | Self::Measure { listing, .. } => listing.verbose,
+            Self::Scrub(_) => (false, None),
             Self::Formats { .. }
             | Self::Dialects { .. }
-            | Self::Inspect(_)
             | Self::Query { .. }
             | Self::Repro(_)
-            | Self::Diff { .. } => false,
+            | Self::Diff { .. } => (false, None),
         }
     }
+}
 
-    fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
-        match self {
-            #[cfg(feature = "sldprt")]
-            Self::Scrub(_) => None,
-            Self::Convert { file, .. }
-            | Self::Edit { file, .. }
-            | Self::Dump { file, .. }
-            | Self::Check { file, .. }
-            | Self::Measure { file, .. } => Some(file),
-            Self::Inspect(args) => args.file_mut(),
-            Self::Formats { .. }
-            | Self::Dialects { .. }
-            | Self::Query { .. }
-            | Self::Repro(_)
-            | Self::Diff { .. } => None,
-        }
-    }
+/// Reads a number that `admit` takes, or states that `text` is not `expected`.
+fn parse_f64<T>(
+    text: &str,
+    admit: impl FnOnce(f64) -> Option<T>,
+    expected: &str,
+) -> Result<T, String> {
+    let value = text
+        .parse()
+        .map_err(|_| format!("{text:?} is not a number"))?;
+    admit(value).ok_or_else(|| format!("{text:?} is not {expected}"))
 }
 
 fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
-    let value: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    if value.is_finite() && value > 0.0 {
-        Ok(value)
-    } else {
-        Err(format!("{text} is not finite and greater than 0"))
-    }
+    parse_f64(
+        text,
+        |value| (value.is_finite() && value > 0.0).then_some(value),
+        "finite and greater than 0",
+    )
 }
 
 fn parse_density(text: &str) -> Result<cadmpeg_measure::Density, String> {
-    let value: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    cadmpeg_measure::Density::new(value)
-        .ok_or_else(|| format!("{text} is not a finite positive density in kg/m³"))
+    parse_f64(
+        text,
+        cadmpeg_measure::Density::new,
+        "a finite positive density in kg/m³",
+    )
 }
 
 fn parse_relative_floor(text: &str) -> Result<f64, String> {
-    let value: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    cadmpeg_measure::compare::CompareOptions::new(value)
-        .map(|options| options.relative_floor())
-        .ok_or_else(|| format!("{text} is not finite, at least 0 and less than 1"))
+    parse_f64(
+        text,
+        |value| {
+            cadmpeg_measure::compare::CompareOptions::new(value)
+                .map(|options| options.relative_floor())
+        },
+        "finite, at least 0 and less than 1",
+    )
 }
 
 fn main() -> ExitCode {
     #[cfg(unix)]
     sigpipe::reset();
     let mut command = Cli::parse().command;
-    commands::reporting::listing::set_verbose(command.verbose());
-    let _standard_input = match command
-        .file_mut()
-        .map(inspect::FileArg::spool_standard_input)
-    {
+    let (verbose, file) = command.startup_handles();
+    commands::reporting::listing::set_verbose(verbose);
+    let _standard_input = match file.map(inspect::FileArg::spool_standard_input) {
         Some(Ok(spooled)) => spooled,
         Some(Err(error)) => {
             eprintln!("error: {error:#}");
@@ -750,7 +764,7 @@ fn main() -> ExitCode {
             args.input_format,
             args.json,
             args.report.0.as_ref(),
-            args.limits.limits(args.max_input_bytes),
+            args.limits.resource_limits(),
         )
         .map(|()| ExitCode::SUCCESS),
         Command::Dump {
@@ -834,7 +848,7 @@ fn main() -> ExitCode {
                         compare: geometry_tolerance
                             .and_then(cadmpeg_measure::compare::CompareOptions::new)
                             .unwrap_or_default(),
-                        profile: decode.policy.limits.work_profile(),
+                        profile: decode.policy.limits.profile.work_profile(),
                         tsv,
                     }),
                 },
@@ -939,7 +953,7 @@ fn main() -> ExitCode {
                     report: report.as_ref(),
                     forced: input_args.input_format,
                     options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(depth)),
-                    profile: decode.limits.work_profile(),
+                    profile: decode.limits.profile.work_profile(),
                     reject_empty,
                     history: &history,
                 },
