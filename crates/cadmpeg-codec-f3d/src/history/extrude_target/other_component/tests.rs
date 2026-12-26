@@ -359,6 +359,7 @@ fn equal_faces_of_another_component_end_the_extrude_where_they_share_a_plane() {
     for operand in [nodeless, uncounted] {
         for (twin, cap, face) in [
             (Some(0.0), 7.0, Some((100, true))),
+            (Some(0.0), 6.5, Some((100, true))),
             (Some(4.0), 7.0, Some((100, false))),
             (Some(4.0), 11.0, Some((104, false))),
             (Some(4.0), 6.5, None),

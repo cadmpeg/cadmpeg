@@ -317,16 +317,24 @@ impl Inputs<'_> {
             })
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let equal = if agreeing.is_empty() {
-                    &named
-                } else {
+                // The nodes compare the named faces. Where they do not read,
+                // every named face is equal.
+                let equal = if !agreeing.is_empty() {
                     &agreeing
+                } else if named.is_empty() {
+                    &fully_named
+                } else {
+                    &named
                 };
                 let mut closest = recipes()
                     .closest_named_faces(&named_operand, equal, &work)
                     .ok()?;
                 if closest.is_empty() {
-                    closest.extend(&agreeing);
+                    closest.extend(if agreeing.is_empty() {
+                        &fully_named
+                    } else {
+                        &agreeing
+                    });
                 }
                 let tolerances = (self.linear_tolerance, self.angular_tolerance);
                 equal_target(&closest, &BTreeSet::new(), &topology, tolerances)
