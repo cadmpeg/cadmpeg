@@ -648,6 +648,16 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
 fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
     let mut graph = cadmpeg_asm::brep::AsmBrep::default();
     graph.stats.partial_procedural_supports = 1;
+    for id in ["ironcad:brep:tedge#1", "ironcad:brep:spline#2"] {
+        graph
+            .unknowns
+            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+                cadmpeg_ir::ids::UnknownId::try_from(id).unwrap(),
+                0,
+                Vec::new(),
+                Vec::new(),
+            ));
+    }
     for (kind, count) in [
         ("cached-procedural-surface-untyped", 1),
         ("procedural-surface-fields-unprojected", 1),
@@ -678,20 +688,27 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
         ..Bodies::default()
     };
     let decoded = transferred(&payload, bodies, super::Scene::default(), Vec::new());
-    let codes: Vec<_> = decoded
-        .body
-        .losses
-        .iter()
-        .map(|loss| loss.code.to_string())
-        .collect();
-    assert!(
-        codes
-            .iter()
-            .any(|code| code == "ironcad/geometry.support-chart-unresolved"),
-        "missing support-chart loss: {codes:?}"
-    );
-    assert!(
-        decoded.body.losses.len() >= 6,
-        "expected all 5 stats losses plus support-chart loss, got: {codes:?}"
-    );
+    let losses = decoded.body.losses;
+    let expected = [
+        ("body.records-retained", "edge tolerance is not positive"),
+        ("surface.untyped", "1 surface construction(s) are untyped"),
+        ("surface.untyped", "1 blend construction(s) decode without"),
+        ("surface.untyped", "1 rolling-ball blend definition(s) "),
+        (
+            "body.extensions-retained",
+            "1 tolerant coedge record(s) of save",
+        ),
+        (
+            "body.extensions-retained",
+            "1 tolerant coedge record(s) keep",
+        ),
+        ("body.records-retained", "2 record(s) of kinds"),
+        ("geometry.support-chart-unresolved", "Curve "),
+        ("body.records-retained", "1 ACIS record(s) have no typed"),
+    ];
+    assert_eq!(losses.len(), expected.len(), "{losses:?}");
+    for (loss, (code, start)) in losses.iter().zip(expected) {
+        assert_eq!(loss.code.to_string(), format!("ironcad/{code}"));
+        assert!(loss.message.starts_with(start), "{}", loss.message);
+    }
 }

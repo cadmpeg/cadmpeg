@@ -45,8 +45,8 @@ pub enum RetainedKind {
 
 impl RetainedKind {
     /// Reads the kind from the identity that the decode gives a retained
-    /// record. `None` for a carrier record that the decode did not type; the
-    /// losses of the untyped surfaces and curves cover it.
+    /// record. `None` for the source record of a carrier; no [`AsmLoss`] counts
+    /// these records.
     #[must_use]
     pub fn of(record: &UnknownRecord) -> Option<Self> {
         let id = record.id().as_str();

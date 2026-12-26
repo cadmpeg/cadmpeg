@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::KernelHeaderRef;
@@ -418,10 +418,14 @@ fn transfer(
             &ir.geometry.procedural_curves,
             kernel_loss,
         ));
-        if !remainder.unknowns.is_empty() {
+        let untyped = remainder
+            .unknowns
+            .iter()
+            .filter(|record| RetainedKind::of(record).is_none())
+            .count();
+        if untyped > 0 {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
-                "{} ACIS record(s) have no typed projection; source records retained",
-                remainder.unknowns.len()
+                "{untyped} ACIS record(s) have no typed projection; source records retained"
             )));
         }
         annotate(&mut annotations, &remainder.annotation_records, |stream| {
