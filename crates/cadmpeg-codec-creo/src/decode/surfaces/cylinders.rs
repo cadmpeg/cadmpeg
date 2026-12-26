@@ -831,6 +831,60 @@ fn point_outline_assumed(id: u32, offset: usize) -> cadmpeg_ir::report::loss::Lo
     ))
 }
 
+/// Charge the one-point outline assumption once for each cylinder that was
+/// written from such a row.
+pub(in super::super) fn report_point_outline_cylinders(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut assumed = BTreeMap::new();
+    for (parameters, namespace) in [
+        (
+            &scan.surfaces.parameters,
+            &crate::identity::VISIBGEOM_SURFACE,
+        ),
+        (
+            &scan.surfaces.nonvisible_parameters,
+            &crate::identity::NOVISGEOM_SURFACE,
+        ),
+    ] {
+        for record in parameters {
+            if !crate::surface::cylinder_frame_readers::complete_rows::point_outline(&record.body) {
+                continue;
+            }
+            let Some(frame) = record.positional_cylinder_frame() else {
+                continue;
+            };
+            let geometry = SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::new(
+                    frame.frame().finite_origin(),
+                    frame.frame().orthonormal_frame(),
+                    frame.radius(),
+                ),
+            );
+            let id = crate::identity::compose_checked::<SurfaceId>(namespace, record.surface_id)?;
+            assumed.insert(id, (record, geometry));
+        }
+    }
+    for surface in &ir.geometry.surfaces {
+        let written = assumed.get(&surface.id).is_some_and(|(_, geometry)| {
+            matches!(
+                source_carriers.surface_geometry(surface),
+                SurfaceGeometry::Solved(solved) if solved == geometry
+            )
+        });
+        if !written {
+            continue;
+        }
+        if let Some((record, _)) = assumed.remove(&surface.id) {
+            transfer_losses.push(point_outline_assumed(record.surface_id, record.offset));
+        }
+    }
+    Ok(())
+}
+
 pub(in super::super) fn transfer_positional_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1245,23 +1299,6 @@ pub(in super::super) fn transfer_positional_cylinders(
         summary.round_edge_transferred_carriers +=
             usize::from(mechanism == CylinderFrameMechanism::RoundEdgeEndpoint);
     }
-    let visible = scan.surfaces.parameters.iter().filter(|record| {
-        !scan
-            .surfaces
-            .withheld_cap_surface_ids
-            .contains(&record.surface_id)
-    });
-    transfer_losses.extend(
-        visible
-            .chain(&scan.surfaces.nonvisible_parameters)
-            .filter(|record| {
-                record.positional_cylinder_frame().is_some()
-                    && crate::surface::cylinder_frame_readers::complete_rows::point_outline(
-                        &record.body,
-                    )
-            })
-            .map(|record| point_outline_assumed(record.surface_id, record.offset)),
-    );
     for (row, (frame, point_outline)) in named_rows {
         if scan.surfaces.withheld_cap_surface_ids.contains(&row.id) {
             continue;

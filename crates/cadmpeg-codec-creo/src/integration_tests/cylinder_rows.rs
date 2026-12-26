@@ -32,28 +32,45 @@ fn named_first_row(outline: [f64; 6], limits: [f64; 4]) -> Vec<u8> {
     payload.extend(scalars(&limits));
     payload.extend(b"\xe0\x02outline\0\xf9\x02\x03");
     payload.extend(scalars(&outline));
-    payload.extend(cylinder_prototype());
+    payload.extend(cylinder_prototype(5.0));
     payload
 }
 
-fn cylinder_prototype() -> Vec<u8> {
+fn cylinder_prototype(radius: f64) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03");
     payload.extend(scalars(&FRAME));
     payload.extend(b"\xe0\x02radius\0");
-    payload.extend(scalars(&[5.0]));
+    payload.extend(scalars(&[radius]));
     payload.extend(b"\xf1\xf7\x0e\xe3");
     payload.extend(b"crv_array\0\xf3\xf8\0");
     payload
 }
 
 fn positional_envelope(outline: [f64; 6], limits: [f64; 4]) -> Vec<u8> {
+    positional_envelope_of_radius(outline, limits, 5.0)
+}
+
+fn positional_envelope_of_radius(outline: [f64; 6], limits: [f64; 4], radius: f64) -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend([9, 0x24, 4, 0x01, 0, 0]);
     payload.extend(scalars(&limits));
     payload.extend(scalars(&outline));
-    payload.extend(cylinder_prototype());
+    payload.extend(cylinder_prototype(radius));
     payload
+}
+
+/// The box of the full turn of `FRAME` with `radius` between the axial limits 1
+/// and `upper`.
+fn full_turn_outline(upper: f64, radius: f64) -> [f64; 6] {
+    [
+        10.0 - radius,
+        20.6 - 0.8 * radius,
+        30.8 - 0.6 * radius,
+        10.0 + radius,
+        20.0 + 0.6 * upper + 0.8 * radius,
+        30.0 + 0.8 * upper + 0.6 * radius,
+    ]
 }
 
 fn positional_row(outline: [f64; 6], limits: [f64; 4]) -> Vec<u8> {
@@ -192,5 +209,76 @@ fn only_a_one_point_half_turn_charges_the_outline_assumption() {
                 .count(),
             1
         );
+    }
+}
+
+#[test]
+fn a_close_byte_inside_a_scalar_does_not_end_the_record() {
+    // Both numbers hold the byte `e3`, which also closes a record.
+    let (upper, radius) = (4.221_679_687_5, 5.221_679_687_5);
+    for value in [upper, radius] {
+        assert!(f64::to_be_bytes(value).contains(&0xe3));
+    }
+    for (upper, radius) in [(upper, 5.0), (4.0, radius), (upper, radius)] {
+        let limits = [0.0, 1.0, std::f64::consts::TAU, upper];
+        for (section, id) in [
+            ("ND:0:VisibGeom:0", "creo:visibgeom:surface#9"),
+            ("ND:0:NovisGeom:0", "creo:novisgeom:surface#9"),
+        ] {
+            let payload =
+                positional_envelope_of_radius(full_turn_outline(upper, radius), limits, radius);
+            let result = decode(build_prt("c", &[(section, payload)]));
+            assert_valid(&result);
+            let cylinder = cylinder(&result, id).expect("prototype cylinder");
+            assert_eq!(cylinder.radius().get(), radius);
+        }
+    }
+}
+
+#[test]
+fn the_outline_assumption_counts_the_written_cylinders() {
+    let limits = [0.0, 1.0, std::f64::consts::PI, 4.0];
+    let single = positional_row([7.0; 6], limits);
+    let row = single
+        .strip_prefix(b"srf_array\0\xf8\x01")
+        .and_then(|rest| rest.strip_suffix(b"crv_array\0\xf3\xf8\0"))
+        .expect("one row");
+    let repeated = [
+        b"srf_array\0\xf8\x02".as_slice(),
+        row,
+        row,
+        b"crv_array\0\xf3\xf8\0",
+    ]
+    .concat();
+    for sections in [
+        vec![("ND:0:VisibGeom:0", repeated.clone())],
+        vec![("ND:0:NovisGeom:0", repeated)],
+        vec![
+            ("ND:0:VisibGeom:0", single.clone()),
+            ("ND:0:NovisGeom:0", single),
+        ],
+    ] {
+        let result = decode(build_prt("c", &sections));
+        let written = result
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .filter(|surface| {
+                matches!(
+                    surface.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
+                )
+            })
+            .count();
+        let charged = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::CreoLossCode::CylinderPointOutlineAssumed.kind()
+            })
+            .count();
+        assert_eq!(charged, written);
     }
 }

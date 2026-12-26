@@ -216,6 +216,30 @@ pub(in crate::surface) fn frame_field_len(body: &[u8]) -> Option<usize> {
     frame_field(body).map(|(_, end)| end)
 }
 
+/// The length of an envelope that a `srf_prim_ptr(cylinder)` record follows.
+pub(in crate::surface) fn envelope_len_before_prototype(bytes: &[u8]) -> Option<usize> {
+    let mut view = View::over_retained(bytes);
+    Envelope::read(bytes, &mut view)?;
+    let end = view.read_len();
+    bytes
+        .get(end..)?
+        .starts_with(b"\xe0\x00srf_prim_ptr(cylinder)\0")
+        .then_some(end)
+}
+
+/// The length of the scalar of a named `radius` field that ends at its record
+/// close.
+pub(in crate::surface) fn radius_field_len(field: &[u8]) -> Option<usize> {
+    let mut view = View::over_retained(field);
+    run::<1>(&mut view)?;
+    let end = view.read_len();
+    matches!(
+        field.get(end..),
+        Some([] | [FRAME_END, ..] | [0xf1, ENTITY_REF, ..])
+    )
+    .then_some(end)
+}
+
 fn prototype_fields(prototype: &SurfacePrototypeRecord) -> Option<([f64; 12], f64)> {
     let local_system = &prototype.field("local_sys")?.body;
     let (slots, end) = frame_field(local_system)?;

@@ -26,10 +26,11 @@ use super::super::surfaces::brep::{
     NativeBrepCurveEvidence, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
-    report_unresolved_round_carriers, transfer_active_datum_cylinders,
-    transfer_circular_sweep_cylinders, transfer_constrained_slot_fillet_cylinders,
-    transfer_cross_section_planes, transfer_hole_cylinders, transfer_positional_cones,
-    transfer_positional_cylinders, transfer_split_outline_cylinders,
+    report_point_outline_cylinders, report_unresolved_round_carriers,
+    transfer_active_datum_cylinders, transfer_circular_sweep_cylinders,
+    transfer_constrained_slot_fillet_cylinders, transfer_cross_section_planes,
+    transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
+    transfer_split_outline_cylinders,
 };
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
@@ -342,6 +343,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     retain_unresolved_surface_carriers(ctx, scan, ir, annotations, source_carriers)?;
     report_non_visible_carriers(ir, transfer_losses);
+    report_point_outline_cylinders(scan, ir, transfer_losses, source_carriers)?;
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
     report_unresolved_round_carriers(scan, ir, transfer_losses);
     super::super::assembly::transfer_assembly_members(

@@ -3938,9 +3938,17 @@ fn named_prototype_frames_cached<'a>(
                     name,
                     "radius" | "radius1" | "radius2" | "par_v_0" | "par_v_1" | "half_angle"
                 )
-                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], cache))
+                .then(|| {
+                    let field = &payload[value_offset..value_end];
+                    (name == "radius" && family == SurfacePrototypeFamily::Cylinder)
+                        .then(|| cylinder_frame_readers::complete_rows::radius_field_len(field))
+                        .flatten()
+                        .or_else(|| {
+                            named_scalar_sequence(name, field, cache).map(|(_, length)| length)
+                        })
+                })
                 .flatten();
-                if let Some((_, length)) = scalar_sequence {
+                if let Some(length) = scalar_sequence {
                     let scalar_end = value_offset + length;
                     value_end = scalar_end;
                     if scalar_end < field_end {
@@ -6003,6 +6011,16 @@ pub(crate) fn parameter_records_for_rows_cached(
                     boundary = SurfaceBodyBoundary::NamedRecord;
                 }
             }
+        } else if let Some(length) = (row.kind == SurfaceKind::Cylinder)
+            .then(|| {
+                cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
+                    payload.get(*body_start..next_row)?,
+                )
+            })
+            .flatten()
+        {
+            body_end = body_start + length;
+            boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
             if let Some(relative) = surface_body_compound_close(
                 ctx,
