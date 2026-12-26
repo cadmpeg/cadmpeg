@@ -920,3 +920,55 @@ pub(crate) fn projected_curve_payload() -> Vec<u8> {
     );
     bytes
 }
+
+/// Where the entries of a test palette hold their names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ColorNames {
+    /// In a roster before the palette record.
+    Roster,
+    /// In each entry.
+    Entries,
+}
+
+/// A palette of 217 entries of the class `class`. Every color is white but
+/// color 2, which is `[0.5, 0.25, 0.0]`.
+pub(crate) fn color_table(class: &[u8], names: ColorNames) -> Vec<u8> {
+    let name = |ordinal: u8| {
+        let name = match ordinal {
+            0 => "Background".to_owned(),
+            _ => format!("Color {ordinal}"),
+        };
+        let mut frame = vec![u8::try_from(name.len() + 2).expect("fixture name length")];
+        frame.extend_from_slice(name.as_bytes());
+        frame.push(0);
+        frame
+    };
+    let mut bytes = Vec::new();
+    if names == ColorNames::Roster {
+        bytes.extend_from_slice(&[0x02, 0x80, 0xd9, 0x01]);
+        bytes.extend((0..=216).flat_map(name));
+    }
+    bytes.extend_from_slice(&[0x00, 0xc0, 0x13, 0x0a, 0xc6, 0x01, 0x80, 0xd9]);
+    for ordinal in 0..=216 {
+        bytes.extend_from_slice(class);
+        if ordinal == 2 {
+            bytes.extend_from_slice(&super::test_bytes::shifted_f64_bytes(2.0));
+            let quarter = super::test_bytes::shifted_f64_bytes(1.0);
+            bytes.push(quarter[0] + 0x20);
+            bytes.extend_from_slice(&quarter[1..4]);
+            bytes.push(0x00);
+        } else {
+            bytes.extend_from_slice(&[0x01; 3]);
+        }
+        match names {
+            ColorNames::Roster if ordinal < 127 => bytes.extend_from_slice(&[0x05, ordinal + 1]),
+            ColorNames::Roster => bytes.extend_from_slice(&[0x05, 0x80, ordinal]),
+            ColorNames::Entries => {
+                bytes.push(0x03);
+                bytes.extend(name(ordinal));
+            }
+        }
+        bytes.push(0x01);
+    }
+    bytes
+}
