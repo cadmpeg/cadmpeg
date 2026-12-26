@@ -55,11 +55,8 @@ impl LeastSquares2x3 {
         }
         let du = Vector3::new(du.x / du_scale, du.y / du_scale, du.z / du_scale);
         let dv = Vector3::new(dv.x / dv_scale, dv.y / dv_scale, dv.z / dv_scale);
-        // Each normalized vector has max component magnitude 1.0, so its squared
-        // Euclidean norm lies in [1.0, 3.0] and any subnormal square cannot cross
-        // a binary64 midpoint tie (squares have even lowest-set-bit exponents).
-        let du_squared = ((0.0 + du.x * du.x) + du.y * du.y) + du.z * du.z;
-        let dv_squared = ((0.0 + dv.x * dv.x) + dv.y * dv.y) + dv.z * dv.z;
+        let du_squared = unit_norm_sq(du);
+        let dv_squared = unit_norm_sq(dv);
         let mixed = dot3_inline([du.x, du.y, du.z], [dv.x, dv.y, dv.z]);
         let determinant = du_squared.mul_add(dv_squared, -mixed * mixed);
         if determinant <= f64::EPSILON * du_squared * dv_squared {
@@ -267,6 +264,20 @@ fn plain_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
 }
 
 #[inline]
+fn unit_norm_sq(v: Vector3) -> f64 {
+    let (px, py, pz) = (v.x * v.x, v.y * v.y, v.z * v.z);
+    if (px < f64::MIN_POSITIVE && v.x != 0.0)
+        || (py < f64::MIN_POSITIVE && v.y != 0.0)
+        || (pz < f64::MIN_POSITIVE && v.z != 0.0)
+    {
+        let a = [v.x, v.y, v.z];
+        super::sum::dot_after_plain(a, a, [px, py, pz])
+    } else {
+        ((0.0 + px) + py) + pz
+    }
+}
+
+#[inline]
 fn dot3_inline(a: [f64; 3], b: [f64; 3]) -> f64 {
     let p0 = a[0] * b[0];
     let p1 = a[1] * b[1];
@@ -302,7 +313,8 @@ pub fn fast_gauss_newton_step(
     let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
     let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
     let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
-    if (1.0e-100..=1.0e100).contains(&du_s)
+    if residual.is_finite()
+        && (1.0e-100..=1.0e100).contains(&du_s)
         && (1.0e-100..=1.0e100).contains(&dv_s)
         && res_s <= 1.0e100
     {
@@ -312,9 +324,17 @@ pub fn fast_gauss_newton_step(
         let du_a = [du_v.x, du_v.y, du_v.z];
         let dv_a = [dv_v.x, dv_v.y, dv_v.z];
         let r_a = [residual.x, residual.y, residual.z];
-        let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
+        let juu = if (1.0e-70..=1.0e70).contains(&du_s) {
+            (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z
+        } else {
+            dot3_inline(du_a, du_a)
+        };
         let juv = dot3_inline(du_a, dv_a);
-        let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
+        let jvv = if (1.0e-70..=1.0e70).contains(&dv_s) {
+            (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z
+        } else {
+            dot3_inline(dv_a, dv_a)
+        };
         let j_det = juu * jvv - juv * juv;
         if j_det > 1.0e-14 * (juu * jvv) {
             let gu = dot3_inline(du_a, r_a);
@@ -525,6 +545,52 @@ mod tests {
             assert!((gn.0 - lu).abs() <= 1.0e-12 * (1.0 + lu.abs()));
             assert!((gn.1 - lv).abs() <= 1.0e-12 * (1.0 + lv.abs()));
         }
+        // Non-finite residuals (including paired with zero tangent lanes) must return None.
+        let du_orth = super::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap();
+        let dv_orth = super::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        for bad in [
+            Vector3::new(f64::NAN, 1.0, 1.0),
+            Vector3::new(f64::INFINITY, 1.0, 1.0),
+            Vector3::new(f64::NEG_INFINITY, 0.0, 1.0),
+        ] {
+            assert_eq!(super::fast_gauss_newton_step(du_orth, dv_orth, bad), None);
+            assert_eq!(super::least_squares_step(du_orth, dv_orth, bad), None);
+        }
+
+        // Subnormal component square beside exact midpoint tie must match exact `Vector3::dot` bit-for-bit.
+        let y = f64::from_bits(0x3fe8_0000_0000_0006);
+        let du_sub = Vector3::new(1.0, y, 1.0e-200);
+        assert_eq!(
+            super::unit_norm_sq(du_sub).to_bits(),
+            du_sub.dot(du_sub).to_bits()
+        );
+        let du_scaled = Vector3::new(
+            2.0_f64.powi(-300),
+            2.0_f64.powi(-300) * y,
+            2.0_f64.powi(-600),
+        );
+        let dv_scaled = Vector3::new(-2.0_f64.powi(160) * y, 2.0_f64.powi(160), 0.0);
+        let res_scaled = Vector3::new(1.0, 0.0, 0.0);
+        let gn_scaled = super::fast_gauss_newton_step(
+            super::FiniteVector3::new(du_scaled).unwrap(),
+            super::FiniteVector3::new(dv_scaled).unwrap(),
+            res_scaled,
+        )
+        .unwrap();
+        let juu_exact = du_scaled.dot(du_scaled);
+        let juv_exact = du_scaled.dot(dv_scaled);
+        let jvv_exact = dv_scaled.dot(dv_scaled);
+        let det_exact = juu_exact * jvv_exact - juv_exact * juv_exact;
+        let gu_exact = du_scaled.dot(res_scaled);
+        let gv_exact = dv_scaled.dot(res_scaled);
+        assert_eq!(
+            gn_scaled.0.get().to_bits(),
+            ((jvv_exact * gu_exact - juv_exact * gv_exact) / det_exact).to_bits()
+        );
+        assert_eq!(
+            gn_scaled.1.get().to_bits(),
+            ((juu_exact * gv_exact - juv_exact * gu_exact) / det_exact).to_bits()
+        );
     }
 
     #[test]

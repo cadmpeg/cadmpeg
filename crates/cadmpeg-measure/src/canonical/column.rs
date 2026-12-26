@@ -5851,7 +5851,12 @@ fn eval_basis_fixed<const N: usize, const P: usize>(
         return basis_degree_1(knots, span, t, values, slopes);
     }
     if P == 2 || P == 3 {
-        let k = &knots[span + 1 - P..=span + P];
+        let Some(k) = knots.get(span + 1 - P..=span + P) else {
+            return false;
+        };
+        if k.len() != 2 * P {
+            return false;
+        }
         let bezier = if P == 2 && k[0] == k[1] && k[2] == k[3] {
             Some((k[1], k[2]))
         } else if P == 3 && k[0] == k[1] && k[1] == k[2] && k[3] == k[4] && k[4] == k[5] {
@@ -5861,35 +5866,46 @@ fn eval_basis_fixed<const N: usize, const P: usize>(
         };
         if let Some((low, high)) = bezier {
             let width = high - low;
-            if low.is_finite() && high.is_finite() && width.is_normal() {
-                let inv = 1.0 / width;
-                if inv.is_normal() {
-                    let rem = (high - t) * inv;
-                    let param = (t - low) * inv;
-                    let r2 = rem * rem;
-                    let rs2 = 2.0 * rem * param;
-                    let s2 = param * param;
-                    if P == 2 {
-                        let f0 = 2.0 * rem * inv;
-                        let f1 = 2.0 * param * inv;
-                        values[..3].copy_from_slice(&[r2, rs2, s2]);
-                        slopes[..3].copy_from_slice(&[-f0, f0 - f1, f1]);
-                    } else {
-                        let f0 = 3.0 * r2 * inv;
-                        let f1 = 3.0 * rs2 * inv;
-                        let f2 = 3.0 * s2 * inv;
-                        values[..4].copy_from_slice(&[
-                            r2 * rem,
-                            r2 * param + rs2 * rem,
-                            rs2 * param + s2 * rem,
-                            s2 * param,
-                        ]);
-                        slopes[..4].copy_from_slice(&[-f0, f0 - f1, f1 - f2, f2]);
+            // Restrict closed-form Bernstein to power-of-two widths with exact
+            // `right + left == width` so every basis and derivative bit matches
+            // Cox-de Boor (`basis_order`).
+            if low.is_finite()
+                && high.is_finite()
+                && width.is_normal()
+                && width.to_bits().trailing_zeros() >= 52
+            {
+                let right = high - t;
+                let left = t - low;
+                if right.is_finite() && left.is_finite() && right + left == width {
+                    let inv = 1.0 / width;
+                    if inv.is_normal() {
+                        let rem = right * inv;
+                        let param = left * inv;
+                        let r2 = rem * rem;
+                        let rs2 = 2.0 * rem * param;
+                        let s2 = param * param;
+                        if P == 2 {
+                            let f0 = 2.0 * rem * inv;
+                            let f1 = 2.0 * param * inv;
+                            values[..3].copy_from_slice(&[r2, rs2, s2]);
+                            slopes[..3].copy_from_slice(&[-f0, f0 - f1, f1]);
+                        } else {
+                            let f0 = 3.0 * r2 * inv;
+                            let f1 = 3.0 * rs2 * inv;
+                            let f2 = 3.0 * s2 * inv;
+                            values[..4].copy_from_slice(&[
+                                r2 * rem,
+                                r2 * param + rs2 * rem,
+                                rs2 * param + s2 * rem,
+                                s2 * param,
+                            ]);
+                            slopes[..4].copy_from_slice(&[-f0, f0 - f1, f1 - f2, f2]);
+                        }
+                        return values[..=P]
+                            .iter()
+                            .chain(&slopes[..=P])
+                            .all(|v| v.is_finite());
                     }
-                    return values[..=P]
-                        .iter()
-                        .chain(&slopes[..=P])
-                        .all(|v| v.is_finite());
                 }
             }
         }
@@ -8109,250 +8125,281 @@ mod batch_curve_tests {
             (5, 5),
         ];
 
-        for (pu, pv) in pairs {
-            let u_knots = make_knots(pu, 2);
-            let v_knots = make_knots(pv, 2);
-            let u_count = pu + 2;
-            let v_count = pv + 2;
-            let u_dom = [u_knots[pu], u_knots[u_count]];
-            let v_dom = [v_knots[pv], v_knots[v_count]];
-            for rational in [false, true] {
-                let grid = if rational {
-                    let rows = (0..u_count)
-                        .map(|i| {
-                            (0..v_count)
-                                .map(|j| {
-                                    let fi = f64::from(u32::try_from(i).unwrap());
-                                    let fj = f64::from(u32::try_from(j).unwrap());
-                                    let pt = FinitePoint3::new(Point3::new(
-                                        fi * 1.2 + fj * 0.3,
-                                        -fi * 0.4 + fj * 1.1,
-                                        0.15 * fi * fi + 0.1 * fj * fj - 0.08 * fi * fj,
-                                    ))
-                                    .unwrap();
-                                    let w = NonZeroReal::new(
-                                        1.0 + 0.2 * f64::from(u32::try_from((i + j) % 4).unwrap()),
-                                    )
-                                    .unwrap();
-                                    WeightedPole3 {
-                                        point: pt,
-                                        weight: w,
-                                    }
-                                })
-                                .collect()
-                        })
-                        .collect();
-                    NurbsPoleGrid::Rational { rows }
-                } else {
-                    let rows = (0..u_count)
-                        .map(|i| {
-                            (0..v_count)
-                                .map(|j| {
-                                    let fi = f64::from(u32::try_from(i).unwrap());
-                                    let fj = f64::from(u32::try_from(j).unwrap());
-                                    FinitePoint3::new(Point3::new(
-                                        fi * 1.2 + fj * 0.3,
-                                        -fi * 0.4 + fj * 1.1,
-                                        0.15 * fi * fi + 0.1 * fj * fj - 0.08 * fi * fj,
-                                    ))
-                                    .unwrap()
-                                })
-                                .collect()
-                        })
-                        .collect();
-                    NurbsPoleGrid::Polynomial { rows }
-                };
-                let surface = NurbsSurface::new(
-                    NurbsSurfaceAxis::new(u32::try_from(pu).unwrap(), u_knots.clone(), false),
-                    NurbsSurfaceAxis::new(u32::try_from(pv).unwrap(), v_knots.clone(), false),
-                    grid,
-                    false,
-                )
-                .unwrap();
+        // Non-dyadic single-span Bézier bit-exact parity (`eval_basis_fixed` vs `basis_order`).
+        let non_dyadic_cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.3, 0.3];
+        let mut vf = [0.0; 4];
+        let mut df = [0.0; 4];
+        let mut vg = [0.0; 4];
+        let mut dg = [0.0; 4];
+        assert!(super::eval_basis_fixed::<4, 3>(
+            &non_dyadic_cubic,
+            3,
+            0.1,
+            &mut vf,
+            &mut df
+        ));
+        assert!(basis_order::<4, 3>(
+            &non_dyadic_cubic,
+            3,
+            0.1,
+            &mut vg,
+            &mut dg
+        ));
+        for i in 0..4 {
+            assert_eq!(vf[i].to_bits(), vg[i].to_bits());
+            assert_eq!(df[i].to_bits(), dg[i].to_bits());
+        }
 
-                for placement in [Placement::identity(), placed] {
-                    let mut patch = None;
-                    let mut hint_fast = None;
-                    let mut hint_patch = None;
-                    for (fu, fv) in [(0.21, 0.31), (0.39, 0.44), (0.71, 0.83)] {
-                        let u = u_dom[0] + (u_dom[1] - u_dom[0]) * fu;
-                        let v = v_dom[0] + (v_dom[1] - v_dom[0]) * fv;
-                        let u_span = span(&u_knots, pu, u_count, u).unwrap();
-                        let v_span = span(&v_knots, pv, v_count, v).unwrap();
-                        let at = SurfaceEvalPoint {
-                            u_knots: &u_knots,
-                            v_knots: &v_knots,
-                            u_degree: pu,
-                            v_degree: pv,
-                            u_span,
-                            v_span,
-                            u,
-                            v,
-                            placement: &placement,
-                        };
+        for spans in [1_usize, 2] {
+            for (pu, pv) in pairs {
+                let u_knots = make_knots(pu, spans);
+                let v_knots = make_knots(pv, spans);
+                let u_count = pu + spans;
+                let v_count = pv + spans;
+                let u_dom = [u_knots[pu], u_knots[u_count]];
+                let v_dom = [v_knots[pv], v_knots[v_count]];
+                for rational in [false, true] {
+                    let grid = if rational {
+                        let rows = (0..u_count)
+                            .map(|i| {
+                                (0..v_count)
+                                    .map(|j| {
+                                        let fi = f64::from(u32::try_from(i).unwrap());
+                                        let fj = f64::from(u32::try_from(j).unwrap());
+                                        let pt = FinitePoint3::new(Point3::new(
+                                            fi * 1.2 + fj * 0.3,
+                                            -fi * 0.4 + fj * 1.1,
+                                            0.15 * fi * fi + 0.1 * fj * fj - 0.08 * fi * fj,
+                                        ))
+                                        .unwrap();
+                                        let w = NonZeroReal::new(
+                                            1.0 + 0.2
+                                                * f64::from(u32::try_from((i + j) % 4).unwrap()),
+                                        )
+                                        .unwrap();
+                                        WeightedPole3 {
+                                            point: pt,
+                                            weight: w,
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        NurbsPoleGrid::Rational { rows }
+                    } else {
+                        let rows = (0..u_count)
+                            .map(|i| {
+                                (0..v_count)
+                                    .map(|j| {
+                                        let fi = f64::from(u32::try_from(i).unwrap());
+                                        let fj = f64::from(u32::try_from(j).unwrap());
+                                        FinitePoint3::new(Point3::new(
+                                            fi * 1.2 + fj * 0.3,
+                                            -fi * 0.4 + fj * 1.1,
+                                            0.15 * fi * fi + 0.1 * fj * fj - 0.08 * fi * fj,
+                                        ))
+                                        .unwrap()
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        NurbsPoleGrid::Polynomial { rows }
+                    };
+                    let surface = NurbsSurface::new(
+                        NurbsSurfaceAxis::new(u32::try_from(pu).unwrap(), u_knots.clone(), false),
+                        NurbsSurfaceAxis::new(u32::try_from(pv).unwrap(), v_knots.clone(), false),
+                        grid,
+                        false,
+                    )
+                    .unwrap();
 
-                        let before_gen = slice.slice().consumed();
-                        let gen = contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(
-                            &eval, &surface, &at,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let gen_work = slice.slice().consumed() - before_gen;
+                    for placement in [Placement::identity(), placed] {
+                        let mut patch = None;
+                        let mut hint_fast = None;
+                        let mut hint_patch = None;
+                        for (fu, fv) in [(0.21, 0.31), (0.39, 0.44), (0.71, 0.83)] {
+                            let u = u_dom[0] + (u_dom[1] - u_dom[0]) * fu;
+                            let v = v_dom[0] + (v_dom[1] - v_dom[0]) * fv;
+                            let u_span = span(&u_knots, pu, u_count, u).unwrap();
+                            let v_span = span(&v_knots, pv, v_count, v).unwrap();
+                            let at = SurfaceEvalPoint {
+                                u_knots: &u_knots,
+                                v_knots: &v_knots,
+                                u_degree: pu,
+                                v_degree: pv,
+                                u_span,
+                                v_span,
+                                u,
+                                v,
+                                placement: &placement,
+                            };
 
-                        let before_fix = slice.slice().consumed();
-                        let fix = nurbs_surface_partials_fast_in_domain_with_hint(
-                            &eval,
-                            &surface,
-                            [u, v],
-                            [u_dom, v_dom],
-                            &placement,
-                            &mut hint_fast,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let fix_work = slice.slice().consumed() - before_fix;
+                            let before_gen = slice.slice().consumed();
+                            let gen = contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(
+                                &eval, &surface, &at,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let gen_work = slice.slice().consumed() - before_gen;
 
-                        let before_patched = slice.slice().consumed();
-                        let patched = nurbs_surface_partials_fast_in_domain_patched(
-                            &eval,
-                            &surface,
-                            [u, v],
-                            [u_dom, v_dom],
-                            &placement,
-                            &mut hint_patch,
-                            &mut patch,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let patched_work = slice.slice().consumed() - before_patched;
+                            let before_fix = slice.slice().consumed();
+                            let fix = nurbs_surface_partials_fast_in_domain_with_hint(
+                                &eval,
+                                &surface,
+                                [u, v],
+                                [u_dom, v_dom],
+                                &placement,
+                                &mut hint_fast,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let fix_work = slice.slice().consumed() - before_fix;
 
-                        assert_eq!(fix_work, gen_work, "work parity ({pu},{pv}) rat={rational}");
-                        assert_eq!(
-                            patched_work, gen_work,
-                            "patched work parity ({pu},{pv}) rat={rational}"
-                        );
-                        for (got, label) in [(fix, "fixed"), (patched, "patched")] {
+                            let before_patched = slice.slice().consumed();
+                            let patched = nurbs_surface_partials_fast_in_domain_patched(
+                                &eval,
+                                &surface,
+                                [u, v],
+                                [u_dom, v_dom],
+                                &placement,
+                                &mut hint_patch,
+                                &mut patch,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let patched_work = slice.slice().consumed() - before_patched;
+
                             assert_eq!(
-                                got.point.x.to_bits(),
-                                gen.point.x.to_bits(),
-                                "{label} px ({pu},{pv})"
+                                fix_work, gen_work,
+                                "work parity ({pu},{pv}) rat={rational}"
                             );
                             assert_eq!(
-                                got.point.y.to_bits(),
-                                gen.point.y.to_bits(),
-                                "{label} py ({pu},{pv})"
+                                patched_work, gen_work,
+                                "patched work parity ({pu},{pv}) rat={rational}"
                             );
-                            assert_eq!(
-                                got.point.z.to_bits(),
-                                gen.point.z.to_bits(),
-                                "{label} pz ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.du.x.to_bits(),
-                                gen.du.x.to_bits(),
-                                "{label} dux ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.du.y.to_bits(),
-                                gen.du.y.to_bits(),
-                                "{label} duy ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.du.z.to_bits(),
-                                gen.du.z.to_bits(),
-                                "{label} duz ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.dv.x.to_bits(),
-                                gen.dv.x.to_bits(),
-                                "{label} dvx ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.dv.y.to_bits(),
-                                gen.dv.y.to_bits(),
-                                "{label} dvy ({pu},{pv})"
-                            );
-                            assert_eq!(
-                                got.dv.z.to_bits(),
-                                gen.dv.z.to_bits(),
-                                "{label} dvz ({pu},{pv})"
-                            );
+                            for (got, label) in [(fix, "fixed"), (patched, "patched")] {
+                                assert_eq!(
+                                    got.point.x.to_bits(),
+                                    gen.point.x.to_bits(),
+                                    "{label} px ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.point.y.to_bits(),
+                                    gen.point.y.to_bits(),
+                                    "{label} py ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.point.z.to_bits(),
+                                    gen.point.z.to_bits(),
+                                    "{label} pz ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.du.x.to_bits(),
+                                    gen.du.x.to_bits(),
+                                    "{label} dux ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.du.y.to_bits(),
+                                    gen.du.y.to_bits(),
+                                    "{label} duy ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.du.z.to_bits(),
+                                    gen.du.z.to_bits(),
+                                    "{label} duz ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.dv.x.to_bits(),
+                                    gen.dv.x.to_bits(),
+                                    "{label} dvx ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.dv.y.to_bits(),
+                                    gen.dv.y.to_bits(),
+                                    "{label} dvy ({pu},{pv})"
+                                );
+                                assert_eq!(
+                                    got.dv.z.to_bits(),
+                                    gen.dv.z.to_bits(),
+                                    "{label} dvz ({pu},{pv})"
+                                );
+                            }
+
+                            // Point-only fixed vs generic parity & WorkBudget parity.
+                            let before_pt_gen = slice.slice().consumed();
+                            let pt_gen = contract_surface_point::<{ MAX_COLUMN_DEGREE + 1 }>(
+                                &eval, &surface, &at,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let pt_gen_work = slice.slice().consumed() - before_pt_gen;
+                            let mut pt_hint = None;
+                            let before_pt_fix = slice.slice().consumed();
+                            let pt_fix = nurbs_surface_point_fast_in_domain_with_hint(
+                                &eval,
+                                &surface,
+                                [u, v],
+                                [u_dom, v_dom],
+                                &placement,
+                                &mut pt_hint,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let pt_fix_work = slice.slice().consumed() - before_pt_fix;
+                            assert_eq!(pt_fix_work, pt_gen_work);
+                            assert_eq!(pt_fix.x.to_bits(), pt_gen.x.to_bits());
+                            assert_eq!(pt_fix.y.to_bits(), pt_gen.y.to_bits());
+                            assert_eq!(pt_fix.z.to_bits(), pt_gen.z.to_bits());
                         }
 
-                        // Point-only fixed vs generic parity & WorkBudget parity.
-                        let before_pt_gen = slice.slice().consumed();
-                        let pt_gen = contract_surface_point::<{ MAX_COLUMN_DEGREE + 1 }>(
-                            &eval, &surface, &at,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let pt_gen_work = slice.slice().consumed() - before_pt_gen;
-                        let mut pt_hint = None;
-                        let before_pt_fix = slice.slice().consumed();
-                        let pt_fix = nurbs_surface_point_fast_in_domain_with_hint(
-                            &eval,
-                            &surface,
-                            [u, v],
-                            [u_dom, v_dom],
-                            &placement,
-                            &mut pt_hint,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let pt_fix_work = slice.slice().consumed() - before_pt_fix;
-                        assert_eq!(pt_fix_work, pt_gen_work);
-                        assert_eq!(pt_fix.x.to_bits(), pt_gen.x.to_bits());
-                        assert_eq!(pt_fix.y.to_bits(), pt_gen.y.to_bits());
-                        assert_eq!(pt_fix.z.to_bits(), pt_gen.z.to_bits());
-                    }
-
-                    // Degree-4 Isoline::new & Isoline::across parity.
-                    if pu == 4 || pv == 4 {
-                        let u = u_dom[0] + (u_dom[1] - u_dom[0]) * 0.37;
-                        let v = v_dom[0] + (v_dom[1] - v_dom[0]) * 0.61;
-                        let want = nurbs_surface_partials_fast_in_domain_with_hint(
-                            &eval,
-                            &surface,
-                            [u, v],
-                            [u_dom, v_dom],
-                            &placement,
-                            &mut None,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let iso_u = Isoline::new(
-                            &eval,
-                            &surface,
-                            u,
-                            [u_dom, v_dom],
-                            &placement,
-                            None,
-                            super::IsolineSlice {
-                                span_bases: None,
-                                range: None,
-                            },
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let got_u = iso_u.partials::<true>(&eval, v).unwrap().unwrap();
-                        assert!(got_u.point.distance(want.point) <= 1.0e-12);
-                        assert!((got_u.du - want.du).norm() <= 1.0e-12);
-                        assert!((got_u.dv - want.dv).norm() <= 1.0e-12);
-                        let iso_v = Isoline::across(
-                            &eval,
-                            &surface,
-                            v,
-                            [u_dom, v_dom],
-                            &placement,
-                            None,
-                            None,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        let got_v = iso_v.partials::<true>(&eval, u).unwrap().unwrap();
-                        assert!(got_v.point.distance(want.point) <= 1.0e-12);
-                        assert!((got_v.du - want.du).norm() <= 1.0e-12);
-                        assert!((got_v.dv - want.dv).norm() <= 1.0e-12);
+                        // Degree-4 Isoline::new & Isoline::across parity.
+                        if pu == 4 || pv == 4 {
+                            let u = u_dom[0] + (u_dom[1] - u_dom[0]) * 0.37;
+                            let v = v_dom[0] + (v_dom[1] - v_dom[0]) * 0.61;
+                            let want = nurbs_surface_partials_fast_in_domain_with_hint(
+                                &eval,
+                                &surface,
+                                [u, v],
+                                [u_dom, v_dom],
+                                &placement,
+                                &mut None,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let iso_u = Isoline::new(
+                                &eval,
+                                &surface,
+                                u,
+                                [u_dom, v_dom],
+                                &placement,
+                                None,
+                                super::IsolineSlice {
+                                    span_bases: None,
+                                    range: None,
+                                },
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let got_u = iso_u.partials::<true>(&eval, v).unwrap().unwrap();
+                            assert!(got_u.point.distance(want.point) <= 1.0e-12);
+                            assert!((got_u.du - want.du).norm() <= 1.0e-12);
+                            assert!((got_u.dv - want.dv).norm() <= 1.0e-12);
+                            let iso_v = Isoline::across(
+                                &eval,
+                                &surface,
+                                v,
+                                [u_dom, v_dom],
+                                &placement,
+                                None,
+                                None,
+                            )
+                            .unwrap()
+                            .unwrap();
+                            let got_v = iso_v.partials::<true>(&eval, u).unwrap().unwrap();
+                            assert!(got_v.point.distance(want.point) <= 1.0e-12);
+                            assert!((got_v.du - want.du).norm() <= 1.0e-12);
+                            assert!((got_v.dv - want.dv).norm() <= 1.0e-12);
+                        }
                     }
                 }
             }

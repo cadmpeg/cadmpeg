@@ -1003,6 +1003,9 @@ pub(crate) fn exact_small_dot<const N: usize>(
     for index in 0..N {
         let a = coefficients[index];
         let b = components[index];
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
         if a == 0.0 || b == 0.0 {
             continue;
         }
@@ -1061,9 +1064,6 @@ pub(crate) fn dot_after_plain<const N: usize>(
     components: [f64; N],
     products: [f64; N],
 ) -> f64 {
-    if let Some(value) = exact_small_dot(coefficients, components, products) {
-        return value.get();
-    }
     let plain = || {
         products
             .into_iter()
@@ -1076,6 +1076,9 @@ pub(crate) fn dot_after_plain<const N: usize>(
         .any(|value| !value.is_finite())
     {
         return plain();
+    }
+    if let Some(value) = exact_small_dot(coefficients, components, products) {
+        return value.get();
     }
     let mut sum = ExactSignedSum::default();
     for (coefficient, component) in coefficients.into_iter().zip(components) {
