@@ -58,6 +58,7 @@ pub(crate) enum UsdLossCode {
     DisplayColorNotTransferred,
     MaterialNotTransferred,
     TextureMappingApproximated,
+    TextureValueApproximated,
     TextureUnlocated,
     BrepElementNotTransferred,
     BrepSubsetNotTransferred,
@@ -255,6 +256,11 @@ impl UsdLossCode {
             ),
             Self::TextureMappingApproximated => (
                 "appearance.texture-mapping-approximated",
+                Info,
+                T::AppearanceReduced,
+            ),
+            Self::TextureValueApproximated => (
+                "appearance.texture-value-approximated",
                 Info,
                 T::AppearanceReduced,
             ),

@@ -211,6 +211,7 @@ struct Tallies {
     materials: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
     texture_mappings: BTreeSet<String>,
+    texture_values: BTreeSet<String>,
     unlocated_textures: BTreeSet<String>,
     external: usize,
     metadata: BTreeMap<String, usize>,
@@ -1355,6 +1356,11 @@ impl Builder<'_, '_, '_, '_> {
                     .texture_mappings
                     .insert(format!("{}.{}", surface.material, slot.slot));
             }
+            for input in texture.approximated(slot.kind) {
+                self.tallies
+                    .texture_values
+                    .insert(format!("{}.{}: {input}", surface.material, slot.slot));
+            }
             let slot_name = match (slot.kind, texture.channel) {
                 (SlotKind::Scalar, channel) => format!("{}.{}", slot.slot, channel.unwrap_or('r')),
                 _ => slot.slot.to_owned(),
@@ -2170,6 +2176,16 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
              that it reads: {}",
             tallies.texture_mappings.len(),
             joined(tallies.texture_mappings.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::TextureValueApproximated,
+        !tallies.texture_values.is_empty(),
+        format!(
+            "{} inputs of texture shaders change the image in a way that a texture record does \
+             not state, and keep the nearest wrap mode and the values of the image: {}",
+            tallies.texture_values.len(),
+            joined(tallies.texture_values.iter().cloned())
         ),
     );
     push(
