@@ -3,7 +3,7 @@ use crate::test_support::history::classed_feature;
 use crate::test_support::records::{input_class, input_name};
 
 use super::*;
-use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::records::{FeatureInputClass, FeatureInputName, ObjectId};
 use crate::test_support::history::history;
 
 const FLANGE: u32 = 1;
@@ -48,7 +48,7 @@ fn put_block(payload: &mut [u8], at: usize, angle: f64, length: f64, words: &[(u
     put_f64(payload, at + BLOCK_ANGLE_AT, angle);
     put_f64(payload, at + BLOCK_CONSTANT_AT, BLOCK_CONSTANT);
     put_f64(payload, at + BLOCK_LENGTH_AT, length);
-    put_f64(payload, at + BLOCK_REPEAT_AT, length);
+    put_f64(payload, at + BLOCK_RADIUS_AT, length);
     for &(index, word) in words {
         put_u32(payload, at + BLOCK_WORDS_AT + index * WORD_BYTES, word);
     }
@@ -131,6 +131,70 @@ fn an_edge_flange_states_its_bend_form_and_pick_points() {
     assert_eq!(picks.faces[0], [0.05, 0.0545, 0.002]);
     assert_eq!(picks.faces[1], [0.05, 0.06, 0.0018]);
     assert_eq!(picks.edge, [0.05, 0.06, 0.002]);
+}
+
+#[test]
+fn a_length_other_than_the_radius_is_no_bend_block_where_the_first_word_is_one() {
+    let mut lane = lane(1, 1);
+    let mut payload = lane.native_payload.to_vec();
+    put_f64(&mut payload, BLOCK_START + BLOCK_RADIUS_AT, 0.003);
+    lane.native_payload = payload.into();
+    assert_eq!(only(&[lane]).form, None);
+}
+
+#[test]
+fn a_length_other_than_the_radius_is_a_bend_block_where_the_first_word_is_zero() {
+    let mut lane = lane(1, 1);
+    let mut payload = lane.native_payload.to_vec();
+    put_f64(&mut payload, BLOCK_START + BLOCK_LENGTH_AT, 0.003);
+    put_u32(&mut payload, BLOCK_START + BLOCK_WORDS_AT, 0);
+    lane.native_payload = payload.into();
+    let form = only(&[lane]).form.expect("a bend block");
+    assert_eq!(form.position, Some(Position::MaterialInside));
+}
+
+#[test]
+fn the_one_profile_feature_of_the_window_is_the_outline() {
+    let outlines = |sources: &[u32]| {
+        let mut history = sheet();
+        let mut lane = lane(1, 1);
+        for &source in sources {
+            history.features.push(classed_feature(
+                &format!("sketch-{source}"),
+                source,
+                Some("moProfileFeature_c"),
+            ));
+            lane.names.push(child(source, 100 + u64::from(source)));
+        }
+        read(&[history], &[lane]).remove(0).outline
+    };
+    assert_eq!(outlines(&[]), None);
+    assert_eq!(outlines(&[7]).as_deref(), Some("sketch-7"));
+    assert_eq!(outlines(&[7, 8]), None);
+}
+
+#[test]
+fn the_profile_feature_directly_before_the_flange_is_its_outline() {
+    let outline = |class: &str| {
+        let mut history = sheet();
+        history
+            .features
+            .push(classed_feature("before", 9, Some(class)));
+        history
+            .features
+            .push(classed_feature("first", 10, Some("moProfileFeature_c")));
+        let mut lane = lane(1, 1);
+        for name in &mut lane.names {
+            if name.object_id.and_then(ObjectId::value) == Some(FLANGE) {
+                name.offset = 50;
+            }
+        }
+        lane.names.push(child(9, 20));
+        lane.names.push(child(10, 5));
+        read(&[history], &[lane]).remove(0).outline
+    };
+    assert_eq!(outline("moProfileFeature_c").as_deref(), Some("before"));
+    assert_eq!(outline("moSMBaseFlange_c"), None);
 }
 
 #[test]
