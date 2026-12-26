@@ -57,3 +57,15 @@ fn a_temporary_axis_in_a_context_names_no_feature_of_the_part() {
         }
     });
 }
+
+#[test]
+fn an_imported_graphics_feature_holds_its_mesh() {
+    use super::note_imported_mesh;
+    use crate::carchive::reader::{MeshSource, V};
+
+    crate::test_support::carchive::read_with(&[0; 8], None, |reader| {
+        note_imported_mesh(reader, &V::map([("oid", V::from(26_u32))]));
+        note_imported_mesh(reader, &V::None);
+        assert_eq!(reader.mesh_sources, [(26, MeshSource::Held)]);
+    });
+}

@@ -377,6 +377,13 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     )?;
     write_seed("seeds/ironcad_codec", "minimal", &synthetic_ironcad_seed()?)?;
     write_seed("seeds/shapr3d_codec", "minimal", &synthetic_shapr3d_seed()?)?;
+    write_seed("seeds/vwx_codec", "minimal", &synthetic_vwx_seed())?;
+    write_seed("seeds/threedxml_codec", "minimal", &synthetic_3dxml_seed()?)?;
+    write_seed("seeds/skp_codec", "minimal", &synthetic_skp_vff_seed()?)?;
+    write_seed("seeds/skp_codec", "classic", &synthetic_skp_classic_seed())?;
+    let prc = synthetic_prc_seed()?;
+    write_seed("seeds/prc_codec", "minimal", &prc)?;
+    write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -700,6 +707,230 @@ fn synthetic_shapr3d_seed() -> std::io::Result<Vec<u8>> {
         writer.finish().map_err(std::io::Error::other)?;
     }
     Ok(cursor.into_inner())
+}
+
+fn synthetic_vwx_seed() -> Vec<u8> {
+    const HDR_LEN: usize = 0x94;
+    const DOC_LEN: usize = 0x10;
+    // Uncompressed body holding one 16-byte record (8-byte LE length + 8-byte payload).
+    const BODY_LEN: usize = 16;
+    const TOTAL_LEN: usize = HDR_LEN + DOC_LEN + BODY_LEN;
+    const TOTAL_LEN_U32: u32 = 0x94 + 0x10 + 16;
+
+    let mut file = [0_u8; TOTAL_LEN];
+    file[0x00..0x04].copy_from_slice(&0x10_u32.to_be_bytes());
+    file[0x08..0x0c].copy_from_slice(&0x94_u32.to_be_bytes());
+    file[0x0c..0x0e].copy_from_slice(&[0x00, 0x20]);
+    let banner = b"VectorWorks 210";
+    file[0x0e..0x0e + banner.len()].copy_from_slice(banner);
+    file[0x34..0x38].copy_from_slice(&210_u32.to_be_bytes());
+    file[0x38..0x3a].copy_from_slice(&0x0100_u16.to_be_bytes());
+    file[0x3a..0x46].copy_from_slice(b"VectorWorks\0");
+    file[0x54..0x58].copy_from_slice(&TOTAL_LEN_U32.to_be_bytes());
+    file[0x90..0x92].copy_from_slice(&0_u16.to_be_bytes());
+    file[HDR_LEN..HDR_LEN + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+    file[HDR_LEN + DOC_LEN..HDR_LEN + DOC_LEN + 8].copy_from_slice(&16_u64.to_le_bytes());
+    file[HDR_LEN + DOC_LEN + 8..TOTAL_LEN].copy_from_slice(b"VWXSEED!");
+    file.to_vec()
+}
+
+fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("Manifest.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><Manifest><Root>Part.3dxml</Root></Manifest>"#,
+        )?;
+        writer
+            .start_file("Part.3dxml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML"><Header><SchemaVersion>4.3</SchemaVersion><Title>Seed</Title></Header><ProductStructure root="1"><Reference3D id="1" name="Part"/></ProductStructure></Model_3dxml>"#,
+        )?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
+}
+
+fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    out.extend_from_slice(&[0xFF, 0xFE, 0xFF]);
+    out.push(u8::try_from(units.len()).expect("seed string length fits u8"));
+    for unit in units {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn push_skp_tlv(out: &mut Vec<u8>, tag: u16, payload: &[u8]) {
+    out.extend_from_slice(&tag.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("seed tlv payload fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(payload);
+}
+
+fn synthetic_skp_vff_seed() -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push_skp_mfc_utf16(&mut out, "SketchUp Model");
+    push_skp_mfc_utf16(&mut out, "{23.2.0}");
+    out.extend_from_slice(b"VFF");
+    out.extend_from_slice(&8_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&13_u16.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+
+    let mut meta_body = Vec::new();
+    push_skp_tlv(&mut meta_body, 0x0075, b"23.2.0");
+    push_skp_tlv(&mut meta_body, 0x0076, &23_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0077, &3_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0073, &1_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0074, &13_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x006D, b"Meter");
+    let mut meta = Vec::new();
+    push_skp_tlv(&mut meta, 0x0064, &meta_body);
+
+    let mut model_body = Vec::new();
+    push_skp_tlv(&mut model_body, 501, &[0, 0, 0, 0]);
+    let mut model = Vec::new();
+    push_skp_tlv(&mut model, 0x01F4, &model_body);
+
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("meta/meta.dat", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, &meta)?;
+        writer
+            .start_file("model.dat", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, &model)?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    out.extend_from_slice(&cursor.into_inner());
+    Ok(out)
+}
+
+fn synthetic_skp_classic_seed() -> Vec<u8> {
+    let mut out = Vec::new();
+    push_skp_mfc_utf16(&mut out, "SketchUp Model");
+    push_skp_mfc_utf16(&mut out, "{16.1.1449}");
+    out.extend_from_slice(&[0_u8; 16]);
+    push_skp_mfc_utf16(&mut out, "");
+    out.extend_from_slice(&1_480_176_499_u32.to_le_bytes());
+    out.extend_from_slice(b"\xff\xff\x00\x00\x0b\x00CVersionMap");
+    push_skp_mfc_utf16(&mut out, "CArcCurve");
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    push_skp_mfc_utf16(&mut out, "End-Of-Version-Map");
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&1200_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out
+}
+
+fn synthetic_prc_seed() -> std::io::Result<Vec<u8>> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let zlib = |payload: &[u8]| -> std::io::Result<Vec<u8>> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(payload)?;
+        enc.finish()
+    };
+
+    // Valid zlib payloads opening with PRC section entity tags (303..307 and 301).
+    let globals = zlib(&[0x4b, 0xe0, 0x28])?;
+    let tree = zlib(&[0x98, 0x40, 0x4c])?;
+    let tess = zlib(&[0x98, 0xc0, 0x48])?;
+    let geom = zlib(&[0x99, 0x40, 0x4c])?;
+    let extra = zlib(&[0x99, 0xc0, 0x4c])?;
+    let model_file = zlib(&[0x4b, 0x60, 0x28, 0x00])?;
+
+    let mut fs_header = Vec::with_capacity(47);
+    fs_header.extend_from_slice(b"PRC");
+    push_u32(&mut fs_header, 8137);
+    push_u32(&mut fs_header, 8137);
+    for word in [0x0102_0304_u32, 0x0506_0708, 1, 0xa5a5_5a5a] {
+        push_u32(&mut fs_header, word);
+    }
+    for _ in 0..4 {
+        push_u32(&mut fs_header, 0);
+    }
+    push_u32(&mut fs_header, 0);
+
+    let off0 = 107_usize;
+    let off1 = off0 + fs_header.len();
+    let off2 = off1 + globals.len();
+    let off3 = off2 + tree.len();
+    let off4 = off3 + tess.len();
+    let off5 = off4 + geom.len();
+    let mf_off = off5 + extra.len();
+    let file_size = mf_off + model_file.len();
+
+    let mut out = Vec::with_capacity(file_size);
+    out.extend_from_slice(b"PRC");
+    push_u32(&mut out, 8137);
+    push_u32(&mut out, 8137);
+    for word in [0x0102_0304_u32, 0x0506_0708, 2, 0xa5a5_5a5a] {
+        push_u32(&mut out, word);
+    }
+    for _ in 0..4 {
+        push_u32(&mut out, 0);
+    }
+    push_u32(&mut out, 1);
+    for word in [0x0102_0304_u32, 0x0506_0708, 1, 0xa5a5_5a5a] {
+        push_u32(&mut out, word);
+    }
+    push_u32(&mut out, 0);
+    push_u32(&mut out, 6);
+    for offset in [off0, off1, off2, off3, off4, off5] {
+        push_u32(
+            &mut out,
+            u32::try_from(offset).map_err(|_| std::io::Error::other("PRC offset fits u32"))?,
+        );
+    }
+    push_u32(
+        &mut out,
+        u32::try_from(mf_off).map_err(|_| std::io::Error::other("PRC offset fits u32"))?,
+    );
+    push_u32(
+        &mut out,
+        u32::try_from(file_size).map_err(|_| std::io::Error::other("PRC size fits u32"))?,
+    );
+    push_u32(&mut out, 0);
+    out.extend_from_slice(&fs_header);
+    out.extend_from_slice(&globals);
+    out.extend_from_slice(&tree);
+    out.extend_from_slice(&tess);
+    out.extend_from_slice(&geom);
+    out.extend_from_slice(&extra);
+    out.extend_from_slice(&model_file);
+    Ok(out)
+}
+
+fn synthetic_3d_pdf_seed(prc: &[u8]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /PRC /Length ");
+    pdf.extend_from_slice(prc.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(prc);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

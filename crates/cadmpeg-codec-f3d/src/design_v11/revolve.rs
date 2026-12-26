@@ -200,7 +200,7 @@ fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mu
         source.assume(
             F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
             format_args!(
-                "the target plane is read from work plane scope {}, the record after the identity of its selection (DR-400)",
+                "the target plane is read from work plane scope {}, which the identity of its selection names (DR-400)",
                 work_plane.record_index
             ),
         );

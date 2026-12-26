@@ -135,7 +135,10 @@ pub(super) fn extrude(
         );
     }
     let mut profile = profile(source);
-    profile_place::state(&mut profile, &mut native_options, source);
+    if !profile_place::state_faces(&mut profile, &mut native_options, source) {
+        profile_place::state(&mut profile, &mut native_options, source);
+        profile_place::charge_unplaced_faces(source, losses);
+    }
     let Extent {
         reversed,
         mut span,
@@ -707,7 +710,7 @@ pub(super) fn travel_plane(
     if let Some(scope) = named.filter(|scope| {
         scope
             .work_plane_frame()
-            .is_none_or(|frame| frame.work_plane_entity != scope.record_index.checked_sub(1))
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
     }) {
         source.assume(
             F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
@@ -880,6 +883,7 @@ fn to_group(
         source.unread.push(TARGET);
         return Limit::Unread;
     };
+    charge_zero_offset(offset, "target offset", source);
     let offset = offset.filter(|offset| offset.value != 0.0);
     if let Some(mut plane) = travel_plane(group, TARGET, source) {
         if let Some(offset) = offset {
@@ -922,6 +926,19 @@ fn to_group(
         extend: None,
         far: None,
     }
+}
+
+fn charge_zero_offset(offset: Option<&Measure>, operand: &str, source: &mut Source<'_>) {
+    let Some(id) = offset
+        .filter(|offset| offset.value == 0.0)
+        .and_then(|offset| offset.parameter.as_ref())
+    else {
+        return;
+    };
+    let parameter = source
+        .own_parameters()
+        .find(|parameter| parameter.id == *id);
+    source.charge_zero(parameter, operand);
 }
 
 fn offset_plane(plane: &mut Construction<kinds::Plane>, offset: &Measure) -> Option<Vector3> {
@@ -1018,6 +1035,7 @@ fn origin(
         }
         return offset.map(ExtrudeOrigin::Offset);
     }
+    charge_zero_offset(stored, "start offset", source);
     let stored = stored.filter(|offset| offset.value != 0.0);
     if let [group] = faces.start[..] {
         if let Some(mut plane) = travel_plane(group, START, source) {

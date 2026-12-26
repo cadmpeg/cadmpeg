@@ -5,7 +5,6 @@ use std::io::{Cursor, Write};
 
 use cadmpeg_parasolid::test_support::mesh::profile;
 use cadmpeg_parasolid::xt::encode::write_transmit_stream;
-use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 const PAGE_SIZE: usize = 4096;
@@ -300,7 +299,7 @@ pub(crate) fn zip_archive(entries: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
     } else {
         CompressionMethod::Stored
     };
-    let options = SimpleFileOptions::default().compression_method(method);
+    let options = cadmpeg_container::member_options(method);
     for (name, bytes) in entries {
         writer.start_file(*name, options).unwrap();
         writer.write_all(bytes).unwrap();

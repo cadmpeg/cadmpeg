@@ -73,6 +73,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.17"
 dependencies = [
@@ -209,6 +219,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-pvz"
 version = "0.7.17"
 dependencies = [
@@ -253,6 +273,15 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-parasolid",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -327,6 +356,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-xt"
 version = "0.7.17"
 dependencies = [
@@ -387,6 +425,7 @@ name = "cadmpeg-fuzz"
 version = "0.0.0"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
@@ -397,15 +436,18 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-nx",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",
