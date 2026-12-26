@@ -1127,6 +1127,19 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
         }
     };
     add_start(&mut starts, seed);
+    if let Some((&seed, tolerance)) = starts.first().zip(fit_tolerance) {
+        let place = super::blend::decoded_surface_point_inner_with_budget(
+            index,
+            surface,
+            seed.u,
+            seed.v,
+            0,
+            geometry_budget,
+        )?;
+        if place.is_some_and(|place| place.distance(point) <= tolerance) {
+            return Ok(Some(seed));
+        }
+    }
 
     let foot_domain = (!linear_extension).then_some(domain).flatten();
     let mut best = None;
