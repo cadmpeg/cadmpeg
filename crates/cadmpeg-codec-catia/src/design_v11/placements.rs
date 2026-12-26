@@ -23,6 +23,7 @@ use crate::sketch::record::SketchFrame;
 
 // resource-cap: MAX_DEFINITION_DEPTH = 2
 const MAX_DEFINITION_DEPTH: usize = 64;
+const INTERSECTION: &str = "GSMIntersect";
 const MODEL_RESOLUTION_MM: f64 = 1e-3;
 /// The fraction that is the same from each end.
 const HALF_WAY: f64 = 0.5;
@@ -117,11 +118,21 @@ impl Placed {
         }
     }
 
+    /// Whether this is a form of an edge, a vertex, or an intersection. The
+    /// stored plane of a face has the outward normal and is no such form.
+    fn lies_on(self, class: &str) -> bool {
+        match self {
+            Self::Point(_) => class.ends_with("VERTEX") || class == INTERSECTION,
+            Self::Line(_) => class.ends_with("EDGE") || class == INTERSECTION,
+            Self::Plane(_) | Self::Frame(_) => false,
+        }
+    }
+
     pub(crate) fn stored(stored: &[StoredElement], class: &str) -> Option<Self> {
         let mut placed = stored
             .iter()
             .filter_map(|element| Self::from_element(*element))
-            .filter(|placed| placed.places(class));
+            .filter(|placed| placed.places(class) || placed.lies_on(class));
         let only = placed.next()?;
         placed.next().is_none().then_some(only)
     }

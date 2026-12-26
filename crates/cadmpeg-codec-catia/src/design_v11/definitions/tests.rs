@@ -511,6 +511,41 @@ fn stored_geometry_places_an_element_without_a_definition() {
 }
 
 #[test]
+fn stored_geometry_places_an_operand_that_is_no_datum() {
+    let mut records = Vec::new();
+    for (point, definition, first, z) in [(40, 42, 50, 0.0), (41, 43, 60, 7.0)] {
+        let (ids, values) = coordinates(first, "LENGTH", &[1.0, 2.0, z]);
+        records.extend(values);
+        records.push(NamedEntity::new(point, "GSMPoint").one("TypeObject", definition));
+        records.push(NamedEntity::new(definition, "GSMPointCoord").list("Values", &ids));
+    }
+    records.extend([
+        NamedEntity::new(46, "GSMLine").one("TypeObject", 47),
+        NamedEntity::new(47, "GSMLinePtPt")
+            .one("FirstPoint", 40)
+            .one("SecondPoint", 41)
+            .one("Length1", 8)
+            .one("Length2", 8),
+        element("GSMPoint"),
+        NamedEntity::new(DEFINITION, "GSMPointOnCurve")
+            .one("Support", 46)
+            .one("RefPoint", 44)
+            .one("Values", 8),
+        scalar(8, "LENGTH", 0.0),
+    ]);
+    for (class, placed) in [("GSMIntersect", true), ("GSMFill", false)] {
+        let mut records = records.clone();
+        records.push(NamedEntity::new(44, class));
+        let result = stored_part(records, &[(44, 20)]);
+        assert_eq!(unplaced(&result), !placed);
+        if placed {
+            let (stated, _) = plane(&result, ELEMENT);
+            near(vector(&stated[0]["resolved"]), [1.0, 2.0, 3.0]);
+        }
+    }
+}
+
+#[test]
 fn stored_geometry_ranks_between_a_settled_and_an_assumed_definition() {
     let (ids, _) = coordinates(50, "LENGTH", &[7.0, 8.0, 9.0]);
     for (definition, placed, open) in [

@@ -147,7 +147,7 @@ fn at_least<T>(least: usize, items: Vec<T>) -> Option<Vec<T>> {
 /// the operands of these classes while no property selects another mode.
 fn inputs_confirmed(record: &NamedRecord<'_>, class: &str, shape: &Shape) -> bool {
     let properties = record.properties();
-    let unset = |name| properties.integer(name) == Some(0) || properties.lacks(name);
+    let unset = |name| properties.integer(name) == Some(0) || properties.is_unset(name);
     match (class, shape) {
         ("GSMAssemble", Shape::Join { .. }) => {
             record.fields().entities("SubElementsToRemove").is_empty()
