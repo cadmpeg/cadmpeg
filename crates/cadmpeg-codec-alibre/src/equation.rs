@@ -20,8 +20,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::history::{Parameter, ParameterKind};
+use crate::history::Parameter;
 use crate::loss::AlibreLossCode;
+use crate::units::ParameterKind;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Equation {
