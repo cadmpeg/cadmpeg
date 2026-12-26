@@ -217,10 +217,12 @@ fn a_midplane_selects_the_one_pair_of_faces_that_it_lies_midway_between() {
 
 #[test]
 fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
-    let unchecked = ["datum", "other"].map(|feature| {
-        F3dLossCode::WorkPlaneInputRolesUnchecked
-            .note(format!("feature f3d:model:feature#{feature}: unchecked"))
-    });
+    let earlier = [
+        (F3dLossCode::WorkPlaneInputRolesUnchecked, "datum"),
+        (F3dLossCode::WorkPlaneInputRolesUnchecked, "other"),
+        (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
+    ]
+    .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
     let faces = || {
         vec![
             plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
@@ -251,15 +253,15 @@ fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
             &input(relation, records, value.clone()),
             faces(),
             &recipes,
-            unchecked.to_vec(),
+            earlier.to_vec(),
         );
         let left = losses
             .into_iter()
-            .filter(|loss| loss.code == F3dLossCode::WorkPlaneInputRolesUnchecked.kind())
+            .filter(|loss| earlier.contains(loss))
             .collect::<Vec<_>>();
         assert_eq!(
             left,
-            unchecked[usize::from(withdrawn)..],
+            earlier[usize::from(withdrawn)..],
             "{relation} {x} {recipes:?}"
         );
     }
