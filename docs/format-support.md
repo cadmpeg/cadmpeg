@@ -86,6 +86,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Siemens JT `.jt`                                   | L1    |
 | AutoCAD `.dwg`                                     | L0    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
+| Plasticity `.plasticity`                           | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1099,6 +1100,35 @@ Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3****
 - **Write:** None.
 
 See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
+
+## Plasticity `.plasticity`
+
+**Container and kernel:** Chunked little-endian binary container opening with the 10-byte ASCII signature `plasticity`, a `u32` LE container version, and a `u32` LE declared file length, followed by unpadded `(length, tag, payload)` chunks (`JSON`, `BIN\0`, and optional `THMB` PNG preview). Body items reference Parasolid neutral-binary transmit streams (`PS\0\0\0`, `SCH_*_13006`) inside the `BIN\0` chunk.
+
+<!-- generated: dialects plasticity -->
+
+**Ladder: L0.**
+
+| Dialect                      | Read                   | Write |
+| ---------------------------- | ---------------------- | ----- |
+| `plasticity:v1-manifest-2`   | detected               | none  |
+| `plasticity:v1-manifest-2.1` | detected               | none  |
+| `plasticity:v1-manifest-2.5` | detected               | none  |
+| `plasticity:v1-manifest-2.8` | detected               | none  |
+| `plasticity:unknown`         | unclassified-recovered | none  |
+
+<!-- /generated: dialects plasticity -->
+
+Content detection, chunked container framing, JSON manifest metadata, scene hierarchy and unit decoding, PBR material bindings, PNG thumbnail inspection, and embedded Parasolid transmit decoding through `cadmpeg-parasolid` establish L0. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and manifest:** Detects the 18-byte `plasticity` header and validates declared length and sequential unpadded `JSON`, `BIN\0`, and optional `THMB` chunks. Reports length mismatches, duplicate chunks, trailing bytes, and non-PNG thumbnails as `plasticity/container.noncanonical`, unrecognized chunk tags as `plasticity/container.unknown-chunk`, and missing or unreadable manifests as `plasticity/manifest.unreadable`.
+- **Metadata, hierarchy, and materials:** Reads `asset`, `document`, `meta`, `units`, `grid`, and `snapping` into `SourceMeta` and root `UnitSystem`. Maps `groups` and `nodes` into `PresentationLayer` records with cycle checks, applies node names and visibility flags to decoded bodies, binds `materials[].pbrMetallicRoughness.baseColorFactor` into `Appearance` entries with `plasticity/material.color-assumed`, and reports unmapped manifest arrays as `plasticity/extras.not-transferred`.
+- **Geometry:** Decodes each `items[].bufferView` Parasolid neutral-binary transmit stream through `cadmpeg-parasolid` (`xt::driver::decode` and boundary completion), reporting missing, out-of-bounds, non-Parasolid, or failed items as `plasticity/body.unreadable` and partial or given-up decodes as `plasticity/body.partial`.
+- **Write:** None.
+
+See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
 
 ## Maintaining these profiles
 

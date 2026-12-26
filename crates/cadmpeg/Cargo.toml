@@ -48,6 +48,7 @@ default = [
   "rvt",
   "dwg",
   "zw3d",
+  "plasticity",
   "xt",
   "3dxml",
   "jt",
@@ -82,6 +83,7 @@ prc = ["cadmpeg-registry/prc"]
 rvt = ["cadmpeg-registry/rvt"]
 dwg = ["cadmpeg-registry/dwg"]
 zw3d = ["cadmpeg-registry/zw3d"]
+plasticity = ["cadmpeg-registry/plasticity"]
 xt = ["cadmpeg-registry/xt"]
 3dxml = ["cadmpeg-registry/3dxml"]
 jt = ["cadmpeg-registry/jt"]
