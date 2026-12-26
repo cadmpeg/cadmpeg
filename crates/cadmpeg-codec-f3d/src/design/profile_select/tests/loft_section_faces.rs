@@ -15,10 +15,17 @@ use crate::test_support::history::{
 };
 use crate::test_support::multiple_profiles::fixture_with_member_ring;
 use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalRelation,
+    AsmHistoricalTopology,
+};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-use cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignStoredFlag,
+};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeSet;
 
 /// The left side of the picked rectangle, construction geometry now.
@@ -36,6 +43,9 @@ struct Case {
     operation: DesignExtrudeOperation,
     before: Vec<PlaneFace>,
     after: Vec<PlaneFace>,
+    solid_flag: Option<u8>,
+    /// Whether side faces close the added body.
+    closed: bool,
 }
 
 impl Default for Case {
@@ -45,8 +55,65 @@ impl Default for Case {
             operation: DesignExtrudeOperation::NewBody,
             before: Vec::new(),
             after: vec![end(1, 0.0, &WIDER), end(2, 5.0, &BESIDE)],
+            solid_flag: Some(1),
+            closed: true,
         }
     }
+}
+
+/// Put all faces into one body. A closed body has one more face, upright on the
+/// Sketch plane, that uses each edge a second time.
+fn add_body(topology: &mut AsmHistoricalTopology, closed: bool) {
+    const BODY: i64 = 90_000;
+    const REGION: i64 = 90_001;
+    const SHELL: i64 = 90_002;
+    const SIDE: i64 = 90_003;
+    const SURFACE: i64 = 90_004;
+    const RING: i64 = 90_005;
+    const FIRST_COEDGE: i64 = 91_000;
+    let relation = |owner_ref: i64, member_refs: Vec<i64>| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    if closed {
+        let edges = topology.edges.iter().copied().collect::<Vec<_>>();
+        let uses = (FIRST_COEDGE..).zip(edges).collect::<Vec<_>>();
+        topology.faces.push(SIDE);
+        topology.surfaces.push(SURFACE);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: SIDE,
+            carrier: SURFACE,
+        });
+        topology.surface_planes.push(AsmHistoricalPlane {
+            surface: SURFACE,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal: Vector3::new(1.0, 0.0, 0.0),
+        });
+        topology.loops.push(RING);
+        topology.face_loops.push(relation(SIDE, vec![RING]));
+        topology.loop_coedges.push(relation(
+            RING,
+            uses.iter().map(|(coedge, _)| *coedge).collect(),
+        ));
+        for (coedge, edge) in uses {
+            topology.coedges.push(coedge);
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop: RING,
+                edge,
+                next: 0,
+                previous: 0,
+                radial_next: 0,
+            });
+        }
+    }
+    let faces = topology.faces.iter().copied().collect();
+    topology.bodies.push(BODY);
+    topology.regions.push(REGION);
+    topology.shells.push(SHELL);
+    topology.body_regions.push(relation(BODY, vec![REGION]));
+    topology.region_shells.push(relation(REGION, vec![SHELL]));
+    topology.shell_faces.push(relation(SHELL, faces));
 }
 
 fn end(face: i64, height: f64, ring: &[(f64, f64)]) -> PlaneFace {
@@ -86,14 +153,18 @@ fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityI
             section_records: vec![9],
             rail_groups: Vec::new(),
             closed_flag: None,
-            solid_flag: None,
+            solid_flag: case
+                .solid_flag
+                .map(|value| DesignStoredFlag { value, offset: 60 }),
             merge_flag: None,
             first_condition: None,
             last_condition: None,
         });
     }
     let mut state = linked_state(2, Some(1));
-    state.1 = Some(plane_faces(&case.after));
+    let mut added = plane_faces(&case.after);
+    add_body(&mut added, case.closed);
+    state.1 = Some(added);
     let mut previous = linked_state(1, None);
     previous.1 = Some(plane_faces_from(&case.before, 50_000));
     let histories = [history(
@@ -189,6 +260,42 @@ fn the_end_face_of_a_loft_states_the_section_beside_a_construction_curve() {
             ));
             assert!(!holds(&bound, F3dLossCode::FeatureProfileRegionUnresolved));
         }
+    }
+}
+
+#[test]
+fn a_loft_that_makes_a_sheet_keeps_the_native_section() {
+    for (solid_flag, closed, reason) in [
+        (Some(0), true, "the flag names a surface body"),
+        (None, false, "the added body is a sheet"),
+        (
+            Some(2),
+            false,
+            "the flag is not read and the body is a sheet",
+        ),
+    ] {
+        let case = Case {
+            solid_flag,
+            closed,
+            ..Case::default()
+        };
+        assert_native(&case, &[false, true], reason);
+    }
+}
+
+#[test]
+fn a_loft_without_a_solid_flag_is_read_when_its_body_is_closed() {
+    let case = Case {
+        solid_flag: None,
+        ..Case::default()
+    };
+    for counted in [false, true] {
+        let (bound, _) = bind(&case, counted);
+        assert!(
+            matches!(section(&bound), PlanarProfileRef::SketchRegions { .. }),
+            "{:?}",
+            bound.losses
+        );
     }
 }
 

@@ -11,17 +11,20 @@ use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::{keep_assumptions, states_whole_pieces};
-use super::{cap_profile_selection, CapPlane};
+use super::{cap_profile_selection, CapPlane, Step};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
+use crate::history::feature_outputs::inserted_bodies_kind;
 
 /// The regions that the inserted faces in the plane of `sketch` show, when each
 /// of the curves `named` bounds one of them and each region has such a curve.
 /// The body that a Join meets can hide a part of the section, so a Join also
-/// needs each boundary curve to be named.
+/// needs each boundary curve to be named. The bodies that another Loft adds are
+/// solid, because the faces of a sheet do not repeat its sections.
 pub(in crate::design::profile_select) fn section_face_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -29,7 +32,7 @@ pub(in crate::design::profile_select) fn section_face_regions(
     named: &HashSet<SketchEntityId>,
     joined: bool,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if named.is_empty() {
+    if named.is_empty() || !(joined || adds_solid(resolution, state_ids)) {
         return Ok(None);
     }
     let work = resolution.profile_work.with_isolated_flags();
@@ -63,4 +66,12 @@ pub(in crate::design::profile_select) fn section_face_regions(
     }
     keep_assumptions(&work, resolution.profile_work);
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
+fn adds_solid(resolution: ScopedExtrudeProfileResolution<'_>, state_ids: (i64, i64)) -> bool {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
+        return false;
+    };
+    step.before()
+        .is_some_and(|before| inserted_bodies_kind(&before, &step.after) == Some(BodyKind::Solid))
 }

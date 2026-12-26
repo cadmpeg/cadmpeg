@@ -10,7 +10,7 @@ use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
-use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -89,7 +89,15 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    let bodies = HistoricalBodyIndex::new(&after);
+    inserted_bodies_kind(&before, &after)
+}
+
+/// The one kind of the bodies with faces that `after` has and `before` lacks.
+pub(crate) fn inserted_bodies_kind(
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> Option<BodyKind> {
+    let bodies = HistoricalBodyIndex::new(after);
     let mut kinds = after
         .bodies
         .iter()

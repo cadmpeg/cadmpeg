@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
@@ -59,11 +60,15 @@ pub(super) fn resolve(
     }))
 }
 
-/// Whether a Loft joins a body or makes a new one. `None` when it does neither.
+/// Whether a Loft joins a body or makes a new one. `None` when it does neither,
+/// or when its solid flag names a surface body.
 fn joins(scope: &DesignParameterScope) -> Option<bool> {
     let DesignScopePayload::Loft(Some(stored)) = scope.payload() else {
         return None;
     };
+    if stored.solid_flag.and_then(DesignStoredFlag::set) == Some(false) {
+        return None;
+    }
     match stored.operation {
         DesignExtrudeOperation::Join => Some(true),
         DesignExtrudeOperation::NewBody => Some(false),
