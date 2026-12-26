@@ -580,7 +580,7 @@ impl LayerLayout {
                 pascal_name: None,
                 visibility: 0x84,
                 scale: 0xa4,
-                elevation: Some(0x1ba),
+                elevation: Some(0x1a8),
                 layer_type: 0x1e8,
                 texts: Some(0x23e),
             }),
@@ -588,7 +588,7 @@ impl LayerLayout {
                 pascal_name: None,
                 visibility: 0x88,
                 scale: 0xa8,
-                elevation: Some(0x1be),
+                elevation: Some(0x1ac),
                 layer_type: 0x1ec,
                 texts: Some(0x242),
             }),
@@ -1409,6 +1409,9 @@ mod tests {
             body.extend_from_slice(&build_layer_record(
                 layout, ver, 1, 0x1000, 1, 0, 1500.0, 48.0, "Design-1", "", "Level 1",
             ));
+            body.extend_from_slice(&build_layer_record(
+                layout, ver, 4, 0x1000, 2, 0, 0.0, 1.0, "Sheet-1", "", "",
+            ));
             body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
 
             let arena = DecodeArena::new();
@@ -1426,12 +1429,14 @@ mod tests {
             assert_eq!(tables.classes[0].name.as_deref(), Some("None"));
             assert!(tables.classes[0].use_class_attrs);
             assert_eq!(tables.classes[1].visibility, Visibility::Invisible);
-            assert_eq!(tables.layers.len(), 1);
+            assert_eq!(tables.layers.len(), 2);
             assert_eq!(tables.layers[0].kind, LayerKind::Design);
             assert_eq!(tables.layers[0].name, "Design-1");
             assert_eq!(tables.layers[0].level, "Level 1");
             assert!((tables.layers[0].elevation_mm - 1500.0).abs() < 1e-6);
             assert!((tables.layers[0].scale - 48.0).abs() < 1e-6);
+            assert_eq!(tables.layers[1].kind, LayerKind::Sheet);
+            assert!((tables.layers[1].elevation_mm - 0.0).abs() < 1e-6);
             assert_eq!(tables.palette.color(0), Some([255, 255, 255]));
             assert_eq!(tables.palette.color(1), Some([0, 0, 0]));
             assert_eq!(tables.palette.color(2), Some([255, 0, 0]));

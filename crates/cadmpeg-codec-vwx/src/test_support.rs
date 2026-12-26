@@ -450,16 +450,19 @@ pub(crate) fn build_layer_record(
             &payload,
         );
     }
-    let (vis_off, scale_off, elev_off, type_off, text_off) = match format_version {
-        195 | 199 | 203 => (0x84, 0xa4, 0x1ba, 0x1e8, 0x23e),
-        210..=220 => (0x88, 0xa8, 0x1be, 0x1ec, 0x242),
-        223 => (0x88, 0xa8, 0x1be, 0x1fe, 0x254),
-        _ => (0x88, 0xa8, 0x1be, 0x1fc, 0x252),
+    let (vis_off, scale_off, elev_off, decoy_off, type_off, text_off) = match format_version {
+        195 | 199 | 203 => (0x84, 0xa4, 0x1a8, Some(0x1ba), 0x1e8, 0x23e),
+        210..=220 => (0x88, 0xa8, 0x1ac, Some(0x1be), 0x1ec, 0x242),
+        223 => (0x88, 0xa8, 0x1be, None, 0x1fe, 0x254),
+        _ => (0x88, 0xa8, 0x1be, None, 0x1fc, 0x252),
     };
     let mut payload = vec![0_u8; text_off];
     payload[vis_off..vis_off + 2].copy_from_slice(&visibility.to_le_bytes());
     payload[scale_off..scale_off + 8].copy_from_slice(&scale.to_le_bytes());
     payload[elev_off..elev_off + 8].copy_from_slice(&elevation_mm.to_le_bytes());
+    if let Some(off) = decoy_off {
+        payload[off..off + 8].copy_from_slice(&1000.0_f64.to_le_bytes());
+    }
     payload[type_off] = layer_type;
     for text in [name, title, level] {
         let utf16 = encode_utf16_bytes(text);
