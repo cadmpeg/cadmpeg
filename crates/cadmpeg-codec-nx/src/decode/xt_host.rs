@@ -45,11 +45,11 @@ use super::selection::{
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
     MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
 };
-use crate::decode::Scan;
 use crate::loss::NxLossCode;
 use crate::native::model::{
     extract_segment_lineage, terminal_feature_body_ids, NativeModel, SegmentLineage,
 };
+use crate::scan::Scan;
 
 struct Preselection {
     selected: BTreeSet<BodyId>,

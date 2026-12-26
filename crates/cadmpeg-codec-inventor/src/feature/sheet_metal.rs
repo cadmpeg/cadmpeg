@@ -909,8 +909,9 @@ pub(crate) fn native_kind_counts(
     (plates, bends, corner_rounds)
 }
 
-pub(super) const BEND_CLASS: super::ClassId = super::ClassId(NativeBytes::new(BEND_CLASS_ID));
-pub(super) const CORNER_CLASS: super::ClassId = super::ClassId(NativeBytes::new([
+pub(super) const BEND_CLASS: crate::label::ClassId =
+    crate::label::ClassId(NativeBytes::new(BEND_CLASS_ID));
+pub(super) const CORNER_CLASS: crate::label::ClassId = crate::label::ClassId(NativeBytes::new([
     0x7f, 0x58, 0x80, 0x68, 0xb7, 0x43, 0x78, 0xa0, 0x55, 0x95, 0x15, 0x94, 0x6f, 0x7a, 0x1c, 0x12,
 ]));
 pub(super) const HEM_CLASS_BYTES: [u8; 16] = [

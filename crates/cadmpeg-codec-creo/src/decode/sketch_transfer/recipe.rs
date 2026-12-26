@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature recipe, schema class, and revolution-extent helpers.
 
-use super::super::uniqueness::{unique_feature_definition_for_transform, UniqueById};
+use super::super::uniqueness::unique_feature_definition_for_transform;
 use crate::container::ContainerScan;
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::UniqueById;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::{BTreeMap, BTreeSet};
 

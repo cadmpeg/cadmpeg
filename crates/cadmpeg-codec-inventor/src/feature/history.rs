@@ -16,11 +16,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{
-    FeatureInventory, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeatureTerminator,
-    PmDcPatternFeature, PmDcWorkPlane,
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeatureTerminator, PmDcPatternFeature,
+    PmDcWorkPlane,
 };
 use crate::design::scope::{root_role, BrepSegmentName, BrepSegmentRole, PmDcModelRoot};
 use crate::design::DesignInventory;
+use crate::label::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
 
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0004;

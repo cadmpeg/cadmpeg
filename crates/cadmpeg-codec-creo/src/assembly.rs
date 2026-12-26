@@ -60,6 +60,7 @@ pub(crate) enum RowFault {
 }
 
 use crate::psb::{complete_compact, expect};
+use crate::scalar;
 use RowFault::{Broken, Unread};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -398,7 +399,7 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
         if !stated_slot(head, view.unread()) {
             return Err(Unread);
         }
-        *slots.get_mut(filled).ok_or(Broken)? = frame_scalar(head, view).ok_or(Broken)?;
+        *slots.get_mut(filled).ok_or(Broken)? = scalar::frame_scalar(head, view).ok_or(Broken)?;
         filled += 1;
     }
     Ok(())
@@ -408,85 +409,12 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
     match head {
         0x00..=0x02 => rest
             .first()
-            .is_none_or(|selector| constant_bits(*selector).is_some()),
+            .is_none_or(|selector| scalar::constant_bits(*selector).is_some()),
         0x19..=0x4a => true,
         0xee => rest.get(2).is_none_or(|byte| *byte == 0xff),
         0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
         _ => false,
     }
-}
-
-const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
-
-fn constant_bits(selector: u8) -> Option<u64> {
-    match selector {
-        0x04 => Some(ONE_BELOW),
-        0x0c => Some(0.1_f64.to_bits()),
-        0x0f => Some(1.0_f64.to_bits()),
-        0x10 => Some((-1.0_f64).to_bits()),
-        _ => None,
-    }
-}
-
-pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
-    let mut raw = [0_u8; 8];
-    match head {
-        0x00..=0x02 => {
-            raw = constant_bits(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head) + 1;
-            raw.get_mut(8 - low..)?.copy_from_slice(view.take(low)?);
-        }
-        0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
-        0x18 => {}
-        0x19..=0x4a => grouped(head, view, &mut raw)?,
-        0xa4 => {
-            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
-            raw[2..].copy_from_slice(view.take(6)?);
-        }
-        0x4b..=0xdf => {
-            raw[..2].copy_from_slice(&crate::scalar::dict_head(head)?.to_be_bytes());
-            raw[2..].copy_from_slice(view.take(6)?);
-        }
-        0xea => raw[..3].copy_from_slice(view.take(3)?),
-        0xeb => raw[..4].copy_from_slice(view.take(4)?),
-        0xec => raw[..7].copy_from_slice(view.take(7)?),
-        0xed => raw.copy_from_slice(view.take(8)?),
-        0xee => {
-            let explicit = view.array::<3>()?;
-            (explicit[2] == 0xff).then_some(())?;
-            raw = [0xff; 8];
-            raw[..3].copy_from_slice(&explicit);
-        }
-        _ => return None,
-    }
-    // endian-exception: reconstructed-scalar
-    let value = f64::from_be_bytes(raw);
-    value.is_finite().then_some(value)
-}
-
-/// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
-/// (`19..31`) and `bc..c0` (`32..4a`).
-fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
-    let (base, first_lead) = if head < 0x32 {
-        (0x19, 0x3c)
-    } else {
-        (0x32, 0xbc)
-    };
-    let rank = head - base;
-    raw[0] = first_lead + rank / 5;
-    match rank % 5 {
-        0 => raw[1..].copy_from_slice(view.take(7)?),
-        1 => {
-            let [second, fill] = view.array::<2>()?;
-            raw[1] = second;
-            raw[2..].fill(fill);
-        }
-        2 => raw[1..3].copy_from_slice(view.take(2)?),
-        3 => raw[1..4].copy_from_slice(view.take(3)?),
-        4 => raw[1..7].copy_from_slice(view.take(6)?),
-        _ => return None,
-    }
-    Some(())
 }
 
 #[cfg(test)]

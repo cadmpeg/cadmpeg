@@ -845,7 +845,7 @@ Topology node layouts (logical offsets, pre-shift):
 | Type        | Fields                                                                                                                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BODY (12)   | `node_id +4`; owner of shells/faces/edges/vertices                                                                                                                                                                               |
-| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12` (=1), `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
+| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
 | FACE (14)   | `attributes +8`, `tolerance:f64 +10`, `next_face +18`, `prev_face +20`, `loop +22`, `shell +24`, `surface +26`, `sense +28`, `next_on_surface +29`, `prev_on_surface +31`, `next_front +33`, `prev_front +35`, `front_shell +37` |
 | LOOP (15)   | `attributes +8`, `fin +10`, `face +12`, `next_loop +14`                                                                                                                                                                          |
 | EDGE (16)   | `attributes +8`, `tolerance:f64 +10`, `fin +18`, `prev_edge +20`, `next_edge +22`, `curve +24`, `next_on_curve +26`, `prev_on_curve +28`, `owner +30`                                                                            |
@@ -882,9 +882,10 @@ have these lengths and fixed-width field offsets:
 | VERTEX |          32 | `tolerance +21`                   |
 | POINT  |          42 | `xyz:3×f64 +18`                   |
 
-A FACE or EDGE with no stated tolerance holds the missing-tolerance sentinel
-`c2 bc 92 8f 99 6e 00 00` in `tolerance`: at body +8 in the primary framing
-and at body +9 in the Deltas framing. Each large index moves the fields after
+A FACE, EDGE, or VERTEX with no stated tolerance holds the missing-tolerance
+sentinel `c2 bc 92 8f 99 6e 00 00` in `tolerance`: in a FACE or EDGE at body +8 in
+the primary framing and at body +9 in the Deltas framing, and in a VERTEX at body
++16 and +21. Each large index moves the fields after
 it by two bytes in both framings.
 
 The compact topology readers name the primary framing `bare` and the Deltas
@@ -909,7 +910,33 @@ primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
 | `point_bare` | 38 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]), `xyz +14` (f64[3]) |
 | `point_tripled` | 42 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]), `xyz +18` (f64[3]) |
 
-A **body-shape SHELL** requires the invariant fields `next_shell` and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
+**The chains of a body.** `next_shell` links the SHELLs of one REGION. The BODY owns
+each non-wireframe EDGE and each VERTEX of its faces, and `next` and `previous` link
+them in the chains that BODY `edge` and `vertex` head. VERTEX `fin` heads the chain
+of the FINs whose `vertex` is that VERTEX, linked through `next_at_vertex` and closed
+with null. A surface names a FACE that lies on it as owner, and a POINT names its
+VERTEX. A curve on an EDGE names the EDGE. When the curve is a TRIMMED_CURVE, the
+TRIMMED_CURVE names the EDGE, and its basis curve names the BODY. A curve on a FIN
+names the FIN. The basis curve of a TRIMMED_CURVE on a FIN names the BODY, unless it is
+on an EDGE. All these curves are in the chain that BODY `boundary_curve` heads. The
+B_CURVE in the parameter space of an SP_CURVE has no owner and is in no chain. A FACE
+of a sheet body has the same SHELL in `shell` and `front_shell`, and its REGION has
+type `V`.
+
+**The rings on a carrier.** The FACEs on one surface are a ring through
+`next_on_surface` and `prev_on_surface`, and the EDGEs on one curve through
+`next_on_curve` and `prev_on_curve`. A FACE or an EDGE that is alone on its carrier
+has null in both fields. A TRIMMED_CURVE depends on its basis curve, and an SP_CURVE on
+its surface, through a GEOMETRIC_OWNER (141): `owner` names the dependent curve,
+`shared_geometry` the basis curve or the surface, and `geometric_owner` of the basis
+curve or the surface one GEOMETRIC_OWNER. The GEOMETRIC_OWNERs of one curve or one
+surface are a ring through `next` and `previous`. A ring of one names itself.
+
+**Several bodies.** Node 2 of a transmit stream of one body is the BODY. In a stream
+of several bodies without an ASSEMBLY, node 2 is a POINTER_LIS_BLOCK (74) whose
+`entries` name the BODYs.
+
+A **body-shape SHELL** requires the invariant fields `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
 In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
 
@@ -1152,7 +1179,8 @@ Multiplicity and knot references in type 136 are
 sequential encoded xmts, so an extended multiplicity reference shifts the knot
 reference. Type 136 admits dimensions 2, 3, and 4; dimension 4 is homogeneous
 three-dimensional control data. The periodic, closed, and rational fields are
-binary logical bytes; the curve-form field is one byte. The curve-form byte
+binary logical bytes; the curve-form field is one byte. A periodic curve is closed,
+and a B-surface is closed in each direction in which it is periodic. The curve-form byte
 does not select reference cardinality. The status-framed form has three
 `ref, 00` entries ordered as control-array, multiplicity, and knot references. Every reference is
 non-null and may use compact or extended XMT encoding. The complete form ends
@@ -1894,3 +1922,9 @@ An ATTRIBUTE node (type `81`) whose definition (type `80`) names the identifier
 attribute's `owner` is the coloured entity, and the attribute lies in the
 `attributes_features` chain of that entity, linked by `next`. A BODY or FACE node
 whose chain holds a colour attribute has that colour.
+
+The declaration of this class has the `type_id` 8001, the action codes
+`0 0 0 0 3 5 0 0`, the legal owner flags `0 0 0 0 1 0 1 0 0 0 0 0 0 0`, and one field
+of code 2. The attributes of one class in a body are a chain through `next_of_type`
+and `previous_of_type`. BODY `attribute_chains` names a LIST (70) whose block names
+the first attribute of each chain.

@@ -7,9 +7,10 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::ClassId;
 
 pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x33, 0x67, 0x23, 0xc0, 0x7e, 0x40, 0xea, 0xcb, 0x2e, 0xff, 0x66, 0x9e, 0x9a, 0xdd, 0x87, 0xf8,
