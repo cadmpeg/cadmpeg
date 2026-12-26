@@ -114,38 +114,48 @@ pub(crate) fn decode(
     let mut parsed_doc_header = None;
 
     if opened.header.kind == HeaderKind::Modern148 {
-        match tables::parse_doc_header(ctx, opened.doc_view)? {
-            Ok(doc_header) => {
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.primary_unit"),
-                    doc_header.primary_units.name.clone(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.angle_unit"),
-                    doc_header.angle_unit.label().to_owned(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.user_origin_mm_x"),
-                    doc_header.user_origin_mm[0].to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.user_origin_mm_y"),
-                    doc_header.user_origin_mm[1].to_string(),
-                );
-                if let Some(length) = doc_header.primary_units.to_length_symbol() {
-                    let mut root_def =
-                        ProductDefinition::root(root_definition_id(), ExternalDocument::default());
-                    root_def.units = Some(UnitSystem {
-                        length,
-                        angle: doc_header.angle_unit.to_unit_symbol(),
-                        mass: None,
-                        time: None,
-                    });
-                    ir.model.product_definitions.push(root_def);
+        let doc_len = opened.doc_view.window().len();
+        if tables::doc_header_layout_verified(opened.header.format_version, doc_len) {
+            match tables::parse_doc_header(ctx, opened.doc_view)? {
+                Ok(doc_header) => {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.primary_unit"),
+                        doc_header.primary_units.name.clone(),
+                    );
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.angle_unit"),
+                        doc_header.angle_unit.label().to_owned(),
+                    );
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.user_origin_mm_x"),
+                        doc_header.user_origin_mm[0].to_string(),
+                    );
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.user_origin_mm_y"),
+                        doc_header.user_origin_mm[1].to_string(),
+                    );
+                    if let Some(length) = doc_header.primary_units.to_length_symbol() {
+                        let mut root_def = ProductDefinition::root(
+                            root_definition_id(),
+                            ExternalDocument::default(),
+                        );
+                        root_def.units = Some(UnitSystem {
+                            length,
+                            angle: doc_header.angle_unit.to_unit_symbol(),
+                            mass: None,
+                            time: None,
+                        });
+                        ir.model.product_definitions.push(root_def);
+                    }
+                    parsed_doc_header = Some(doc_header);
                 }
-                parsed_doc_header = Some(doc_header);
+                Err(loss) => losses.push(loss),
             }
-            Err(loss) => losses.push(loss),
+        } else {
+            losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+                "document header layout (length 0x{doc_len:x}) for format version {} is not verified",
+                opened.header.format_version
+            )));
         }
     }
 

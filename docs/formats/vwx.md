@@ -97,7 +97,7 @@ The body stream spans `[hdr_len + doc_len, EOF)`.
 - When the compression flag at `0x90` is `0`, the bytes from `hdr_len + doc_len` to EOF are the unpacked record stream directly.
 - When the compression flag at `0x90` is `1`, the bytes from `hdr_len + doc_len` to EOF consist of contiguous framed blocks running to EOF with zero trailing bytes:
   - `compressed_len`: `u32` LE nonzero byte length of the block payload.
-  - `payload`: `compressed_len` bytes forming one raw Snappy block stream (base-128 varint uncompressed length followed by literal and copy elements, up to 1 MiB uncompressed per block).
+  - `payload`: `compressed_len` bytes forming one raw Snappy block stream (base-128 varint uncompressed length followed by literal and copy elements; the declared uncompressed length cannot exceed the maximum output possible from `compressed_len` under raw Snappy encoding).
 
 ### 3.2 Record framing and header
 
@@ -130,6 +130,7 @@ Records appear in depth-first pre-order. The parent address at `0x26` encodes tr
 - A nonzero parent address absent from the open stack opens a new child frame under the immediately preceding record.
 - A zero parent address attaches the record to the active frame without pushing onto the stack.
 - A type `0` record (`header_len + 8` bytes total) terminates the children of its enclosing container, or the document root at EOF.
+- When a type `0` record carries a nonzero `u64` LE value at offset `0x10`, an immediately following type `76` user-data record whose parent address matches the enclosing type `11` group record's tail auxiliary pointer (immediately before the unset `-f64::MAX` 3D bounding-box sentinel at payload `+0x48` in versions `195` through `203` or `+0x4c` in versions `210` through `232`) attaches to that group without pushing a stack frame.
 
 ## 4. Document tables
 
@@ -146,8 +147,8 @@ Payload offsets below are measured from the start of the record payload (`header
   - Format versions `195` and `199`: `u32` LE `count` at `+0x08`, followed by `count + 1` entries in split arrays (`count + 1` 12-byte structs `(u32 LE ref_num, u32 LE reserved0, u32 LE reserved1)` at `+0x0c`, then `count + 1` `(u32 LE byte_len, UTF-16LE[byte_len])` strings).
   - Format versions `200` through `232`: `u32` LE `count` at `+0x08`, followed from `+0x0c` by `count` interleaved entries `(u32 LE ref_num, u32 LE byte_len, UTF-16LE[byte_len])`.
 - **Classes (type `94`):** fixed payload sizes by version:
-  - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `u8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
-  - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u16`, `+0x10` fill `i32`).
+  - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
+  - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u8`, `+0x10` fill `i32`).
   - Format versions `195` through `232`: 108-byte payload (same attribute offsets as `176` through `186`, plus `+0x15` `u8` fill opacity percent, `+0x16` `u8` pen opacity percent, `+0x4e..+0x66` six `u32` LE texture reference numbers, and `+0x66` `u8` visibility: `0` visible, `2` greyed, `0xff` invisible).
   - Class names resolve by `ref_num` in the name list.
 - **Layers (type `31`):** payload offsets depend on format version:

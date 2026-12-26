@@ -16,7 +16,6 @@ const OFF_UUID: usize = 0x38;
 const UUID_LEN: usize = 16;
 
 const BY_REF_ENTRY_BYTES: u64 = 16;
-const CHAIN_ADDR_ENTRY_BYTES: u64 = 16;
 
 /// Known `Vectorworks` record type numbers.
 pub(crate) mod kind {
@@ -254,11 +253,13 @@ pub(crate) enum RecordWalkError {
     TruncatedLengthPrefix {
         offset: usize,
         remaining: usize,
+        prefix_bytes: u8,
     },
     LengthTooSmall {
         index: u32,
         offset: usize,
         declared_len: u64,
+        prefix_bytes: u8,
     },
     LengthExceedsAddressSpace {
         index: u32,
@@ -285,15 +286,20 @@ pub(crate) enum RecordWalkError {
 impl RecordWalkError {
     pub(crate) fn describe(&self) -> String {
         match self {
-            Self::TruncatedLengthPrefix { offset, remaining } => format!(
-                "truncated 8-byte record length prefix at body offset {offset} ({remaining} byte(s) remaining)"
+            Self::TruncatedLengthPrefix {
+                offset,
+                remaining,
+                prefix_bytes,
+            } => format!(
+                "truncated {prefix_bytes}-byte record length prefix at body offset {offset} ({remaining} byte(s) remaining)"
             ),
             Self::LengthTooSmall {
                 index,
                 offset,
                 declared_len,
+                prefix_bytes,
             } => format!(
-                "invalid record length {declared_len} (< 8) for record {index} at body offset {offset}"
+                "invalid record length {declared_len} (< {prefix_bytes}) for record {index} at body offset {offset}"
             ),
             Self::LengthExceedsAddressSpace {
                 index,
@@ -329,7 +335,6 @@ impl RecordWalkError {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct WalkReport {
     pub(crate) record_count: u64,
-    pub(crate) consumed_bytes: usize,
     pub(crate) error: Option<RecordWalkError>,
     pub(crate) work_capped: bool,
     pub(crate) tree_anomalies: u64,
@@ -462,10 +467,6 @@ impl<'a> RecordIter<'a> {
             finished: false,
         }
     }
-
-    pub(crate) const fn consumed_bytes(&self) -> usize {
-        self.offset
-    }
 }
 
 impl<'a> Iterator for RecordIter<'a> {
@@ -484,11 +485,13 @@ impl<'a> Iterator for RecordIter<'a> {
         } else {
             View::u64_le_at(tail, 0)
         };
+        let prefix_bytes = if self.layout.is_u32_framed() { 4 } else { 8 };
         let Some(declared_len) = declared_len_opt else {
             self.finished = true;
             return Some(Err(RecordWalkError::TruncatedLengthPrefix {
                 offset: self.offset,
                 remaining: tail.len(),
+                prefix_bytes,
             }));
         };
         if self.next_index == NO_RECORD {
@@ -504,6 +507,7 @@ impl<'a> Iterator for RecordIter<'a> {
                 index,
                 offset: self.offset,
                 declared_len,
+                prefix_bytes,
             }));
         }
         let Some(rec_len) = index_from_u64(declared_len) else {
@@ -631,6 +635,7 @@ impl<'a> RecordTree<'a> {
 
         let mut iter = RecordIter::new(body, layout);
         let mut prev_type: Option<u8> = None;
+        let mut prev_end_has_aux = false;
         let mut nodes_charged: usize = 0;
 
         for item in iter.by_ref() {
@@ -655,6 +660,9 @@ impl<'a> RecordTree<'a> {
                         CodecError::Malformed("record node retention charge overflow".into())
                     })?;
                 ctx.retain_bytes(bytes, "vwx.record-nodes")?;
+                nodes.try_reserve(batch).map_err(|_| {
+                    CodecError::Malformed("out of memory while growing record node table".into())
+                })?;
                 nodes_charged = nodes_charged
                     .checked_add(batch)
                     .ok_or_else(|| CodecError::Malformed("record node count overflow".into()))?;
@@ -692,7 +700,6 @@ impl<'a> RecordTree<'a> {
 
             let parent = if idx == 0 {
                 if parent_addr != 0 {
-                    ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-chain")?;
                     addr_pos.insert(parent_addr, 0);
                     chain.push(OpenFrame {
                         addr: parent_addr,
@@ -705,9 +712,6 @@ impl<'a> RecordTree<'a> {
                 while chain.len() > pos + 1 {
                     if let Some(popped) = chain.pop() {
                         addr_pos.remove(&popped.addr);
-                        if closed_addrs.capacity() == closed_addrs.len() {
-                            ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-closed-addrs")?;
-                        }
                         closed_addrs.insert(popped.addr);
                     }
                 }
@@ -723,19 +727,22 @@ impl<'a> RecordTree<'a> {
                 )?;
                 chain.last().map_or(NO_RECORD, |frame| frame.parent)
             } else if prev_type == Some(kind::END) {
-                record_anomaly(
-                    &mut report,
-                    format!(
-                        "record {idx} follows container end marker with unseen parent address 0x{parent_addr:x}; attached to active container"
-                    ),
-                )?;
+                if !(prev_end_has_aux
+                    && rec_type == kind::USER_DATA
+                    && active_group_aux_tail(body.window(), layout, &nodes, chain.last())
+                        == Some(parent_addr))
+                {
+                    record_anomaly(
+                        &mut report,
+                        format!(
+                            "record {idx} follows container end marker with unseen parent address 0x{parent_addr:x}; attached to active container"
+                        ),
+                    )?;
+                }
                 chain.last().map_or(NO_RECORD, |frame| frame.parent)
             } else {
                 let prev_idx = idx - 1;
                 let depth = chain.len();
-                if addr_pos.capacity() == addr_pos.len() {
-                    ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-chain")?;
-                }
                 addr_pos.insert(parent_addr, depth);
                 chain.push(OpenFrame {
                     addr: parent_addr,
@@ -797,16 +804,18 @@ impl<'a> RecordTree<'a> {
                             CodecError::Malformed("ref index retention charge overflow".into())
                         })?;
                     ctx.retain_bytes(bytes, "vwx.record-ref-index")?;
-                    by_ref.reserve(grow);
+                    by_ref.try_reserve(grow).map_err(|_| {
+                        CodecError::Malformed("out of memory while growing ref index".into())
+                    })?;
                 }
                 by_ref.insert(ref_num, idx);
             }
 
             prev_type = Some(rec_type);
+            prev_end_has_aux = rec_type == kind::END && rec.field_10() != 0;
             report.record_count = checked_inc(report.record_count, "record_count")?;
         }
 
-        report.consumed_bytes = iter.consumed_bytes();
         Ok(Self {
             body: body.window(),
             layout,
@@ -899,6 +908,43 @@ impl<'a> RecordTree<'a> {
     }
 }
 
+fn active_group_aux_tail(
+    body: &[u8],
+    layout: RecordHeaderLayout,
+    nodes: &[RecordNode],
+    frame: Option<&OpenFrame>,
+) -> Option<u64> {
+    const NEG_DBL_MAX_BITS: u64 = 0xffef_ffff_ffff_ffff;
+    let frame = frame?;
+    if frame.parent == NO_RECORD {
+        return None;
+    }
+    let pnode = nodes.get(usize::try_from(frame.parent).ok()?)?;
+    let end = pnode.offset.checked_add(pnode.len)?;
+    let rec_bytes = body.get(pnode.offset..end)?;
+    if rec_bytes.get(layout.off_type()).copied()? != kind::GROUP {
+        return None;
+    }
+    let payload = rec_bytes.get(layout.header_len()..)?;
+    // Group payloads store (aux_first, aux_last) directly before the unset
+    // 3D bounding-box sentinel (-f64::MAX).
+    let (tail_off, sentinel_off) = match layout {
+        RecordHeaderLayout::V195 => (0x40, 0x48),
+        RecordHeaderLayout::V200 => {
+            if View::u64_le_at(payload, 0x48) == Some(NEG_DBL_MAX_BITS) {
+                (0x40, 0x48)
+            } else {
+                (0x44, 0x4c)
+            }
+        }
+        RecordHeaderLayout::V146 | RecordHeaderLayout::V182 => return None,
+    };
+    if View::u64_le_at(payload, sentinel_off) != Some(NEG_DBL_MAX_BITS) {
+        return None;
+    }
+    View::u64_le_at(payload, tail_off).filter(|&addr| addr != 0)
+}
+
 fn record_anomaly(report: &mut WalkReport, detail: String) -> Result<(), CodecError> {
     report.tree_anomalies = checked_inc(report.tree_anomalies, "tree_anomalies")?;
     if report.first_tree_anomaly.is_none() {
@@ -915,7 +961,7 @@ mod tests {
     use crate::test_support::build_record;
 
     #[test]
-    fn builds_nested_tree_and_ref_lookup_for_v200_and_v195() {
+    fn builds_nested_tree_and_ref_lookup_across_layouts() {
         for layout in [
             RecordHeaderLayout::V146,
             RecordHeaderLayout::V182,
@@ -1011,6 +1057,14 @@ mod tests {
         assert_eq!(tree.by_ref(10), Some(0));
         assert!(tree.walk_report().error.is_some());
         ctx.finish_session().unwrap();
+
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&[2, 0, 0, 0], &arena, &DecodePolicy::default())
+                .unwrap();
+        let tree_u32 = RecordTree::parse(&ctx, view, RecordHeaderLayout::V146, &work).unwrap();
+        let desc = tree_u32.walk_report().error.as_ref().unwrap().describe();
+        assert!(desc.contains("(< 4)"), "{desc}");
+        ctx.finish_session().unwrap();
     }
 
     #[test]
@@ -1065,5 +1119,78 @@ mod tests {
         assert_eq!(tree.walk_report().tree_anomalies, 1);
         assert_eq!(tree.parent(4), None);
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn attaches_post_end_user_data_matching_group_aux_tail() {
+        const NEG_DBL_MAX_BITS: u64 = 0xffef_ffff_ffff_ffff;
+        let layout = RecordHeaderLayout::V195;
+        let mut group_payload = vec![0_u8; 0x78];
+        group_payload[0x40..0x48].copy_from_slice(&0x9000_u64.to_le_bytes());
+        group_payload[0x48..0x50].copy_from_slice(&NEG_DBL_MAX_BITS.to_le_bytes());
+
+        let build_case = |end_f10: u64, ud_parent: u64| {
+            let mut body = Vec::new();
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::GROUP,
+                1,
+                0,
+                0x1000,
+                [0; 16],
+                &group_payload,
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::LINE,
+                2,
+                0,
+                0x2000,
+                [0; 16],
+                b"line",
+            ));
+            let mut end_rec = build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[0; 8]);
+            end_rec[0x10..0x18].copy_from_slice(&end_f10.to_le_bytes());
+            body.extend_from_slice(&end_rec);
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::USER_DATA,
+                0,
+                0,
+                ud_parent,
+                [0; 16],
+                b"TDMD\x05\x00ndst\x00\x00\x00\x00\x00\x00",
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::END,
+                0,
+                0,
+                0x1000,
+                [0; 16],
+                &[0; 8],
+            ));
+            body
+        };
+
+        let arena = DecodeArena::new();
+        let work = WorkBudget::new(1024);
+
+        let valid = build_case(0x7000, 0x9000);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&valid, &arena, &DecodePolicy::default()).unwrap();
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        assert_eq!(tree.walk_report().tree_anomalies, 0);
+        assert_eq!(tree.parent(3), Some(0));
+        ctx.finish_session().unwrap();
+
+        for (end_f10, ud_parent) in [(0, 0x9000), (0x7000, 0x9999)] {
+            let bad = build_case(end_f10, ud_parent);
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&bad, &arena, &DecodePolicy::default()).unwrap();
+            let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+            assert_eq!(tree.walk_report().tree_anomalies, 1);
+            ctx.finish_session().unwrap();
+        }
     }
 }

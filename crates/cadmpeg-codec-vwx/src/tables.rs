@@ -143,6 +143,21 @@ pub(crate) struct DocHeader {
     pub(crate) user_origin_mm: [f64; 2],
 }
 
+/// Returns whether `(format_version, doc_len)` matches a verified document header layout.
+pub(crate) const fn doc_header_layout_verified(format_version: u32, doc_len: usize) -> bool {
+    matches!(
+        (format_version, doc_len),
+        (146 | 153, DOC_HEADER_LEN_V146)
+            | (162, DOC_HEADER_LEN_V162)
+            | (176, DOC_HEADER_LEN_V176)
+            | (182 | 186, DOC_HEADER_LEN_V182)
+            | (195, DOC_HEADER_LEN_V195)
+            | (199, DOC_HEADER_LEN_V199)
+            | (203, DOC_HEADER_LEN_V203)
+            | (210..=232, DOC_HEADER_LEN_V210)
+    )
+}
+
 /// Shift relative to the `0x9e0` document header layout.
 fn doc_header_shift(doc_len: usize) -> Option<isize> {
     match doc_len {
@@ -681,7 +696,11 @@ impl<'a> Tdmd<'a> {
         }
         let entry_off = dir_index.checked_mul(TDMD_DIR_ENTRY_LEN)?;
         let number = View::u16_le_at(self.body, entry_off)?;
+        let dir_bytes = self.field_count.checked_mul(TDMD_DIR_ENTRY_LEN)?;
         let start = index_from_u32(View::u32_le_at(self.body, entry_off + 2)?);
+        if start < dir_bytes {
+            return None;
+        }
         let end = if dir_index + 1 < self.field_count {
             let next_off = (dir_index + 1).checked_mul(TDMD_DIR_ENTRY_LEN)?;
             index_from_u32(View::u32_le_at(self.body, next_off + 2)?)
@@ -783,6 +802,7 @@ impl DocumentTables {
         let mut tables = Self::default();
         let layer_layout = LayerLayout::for_format_version(format_version);
         let mut layer_layout_warned = false;
+        let mut dcdn_warned = false;
 
         for rec in tree.iter() {
             if !work.charge() {
@@ -806,8 +826,15 @@ impl DocumentTables {
                     if tree.parent(rec.index()).is_none() && tables.palette.is_empty() {
                         if let Some(UserData::Tdmd(tdmd)) = UserData::parse(rec.payload()) {
                             if &tdmd.key == b"DCDN" {
-                                if let Some(palette) = parse_dcdn_palette(ctx, tdmd, work)? {
-                                    tables.palette = palette;
+                                match parse_dcdn_palette(ctx, tdmd, work)? {
+                                    Ok(Some(palette)) => tables.palette = palette,
+                                    Ok(None) => {}
+                                    Err(loss) => {
+                                        if !dcdn_warned {
+                                            tables.losses.push(loss);
+                                            dcdn_warned = true;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -850,7 +877,10 @@ impl DocumentTables {
         }
 
         for class in &mut tables.classes {
-            class.name = tables.names.get(class.ref_num).map(str::to_owned);
+            if let Some(name) = tables.names.get(class.ref_num) {
+                ctx.retain_bytes(u64_from_index(name.len()), "vwx.class-name")?;
+                class.name = Some(name.to_owned());
+            }
         }
 
         Ok(tables)
@@ -931,109 +961,107 @@ fn parse_name_list(
         return Ok(());
     }
 
-    match layout {
-        RecordHeaderLayout::V200 => {
-            for _ in 0..count {
-                if !work.charge() {
-                    tables.losses.push(
-                        VwxLossCode::BodyScanCapped
-                            .note("name list decoding reached its work bound"),
-                    );
-                    return Ok(());
-                }
-                let (Some(ref_num), Some(byte_len)) = (cursor.u32_le(), cursor.u32_le()) else {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("name list entry header truncated before declared count"),
-                    );
-                    return Ok(());
-                };
-                let len = index_from_u32(byte_len);
-                let Some(text_bytes) = cursor.take(len) else {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("name list UTF-16 text truncated before declared byte length"),
-                    );
-                    return Ok(());
-                };
-                if !len.is_multiple_of(2) {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("name list entry has odd UTF-16 byte length"),
-                    );
-                    return Ok(());
-                }
-                retain_name_entry(ctx, len)?;
-                let text = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.name")?;
-                tables.names.names.insert(ref_num, text);
-            }
-        }
-        RecordHeaderLayout::V195 => {
-            // Format version 195 stores `raw_count + 1` entries in split arrays.
-            let Some(entry_count) = count.checked_add(1) else {
+    if layout == RecordHeaderLayout::V200 {
+        for _ in 0..count {
+            if !work.charge() {
                 tables.losses.push(
-                    VwxLossCode::ContainerNoncanonical.note("version 195 name list count overflow"),
+                    VwxLossCode::BodyScanCapped.note("name list decoding reached its work bound"),
                 );
                 return Ok(());
-            };
-            let Some(refs_bytes) = entry_count.checked_mul(12) else {
+            }
+            let (Some(ref_num), Some(byte_len)) = (cursor.u32_le(), cursor.u32_le()) else {
                 tables.losses.push(
                     VwxLossCode::ContainerNoncanonical
-                        .note("version 195 name list reference array overflow"),
+                        .note("name list entry header truncated before declared count"),
                 );
                 return Ok(());
             };
-            let Some(refs_slice) = cursor.take(refs_bytes) else {
+            let len = index_from_u32(byte_len);
+            let Some(text_bytes) = cursor.take(len) else {
                 tables.losses.push(
                     VwxLossCode::ContainerNoncanonical
-                        .note("version 195 name list reference array is truncated"),
+                        .note("name list UTF-16 text truncated before declared byte length"),
                 );
                 return Ok(());
             };
-            let mut refs_cursor = View::over_retained(refs_slice);
-            for _ in 0..entry_count {
-                if !work.charge() {
-                    tables.losses.push(
-                        VwxLossCode::BodyScanCapped
-                            .note("name list decoding reached its work bound"),
-                    );
-                    return Ok(());
-                }
-                let Some(ref_num) = refs_cursor.u32_le() else {
-                    break;
-                };
-                if refs_cursor.skip(8).is_none() {
-                    break;
-                }
-                let Some(byte_len) = cursor.u32_le() else {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("version 195 name list string length truncated"),
-                    );
-                    return Ok(());
-                };
-                let len = index_from_u32(byte_len);
-                let Some(text_bytes) = cursor.take(len) else {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("version 195 name list string payload truncated"),
-                    );
-                    return Ok(());
-                };
-                if !len.is_multiple_of(2) {
-                    tables.losses.push(
-                        VwxLossCode::ContainerNoncanonical
-                            .note("version 195 name list entry has odd UTF-16 byte length"),
-                    );
-                    return Ok(());
-                }
-                retain_name_entry(ctx, len)?;
-                let text = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.name")?;
-                tables.names.names.insert(ref_num, text);
+            if !len.is_multiple_of(2) {
+                tables.losses.push(
+                    VwxLossCode::ContainerNoncanonical
+                        .note("name list entry has odd UTF-16 byte length"),
+                );
+                return Ok(());
             }
+            retain_name_entry(ctx, len)?;
+            let text = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.name")?;
+            if text.len() > len {
+                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+            }
+            tables.names.names.insert(ref_num, text);
         }
-        RecordHeaderLayout::V146 | RecordHeaderLayout::V182 => {
+    } else {
+        // Format version 195 stores `raw_count + 1` entries in split arrays.
+        let Some(entry_count) = count.checked_add(1) else {
+            tables.losses.push(
+                VwxLossCode::ContainerNoncanonical.note("version 195 name list count overflow"),
+            );
             return Ok(());
+        };
+        let Some(refs_bytes) = entry_count.checked_mul(12) else {
+            tables.losses.push(
+                VwxLossCode::ContainerNoncanonical
+                    .note("version 195 name list reference array overflow"),
+            );
+            return Ok(());
+        };
+        let Some(refs_slice) = cursor.take(refs_bytes) else {
+            tables.losses.push(
+                VwxLossCode::ContainerNoncanonical
+                    .note("version 195 name list reference array is truncated"),
+            );
+            return Ok(());
+        };
+        let mut refs_cursor = View::over_retained(refs_slice);
+        for _ in 0..entry_count {
+            if !work.charge() {
+                tables.losses.push(
+                    VwxLossCode::BodyScanCapped.note("name list decoding reached its work bound"),
+                );
+                return Ok(());
+            }
+            let Some(ref_num) = refs_cursor.u32_le() else {
+                break;
+            };
+            if refs_cursor.skip(8).is_none() {
+                break;
+            }
+            let Some(byte_len) = cursor.u32_le() else {
+                tables.losses.push(
+                    VwxLossCode::ContainerNoncanonical
+                        .note("version 195 name list string length truncated"),
+                );
+                return Ok(());
+            };
+            let len = index_from_u32(byte_len);
+            let Some(text_bytes) = cursor.take(len) else {
+                tables.losses.push(
+                    VwxLossCode::ContainerNoncanonical
+                        .note("version 195 name list string payload truncated"),
+                );
+                return Ok(());
+            };
+            if !len.is_multiple_of(2) {
+                tables.losses.push(
+                    VwxLossCode::ContainerNoncanonical
+                        .note("version 195 name list entry has odd UTF-16 byte length"),
+                );
+                return Ok(());
+            }
+            retain_name_entry(ctx, len)?;
+            let text = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.name")?;
+            if text.len() > len {
+                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+            }
+            tables.names.names.insert(ref_num, text);
         }
     }
 
@@ -1079,7 +1107,10 @@ fn parse_ref_table(
         .checked_mul(u64_from_index(size_of::<RefTableEntry>()))
         .ok_or_else(|| CodecError::Malformed("ref table retention charge overflow".into()))?;
     ctx.retain_bytes(retain, "vwx.ref-table")?;
-    let mut entries = Vec::with_capacity(slots.min(available_slots));
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(slots).map_err(|_| {
+        CodecError::Malformed("out of memory while reserving reference table".into())
+    })?;
     for _ in 0..slots {
         if !work.charge() {
             tables.losses.push(
@@ -1124,7 +1155,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
             let pen = View::i32_le_at(p, 0x0a)?;
-            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let line_weight = u16::from(p[0x0e]);
             let fill = View::i32_le_at(p, 0x10)?;
             let visibility = match p[0x66] {
                 0 => Visibility::Visible,
@@ -1150,7 +1181,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let flags_50 = p[0];
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
-            let pen = i32::from(p[0x0a]);
+            let pen = i32::from(p[0x0a].cast_signed());
             let line_weight = u16::from(p[0x0b]);
             let fill = i32::from(p[0x0c]);
             let visibility = if format_version == 146 {
@@ -1182,7 +1213,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
             let pen = View::i32_le_at(p, 0x0a)?;
-            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let line_weight = u16::from(p[0x0e]);
             let fill = View::i32_le_at(p, 0x10)?;
             Some(ClassEntry {
                 record_index: rec.index(),
@@ -1269,6 +1300,12 @@ fn parse_layer(
         (String::new(), String::new(), String::new())
     };
     let is_private = name.starts_with("__NNA_");
+    let retain = u64_from_index(name.len())
+        .checked_add(u64_from_index(title.len()))
+        .and_then(|n| n.checked_add(u64_from_index(level.len())))
+        .and_then(|n| n.checked_add(u64_from_index(size_of::<LayerEntry>())))
+        .ok_or_else(|| CodecError::Malformed("layer retention charge overflow".into()))?;
+    ctx.retain_bytes(retain, "vwx.layer")?;
 
     Ok(Some(LayerEntry {
         record_index: rec.index(),
@@ -1289,21 +1326,26 @@ fn parse_dcdn_palette(
     ctx: &DecodeContext<'_>,
     tdmd: Tdmd<'_>,
     work: &WorkBudget,
-) -> Result<Option<ColorPalette>, CodecError> {
+) -> Result<Result<Option<ColorPalette>, LossNote>, CodecError> {
     if tdmd.version > 5 {
-        return Ok(None);
+        return Ok(Err(VwxLossCode::LayoutUnsupported.note(format!(
+            "DCDN palette version {} is not verified",
+            tdmd.version
+        ))));
     }
     let (Some(cyan_field), Some(magenta_field), Some(yellow_field), Some(black_field)) =
         (tdmd.field(2), tdmd.field(3), tdmd.field(4), tdmd.field(5))
     else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     if cyan_field.kind != 8
         || magenta_field.kind != 8
         || yellow_field.kind != 8
         || black_field.kind != 8
     {
-        return Ok(None);
+        return Ok(Err(
+            VwxLossCode::LayoutUnsupported.note("DCDN palette channel field kind is not f32")
+        ));
     }
     let in_use = tdmd.field(1).and_then(|f| f.u32_at(0)).unwrap_or(0);
     let count = index_from_u32(cyan_field.count)
@@ -1319,7 +1361,10 @@ fn parse_dcdn_palette(
         .checked_mul(3)
         .ok_or_else(|| CodecError::Malformed("palette retention charge overflow".into()))?;
     ctx.retain_bytes(retain, "vwx.palette")?;
-    let mut colors = Vec::with_capacity(entry_count);
+    let mut colors = Vec::new();
+    colors.try_reserve_exact(entry_count).map_err(|_| {
+        CodecError::Malformed("out of memory while reserving colour palette".into())
+    })?;
     for idx in 0..entry_count {
         if !work.charge() {
             break;
@@ -1333,14 +1378,16 @@ fn parse_dcdn_palette(
             break;
         };
         let to_channel = |ink: f32| -> u8 {
-            let scaled = ((1.0_f32 - ink) * (1.0_f32 - black) * 255.0_f32)
-                .round()
-                .clamp(0.0, 255.0);
-            format!("{scaled:.0}").parse::<u8>().unwrap_or(0)
+            let frac = (1.0_f64 - f64::from(ink)) * (1.0_f64 - f64::from(black));
+            if frac.is_finite() {
+                cadmpeg_core::convert::unit_f64_to_u8(frac.clamp(0.0, 1.0))
+            } else {
+                0
+            }
         };
         colors.push([to_channel(cyan), to_channel(magenta), to_channel(yellow)]);
     }
-    Ok(Some(ColorPalette { in_use, colors }))
+    Ok(Ok(Some(ColorPalette { in_use, colors })))
 }
 
 #[cfg(test)]
@@ -1409,6 +1456,9 @@ mod tests {
             body.extend_from_slice(&build_layer_record(
                 layout, ver, 1, 0x1000, 1, 0, 1500.0, 48.0, "Design-1", "", "Level 1",
             ));
+            body.extend_from_slice(&build_layer_record(
+                layout, ver, 4, 0x1000, 2, 0, 0.0, 1.0, "Sheet-1", "", "",
+            ));
             body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
 
             let arena = DecodeArena::new();
@@ -1426,12 +1476,14 @@ mod tests {
             assert_eq!(tables.classes[0].name.as_deref(), Some("None"));
             assert!(tables.classes[0].use_class_attrs);
             assert_eq!(tables.classes[1].visibility, Visibility::Invisible);
-            assert_eq!(tables.layers.len(), 1);
+            assert_eq!(tables.layers.len(), 2);
             assert_eq!(tables.layers[0].kind, LayerKind::Design);
             assert_eq!(tables.layers[0].name, "Design-1");
             assert_eq!(tables.layers[0].level, "Level 1");
             assert!((tables.layers[0].elevation_mm - 1500.0).abs() < 1e-6);
             assert!((tables.layers[0].scale - 48.0).abs() < 1e-6);
+            assert_eq!(tables.layers[1].kind, LayerKind::Sheet);
+            assert!((tables.layers[1].elevation_mm - 0.0).abs() < 1e-6);
             assert_eq!(tables.palette.color(0), Some([255, 255, 255]));
             assert_eq!(tables.palette.color(1), Some([0, 0, 0]));
             assert_eq!(tables.palette.color(2), Some([255, 0, 0]));
@@ -1549,5 +1601,96 @@ mod tests {
         assert_eq!(&tdmd.key, b"DCDN");
         assert_eq!(tdmd.field(7).unwrap().u32_at(0), Some(42));
         assert!(tdmd.field(99).is_none());
+    }
+
+    #[test]
+    fn parses_class_signed_pen_and_single_byte_line_weight() {
+        let mut legacy_payload = vec![0_u8; 68];
+        legacy_payload[0x0a] = 0xfc;
+        legacy_payload[0x0b] = 7;
+        let legacy_rec = build_record(
+            RecordHeaderLayout::V146,
+            kind::CLASS,
+            2,
+            0,
+            0x1000,
+            [0; 16],
+            &legacy_payload,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&legacy_rec, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(64);
+        let tree = RecordTree::parse(&ctx, view, RecordHeaderLayout::V146, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, 162, &work).unwrap();
+        assert_eq!(tables.classes[0].pen, -4);
+        assert_eq!(tables.classes[0].line_weight, 7);
+        ctx.finish_session().unwrap();
+
+        let mut modern_payload = vec![0_u8; 108];
+        modern_payload[0x0a..0x0e].copy_from_slice(&2_i32.to_le_bytes());
+        modern_payload[0x0e] = 2;
+        modern_payload[0x0f] = 0xcf;
+        let modern_rec = build_record(
+            RecordHeaderLayout::V200,
+            kind::CLASS,
+            2,
+            0,
+            0x1000,
+            [0; 16],
+            &modern_payload,
+        );
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&modern_rec, &arena, &DecodePolicy::default()).unwrap();
+        let tree = RecordTree::parse(&ctx, view, RecordHeaderLayout::V200, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, 210, &work).unwrap();
+        assert_eq!(tables.classes[0].pen, 2);
+        assert_eq!(tables.classes[0].line_weight, 2);
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn validates_doc_header_version_tdmd_offsets_and_dcdn_version() {
+        assert!(super::doc_header_layout_verified(210, 0x9e0));
+        assert!(super::doc_header_layout_verified(232, 0x9e0));
+        assert!(!super::doc_header_layout_verified(233, 0x9e0));
+        assert!(!super::doc_header_layout_verified(146, 0x9e0));
+
+        // Directory offset 0 overlaps the 6-byte directory table and must be rejected.
+        let mut aliased_tdmd = b"TDMD".to_vec();
+        aliased_tdmd.extend_from_slice(&5_u16.to_le_bytes());
+        aliased_tdmd.extend_from_slice(b"NDCD");
+        aliased_tdmd.extend_from_slice(&1_u16.to_le_bytes());
+        aliased_tdmd.extend_from_slice(&12_u32.to_le_bytes());
+        aliased_tdmd.extend_from_slice(&1_u16.to_le_bytes());
+        aliased_tdmd.extend_from_slice(&0_u32.to_le_bytes());
+        aliased_tdmd.extend_from_slice(&[0_u8; 6]);
+        assert!(Tdmd::parse(&aliased_tdmd).unwrap().field_at(0).is_none());
+
+        let mut future_dcdn = b"TDMD".to_vec();
+        future_dcdn.extend_from_slice(&9_u16.to_le_bytes());
+        future_dcdn.extend_from_slice(b"NDCD");
+        future_dcdn.extend_from_slice(&0_u16.to_le_bytes());
+        future_dcdn.extend_from_slice(&0_u32.to_le_bytes());
+        let rec = build_record(
+            RecordHeaderLayout::V200,
+            kind::USER_DATA,
+            0,
+            0,
+            0x1000,
+            [0; 16],
+            &future_dcdn,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&rec, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(64);
+        let tree = RecordTree::parse(&ctx, view, RecordHeaderLayout::V200, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, 232, &work).unwrap();
+        assert!(tables
+            .losses
+            .iter()
+            .any(|loss| crate::loss::VwxLossCode::LayoutUnsupported.matches(loss)));
+        ctx.finish_session().unwrap();
     }
 }
