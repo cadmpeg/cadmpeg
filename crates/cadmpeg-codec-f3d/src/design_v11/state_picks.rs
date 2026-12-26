@@ -769,19 +769,21 @@ fn resolve_sketch_derivation_picks(
         for entity in &*design.planar {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                planar_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut planar_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         for entity in &*design.spatial {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                spatial_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut spatial_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         super::read::FeatureOrder::new(design.containers)
@@ -1331,15 +1333,15 @@ impl<'a> DerivationSources<'a> {
                 );
             }
             if let Some(source) = &derivation.assumed_source {
-                sources
-                    .assumed
-                    .entry(key(derivation.source_reference))
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(AssumedDerivationSlot {
+                cadmpeg_core::decode::insert_unique(
+                    &mut sources.assumed,
+                    key(derivation.source_reference),
+                    AssumedDerivationSlot {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
-                    }));
+                    },
+                );
             }
             if let Some(first) = derivation.sibling_candidates.first() {
                 sources.candidates.insert(
@@ -1616,10 +1618,7 @@ impl<'a> OperandSlots<'a> {
                     inferred: selected.inferred,
                 });
                 if selects_together(selected) {
-                    joint_groups
-                        .entry(scope_key)
-                        .and_modify(|held| *held = None)
-                        .or_insert(Some(first.value));
+                    cadmpeg_core::decode::insert_unique(&mut joint_groups, scope_key, first.value);
                 }
             }
             for (ordinal, (member, slot)) in group
@@ -3285,8 +3284,14 @@ impl FeatureWalker<'_, '_> {
         selection: &mut Selection<O>,
     ) {
         let stored = self.states.of_feature(self.feature).anchored(&selection.at);
-        let Picks::Named(members) = &mut selection.picks else {
-            return;
+        let selected = match &mut selection.picks {
+            Picks::Named(members) => vec![members],
+            Picks::Rule {
+                terms,
+                resolved: None,
+                ..
+            } => terms.iter_mut().map(|term| &mut term.seeds).collect(),
+            _ => return,
         };
         if stored.is_empty() {
             return;
@@ -3298,26 +3303,30 @@ impl FeatureWalker<'_, '_> {
                 && pick.target == (PickTarget::Native { within: None })
                 && self.names_absent_faces(&stored, pick)
         };
-        if !members.as_slice().iter().any(withdrawn) {
-            return;
-        }
-        let mut picks = members.as_slice().to_vec();
-        let mut records = Vec::new();
-        for pick in &mut picks {
-            if withdrawn(pick) {
-                pick.witness = None;
-                records.extend(integer_native_record(pick));
+        let mut charged = Vec::new();
+        for members in selected {
+            let mut picks = members.as_slice().to_vec();
+            let mut records = Vec::new();
+            for pick in &mut picks {
+                if withdrawn(pick) {
+                    pick.witness = None;
+                    records.extend(integer_native_record(pick));
+                }
+            }
+            if records.is_empty() {
+                continue;
+            }
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+                charged.append(&mut records);
             }
         }
-        if let Ok(rebuilt) = Members::new(picks) {
-            *members = rebuilt;
-            self.unresolved.extend(records.into_iter().map(|record| {
-                (
-                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
-                    format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
-                )
-            }));
-        }
+        self.unresolved.extend(charged.into_iter().map(|record| {
+            (
+                F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+            )
+        }));
     }
 
     fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {

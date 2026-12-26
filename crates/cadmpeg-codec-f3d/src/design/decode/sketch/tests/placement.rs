@@ -429,11 +429,12 @@ fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversiz
     assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
 }
 
-fn tested_decode_legacy_sketch_nurbs(
+pub(super) fn tested_decode_carried_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    crate::design::decode::sketch::decode_legacy_sketch_nurbs(payload, record_at)
+    let members = crate::design::decode::sketch::sketch_nurbs_members(payload, 133)?;
+    crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, &members, record_at)
 }
 
 fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
@@ -463,7 +464,7 @@ fn push_nurbs_arrays(bytes: &mut Vec<u8>) {
     }
 }
 
-fn legacy_sketch_nurbs_payload() -> Vec<u8> {
+pub(super) fn legacy_sketch_nurbs_payload() -> Vec<u8> {
     let mut bytes = nurbs_record_head("256", "257");
     bytes.push(1);
     bytes.extend_from_slice(&1201u32.to_le_bytes());
@@ -479,7 +480,7 @@ fn legacy_sketch_nurbs_payload() -> Vec<u8> {
     bytes
 }
 
-fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
+pub(super) fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
     let mut bytes = nurbs_record_head("431", "432");
     push_typed_member_reference(&mut bytes, 1201, POINT);
@@ -495,7 +496,7 @@ fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
     bytes
 }
 
-fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
+pub(super) fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
     typed_local_reference(bytes, u64::from(target), guid);
 }
 
@@ -509,21 +510,21 @@ fn reference_run_sketch_nurbs_without_the_word_decodes() {
     ] {
         let mut bytes = stored.clone();
         bytes.drain(word_at..word_at + 4);
-        let (geometry, end) = tested_decode_legacy_sketch_nurbs(&bytes, 0)
+        let (geometry, end) = tested_decode_carried_sketch_nurbs(&bytes, 0)
             .transpose()
             .expect("valid source scaling")
             .expect("NURBS without the word");
         assert_eq!(end, bytes.len());
         assert_eq!(
             Some(geometry),
-            tested_decode_legacy_sketch_nurbs(&stored, 0)
+            tested_decode_carried_sketch_nurbs(&stored, 0)
                 .transpose()
                 .expect("valid source scaling")
                 .map(|(geometry, _)| geometry)
         );
         let mut other_flag = bytes;
         other_flag[word_at] = 2;
-        assert!(tested_decode_legacy_sketch_nurbs(&other_flag, 0).is_none());
+        assert!(tested_decode_carried_sketch_nurbs(&other_flag, 0).is_none());
     }
 }
 
@@ -533,7 +534,7 @@ fn legacy_sketch_nurbs_admits_a_large_fourth_reference() {
     let fourth = 133 + 27 + 11 + 4 + 8 + 5 + 2 * 11;
     assert_eq!(bytes[fourth], 1);
     bytes[fourth + 1..fourth + 5].copy_from_slice(&70_000u32.to_le_bytes());
-    assert!(tested_decode_legacy_sketch_nurbs(&bytes, 0)
+    assert!(tested_decode_carried_sketch_nurbs(&bytes, 0)
         .transpose()
         .expect("valid source scaling")
         .is_some());

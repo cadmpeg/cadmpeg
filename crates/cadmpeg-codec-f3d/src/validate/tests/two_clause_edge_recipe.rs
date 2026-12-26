@@ -57,3 +57,26 @@ fn a_dropped_two_clause_tail_is_a_finding() {
         ["Fusion Design edge operand has an invalid scope or recipe frame"]
     );
 }
+
+#[test]
+fn an_edge_recipe_that_fills_its_record_can_precede_any_record() {
+    use cadmpeg_f3d_native::records::identity::Located;
+
+    let mut records = decoded(DesignFeatureKind::Fillet);
+    let member = records.operand.record_index();
+    records
+        .group
+        .try_set_members(vec![
+            Located {
+                value: member,
+                offset: 1026,
+            },
+            Located {
+                value: member + 7,
+                offset: 1037,
+            },
+        ])
+        .unwrap();
+    records.operand.next_record_index = member + 7;
+    assert!(findings(records).is_empty());
+}

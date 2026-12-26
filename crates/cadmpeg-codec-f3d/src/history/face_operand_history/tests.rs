@@ -25,6 +25,7 @@ mod prior_feature;
 mod profile_copy;
 mod recipe_names;
 mod simple_recipe;
+mod tagged_face;
 
 #[test]
 fn a_stale_reference_selection_charges_its_assumption() {

@@ -155,7 +155,10 @@ fn twelve_records_state_a_rule() {
         panic!("expected a literal radius");
     };
     assert!((radius.get() - 3.0).abs() <= EPS_VALUE);
-    assert!(rule.bend.radius_side.is_none());
+    assert_eq!(
+        rule.bend.radius_side,
+        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
+    );
     let relief = rule.bend.relief.as_ref().unwrap();
     let Some(Dimension::Literal(width)) = &relief.width else {
         panic!("expected a literal relief width");
@@ -564,4 +567,29 @@ fn insert_bend_takes_the_line_that_is_not_construction() {
         matches!(&pick.target, PickTarget::SketchEntity(id) if id.as_str().ends_with("#106")),
         "{pick:?}"
     );
+}
+
+#[test]
+fn sheet_metal_rule_accepts_zero_bend_radius_and_states_inside_radius_side() {
+    let mut recs = records(0.0);
+    for r in &mut recs {
+        if r.0 == 5 {
+            r.1 = 0.0;
+        }
+    }
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &recs)));
+    assert_eq!(errors(&result), Vec::<String>::new());
+    let rule = &result.ir().design.sheet_metal_rules[0];
+    let Some(Dimension::Literal(radius)) = &rule.bend.radius else {
+        panic!(
+            "expected literal zero bend radius, got {:?}",
+            rule.bend.radius
+        );
+    };
+    assert_eq!(radius.get(), 0.0);
+    assert_eq!(
+        rule.bend.radius_side,
+        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
+    );
+    assert!(!codes(&result).contains(&"sheet-metal.bend-value-unstated".to_owned()));
 }

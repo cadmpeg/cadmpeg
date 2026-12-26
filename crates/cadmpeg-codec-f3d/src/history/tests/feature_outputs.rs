@@ -249,6 +249,28 @@ fn history_in_source(
 }
 
 #[test]
+fn the_changed_slots_without_an_active_body_keep_the_ids_of_their_history_blob() {
+    let mut active = active_body();
+    active.id = BodyId::mint("f3d:brep/first.smbh/brep:entity#1").unwrap();
+    let mut other = active_body();
+    other.id = BodyId::mint("f3d:brep/second.smbh/brep:entity#2").unwrap();
+    let (mut feature, scope, _, _) = native_base_feature();
+    let bound = crate::test_support::producers::bind_feature_outputs(
+        std::slice::from_mut(&mut feature),
+        std::slice::from_ref(&scope),
+        &mut [history_in_source("first.smbh", &[1, 2, 3])],
+        &[active.clone(), other],
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(bound.bodies[&scope.id], [active.id]);
+    let unbound =
+        [2, 3].map(|slot| BodyId::mint(format!("f3d:brep/first.smbh/brep:entity#{slot}")).unwrap());
+    assert_eq!(bound.unbound[&scope.id], unbound);
+}
+
+#[test]
 fn stored_body_scope_qualifies_body_slots_by_history_blob() {
     let mut first = active_body();
     first.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/first.smbh/brep:entity#1").unwrap();
@@ -370,7 +392,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
 
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
-    assert!(super::super::historical_index::HistoricalBodyIndex::new(&closed_solid).is_solid(1));
+    assert!(
+        cadmpeg_f3d_native::history_records::body_index::HistoricalBodyIndex::new(&closed_solid)
+            .is_solid(1)
+    );
 
     let open_sheet = AsmHistoricalTopology {
         bodies: vec![1].into(),
@@ -410,7 +435,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         .into(),
         ..AsmHistoricalTopology::default()
     };
-    assert!(!super::super::historical_index::HistoricalBodyIndex::new(&open_sheet).is_solid(1));
+    assert!(
+        !cadmpeg_f3d_native::history_records::body_index::HistoricalBodyIndex::new(&open_sheet)
+            .is_solid(1)
+    );
 }
 
 #[test]
