@@ -34,6 +34,7 @@
 //! # }
 //! ```
 
+mod body_counter;
 mod cache;
 mod canvas;
 mod decode;

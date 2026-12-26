@@ -303,6 +303,36 @@ fn a_sheet_stored_body_is_an_import() {
 }
 
 #[test]
+fn suppressed_stored_import_does_not_advance_body_counter() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    remember_after(&mut ir, "Base");
+    design::feature(&mut ir, "Base").suppressed = Some(Dimension::Literal(true));
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Sketch", Boolean::NewBody, 10.0);
+    let target = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(design::picked(
+            PickTarget::FeatureResult(design::feature_id("Pad")),
+        ))),
+    };
+    design::push_extrusion(&mut ir, "Cut", "Sketch", target, 4.0);
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert!(losses.iter().all(|loss| {
+        loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+    }));
+    assert_eq!(feature(&output, "Base")["suppressed"], json!(true));
+    assert_eq!(feature(&output, "Cut")["targets"], json!(["Body1"]));
+}
+
+#[test]
 fn a_stored_solid_imports_the_cube_in_both_encodings() {
     let mut ir = design::cube();
     let body = ir.geometry.bodies[0].id.clone();

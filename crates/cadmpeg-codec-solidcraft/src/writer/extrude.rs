@@ -518,9 +518,9 @@ pub(super) fn resolve_body<'a>(
         && lineage.active_bodies.len() == 1
         && matches!(pick.target, PickTarget::Native { .. })
     {
-        if lineage.has_untracked_bodies {
+        if lineage.body_counter.is_uncounted() {
             return Err(refuse(
-                "target body is untracked after a pattern that allocates bodies",
+                "target body is untracked after a feature that allocates bodies",
             ));
         }
         lineage.refuse_omitted_candidate()?;

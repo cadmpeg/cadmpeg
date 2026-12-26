@@ -813,7 +813,7 @@ fn serialize_features(
                 return None;
             }
             let source = item.feature.id.clone();
-            let before = lowered.lineage.body_counter;
+            let before = lowered.lineage.body_counter.last();
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
             if item.in_placed_container {
@@ -931,9 +931,9 @@ fn serialize_features(
                 ))),
             };
             if let Some((bodies, tessellations, native_options, name)) = stored {
-                if lowered.lineage.body_counter_unavailable {
+                if lowered.lineage.body_counter.is_uncounted() {
                     return Err(refuse(
-                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                        "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
                 }
                 let imported = super::stored::import(write.ctx, &super::stored::StoredRequest {
@@ -948,17 +948,17 @@ fn serialize_features(
                     tessellations,
                     native_options,
                     has_later_features: index + 1 < total_features,
-                    body_counter: lowered.lineage.body_counter,
+                    body_counter: &lowered.lineage.body_counter,
                     encoding: write.encoding,
                     step_exporter: write.exporter,
                 })?;
-                for (body, name) in imported.bodies.iter().zip(&imported.names) {
-                    lowered
-                        .lineage
-                        .body_ids
-                        .insert(body.clone(), name.clone());
-                }
                 if !item.suppressed {
+                    for (body, name) in imported.bodies.iter().zip(&imported.names) {
+                        lowered
+                            .lineage
+                            .body_ids
+                            .insert(body.clone(), name.clone());
+                    }
                     lowered
                         .lineage
                         .active_bodies
@@ -969,9 +969,13 @@ fn serialize_features(
                             .feature_bodies
                             .insert(item.feature.id.clone(), name.clone());
                     }
+                    lowered.lineage.body_counter.step_maker(
+                        false,
+                        Some(item.feature.id.clone()),
+                        imported.names.iter().cloned(),
+                        true,
+                    );
                 }
-                lowered.lineage.body_counter +=
-                    cadmpeg_core::decode::u64_from_index(imported.names.len());
                 if let Some(blob) = imported.blob {
                     blobs.push(blob);
                 }
@@ -1092,13 +1096,18 @@ fn serialize_features(
             let body = if item.suppressed {
                 None
             } else if record["operation"] == "new_body" {
-                if lowered.lineage.body_counter_unavailable {
+                let allocated = lowered.lineage.body_counter.step_maker(
+                    false,
+                    Some(item.feature.id.clone()),
+                    std::iter::empty(),
+                    false,
+                );
+                let [body] = allocated.as_slice() else {
                     return Err(refuse(
-                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                        "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
-                }
-                lowered.lineage.body_counter += 1;
-                let body = format!("Body{}", lowered.lineage.body_counter);
+                };
+                let body = body.clone();
                 lowered.lineage.active_bodies.push(body.clone());
                 if let Some(result) = independent {
                     lowered.lineage.body_ids.insert(result.body.clone(), body.clone());
@@ -1253,7 +1262,7 @@ fn serialize_features(
                 if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
                     record["component"] = json!(component);
                     if !item.suppressed {
-                        for id in before + 1..=lowered.lineage.body_counter {
+                        for id in before + 1..=lowered.lineage.body_counter.last() {
                             body_components.insert(format!("Body{id}"), component);
                         }
                     }
@@ -1444,6 +1453,9 @@ fn assembly_imports(
     lowered.lineage.sketches.clear();
     for (component, product) in groups {
         let id = cadmpeg_core::decode::u64_from_index(records.len()) + 1;
+        let counter = crate::body_counter::BodyCounter::from_count(
+            cadmpeg_core::decode::u64_from_index(body_components.len()),
+        );
         let mut import = super::stored::import(
             write.ctx,
             &super::stored::StoredRequest {
@@ -1458,7 +1470,7 @@ fn assembly_imports(
                 tessellations: &[],
                 native_options: &BTreeMap::new(),
                 has_later_features: false,
-                body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
+                body_counter: &counter,
                 encoding: write.encoding,
                 step_exporter: write.exporter,
             },
@@ -2153,7 +2165,9 @@ fn build_document(
                         lineage: super::lower::Lineage {
                             parameters: base.lineage.parameters.clone(),
                             losses: base.lineage.losses.clone(),
-                            body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
+                            body_counter: crate::body_counter::BodyCounter::from_count(
+                                cadmpeg_core::decode::u64_from_index(names.len()),
+                            ),
                             active_bodies: names.clone(),
                             ..Default::default()
                         },

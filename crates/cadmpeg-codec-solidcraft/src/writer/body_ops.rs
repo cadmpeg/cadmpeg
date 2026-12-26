@@ -4,11 +4,9 @@
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::shared::{InstanceOrientation, LinearRun, PatternLayout, Spacing};
-use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
 use cadmpeg_ir::scalar::Angle;
 use serde_json::Value;
@@ -296,28 +294,12 @@ pub(super) fn pattern(
         _ => return Err(refuse()),
     };
     if !suppressed {
-        note_pattern_effect(ir, lineage, feature, &bodies, &seed_features, join);
+        note_pattern_effect(lineage, feature, &bodies, &seed_features, join);
     }
     Ok(record)
 }
 
-fn allocates_body(operation: &FeatureOperation) -> bool {
-    match operation {
-        FeatureOperation::Extrude(extrude) => {
-            matches!(extrude.output.boolean, Some(Boolean::NewBody))
-        }
-        FeatureOperation::Revolve(revolve) => {
-            matches!(revolve.output.boolean, Some(Boolean::NewBody))
-        }
-        FeatureOperation::Primitive(primitive) => {
-            matches!(primitive.output.boolean, Some(Boolean::NewBody))
-        }
-        _ => false,
-    }
-}
-
 fn note_pattern_effect(
-    ir: &cadmpeg_ir::document::CadIr,
     lineage: &mut Lineage,
     feature: &FeatureId,
     bodies: &[String],
@@ -326,15 +308,10 @@ fn note_pattern_effect(
 ) {
     lineage.unavailable_features.insert(feature.clone());
     for seed in seed_features {
-        let operation = ir
-            .design
-            .features
-            .iter()
-            .find(|item| &item.id == seed)
-            .map(|item| &item.definition.operation);
-        if operation.is_some_and(allocates_body) {
-            mark_bodies_untracked(lineage);
-        } else if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
+        if lineage.body_counter.is_maker(seed) {
+            continue;
+        }
+        if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
             for body in targets {
                 lineage.seal_body(&body);
             }
@@ -345,19 +322,14 @@ fn note_pattern_effect(
             }
         }
     }
-    if !bodies.is_empty() {
-        if join {
-            for body in bodies {
-                lineage.seal_body(body);
-            }
+    if !bodies.is_empty() && join {
+        for body in bodies {
+            lineage.seal_body(body);
         }
-        mark_bodies_untracked(lineage);
     }
-}
-
-fn mark_bodies_untracked(lineage: &mut Lineage) {
-    lineage.body_counter_unavailable = true;
-    lineage.has_untracked_bodies = true;
+    lineage
+        .body_counter
+        .step_pattern(false, !bodies.is_empty(), seed_features);
 }
 
 pub(super) fn scale(
@@ -512,6 +484,7 @@ pub(super) fn motion(
         for body in &selected {
             lineage.seal_body(body);
         }
+        lineage.body_counter.step_move(false, copy);
     }
     Ok(output)
 }
@@ -756,5 +729,54 @@ mod tests {
             assert!(write(step(5, pitch), None).is_err());
         }
         assert!(write(step(4, FRAC_PI_2), Some(InstanceOrientation::Fixed)).is_err());
+    }
+
+    #[test]
+    fn unsuppressed_copy_move_invalidates_body_tracking() {
+        use cadmpeg_ir::design::ops::body::{
+            TransformBodies, TransformMode, TransformStep, Transformation,
+        };
+        let box_id = design::feature_id("Box1");
+        let move_id = design::feature_id("CopyMove");
+        let transform = TransformBodies {
+            bodies: design::picked(PickTarget::FeatureResult(box_id.clone())),
+            mode: Some(TransformMode::Copy {
+                count: Some(Dimension::Literal(1)),
+                divisions: None,
+            }),
+            transformation: Transformation {
+                steps: vec![TransformStep::Components {
+                    frame: None,
+                    delta: [
+                        Some(Dimension::Literal(Length::new(10.0).unwrap())),
+                        Some(Dimension::Literal(Length::ZERO)),
+                        Some(Dimension::Literal(Length::ZERO)),
+                    ],
+                }],
+                resolved: None,
+            },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+        };
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into(), "Body2".into()],
+            feature_bodies: [(box_id, "Body1".into())].into(),
+            ..Default::default()
+        };
+        motion(&mut lineage, &transform, 2, &move_id, "CopyMove", true).unwrap();
+        lineage.active_bodies.retain(|body| body != "Body1");
+        assert_eq!(
+            lineage.sole_active_body().unwrap().map(String::as_str),
+            Some("Body2"),
+            "suppressed copy move must not invalidate body tracking"
+        );
+
+        lineage.active_bodies.insert(0, "Body1".into());
+        motion(&mut lineage, &transform, 2, &move_id, "CopyMove", false).unwrap();
+        lineage.active_bodies.retain(|body| body != "Body1");
+        assert!(
+            lineage.sole_active_body().is_err(),
+            "unsuppressed copy move must mark bodies untracked"
+        );
     }
 }

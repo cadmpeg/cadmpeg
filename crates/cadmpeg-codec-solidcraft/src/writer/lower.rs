@@ -42,7 +42,7 @@ pub(super) struct SplitFaceMeta {
 
 #[derive(Default)]
 pub(super) struct Lineage {
-    pub body_counter: u64,
+    pub body_counter: crate::body_counter::BodyCounter<FeatureId>,
     pub active_bodies: Vec<String>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
@@ -62,12 +62,6 @@ pub(super) struct Lineage {
     pub unavailable_bodies: BTreeSet<String>,
     /// Features whose bodies, faces, or edges a later feature cannot reference.
     pub unavailable_features: BTreeSet<FeatureId>,
-    /// A pattern allocated a number of bodies this writer cannot count, so a
-    /// later `new_body` cannot choose the next `BodyN`.
-    pub body_counter_unavailable: bool,
-    /// A pattern allocated bodies this writer does not list in `active_bodies`.
-    /// A later pick must not fall back to the one body that is still listed.
-    pub has_untracked_bodies: bool,
     /// A feature that the writer left out made or changed a body, so the one
     /// body in `active_bodies` can be another than an unread pick means.
     pub omits_bodies: bool,
@@ -180,9 +174,9 @@ impl Lineage {
     }
 
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
-        if self.has_untracked_bodies {
+        if self.body_counter.is_uncounted() {
             return Err(refuse(
-                "SolidCraft body set is untracked after a pattern that allocates bodies",
+                "SolidCraft body set is untracked after a feature that allocates bodies",
             ));
         }
         self.refuse_omitted_candidate()?;
@@ -203,7 +197,7 @@ impl Lineage {
     }
 
     pub(super) fn refuse_untargeted(&self) -> Result<(), CodecError> {
-        if self.unavailable_bodies.is_empty() && !self.has_untracked_bodies {
+        if self.unavailable_bodies.is_empty() && !self.body_counter.is_uncounted() {
             return Ok(());
         }
         Err(refuse(

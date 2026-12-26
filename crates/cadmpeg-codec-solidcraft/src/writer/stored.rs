@@ -39,7 +39,7 @@ pub(super) struct StoredRequest<'a> {
     pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
-    pub body_counter: u64,
+    pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,
     pub encoding: Encoding,
     pub step_exporter: Option<crate::StepExporter>,
 }
@@ -74,17 +74,10 @@ pub(super) fn import(
         request.has_later_features,
     )?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
-    let names: Vec<String> = request
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            format!(
-                "Body{}",
-                request.body_counter + cadmpeg_core::decode::u64_from_index(index) + 1
-            )
-        })
-        .collect();
+    let names = request
+        .body_counter
+        .preview_implicit(request.bodies.len())
+        .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
     let boundary = super::import::boundary_ir(request.ir, &subset, scope);
     let (mut record, blob) = super::import::record(
         &boundary,
