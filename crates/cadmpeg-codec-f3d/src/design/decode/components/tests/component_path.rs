@@ -167,3 +167,74 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
     assert_eq!(kinds(&agreeing), [Kind::Component, Kind::Occurrence]);
     assert_eq!(kinds(&disagreeing), [Kind::Other, Kind::Other]);
 }
+
+/// The occurrence records that the decoder keeps of a design with the
+/// occurrences 401 to 404 of the components 200 and 300, the root component 100
+/// and the record 600: a frame with a source reference that places `component`.
+/// The count is of the losses that name its unregistered source record.
+fn kept_beside_a_sourced_frame(component: u64) -> (Vec<u32>, usize) {
+    use std::io::{Cursor, Write};
+
+    let mut frame = super::plain_fixed_frame(true);
+    frame[25..33].copy_from_slice(&component.to_le_bytes());
+    frame[198..206].copy_from_slice(&component.to_le_bytes());
+    let frame = super::with_source_reference(frame, 196);
+    // The primary extent of the record ends before its paired header.
+    let end = crate::metastream::next_indexed_record_offset(&frame, 1).unwrap();
+    let (bulk, meta) = crate::test_support::component_design::nested_local_component_design_with(
+        &[],
+        &[],
+        &[crate::test_support::component_design::ExtraRecord {
+            type_guid: "11111111-2222-3333-4444-555555555555",
+            version: 0,
+            module: "Component",
+            entity: 600,
+            payload: frame[crate::layout::indexed_design_record_header::LEN..end].to_vec(),
+        }],
+    );
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    for (name, bytes) in [
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", &bulk),
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+    ] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::decode_component_occurrences(ctx, scan).unwrap()
+        })
+    });
+    let mut kept = decoded
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.record_index)
+        .collect::<Vec<_>>();
+    kept.sort_unstable();
+    let code = crate::loss::F3dLossCode::LocalOccurrenceSourceUnregistered.kind();
+    let unregistered = decoded.losses.iter().filter(|loss| loss.code == code);
+    (kept, unregistered.count())
+}
+
+/// The decoder drops a frame with a source reference that places a component of
+/// another frame, or the root component, which only the definition records name.
+/// Only a frame that it keeps states that its source is not registered.
+#[test]
+fn a_design_keeps_a_sourced_frame_only_of_a_component_that_no_other_frame_places() {
+    const OTHERS: [u32; 4] = [401, 402, 403, 404];
+    for placed in [300, 100] {
+        assert_eq!(
+            kept_beside_a_sourced_frame(placed),
+            (OTHERS.to_vec(), 0),
+            "{placed}"
+        );
+    }
+    assert_eq!(
+        kept_beside_a_sourced_frame(700),
+        (vec![401, 402, 403, 404, 600], 1)
+    );
+}
