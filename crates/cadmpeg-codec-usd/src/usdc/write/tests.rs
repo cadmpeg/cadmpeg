@@ -166,3 +166,20 @@ fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
         ]))
     );
 }
+
+#[test]
+fn a_variant_name_can_hold_a_dot() {
+    let text = "#usda 1.0\ndef Xform \"A\" (\n    variantSets = [\"lod\"]\n)\n{\n    variantSet \"lod\" = {\n        \"1.5\" {\n            custom int depth = 3\n        }\n    }\n}\n";
+    let crate_bytes = with_context(text.as_bytes(), |ctx| {
+        let layer = parse_layer(ctx, text.as_bytes()).expect("parse");
+        write(&layer).expect("write").0
+    });
+    let (layer, _) = crate::test_support::with_root(&crate_bytes, |ctx, root| {
+        crate::usdc::read(ctx, root).expect("read")
+    });
+    let [variant] = layer.prims[0].body.variant_sets[0].variants.as_slice() else {
+        panic!("one variant");
+    };
+    assert_eq!(variant.name, "1.5");
+    assert_eq!(variant.body.properties[0].name(), "depth");
+}
