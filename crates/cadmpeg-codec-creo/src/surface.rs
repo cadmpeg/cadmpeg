@@ -13,6 +13,7 @@ pub(crate) mod owners;
 pub(crate) mod revolution;
 pub(crate) mod row_prefix;
 mod ruled_arc_z;
+pub(crate) mod spline_rows;
 
 use crate::decode::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
@@ -468,6 +469,7 @@ fn spline_replay_shape(prototype: &SurfacePrototypeRecord) -> Option<SplineRepla
 pub(crate) struct SplineReplayPrototypes {
     complete_bounds: Option<Vec<(usize, usize)>>,
     records: Option<Vec<SurfacePrototypeRecord>>,
+    complete_rows: Option<BTreeMap<usize, Option<spline_rows::SplineRow>>>,
 }
 
 fn associated_spline_replay_prototype<'p>(
@@ -478,6 +480,9 @@ fn associated_spline_replay_prototype<'p>(
     replays: &'p mut SplineReplayPrototypes,
 ) -> Result<Option<&'p SurfacePrototypeRecord>, CodecError> {
     if row.kind != SurfaceKind::Spline {
+        return Ok(None);
+    }
+    if replays.owns_row(payload, rows, row.offset)? {
         return Ok(None);
     }
     let complete_bounds = replays
@@ -3104,6 +3109,21 @@ pub(crate) fn counted_row_bounds(payload: &[u8]) -> Vec<(SurfaceRow, usize)> {
     }
     result.as_mut_slice().sort_by_key(|(left, _)| left.offset);
     result
+}
+
+/// Whether every `srf_array` label opens a counted frame whose count equals
+/// its uniquely identified rows. A repeated identity in any frame fails.
+pub(crate) fn every_row_frame_is_complete(payload: &[u8]) -> bool {
+    let labels = cadmpeg_core::bytes::find_iter(payload, b"srf_array\0").count();
+    let frames = surface_array_frames(payload).collect::<Vec<_>>();
+    let rows = rows(payload);
+    frames.len() == labels
+        && frames.iter().all(|frame| {
+            rows.iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count()
+                == frame.count
+        })
 }
 
 pub(crate) fn complete_surface_array_bounds(payload: &[u8]) -> Vec<(usize, usize)> {
@@ -5975,6 +5995,10 @@ pub(crate) fn parameter_records_for_rows_cached(
         };
         let positional_spline_close = if fillet_body_end.is_some() {
             None
+        } else if let Some(close) =
+            spline_replays.positional_close(payload, rows, row, *body_start)?
+        {
+            Some(close)
         } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
@@ -6219,13 +6243,16 @@ pub(crate) fn contour_records_for_rows_cached(
         if body_start >= row_end {
             continue;
         }
-        let positional_spline_close = if let Some(prototype) =
-            associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
-        {
-            positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
-        } else {
-            None
-        };
+        let positional_spline_close =
+            if let Some(close) = spline_replays.positional_close(payload, rows, row, body_start)? {
+                Some(close)
+            } else if let Some(prototype) =
+                associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
+            {
+                positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
+            } else {
+                None
+            };
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =

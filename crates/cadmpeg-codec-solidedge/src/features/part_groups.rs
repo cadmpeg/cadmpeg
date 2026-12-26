@@ -208,11 +208,12 @@ pub(super) fn result_group(
     mirror: &Object<'_>,
 ) -> Option<u32> {
     let is_result = |id: u32| {
-        cluster.object(id).is_some_and(|object| {
-            types.class_name(object.form, object.flags) == Some(GROUP_CLASS)
-                && counted_names(object.bytes).next().is_none()
-                && group_carrier(cluster, types, &object).is_none()
-        })
+        cluster
+            .object_of_class(types, id, GROUP_CLASS)
+            .is_some_and(|object| {
+                counted_names(object.bytes).next().is_none()
+                    && group_carrier(cluster, types, &object).is_none()
+            })
     };
     let found: BTreeSet<u32> = result_lists(mirror.bytes, is_result)
         .filter_map(|list| match list.as_slice() {
@@ -294,10 +295,9 @@ pub(super) fn placed(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) ->
         let Some(mirror) = mirror_group(object.bytes) else {
             continue;
         };
-        let plane_reads = cluster.object(mirror.plane).is_some_and(|plane| {
-            types.class_name(plane.form, plane.flags) == Some(PLANE_CLASS)
-                && crate::reference_planes::plane(&plane).is_ok()
-        });
+        let plane_reads = cluster
+            .object_of_class(types, mirror.plane, PLANE_CLASS)
+            .is_some_and(|plane| crate::reference_planes::plane(&plane).is_ok());
         if !plane_reads {
             continue;
         }

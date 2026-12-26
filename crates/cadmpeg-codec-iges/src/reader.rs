@@ -475,10 +475,7 @@ impl<'a> PhysicalParse<'a> {
         }
         let mut entries = BTreeMap::new();
         for record in &self.parameters {
-            for (index, token) in record.tokens().iter().enumerate() {
-                let parameter::TokenValue::Unreadable(defect) = token.value else {
-                    continue;
-                };
+            record.for_each_unreadable_defect(|index, defect| {
                 if entries.is_empty() {
                     for entry in &self.directory {
                         entries.insert(entry.sequence, entry);
@@ -495,7 +492,8 @@ impl<'a> PhysicalParse<'a> {
                 );
 
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
-            }
+                Ok(())
+            })?;
         }
         Ok(losses)
     }
@@ -627,6 +625,11 @@ fn decode_with_limits(
         &parse.directory,
         &quarantined_parameter_sequences,
     );
+    // Free dense Type 126/128 spline token buffers once geometry projection is
+    // complete and before building the native arena. Records with trailing
+    // pointer groups retain their tokens so unresolved pointer diagnostics keep
+    // exact byte offsets.
+    clear_spline_tokens_after_projection(&parse.directory, &mut parse.parameters, &parse.trailing);
     let semantic_structure_admitted = (!ctx.container_only()).then_some(&projection);
     let native::NativeStoreResult {
         occurrence_expansion: product_occurrence_expansion,
@@ -981,10 +984,32 @@ fn decode_with_limits(
     })
 }
 
+fn clear_spline_tokens_after_projection(
+    directory: &[directory::DirectoryEntry],
+    parameters: &mut [parameter::ParameterRecord],
+    trailing: &parameter::TrailingPointers,
+) {
+    let dir_types = directory::SeqIndex::from_pairs(
+        directory.len(),
+        directory
+            .iter()
+            .map(|entry| (entry.sequence, entry.entity_type)),
+    );
+    for record in parameters {
+        if matches!(dir_types.get(record.directory_sequence), Some(126 | 128))
+            && matches!(
+                trailing.analysis.get(&record.directory_sequence),
+                None | Some(parameter::TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
+            )
+        {
+            record.clear_tokens();
+        }
+    }
+}
+
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
-    Ok(validation
-        .findings
+    let findings = cadmpeg_ir::validate::validate_neutral_errors_for_decode(ctx, ir)?;
+    Ok(findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
         .map(|finding| {
