@@ -66,6 +66,7 @@ pub(crate) enum CreoLossCode {
     BrepCompactFrameComponentUnresolved,
     BrepCompactFrameBoundaryUnresolved,
     SectionSplineUnresolved,
+    SplineRowExtentsAssumed,
     SurfacePrototypeFieldRetained,
     PlaneCompactFrameUnresolved,
     PlaneAngularFrameUnresolved,
@@ -239,6 +240,7 @@ impl CreoLossCode {
             Self::BrepCompactFrameBoundaryUnresolved => {
                 "geometry.brep-compact-frame-boundary-unresolved"
             }
+            Self::SplineRowExtentsAssumed => "geometry.spline-row-extents-assumed",
             Self::SectionSplineUnresolved => "geometry.section-spline-unresolved",
             Self::SurfacePrototypeFieldRetained => "geometry.surface-prototype-field-retained",
             Self::SweepEnvelopeReplayUnresolved => "geometry.sweep-envelope-replay-unresolved",
@@ -446,6 +448,7 @@ impl CreoLossCode {
             | Self::PmiAngularUnitAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::SectionSplineUnresolved
+            | Self::SplineRowExtentsAssumed
             | Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
             | Self::SurfaceRowRepeated
@@ -654,7 +657,8 @@ impl CreoLossCode {
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
-            | Self::CylinderPointOutlineAssumed => LossTaxonomy::CarrierAxisInferred,
+            | Self::CylinderPointOutlineAssumed
+            | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
             | Self::TopologyNonBodyComponent
@@ -812,6 +816,7 @@ mod tests {
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",
                 "geometry.section-spline-unresolved",
+                "geometry.spline-row-extents-assumed",
                 "geometry.surface-prototype-field-retained",
                 "geometry.plane-compact-frame-unresolved",
                 "geometry.plane-angular-frame-unresolved",

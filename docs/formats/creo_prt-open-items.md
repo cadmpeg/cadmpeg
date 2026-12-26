@@ -663,6 +663,24 @@ with a shortened extent uses the assumption in GS-4066.
 **Need.** Type-26 positional rows that the complete row and all three partial forms reject, with
 independently known center, axis, and radii.
 
+### GS-5205. Spline extent inheritance
+
+**Question.** Which stored declaration determines an omitted spline array extent?
+
+**Known.** A complete type-40 row has tangent conditions `00 e4` and six arrays:
+`i_points`, `end_u_tangts`, `end_v_tangts`, `end_uv_deriv`, `u_params`, and
+`v_params`. Positional arrays can state `fc <count_ci>` for vectors or
+`f8 <count_ci>` for parameters. The grid cardinalities are `U * V`, `2 * V`,
+`2 * U`, `4`, `U`, and `V`. The reader assumes an omitted extent comes from
+the preceding complete spline row in the counted frame and charges
+`creo/geometry.spline-row-extents-assumed`. The complete reader handles `e7`
+repeat counts in `1..127`; longer repeat-count encodings remain unread by this
+grammar.
+
+**Need.** Save two splines, then change each parameter count separately.
+Compare the named arrays and following positional arrays before and after
+each change, including a repeat run longer than 127 scalars.
+
 ### GS-4066. Shortened extent in a complete revolved row
 
 **Question.** Which stored field defines the shortening of one model-space
