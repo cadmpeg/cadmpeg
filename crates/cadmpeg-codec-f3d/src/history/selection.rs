@@ -1364,7 +1364,7 @@ fn mirror_face_operand_slots(
         .collect()
 }
 
-fn coincident_mirror_plane_in_topology(
+pub(super) fn coincident_mirror_plane_in_topology(
     slots: &[i64],
     topology: &AsmHistoricalTopology,
 ) -> Option<HistoricalMirrorPlane> {

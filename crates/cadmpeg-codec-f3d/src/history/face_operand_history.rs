@@ -1863,6 +1863,9 @@ let mut groups=matching_groups();
         operand.resolved_face_slots = resolve_split_tool_face(operand, topology)
             .into_iter()
             .collect();
+        if operand.resolved_face_slots.is_empty() {
+            super::split_tool::bind_tool_faces(operand, transition, withdrawals);
+        }
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Loft)
         && operand.recipe_kind

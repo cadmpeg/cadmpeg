@@ -108,6 +108,7 @@ pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod silhouette_cut;
+mod split_tool;
 pub(crate) mod stored_bodies;
 pub(crate) mod tied_members;
 mod topology_cache;

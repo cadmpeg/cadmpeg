@@ -202,11 +202,37 @@ pub(in crate::history) fn faces_with_full_name(
     topology: &AsmHistoricalTopology,
     work: &WorkBudget,
 ) -> Result<BTreeSet<i64>, BudgetExhausted> {
+    let (carried, _) = carried_own_names(operand, topology, work)?;
+    Ok(carried.into_keys().collect())
+}
+
+/// The faces of `topology` that repeat in full every name of the first prefix
+/// operand of `operand`.
+pub(in crate::history) fn faces_with_every_name(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<BTreeSet<i64>, BudgetExhausted> {
+    let (carried, names) = carried_own_names(operand, topology, work)?;
+    Ok(carried
+        .into_iter()
+        .filter(|(_, repeated)| repeated.len() == names)
+        .map(|(face, _)| face)
+        .collect())
+}
+
+/// The names of the first prefix operand of `operand` that each face of
+/// `topology` repeats in full, and the number of these names.
+fn carried_own_names(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<(BTreeMap<i64, BTreeSet<usize>>, usize), BudgetExhausted> {
     if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeMap::new(), 0));
     }
     let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeMap::new(), 0));
     };
     let references = operand
         .recipe_references
@@ -216,8 +242,9 @@ pub(in crate::history) fn faces_with_full_name(
         .map(|(reference, _)| reference)
         .collect::<Vec<_>>();
     let faces = topology.faces.iter().copied().collect();
-    let carried = carried_names(&faces, &own_names(&references), topology, work)?;
-    Ok(carried.into_keys().collect())
+    let names = own_names(&references);
+    let carried = carried_names(&faces, &names, topology, work)?;
+    Ok((carried, names.len()))
 }
 
 impl FaceRecipeIndex {
