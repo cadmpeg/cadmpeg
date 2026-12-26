@@ -655,6 +655,43 @@ fn a_new_face_beside_a_rewritten_surface_opens_the_edges_of_its_neighbours() {
 }
 
 #[test]
+fn a_replaced_edge_beside_a_new_face_without_all_its_supports_is_not_open() {
+    let mut input = single_loop_faces(&[(10, &[17, 18, 19]), (11, &[17, 18]), (13, &[19])]);
+    upright(&mut input, 17, 0.0, [0.0, 4.0]);
+    upright(&mut input, 18, 0.0, [6.0, 10.0]);
+    // The new face 22 lies beside the face 10 of the blends, and the surface
+    // of the face 13 on its other side has no row.
+    let output = single_loop_faces(&[
+        (10, &[30, 32, 34]),
+        (11, &[31, 33]),
+        (13, &[35]),
+        (20, &[30, 31]),
+        (21, &[32, 33]),
+        (22, &[34, 35]),
+    ]);
+    let mut output = with_ends(output, &[[0.0, 4.0], [6.0, 10.0]]);
+    cylinder(&mut output, 20, 3.0);
+    cylinder(&mut output, 21, 3.0);
+    output.surfaces.push(213);
+    for row in &mut output.face_surfaces {
+        if row.entity == 13 {
+            row.carrier = 213;
+        }
+    }
+    let transition = face_edge_transition(&[20, 21, 22], &[17, 18, 19]);
+    let seen = replaced_edges(&transition, &input, &output).expect("read neighbours");
+    assert_eq!(
+        seen,
+        ReplacedEdges {
+            open: BTreeSet::from([19]),
+            ..found(&[(17, Some(3.0)), (18, Some(3.0))], &[])
+        }
+    );
+    let (edges, _) = completed(&[tied_set()], Some(seen));
+    assert_eq!(edges, [GroupEdges::state(1, TIED).assumed()]);
+}
+
+#[test]
 fn a_bevel_that_consumes_a_face_replaces_the_edge_of_that_face() {
     // The bevel 20 runs from face 10 to edge 31, the far edge of face 14.
     let output = single_loop_faces(&[(10, &[30]), (12, &[31]), (20, &[30, 31])]);
