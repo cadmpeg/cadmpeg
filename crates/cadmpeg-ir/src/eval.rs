@@ -2767,8 +2767,12 @@ pub fn nurbs_contains_point<const D: usize>(
             let [x, y, z] = std::array::from_fn(|axis| pole.get(axis).copied().unwrap_or(0.0));
             FinitePoint3::new(Point3::new(x, y, z))
         };
-        let base = nurbs_pcurve_base(&scratch, degree_usize, knots, count, &pole, weights, middle);
-        let place = base.ok()?.point.map(FiniteReal::get);
+        let basis = SpanBasis::at(knots, count, middle)?;
+        let weight = |index| weights.and_then(|weights| weights.get(index).copied());
+        let base = homogeneous_curve_sum(&scratch, &basis.values, pole, weight, basis.first)?;
+        let place = finite_lanes(base.project(base, &[])?)
+            .ok()?
+            .map(FiniteReal::get);
         let axes = place.iter().zip(point);
         let distance = axes.fold(0.0_f64, |length, (place, coordinate)| {
             length.portable_hypot(place - coordinate)

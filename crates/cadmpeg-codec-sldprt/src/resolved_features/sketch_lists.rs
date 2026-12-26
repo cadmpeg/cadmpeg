@@ -1762,16 +1762,17 @@ fn fit_point_records<const N: usize>(
         return Err("an endpoint index lies past the point records");
     };
     let count = spline.poles.len();
-    let order = spline.knots.len().saturating_sub(count);
-    let work = [count, order]
-        .iter()
-        .fold(spline.fit.len(), |work, factor| {
-            work.saturating_mul(*factor)
-        });
-    if work > MAX_FIT_POINT_WORK {
-        return Err("it has too many fit points for a spline of its length");
-    }
-    for (at, end) in [(start_at, order.saturating_sub(1)), (end_at, count)] {
+    let knots = spline.knots.len();
+    let degree = knots
+        .checked_sub(count)
+        .and_then(|order| order.checked_sub(1));
+    let degree = degree.ok_or("the knots give the spline no end span")?;
+    [count, knots - count]
+        .into_iter()
+        .try_fold(spline.fit.len(), usize::checked_mul)
+        .filter(|work| *work <= MAX_FIT_POINT_WORK)
+        .ok_or("it has too many fit points for a spline of its length")?;
+    for (at, end) in [(start_at, degree), (end_at, count)] {
         let stored = place(at).ok_or("an endpoint point record writes no coordinates")?;
         let knot = spline.knots.get(end).copied();
         let curve_end = knot
