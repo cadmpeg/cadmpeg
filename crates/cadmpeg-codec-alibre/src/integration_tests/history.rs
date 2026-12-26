@@ -874,10 +874,10 @@ pub(super) mod synthetic {
     use cadmpeg_ir::ids::ProductDefinitionId;
 
     use super::*;
-    use crate::history::{
-        Curve, End, Feature, Frame, History, Operation, Parameter, ParameterKind, Primitive,
-        Sketch, Support,
-    };
+    use crate::frame::Frame;
+    use crate::history::{End, Feature, History, Operation, Parameter};
+    use crate::sketch::{Curve, Primitive, Sketch, Support};
+    use crate::units::ParameterKind;
 
     fn frame() -> Frame {
         Frame {

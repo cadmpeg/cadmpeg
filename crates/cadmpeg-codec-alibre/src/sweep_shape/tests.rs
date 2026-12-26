@@ -9,7 +9,9 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{prove, SweepShape};
-use crate::history::{Curve, Feature, Frame, History, Operation, Primitive, Sketch, Support, Vec2};
+use crate::frame::{Frame, Vec2};
+use crate::history::{Feature, History, Operation};
+use crate::sketch::{Curve, Primitive, Sketch, Support};
 use crate::stored_body::{StoredFace, Unproven};
 
 const RADIUS: f64 = 2.0;
