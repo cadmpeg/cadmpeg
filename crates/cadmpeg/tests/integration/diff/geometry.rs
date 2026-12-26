@@ -202,37 +202,33 @@ fn geometry_diff_detects_a_moved_signature_body() {
 }
 
 /// Each `FreeCAD` corpus file against itself. Identical documents give
-/// identical rows, so nothing disagrees and no body is unmatched. A body
-/// whose faces lie on procedural carriers without an admitted cache
-/// (`Sweep`) has no comparable quantity, so the document's union box is
-/// not compared either; a datum has no body (§6.2). A document whose
-/// occurrences place bodies
-/// (`core_design_product`) compares its instances; its faces on placed
-/// carriers tessellate, so it agrees. Faces that cannot be tessellated
-/// make the surface comparison inconclusive.
+/// identical rows, so nothing disagrees, no body is unmatched, and every
+/// body is measured; a datum has no body (§6.2). Warnings during decode
+/// (`core_operations.FCStd`) still make the comparison inconclusive. A
+/// document whose occurrences place bodies (`core_design_product`) compares
+/// its instances; its faces on placed carriers tessellate, so it agrees.
+/// Faces that cannot be tessellated make the surface comparison
+/// inconclusive.
 #[cfg(feature = "fcstd")]
 #[test]
 fn geometry_diff_self_comparison() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/freecad_fcstd/fixtures");
-    for (file, verdict, unmeasured, causes) in [
+    let cases: [(&str, &str, &[&str], &[&str]); 3] = [
         (
             "core_operations.FCStd",
             "inconclusive",
-            &["#Sweep:"][..],
-            &[
-                "compare.unavailable",
-                "compare.unmeasured-body",
-                "compare.incomplete-decode",
-            ][..],
+            &[],
+            &["compare.incomplete-decode"],
         ),
         (
             "geometry_topology.FCStd",
             "inconclusive",
-            &[][..],
-            &["compare.surface-unverified"][..],
+            &[],
+            &["compare.surface-unverified"],
         ),
-        ("core_design_product.FCStd", "agree", &[][..], &[][..]),
-    ] {
+        ("core_design_product.FCStd", "agree", &[], &[]),
+    ];
+    for (file, verdict, unmeasured, causes) in cases {
         let path = corpus.join(file);
         let (code, report) = geometry_json(path.to_str().unwrap(), path.to_str().unwrap());
         let comparison = &report["geometry"]["comparison"];

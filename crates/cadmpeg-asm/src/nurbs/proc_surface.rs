@@ -768,8 +768,8 @@ fn g2_blend_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["g2_blend_spl_sur", "g2blnsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "g2_blend_spl_sur").then_some(())?;
@@ -2172,8 +2172,8 @@ fn loft_spl_sur(
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     use cadmpeg_ir::geometry::lofts::LoftBridgeToken;
     let names = ["loft_spl_sur", "loftsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) && name == "loft_spl_sur" {
         if let Some(decoded) = revision_loft(ctx, span, cur.pos(), resolver) {
@@ -2404,8 +2404,8 @@ fn compound_loft_spl_sur(
     toks: &[Token],
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    let (start, _) = toks::find_owned_subtype_marker(toks, &["cl_loft_spl_sur"])?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["cl_loft_spl_sur"])?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         return revision_compound_loft(ctx, span, resolver);
@@ -2497,8 +2497,8 @@ fn compound_loft_spl_sur(
 
 fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["scaled_cloft_spl_sur", "sclclftsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let singularity = cur.take_enum()?;
     let (shape, cache_fit_tolerance) = if cur.peek().is_some_and(Token::is_payload_ident) {
@@ -2971,8 +2971,8 @@ fn skin_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["skin_spl_sur", "skinsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     if let Some(skin) = ruled_two_section_skin(span) {
         return Some(Ok(DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Ruled {
@@ -3072,8 +3072,8 @@ pub(super) fn law_spl_sur(
     toks: &[Token],
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["law_spl_sur", "lawsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let parameter_ranges = if matches!(cur.peek(), Some(Token::Double(_))) {
         Some([
@@ -3175,8 +3175,8 @@ pub(super) fn law_spl_sur(
 
 pub(super) fn sub_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["sub_spl_sur", "subsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let parameter_ranges = [
         [cur.take_f64()?, cur.take_f64()?],
@@ -3197,8 +3197,8 @@ fn net_spl_sur(
     toks: &[Token],
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["net_spl_sur", "netsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let sections = Box::new([loft_section(&mut cur)?, loft_section(&mut cur)?]);
     let mut frame_parameters = [0.0; 12];
@@ -3245,8 +3245,8 @@ fn sweep_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["sweep_spl_sur", "sweep_sur", "sweepsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "sweep_sur").then_some(())?;
@@ -3645,11 +3645,11 @@ fn taper_spl_sur(
         ("swepttapersur", 5),
     ];
     let candidates: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
-    let (start, name) = toks::find_owned_subtype_marker(toks, &candidates)?;
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &candidates)?;
     let kind = names
         .iter()
         .find_map(|(candidate, kind)| (*candidate == name).then_some(*kind))?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "ortho_spl_sur").then_some(())?;
@@ -3776,8 +3776,8 @@ fn taper_spl_sur(
 }
 
 fn comp_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
-    let (start, _) = toks::find_owned_subtype_marker(toks, &["comp_spl_sur"])?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["comp_spl_sur"])?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (_, cache_end) = surface_block(span, cur.pos())?;
     cur.set_pos(cache_end);
@@ -3903,9 +3903,9 @@ fn off_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["off_spl_sur", "offsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let modern = name == "off_spl_sur";
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         modern.then_some(())?;
@@ -4019,8 +4019,8 @@ fn rot_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<DecodedProceduralSurface> {
     let names = ["rot_spl_sur", "rotsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "rot_spl_sur").then_some(())?;
@@ -4192,8 +4192,8 @@ fn sum_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<DecodedProceduralSurface> {
     let names = ["sum_spl_sur", "sumsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "sum_spl_sur").then_some(())?;
@@ -4350,8 +4350,8 @@ fn sum_spl_sur(
 
 fn ruled_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["rule_sur", "rulesur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (first, first_end) = curve_block(span, cur.pos())?;
     cur.set_pos(first_end);
@@ -4372,8 +4372,8 @@ fn ruled_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
 
 fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["exact_spl_sur", "exactsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         (name == "exact_spl_sur").then_some(())?;
@@ -4514,8 +4514,8 @@ fn t_spl_sur(
         Revision(Box<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>),
     }
 
-    let (start, _) = toks::find_owned_subtype_marker(toks, &["t_spl_sur"])?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["t_spl_sur"])?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (layout, type_code);
     if matches!(cur.peek(), Some(Token::Long(_))) {
@@ -4745,8 +4745,8 @@ fn revision_deformable_mode3(
 fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
     let names = ["defm_spl_sur", "defmsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (support, revision_form_head) = if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -4914,9 +4914,9 @@ pub(super) fn helix_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> 
     use cadmpeg_ir::geometry::helix::HelixSurfaceProfile;
 
     let names = ["helix_spl_circ", "helix_spl_line"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let circular = name == "helix_spl_circ";
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let current_layout = optional_helix_revision(&mut cur)?;
     let angle_range = [cur.take_range_value()?, cur.take_range_value()?];
@@ -5105,7 +5105,8 @@ fn procedural_resolving_refs(
     let owned = toks::OwnedDefs::collect(toks)?;
     let mut present = 0_u32;
     let mut has_non_ref = false;
-    for &(_, name) in owned.as_slice() {
+    for def in owned.as_slice() {
+        let name = def.name;
         if name != "ref" {
             has_non_ref = true;
         }

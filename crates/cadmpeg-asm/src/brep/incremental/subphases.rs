@@ -1328,6 +1328,8 @@ pub(super) fn compute_edge_unit(
 pub(crate) struct CoedgeUnitResult {
     /// Raw pre-restatement [`Coedge`].
     pub(crate) raw_coedge: Option<(OrderKey, Arc<Coedge>)>,
+    pub(crate) owner_loop_slot: Option<i64>,
+    pub(crate) edge_slot: Option<i64>,
     pub(crate) use_curve: Option<(OrderKey, Arc<Curve>)>,
     pub(crate) pcurve_slot: Option<i64>,
     pub(crate) tolerant_interval: Option<[f64; 2]>,
@@ -1344,6 +1346,8 @@ pub(super) fn compute_coedge_unit(
 ) -> Result<CoedgeUnitResult, CodecError> {
     let empty = CoedgeUnitResult {
         raw_coedge: None,
+        owner_loop_slot: None,
+        edge_slot: None,
         use_curve: None,
         pcurve_slot: None,
         tolerant_interval: None,
@@ -1520,6 +1524,8 @@ pub(super) fn compute_coedge_unit(
 
     Ok(CoedgeUnitResult {
         raw_coedge: Some((order_key, coedge)),
+        owner_loop_slot: Some(owner),
+        edge_slot: Some(edge),
         use_curve: emitted_use_curve,
         pcurve_slot: decoded_pc,
         tolerant_interval,
@@ -1530,6 +1536,7 @@ pub(super) fn compute_coedge_unit(
 #[derive(Clone, Debug)]
 pub(crate) struct LoopUnitResult {
     pub(crate) emitted: Option<(OrderKey, Arc<Loop>)>,
+    pub(crate) face_slot: Option<i64>,
 }
 
 pub(super) fn compute_loop_unit(
@@ -1538,10 +1545,16 @@ pub(super) fn compute_loop_unit(
     minter: &ScopeMinter,
 ) -> LoopUnitResult {
     if graph.kind(lp_slot) != Some(RecordKind::Loop) || !graph.has_reach(lp_slot, R_LOOP) {
-        return LoopUnitResult { emitted: None };
+        return LoopUnitResult {
+            emitted: None,
+            face_slot: None,
+        };
     }
     let Some(owner) = graph.ref_at_slot(lp_slot, 5) else {
-        return LoopUnitResult { emitted: None };
+        return LoopUnitResult {
+            emitted: None,
+            face_slot: None,
+        };
     };
     let coedges: Vec<_> = graph
         .ring_coedges(lp_slot)
@@ -1549,7 +1562,10 @@ pub(super) fn compute_loop_unit(
         .map(|ci| minter.coedge(ci))
         .collect();
     let Ok(ring) = LoopRing::new(coedges, Vec::new()) else {
-        return LoopUnitResult { emitted: None };
+        return LoopUnitResult {
+            emitted: None,
+            face_slot: None,
+        };
     };
     let lp = Arc::new(Loop {
         id: minter.loop_id(lp_slot),
@@ -1558,12 +1574,14 @@ pub(super) fn compute_loop_unit(
     });
     LoopUnitResult {
         emitted: Some((OrderKey::new(OrderPass::Loops, lp_slot, 0), lp)),
+        face_slot: Some(owner),
     }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct FaceUnitResult {
     pub(crate) emitted: Option<(OrderKey, Arc<Face>)>,
+    pub(crate) shell_slot: Option<i64>,
     pub(crate) unbounded: Option<(OrderKey, Arc<UnboundedFace>)>,
     pub(crate) name_retained_bytes: u64,
 }
@@ -1578,6 +1596,7 @@ pub(super) fn compute_face_unit(
     if graph.kind(face_slot) != Some(RecordKind::Face) || !graph.has_reach(face_slot, R_FACE) {
         return Ok(FaceUnitResult {
             emitted: None,
+            shell_slot: None,
             unbounded: None,
             name_retained_bytes: 0,
         });
@@ -1585,6 +1604,7 @@ pub(super) fn compute_face_unit(
     let Some(r) = graph.record(face_slot) else {
         return Ok(FaceUnitResult {
             emitted: None,
+            shell_slot: None,
             unbounded: None,
             name_retained_bytes: 0,
         });
@@ -1593,6 +1613,7 @@ pub(super) fn compute_face_unit(
     let (Some(surface), Some(owner)) = (ref_at(flags, r, 7), ref_at(flags, r, 5)) else {
         return Ok(FaceUnitResult {
             emitted: None,
+            shell_slot: None,
             unbounded: None,
             name_retained_bytes: 0,
         });
@@ -1665,6 +1686,7 @@ pub(super) fn compute_face_unit(
 
     Ok(FaceUnitResult {
         emitted: Some((order_key, face)),
+        shell_slot: Some(shell_index),
         unbounded,
         name_retained_bytes,
     })
@@ -1681,6 +1703,7 @@ pub(crate) enum ShellUnitOutcome {
     Emitted {
         order_key: OrderKey,
         shell: Arc<Shell>,
+        region_slot: i64,
         chain_order_faces: Arc<[FaceId]>,
     },
 }
@@ -1729,6 +1752,7 @@ pub(super) fn compute_shell_unit(
     ShellUnitOutcome::Emitted {
         order_key: OrderKey::new(OrderPass::Shells, shell_slot, 0),
         shell,
+        region_slot: owner,
         chain_order_faces: Arc::from(faces),
     }
 }
