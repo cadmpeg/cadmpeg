@@ -220,12 +220,13 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
         return BlockOutcome::Unreadable("block uncompressed length exceeds format bound");
     }
     let expected_len = index_from_u32(expected_u32);
-    if expected_len > out.capacity()
-        && out
-            .try_reserve(expected_len.saturating_sub(out.len()))
-            .is_err()
-    {
-        return BlockOutcome::Unreadable("out of memory while reserving Snappy block");
+    if expected_len > out.capacity() {
+        let Some(additional) = expected_len.checked_sub(out.len()) else {
+            return BlockOutcome::Unreadable("Snappy reservation length overflow");
+        };
+        if out.try_reserve(additional).is_err() {
+            return BlockOutcome::Unreadable("out of memory while reserving Snappy block");
+        }
     }
 
     while !input.is_empty() {

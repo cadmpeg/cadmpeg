@@ -1181,7 +1181,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let flags_50 = p[0];
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
-            let pen = i32::from(i8::from_le_bytes([p[0x0a]]));
+            let pen = i32::from(p[0x0a].cast_signed());
             let line_weight = u16::from(p[0x0b]);
             let fill = i32::from(p[0x0c]);
             let visibility = if format_version == 146 {
