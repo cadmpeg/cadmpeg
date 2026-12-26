@@ -2849,6 +2849,13 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
+fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+    frame.legacy_inactive_modules() == Some(false)
+        && frame.modifies_parasolid_data() == Some(false)
+        && frame.split_tracking_data() == [0, 0]
+        && frame.group_count() == 0
+}
+
 fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
     let mut related = BTreeSet::new();
     features.visit_operation_records(|label, _, _| {
@@ -2904,6 +2911,7 @@ fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeS
     let framed = features
         .feature_operation_common_frames
         .iter()
+        .filter(|frame| !is_inert_common_frame(&frame.frame))
         .map(|frame| frame.operation_record.as_str())
         .collect::<BTreeSet<_>>();
     related.extend(

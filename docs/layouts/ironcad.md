@@ -176,6 +176,21 @@ Parsed by:
 | 16 | 4 | `reserved` | `u32` | little | spec | \| 16 \| 4 \| `reserved` \| `0`. \| |
 | 20 | 4 | `slot_count` | `u32` | little | spec | \| 20 \| 4 \| `slot_count` \| Count of the slots that follow. \| |
 
+## `sweep_ends`
+
+Spec §6.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/feature_objects.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `revolved` | `u32` | little | spec | \| 0 \| 4 \| `revolved` \| `0` for an extrusion, `1` for a revolution. \| |
+| 4 | 4 | `constant` | `u32` | little | spec | \| 4 \| 4 \| `constant` \| `1`. \| |
+| 8 | 8 | `varying` | `bytes[8]` | little | spec | \| 8 \| 8 \| `varying` \| Two words without a known meaning. \| |
+| 16 | 4 | `ahead` | `u32` | little | spec | \| 16 \| 4 \| `ahead` \| Kind of the end ahead of the profile plane. \| |
+| 20 | 4 | `behind` | `u32` | little | spec | \| 20 \| 4 \| `behind` \| Kind of the end behind the profile plane. \| |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

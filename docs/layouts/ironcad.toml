@@ -536,3 +536,46 @@ area = "Parameter table slots"
 reason = "A slot holds a variable count of formulas with texts before its value type, so the offset of its value depends on them."
 section = "6.2"
 anchor = "A slot has this form:"
+
+[[record]]
+name = "sweep_ends"
+kind = "byte"
+section = "6.2"
+anchor = "After table 13 of an extrusion come the kinds of its two ends:"
+size = 24
+parsed_by = "crates/cadmpeg-codec-ironcad/src/feature_objects.rs"
+
+[[record.field]]
+name = "revolved"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | 4 | `revolved` | `0` for an extrusion, `1` for a revolution. |"
+
+[[record.field]]
+name = "constant"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | 4 | `constant` | `1`. |"
+
+[[record.field]]
+name = "varying"
+offset = 8
+type = "bytes[8]"
+source = "spec"
+anchor = "| 8 | 8 | `varying` | Two words without a known meaning. |"
+
+[[record.field]]
+name = "ahead"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | 4 | `ahead` | Kind of the end ahead of the profile plane. |"
+
+[[record.field]]
+name = "behind"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | 4 | `behind` | Kind of the end behind the profile plane. |"
