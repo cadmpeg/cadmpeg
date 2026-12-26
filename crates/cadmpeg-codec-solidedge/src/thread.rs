@@ -430,7 +430,6 @@ mod tests {
 
     use super::*;
     use crate::extents::DOUBLE_CLASS;
-    use crate::features::feature_id;
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
@@ -605,7 +604,7 @@ mod tests {
         }];
         let operation =
             FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
-        let mut ir = crate::test_support::document_of([(10, operation)]);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
@@ -736,7 +735,7 @@ mod tests {
         }];
         let operation =
             FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
-        let mut ir = crate::test_support::document_of([(10, operation)]);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {

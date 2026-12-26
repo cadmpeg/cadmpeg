@@ -1064,10 +1064,7 @@ fn the_containers_of_an_assembly_leave_the_sole_feature_of_the_part_timeline() {
     else {
         panic!("expected an ordered container");
     };
-    *id = cadmpeg_ir::design::ids::ContainerId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "test", "container"),
-        1_u32,
-    );
+    *id = cadmpeg_ir::design::ids::ContainerId::mint("solidedge:test:container#1").unwrap();
     members.clear();
     *rollback = None;
     ir.design.containers.push(other);

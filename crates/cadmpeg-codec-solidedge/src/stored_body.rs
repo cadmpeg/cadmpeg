@@ -128,10 +128,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::features::{feature_id, Kind, Listed};
+    use crate::features::{Kind, Listed};
     use crate::psm::Cluster;
     use crate::test_support::{body_record, part_owner_bodies};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::ids::BodyId;
 
@@ -144,7 +143,7 @@ mod tests {
 
     fn base_ir(object: u32, kind: &str) -> CadIr {
         let kind = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), kind).unwrap();
-        crate::test_support::document_of([(object, FeatureOperation::native(kind))])
+        crate::test_support::design_of([(object, FeatureOperation::native(kind))])
     }
 
     fn body_function(ir: &CadIr) -> Option<&str> {

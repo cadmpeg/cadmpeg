@@ -66,7 +66,7 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     )
     .unwrap()
     .unwrap();
-    let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_METRE;
+    let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_M;
     assert!(point.x.abs() < 1.0e-10);
     assert!((point.y - expected).abs() < 1.0e-10);
     assert!((point.z - expected).abs() < 1.0e-10);
@@ -87,7 +87,7 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     )
     .unwrap()
     .unwrap();
-    assert!((point.z - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
+    assert!((point.z - 3.0 * super::MM_PER_M).abs() < 1.0e-10);
     assert!(!construct(
         &ctx,
         &nodes,
@@ -248,7 +248,7 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
             )
             .unwrap()
             .unwrap();
-            let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_METRE;
+            let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_M;
             assert!((point.y - expected).abs() < 1.0e-10);
             assert!((point.z - expected).abs() < 1.0e-10);
         } else {
@@ -310,12 +310,9 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
         )
         .unwrap()
         .unwrap();
-        let centre = [
-            0.5 * super::MM_PER_METRE,
-            0.75_f64.sqrt() * super::MM_PER_METRE,
-        ];
+        let centre = [0.5 * super::MM_PER_M, 0.75_f64.sqrt() * super::MM_PER_M];
         let distance = (point.y - centre[0]).hypot(point.z - centre[1]);
-        assert!((distance - super::MM_PER_METRE).abs() < 1.0e-6);
+        assert!((distance - super::MM_PER_M).abs() < 1.0e-6);
     }
 }
 
@@ -351,7 +348,7 @@ fn offset_resolves_swept_support_before_face_emission() {
     )
     .unwrap()
     .unwrap();
-    assert!((point.z.abs() - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
+    assert!((point.z.abs() - 3.0 * super::MM_PER_M).abs() < 1.0e-10);
 }
 
 #[test]
@@ -486,7 +483,7 @@ fn an_offset_follows_the_sense_of_its_b_surface_support() {
         )
         .unwrap()
         .unwrap();
-        assert!((point.z - side * super::MM_PER_METRE).abs() < 1.0e-9);
+        assert!((point.z - side * super::MM_PER_M).abs() < 1.0e-9);
     }
 }
 

@@ -247,7 +247,7 @@ mod tests {
         }];
         let operation =
             FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Datum);
-        let mut ir = crate::test_support::document_of([(10, operation)]);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Datum(datum) = &ir.design.features[0].definition.operation else {

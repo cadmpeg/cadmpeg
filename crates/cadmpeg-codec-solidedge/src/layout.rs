@@ -2101,6 +2101,8 @@ pub(crate) mod old_constraints_collection {
 pub(crate) mod old_constraint_entry {
     /// Record length in bytes. Spec §9.5.
     pub(crate) const LEN: usize = 8;
+    /// Offset of `object` (`u32`, little-endian). Spec §9.5.
+    pub(crate) const OBJECT: usize = 0;
     /// Offset of `control` (`u32`, little-endian). Spec §9.5.
     pub(crate) const CONTROL: usize = 4;
 }

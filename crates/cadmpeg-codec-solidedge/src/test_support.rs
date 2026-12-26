@@ -864,7 +864,7 @@ pub(crate) struct Slots {
 }
 
 /// A document with these features in the active state and nothing else.
-pub(crate) fn document_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
+pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
     let mut ir = CadIr::empty();
     ir.design.features.extend(
         features

@@ -683,7 +683,7 @@ mod tests {
     fn parallel_offset_from_principal_and_listed_datum_planes_projects_typed_offset() {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+        use cadmpeg_ir::design::feature::OperationFamily;
 
         let objects = [
             // Base XY (33) and Solid Edge Front XZ (35, normal (0, -1, 0)).
@@ -810,7 +810,7 @@ mod tests {
             })
             .collect();
         let datum = || FeatureOperation::unresolved(OperationFamily::Datum);
-        let mut ir = crate::test_support::document_of([100, 101, 102, 103].map(|id| (id, datum())));
+        let mut ir = crate::test_support::design_of([100, 101, 102, 103].map(|id| (id, datum())));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
 

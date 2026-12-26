@@ -252,7 +252,6 @@ mod tests {
 
     use super::*;
     use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
-    use crate::features::feature_id;
     use crate::layout::reference_plane;
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
@@ -300,7 +299,7 @@ mod tests {
     }
 
     fn feature_shell(id: u32, family: cadmpeg_ir::design::feature::OperationFamily) -> CadIr {
-        crate::test_support::document_of([(id, FeatureOperation::unresolved(family))])
+        crate::test_support::design_of([(id, FeatureOperation::unresolved(family))])
     }
 
     const DRAFT_ANGLE: f64 = 0.175;
