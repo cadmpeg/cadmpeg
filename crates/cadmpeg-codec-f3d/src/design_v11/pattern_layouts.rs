@@ -46,6 +46,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
+const NO_MIRROR_PLANE: &str =
+    "the mirror states no plane, because its plane selection resolves to none";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
 const EPS_FULL_TURN: f64 = 1e-9;
@@ -333,6 +335,7 @@ pub(super) fn mirror(
         None => {
             let plane = source.group(DesignOperandRole::ROLE_0X5);
             let plane = source.members(plane, MIRROR_PLANE);
+            source.assume(F3dLossCode::FeatureMirrorPlaneUnresolved, NO_MIRROR_PLANE);
             source.unstated(STITCH_TOLERANCE);
             MirrorLayout {
                 plane: Construction::new(vec![ConstructionInput::coincident(plane)], None),
@@ -811,6 +814,11 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
             (Some(pick), resolved)
         }
     };
+    let resolved =
+        resolved.or_else(|| stored_plane_frame(stored, elsewhere.is_some(), placement, source));
+    if resolved.is_none() {
+        source.assume(F3dLossCode::FeatureMirrorPlaneUnresolved, NO_MIRROR_PLANE);
+    }
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
     let stitch_tolerance = stored.stitch_tolerance.and_then(|tolerance| {
         let millimetres = tolerance.value.get() * MM_PER_CM;
@@ -845,6 +853,40 @@ fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParame
             .as_ref()
             .is_none_or(|order| order.precedes(&feature, &holder)))
     .then_some(seed)
+}
+
+/// The frame that the plane selection of the mirror stores, in the component of
+/// the mirror. `placement` is that of the component that holds the plane, which
+/// the plane group names where `elsewhere`.
+fn stored_plane_frame(
+    stored: &DesignMirrorConstruction,
+    elsewhere: bool,
+    placement: Option<Transform>,
+    source: &mut Source<'_>,
+) -> Option<PlaneValue> {
+    let frame = stored.plane_frame?;
+    let origin = frame.origin.get();
+    let frame = PlaneValue {
+        origin: FinitePoint3::new(Point3::new(
+            origin.x * MM_PER_CM,
+            origin.y * MM_PER_CM,
+            origin.z * MM_PER_CM,
+        ))?,
+        normal: frame.normal()?,
+        x_axis: frame.u_axis,
+    };
+    let plane = placed(frame, placement)?;
+    source.assume(
+        F3dLossCode::FeatureMirrorPlaneStoredFrameAssumed,
+        "the plane selection of the mirror binds no plane that is read; the plane is the frame that the selection stores, which is assumed to be that of the plane at the mirror",
+    );
+    if elsewhere && placement.is_none() {
+        source.assume(
+            F3dLossCode::FeatureMirrorWorkPlaneFrameAssumed,
+            "the plane group of the mirror names the component that holds the plane, and its placement is not read; the plane is read in the frame of the mirror's own component",
+        );
+    }
+    Some(plane)
 }
 
 struct PickedPath {

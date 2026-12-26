@@ -1,0 +1,1130 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Torture tests for Pillar 3 Part 2 (`PR-2C`).
+//!
+//! T19 covers Pass-2 `HistoryWalkMemo` reuse on `items` shift (`[0,1,..] -> [1,2,..]`),
+//! memo-hit parity with consumed/unnamed/key-lost/working/unread-projected Head,
+//! rejected Pass-1 `Unread(loss)` (`owed == Some(0)`, `keeps == true`, rescued and
+//! unrescued), `Resident -> Spilled(receipt)` after intervening commits replaying
+//! on `receipt.pre_checkpoint` without re-committing trace, 4 retries sweeping
+//! abandoned `WalkId`s and trimming suffixes past `stops_at` and `BaseChain` stops,
+//! and multi-inert forwarding (`first` owns delta, `keeps` checks all inert IDs).
+//!
+//! T25 covers `1T` (`record_trace` + `AlreadyDebited`) vs `16T`
+//! (`commit_fork_with_trace` + `PendingDebit`) populating and hitting
+//! `HistoryWalkMemo` identically, early history invalidating later speculative
+//! waves, tight `MemoryLedger` triggering `SpeculativeOutcome::ReservationDenied`
+//! plus deterministic later-fork eviction and wave resumption, and `DigestCache`
+//! hooked into `MemoryLedger`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_ir::design::evaluation::StateDelta;
+use cadmpeg_ir::design::feature::TimelineMarker;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::ids::BodyId;
+
+use super::super::memo::{
+    estimate_walk_bytes, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, MemberOutcome,
+    MemberScanMode, PendingOutcome, StoredChange, StoredTargetMeta, StoredWalk, StoredWalkSteps,
+    WalkArena,
+};
+use super::super::steps::Target;
+use super::super::{
+    add_owned_states, add_owned_states_pending, prepare_pending_projection,
+    prepare_projection_with_workers_and_ids, replay_spilled_pass1, HistorySource, Inputs,
+    PendingOptions, PreparedOutcome, Records, SharedDocumentIds,
+};
+use super::*;
+
+pub(super) const BULK: &str = "f3d:Design/BulkStream.dat";
+
+static PERF_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn lock_perf_counters() -> std::sync::MutexGuard<'static, ()> {
+    PERF_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(super) fn make_multi_blob_archive(count: usize, states: usize) -> (Vec<u8>, Vec<u8>) {
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states,
+        bodies: states.max(2),
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let names: Vec<String> = (0..count)
+        .map(|i| format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{i}.smbh"))
+        .collect();
+    let entries: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|n| (n.as_str(), smbh.as_slice()))
+        .collect();
+    let zip = crate::test_support::zip_fixture::manifest_archive(&entries);
+    (zip, smbh)
+}
+
+pub(super) fn decode_archive_geometry(zip: &[u8]) -> Topology {
+    let mut cursor = std::io::Cursor::new(zip);
+    let decoded = cadmpeg_ir::codec::Codec::decode(
+        &crate::F3dCodec,
+        &mut cursor,
+        &cadmpeg_ir::DecodeOptions::default(),
+    )
+    .expect("multi-blob archive decodes");
+    decoded.ir().geometry.clone()
+}
+
+/// T19 (Part 1): Nonzero Pass-2 memo hit count when Pass 2 turns a `Tailless`
+/// item at `planned[0]` into `Kind::Owned`, shifting unchanged histories' `items`
+/// from `[0, 1, ...]` to `[1, 2, ...]`, plus `ordinal_keys` toggle key sensitivity.
+#[test]
+fn t19_pass2_hits_memo_when_owned_item_shifts_items_and_matches_unmemoized() {
+    let (zip, _smbh) = make_multi_blob_archive(2, 4);
+    let geometry = decode_archive_geometry(&zip);
+    // Timeline: a (history 0 state 2), b (history 0 state 3), pcb (Tailless in Pass 1 ->
+    // Owned on history 1 in Pass 2 at planned[0]!), c (history 0 state 4, current).
+    let mut design = super::design(&["a", "b", "pcb", "c"], "c", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let b_rec = design.scope.items[&feature_id("b")].1;
+    let pcb_rec = design.scope.items[&feature_id("pcb")].1;
+    let c_rec = design.scope.items[&feature_id("c")].1;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("open zip");
+    let scan = crate::container::scan(&ctx, root).expect("scan zip");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    assert_eq!(h_list.len(), 2);
+    let h0_name = format!("f3d:Breps/{}:asm-history", h_list[0].name);
+    let h1_name = format!("f3d:Breps/{}:asm-history", h_list[1].name);
+    let h0_states: Vec<i64> = h_list[0].states.keys().copied().collect();
+    let h1_states: Vec<i64> = h_list[1].states.keys().copied().collect();
+    assert!(h0_states.len() >= 4, "need 4 states in h0: {h0_states:?}");
+    assert!(h1_states.len() >= 4, "need 4 states in h1: {h1_states:?}");
+
+    // Owned component on `pcb` takes state `(h1_states[0], h1_states[2])` in history 1.
+    let pcb_u32 = u32::try_from(pcb_rec).expect("u32");
+    let records = super::owned_states::document(
+        vec![super::owned_states::component(
+            80,
+            (h1_states[0], h1_states[2]),
+            pcb_u32,
+            40,
+        )],
+        &[pcb_rec],
+    );
+    let scope_id = records.design_parameter_scopes[0].id.clone();
+    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &scope_histories,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let tail = |state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: Some(h0_name.as_str()),
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((BULK, a_rec), tail(h0_states[1], Some(h0_states[0]))),
+        ((BULK, b_rec), tail(h0_states[2], Some(h0_states[1]))),
+        ((BULK, c_rec), tail(h0_states[3], Some(h0_states[2]))),
+    ]);
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+
+    // Run baseline un-memoized path.
+    let (base_ctx, _) =
+        DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("baseline ctx");
+    let base_p1 = prepare_projection_with_workers_and_ids(
+        &base_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        &design.scope,
+        &tails,
+        (1, &shared_ids),
+    )
+    .expect("base p1");
+    let base_p2 = add_owned_states(
+        &base_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), base_p1),
+    )
+    .expect("base p2");
+    let PreparedOutcome::Projected(base_proj) = base_p2.outcome else {
+        panic!("expected baseline projection");
+    };
+
+    // Run PendingScope + HistoryWalkMemo path.
+    let (memo_ctx, _) = DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("memo ctx");
+    let MemberOutcome::Complete(Ok(p1)) = prepare_pending_projection(
+        &memo_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::Standalone,
+            member_path: None,
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("pending p1") else {
+        panic!("expected Complete(Ok)");
+    };
+    let p1 = *p1;
+    let p1_eval_count = p1.eval_ids().expect("resident p1").len();
+    assert_eq!(p1_eval_count, 2, "Pass 1 has [b, a] (items [0, 1])");
+
+    let settled = add_owned_states_pending(
+        &memo_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), p1),
+    )
+    .expect("pending p2");
+    let p2_eval_count = settled.eval_ids().expect("resident p2").len();
+    assert_eq!(
+        p2_eval_count, 3,
+        "Pass 2 inserts owned `pcb` at planned[0], shifting history 0 items [0,1] -> [1,2]"
+    );
+    assert!(
+        settled.memo.hits() >= 1,
+        "Pass 2 must hit HistoryWalkMemo for history 0 despite items shifting [0,1] -> [1,2]"
+    );
+
+    let materialized = settled
+        .materialize(|_, _| panic!("resident Pass 2 must not replay Pass 1"))
+        .expect("materialize");
+    let PreparedOutcome::Projected(memo_proj) = materialized.outcome else {
+        panic!("expected materialized projection");
+    };
+    assert_eq!(memo_proj.evaluations, base_proj.evaluations);
+    assert_eq!(memo_proj.losses, base_proj.losses);
+    assert_eq!(memo_proj.carried, base_proj.carried);
+    assert_eq!(memo_proj.projected_ends, base_proj.projected_ends);
+    assert_eq!(memo_proj.head_consumed, base_proj.head_consumed);
+
+    // Verify `ordinal_keys` toggle produces a distinct `HistoryWalkKey` (memo miss).
+    let base_key = HistoryWalkKey {
+        history_index: 0,
+        physical_wanted: vec![RankedWant::empty(2)],
+        effective_targets: vec![Some(RankedWant::empty(3)), Some(RankedWant::empty(2))],
+        early_skip: false,
+        head_bodies: HeadBodiesKey {
+            prefix: String::new(),
+            current: BTreeSet::new(),
+            keys: BTreeSet::from([7_u64]),
+            unnamed: false,
+            unconsumed: BTreeSet::new(),
+            ordinal_keys: false,
+            null_keys: false,
+        },
+        unlisted_scope: false,
+    };
+    let mut toggled = base_key.clone();
+    toggled.head_bodies.ordinal_keys = true;
+    assert_ne!(
+        base_key, toggled,
+        "ordinal_keys toggle must invalidate HistoryWalkKey"
+    );
+}
+
+/// T19 (Part 2): Memo-hit parity on a history whose Head has consumed, unnamed,
+/// key-lost, working, and unread-projected bodies (`StoredWalkSteps` lossless
+/// representation vs un-memoized `Reader::emit`).
+#[test]
+fn t19_memo_hit_parity_with_consumed_unnamed_key_lost_working_and_unread_projected_head() {
+    let body_consumed = BodyId::mint("f3d:brep:entity#10").expect("id");
+    let body_unnamed = BodyId::mint("f3d:brep:entity#11").expect("id");
+    let body_key_lost = BodyId::mint("f3d:brep:entity#12").expect("id");
+    let body_working = BodyId::mint("f3d:brep:entity#13").expect("id");
+    let owner_def = ProductDefinitionId::mint("test:model:def#owner").expect("id");
+
+    let build_read = || Read {
+        head: 3,
+        head_consumed: BTreeMap::from([(77_u64, body_consumed.clone())]),
+        head_unnamed: BTreeSet::from([body_unnamed.clone()]),
+        head_working: BTreeSet::from([body_working.clone()]),
+        head_key_lost: BTreeSet::from([body_key_lost.clone()]),
+        head_unread: Some("projected head body unread".to_owned()),
+    };
+
+    let make_delta = || {
+        let mut d = StateDelta::default();
+        d.records.bodies.push(super::body("10", None));
+        d
+    };
+    let make_first = || Target {
+        bodies: vec![body_consumed.clone(), body_key_lost.clone()],
+        named: HashSet::new(),
+        source: None,
+    };
+    let make_step_target = || Target {
+        bodies: vec![body_consumed.clone()],
+        named: HashSet::new(),
+        source: Some(super::super::steps::Source {
+            projected_ends: 2,
+            unknowns: Vec::new(),
+            notes: Vec::new(),
+            helix_axes_assumed: 0,
+        }),
+    };
+
+    // Build Walk -> StoredWalkSteps -> WalkArena, verify lossless round-trip & metadata parity.
+    let walk = Walk {
+        read: build_read(),
+        steps: super::super::steps::Steps {
+            first: make_first(),
+            changes: vec![super::super::steps::Change::Stepped(
+                Box::new(make_delta()),
+                make_step_target(),
+            )],
+            unnamed: true,
+            stops_at: None,
+        },
+    };
+    let stored_steps = StoredWalkSteps::from_walk(walk);
+    assert_eq!(stored_steps.read.head, 3);
+    assert_eq!(
+        stored_steps.read.head_consumed.get(&77),
+        Some(&body_consumed)
+    );
+    assert!(stored_steps.read.head_unnamed.contains(&body_unnamed));
+    assert!(stored_steps.read.head_working.contains(&body_working));
+    assert!(stored_steps.read.head_key_lost.contains(&body_key_lost));
+    assert_eq!(
+        stored_steps.read.head_unread.as_deref(),
+        Some("projected head body unread")
+    );
+    assert!(
+        stored_steps.first.source.is_none(),
+        "StoredTargetMeta must preserve exact None source"
+    );
+    match &stored_steps.changes[0] {
+        StoredChange::Stepped { delta, target } => {
+            assert!(delta.is_some());
+            assert_eq!(
+                target.source.as_ref().map(|s| s.projected_ends),
+                Some(2),
+                "StoredTargetMeta must preserve exact Some(SourceMeta)"
+            );
+        }
+        StoredChange::Failed(_) => panic!("expected Stepped"),
+    }
+
+    // Verify `omitted`, `unheld`, and `unresolved_consumers` produce identical losses
+    // from `stored_steps.read` vs fresh `build_read()`.
+    let mut consumed = Consumed::default();
+    consumed.placed.insert(77, None);
+    consumed
+        .owners
+        .insert(77, (owner_def.clone(), Rule::Cluster));
+    consumed
+        .scopes
+        .entry(77)
+        .or_default()
+        .insert((BULK.to_owned(), 5));
+
+    let scope_def = ProductDefinitionId::mint("test:model:def#scope").expect("id");
+    let empty_held = FastSet::default();
+    let fresh_read = build_read();
+    assert_eq!(
+        omitted(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &stored_steps.read,
+            Some(&owner_def)
+        ),
+        omitted(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &fresh_read,
+            Some(&owner_def)
+        ),
+    );
+    assert_eq!(
+        super::super::unheld(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &stored_steps.read,
+            Some(&owner_def),
+            &empty_held,
+        ),
+        super::super::unheld(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &fresh_read,
+            Some(&owner_def),
+            &empty_held,
+        ),
+    );
+    let with_body = FastSet::from_iter([&body_consumed]);
+    assert_eq!(
+        super::super::unresolved_consumers(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &stored_steps.read,
+            &with_body,
+        ),
+        super::super::unresolved_consumers(
+            &scope_def,
+            "BREP.0",
+            &consumed,
+            &fresh_read,
+            &with_body,
+        ),
+    );
+}
+
+/// T19 (Part 3): Rejected Pass-1 produces `PendingOutcome::Unread(loss)` with
+/// `owed == Some(0)` and `keeps == true`, tested for BOTH unrescued and rescued Pass 2.
+#[test]
+fn t19_rejected_pass1_unread_owed_zero_keeps_true_rescued_and_unrescued() {
+    let (zip, _smbh) = make_multi_blob_archive(2, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "pcb", "c"], "c", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let pcb_rec = design.scope.items[&feature_id("pcb")].1;
+    let c_rec = design.scope.items[&feature_id("c")].1;
+
+    let arena = DecodeArena::new();
+    let full_policy = DecodePolicy::default();
+    let (full_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &arena, &full_policy).expect("full ctx");
+    let scan = crate::container::scan(&full_ctx, root).expect("scan");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    let h0_name = format!("f3d:Breps/{}:asm-history", h_list[0].name);
+    let h1_name = format!("f3d:Breps/{}:asm-history", h_list[1].name);
+    let h0_states: Vec<i64> = h_list[0].states.keys().copied().collect();
+    let h1_states: Vec<i64> = h_list[1].states.keys().copied().collect();
+
+    let pcb_u32 = u32::try_from(pcb_rec).expect("u32");
+    let records = super::owned_states::document(
+        vec![super::owned_states::component(
+            80,
+            (h1_states[0], h1_states[1]),
+            pcb_u32,
+            40,
+        )],
+        &[pcb_rec],
+    );
+    let scope_id = records.design_parameter_scopes[0].id.clone();
+    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &scope_histories,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let tail = |state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: Some(h0_name.as_str()),
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((BULK, a_rec), tail(h0_states[1], Some(h0_states[0]))),
+        ((BULK, c_rec), tail(h0_states[2], Some(h0_states[1]))),
+    ]);
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+
+    // Make `c` a Stored feature with bodies so `current_base_deferred` charges 1 entity
+    // directly on `local`, causing Pass 1 rejection -> `PendingOutcome::Unread(loss)` when
+    // `tight_ctx` has 0 entities left.
+    design
+        .ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == feature_id("c"))
+        .expect("feature c")
+        .definition
+        .operation = FeatureOperation::Stored {
+        bodies: Some(vec![design.ir.geometry.bodies[0].id.clone()]),
+        tessellations: Vec::new(),
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+
+    // Exhaust `tight_ctx` entity budget so Pass 1 is rejected -> Unread(loss).
+    let mut tight_policy = DecodePolicy::default();
+    tight_policy.limits.max_entities = 1;
+    let (tight_ctx, _) =
+        DecodeContext::from_root_bytes(&zip, &arena, &tight_policy).expect("tight ctx");
+    tight_ctx
+        .charge_entities(1, "exhaust entity budget")
+        .expect("exhaust");
+
+    // Case A: Unrescued (Pass 2 also runs under tight_ctx).
+    let MemberOutcome::Complete(Ok(p1_unrescued)) = prepare_pending_projection(
+        &tight_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::MemberHistoryScan,
+            member_path: Some("member.f3d".to_owned()),
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("tight p1") else {
+        panic!("expected Complete(Ok)");
+    };
+    let p1_unrescued = *p1_unrescued;
+    assert!(p1_unrescued.is_unread(), "rejected Pass 1 must be Unread");
+    assert_eq!(p1_unrescued.owed(), Some(0), "Unread owed must be Some(0)");
+    assert!(
+        p1_unrescued.keeps_eval_ids(&[]),
+        "Unread keeps() must be true"
+    );
+    let still_unread = add_owned_states_pending(
+        &tight_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), p1_unrescued),
+    )
+    .expect("unrescued p2");
+    assert!(still_unread.is_unread());
+    let materialized = still_unread
+        .materialize(|_, _| panic!("Unread must not call replay"))
+        .expect("materialize unread");
+    assert!(matches!(materialized.outcome, PreparedOutcome::Unread(_)));
+
+    // Case B: Rescued (Pass 1 was Unread, Pass 2 runs on full_ctx and rescues it!).
+    let MemberOutcome::Complete(Ok(p1_to_rescue)) = prepare_pending_projection(
+        &tight_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::MemberHistoryScan,
+            member_path: Some("member.f3d".to_owned()),
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("tight p1 rescue") else {
+        panic!("expected Complete(Ok)");
+    };
+    let p1_to_rescue = *p1_to_rescue;
+    assert!(p1_to_rescue.is_unread());
+    let rescued = add_owned_states_pending(
+        &full_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), p1_to_rescue),
+    )
+    .expect("rescued p2");
+    assert!(
+        rescued.is_resident(),
+        "Pass 2 with keeps==true must rescue Unread Pass 1"
+    );
+    let materialized = rescued
+        .materialize(|_, _| panic!("rescued Resident must not call replay"))
+        .expect("materialize rescued");
+    let PreparedOutcome::Projected(proj) = materialized.outcome else {
+        panic!("rescued scope must materialize Projected");
+    };
+    assert!(!proj.evaluations.is_empty());
+}
+
+/// T19 (Part 4): Pass 1 starts `Resident { projection, receipt }`, an intervening
+/// member commits onto `ctx` consuming almost all remaining entities, Pass 1 is
+/// then spilled (`Resident -> Spilled(receipt)`), Pass 2 loses, and `materialize`
+/// replays Pass 1 cleanly on `receipt.pre_checkpoint.resume(&arena)` under
+/// `MemberScanMode::MemberHistoryScan` WITHOUT re-committing trace to `ctx`!
+#[test]
+fn t19_resident_spilled_after_intervening_commit_replays_cleanly_on_pre_checkpoint() {
+    let (zip, _smbh) = make_multi_blob_archive(2, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "pcb", "c"], "c", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let pcb_rec = design.scope.items[&feature_id("pcb")].1;
+    let c_rec = design.scope.items[&feature_id("c")].1;
+
+    let arena = DecodeArena::new();
+    let probe_policy = DecodePolicy::default();
+    let (probe_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &arena, &probe_policy).expect("probe ctx");
+    let scan = crate::container::scan(&probe_ctx, root).expect("scan");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    let h0_name = format!("f3d:Breps/{}:asm-history", h_list[0].name);
+    let h1_name = format!("f3d:Breps/{}:asm-history", h_list[1].name);
+    let h0_states: Vec<i64> = h_list[0].states.keys().copied().collect();
+    let h1_states: Vec<i64> = h_list[1].states.keys().copied().collect();
+
+    let pcb_u32 = u32::try_from(pcb_rec).expect("u32");
+    let records = super::owned_states::document(
+        vec![super::owned_states::component(
+            80,
+            (h1_states[0], h1_states[1]),
+            pcb_u32,
+            40,
+        )],
+        &[pcb_rec],
+    );
+    let scope_id = records.design_parameter_scopes[0].id.clone();
+    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &scope_histories,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let tail = |state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: Some(h0_name.as_str()),
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((BULK, a_rec), tail(h0_states[1], Some(h0_states[0]))),
+        ((BULK, c_rec), tail(h0_states[2], Some(h0_states[1]))),
+    ]);
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+
+    // Measure un-spilled Pass 1 baseline first.
+    let unspilled = prepare_projection_with_workers_and_ids(
+        &probe_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        &design.scope,
+        &tails,
+        (1, &shared_ids),
+    )
+    .expect("unspilled p1");
+    let PreparedOutcome::Projected(expected_p1) = unspilled.outcome else {
+        panic!("expected Projected baseline");
+    };
+
+    // Run Pass 1 under a tight entity limit that fits Pass 1 once, then an
+    // intervening `.f3z` member commit consumes the rest of the entity budget!
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_entities = 50_000;
+    let (ctx, _) = DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("ctx");
+
+    let MemberOutcome::Complete(Ok(pending)) = prepare_pending_projection(
+        &ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::MemberHistoryScan,
+            member_path: Some("member_a.f3d".to_owned()),
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("pass 1") else {
+        panic!("expected Complete(Ok)");
+    };
+    let mut pending = *pending;
+    assert!(pending.is_resident(), "Pass 1 must start Resident");
+    let expected_owed = pending.owed();
+
+    // Simulate an intervening `.f3z` member commit consuming almost all remaining entities!
+    let mut remaining_probe = 0_u64;
+    let mut step = 25_000_u64;
+    while step > 0 {
+        let probe_arena = DecodeArena::new();
+        let probe = ctx.checkpoint().resume(&probe_arena);
+        if probe
+            .charge_entities(remaining_probe + step, "probe")
+            .is_ok()
+        {
+            remaining_probe += step;
+        }
+        step /= 2;
+    }
+    assert!(
+        remaining_probe > 10,
+        "expected spare entities before intervening commit"
+    );
+    ctx.charge_entities(remaining_probe - 5, "intervening member B commit")
+        .expect("intervening commit fits");
+
+    // Spill Pass 1 AFTER the intervening commit!
+    assert!(
+        pending.spill(true),
+        "Resident -> Spilled transition succeeds"
+    );
+    assert!(pending.is_spilled());
+    assert_eq!(pending.mandatory_bytes(), 0);
+    assert_eq!(pending.owed(), expected_owed);
+
+    // Snapshot ctx remaining entities BEFORE Pass 2 + spilled replay.
+    let available_entities = |c: &DecodeContext<'_>| {
+        (0..=10_u64)
+            .rev()
+            .find(|&n| {
+                let a = DecodeArena::new();
+                c.checkpoint()
+                    .resume(&a)
+                    .charge_entities(n, "check")
+                    .is_ok()
+            })
+            .unwrap_or(0)
+    };
+    let entities_before_p2 = available_entities(&ctx);
+    assert_eq!(entities_before_p2, 5);
+
+    // Pass 2 runs and loses (tight remaining entities fails `spare` & `accept`).
+    let after_p2 = add_owned_states_pending(
+        &ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), pending),
+    )
+    .expect("pass 2 loses cleanly");
+    assert!(
+        after_p2.is_spilled(),
+        "losing Pass 2 must keep Spilled(receipt)"
+    );
+    assert_eq!(available_entities(&ctx), entities_before_p2);
+
+    // Materialize replays Pass 1 cleanly on `receipt.pre_checkpoint` under `MemberHistoryScan`
+    // WITHOUT re-committing trace to `ctx`!
+    let mut replay_count = 0_usize;
+    let materialized = after_p2
+        .materialize(|receipt, scope_index| {
+            replay_count += 1;
+            assert_eq!(receipt.scan_mode, MemberScanMode::MemberHistoryScan);
+            assert_eq!(receipt.owed, expected_owed);
+            replay_spilled_pass1(
+                receipt,
+                &design.ir,
+                &records,
+                &walk,
+                (&design.scope, &tails),
+                (1, &shared_ids),
+                scope_index,
+            )
+        })
+        .expect("spilled replay succeeds");
+    assert_eq!(replay_count, 1);
+    assert_eq!(
+        available_entities(&ctx),
+        entities_before_p2,
+        "spilled Pass-1 replay must NOT re-commit trace to outer ctx"
+    );
+    let PreparedOutcome::Projected(replayed_p1) = materialized.outcome else {
+        panic!("expected Projected from spilled replay");
+    };
+    assert_eq!(replayed_p1.evaluations, expected_p1.evaluations);
+    assert_eq!(replayed_p1.losses, expected_p1.losses);
+    assert_eq!(replayed_p1.carried, expected_p1.carried);
+}
+
+/// T19 (Part 5): 4 retries sweeping abandoned `WalkId`s & trimming suffixes past
+/// `stops_at` and scope-level `BaseChain` stops (shrinking `MemoryReservation`).
+#[test]
+fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
+    // Part A: `WalkArena` suffix trimming past `stops_at` and `BaseChain` stops +
+    // sweeping abandoned `WalkId`s across 4 simulated retries.
+    let ledger = MemoryLedger::unlimited();
+    let mut arena = WalkArena::new();
+    let mut memo = HistoryWalkMemo::new();
+
+    let make_walk = |n_changes: usize, stops_at: Option<usize>| {
+        let changes = (0..n_changes)
+            .map(|i| {
+                let mut d = StateDelta::default();
+                d.records.points.push(point(
+                    &format!("p{i}"),
+                    f64::from(u32::try_from(i).expect("small index")),
+                ));
+                StoredChange::Stepped {
+                    delta: Some(Arc::new(d)),
+                    target: StoredTargetMeta::default(),
+                }
+            })
+            .collect();
+        let outcome = Ok(StoredWalkSteps {
+            read: Read {
+                head: 10,
+                head_consumed: BTreeMap::new(),
+                head_unnamed: BTreeSet::new(),
+                head_working: BTreeSet::new(),
+                head_key_lost: BTreeSet::new(),
+                head_unread: None,
+            },
+            first: StoredTargetMeta::default(),
+            unnamed: false,
+            changes,
+            stops_at,
+        });
+        let trace = {
+            let da = DecodeArena::new();
+            let pol = DecodePolicy::default();
+            let (c, _) = DecodeContext::from_root_bytes(&[], &da, &pol).expect("ctx");
+            c.record_trace(|| ()).1
+        };
+        let bytes = estimate_walk_bytes(&outcome, &trace);
+        let reservation = ledger.reserve_mandatory(bytes);
+        StoredWalk {
+            outcome,
+            state_work_used: 10,
+            rev_work_used: 5,
+            trace,
+            reservation,
+        }
+    };
+
+    // Trim past `stops_at = Some(1)` on a 5-change walk.
+    let w_stop = arena.insert(make_walk(5, Some(1))).expect("insert");
+    let before_stop_bytes = arena.get(w_stop).expect("walk").reservation.bytes();
+    assert!(arena.trim_past_stops_at(w_stop));
+    let after_stop = arena.get(w_stop).expect("walk");
+    assert_eq!(after_stop.outcome.as_ref().expect("ok").changes.len(), 2);
+    assert!(
+        after_stop.reservation.bytes() < before_stop_bytes,
+        "trim_past_stops_at must shrink MemoryReservation"
+    );
+
+    // Trim past a scope-level `BaseChain` stop (only 1 change consumed out of 5).
+    let w_base = arena.insert(make_walk(5, None)).expect("insert");
+    let before_base_bytes = arena.get(w_base).expect("walk").reservation.bytes();
+    assert!(arena.trim_suffix(w_base, 1));
+    let after_base = arena.get(w_base).expect("walk");
+    assert_eq!(after_base.outcome.as_ref().expect("ok").changes.len(), 1);
+    assert!(
+        after_base.reservation.bytes() < before_base_bytes,
+        "trim_suffix past BaseChain stop must shrink MemoryReservation"
+    );
+
+    // Simulate 4 retries in `owned.settle`: Pass 1 roots `w_stop`, each retry adds
+    // an abandoned walk for a failing history `h = retry_idx`, which is evicted & swept.
+    let pass1_roots = FastSet::from_iter([w_stop]);
+    let no_memo = FastSet::default();
+    arena.sweep(&pass1_roots, &no_memo);
+    assert_eq!(arena.live_count(), 1);
+
+    for retry in 0..4_usize {
+        let w_abandoned = arena.insert(make_walk(3, None)).expect("insert retry walk");
+        let key = HistoryWalkKey {
+            history_index: retry + 1,
+            physical_wanted: vec![RankedWant::empty(2)],
+            effective_targets: vec![Some(RankedWant::empty(2))],
+            early_skip: false,
+            head_bodies: HeadBodiesKey {
+                prefix: String::new(),
+                current: BTreeSet::new(),
+                keys: BTreeSet::new(),
+                unnamed: false,
+                unconsumed: BTreeSet::new(),
+                ordinal_keys: false,
+                null_keys: false,
+            },
+            unlisted_scope: false,
+        };
+        assert!(memo.insert(key, w_abandoned, &arena));
+        assert_eq!(arena.live_count(), 2);
+
+        // Retry fails: evict newly unread history and sweep abandoned WalkId!
+        let newly_unread = FastSet::from_iter([retry + 1]);
+        memo.evict_histories(&newly_unread, &arena);
+        let memo_roots = memo.rooted_walks();
+        let swept = arena.sweep(&pass1_roots, &memo_roots);
+        assert_eq!(swept, 1, "retry {retry} must sweep its abandoned WalkId");
+        assert_eq!(
+            arena.live_count(),
+            1,
+            "only Pass 1 root remains after retry {retry} sweep"
+        );
+        assert_eq!(arena.memo_bytes(), 0);
+    }
+    assert_eq!(memo.evictions(), 4);
+    assert_ne!(
+        MemberScanMode::MemberScan,
+        MemberScanMode::MemberHistoryScan
+    );
+
+    // Part B: End-to-end scope-level `BaseChain` stop (`max_state_chain_depth = 1`)
+    // on a real 4-state history trims unused change suffix in `PendingScope`.
+    let (zip, _smbh) = make_multi_blob_archive(1, 4);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "b", "c", "d"], "d", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let b_rec = design.scope.items[&feature_id("b")].1;
+    let c_rec = design.scope.items[&feature_id("c")].1;
+    let d_rec = design.scope.items[&feature_id("d")].1;
+    let da = DecodeArena::new();
+    let mut chain_policy = DecodePolicy::default();
+    chain_policy.limits.max_state_chain_depth = 1;
+    let (chain_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &da, &chain_policy).expect("chain ctx");
+    let scan = crate::container::scan(&chain_ctx, root).expect("scan");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    let h0_states: Vec<i64> = h_list[0].states.keys().copied().collect();
+    let tail = |state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((BULK, a_rec), tail(h0_states[0], None)),
+        ((BULK, b_rec), tail(h0_states[1], Some(h0_states[0]))),
+        ((BULK, c_rec), tail(h0_states[2], Some(h0_states[1]))),
+        ((BULK, d_rec), tail(h0_states[3], Some(h0_states[2]))),
+    ]);
+    let empty_scopes = HashMap::new();
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &empty_scopes,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let MemberOutcome::Complete(Ok(pending)) = prepare_pending_projection(
+        &chain_ctx,
+        &design.ir,
+        &Records::default(),
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::Standalone,
+            member_path: None,
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("basechain pending") else {
+        panic!("expected Complete(Ok)");
+    };
+    let pending = *pending;
+    let kept_changes = pending
+        .arena
+        .get(super::super::memo::WalkId(0))
+        .and_then(|w| w.outcome.as_ref().ok())
+        .map_or(0, |s| s.changes.len());
+    assert_eq!(
+        kept_changes, 1,
+        "BaseChain depth=1 must trim unused suffix changes beyond the 1 consumed change"
+    );
+}
+
+/// T19 (Part 6): Multi-inert forwarding (`first` owns delta, `rest` emits empty
+/// deltas in exact order, `keeps()` checks ALL inert IDs) + `current_base`.
+#[test]
+fn t19_multi_inert_forwarding_first_owns_delta_and_keeps_checks_all_inert_ids() {
+    let (zip, _smbh) = make_multi_blob_archive(1, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "g", "c", "m", "b"], "b", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    let native_inert = |kind: &str, marker: Option<TimelineMarker>| FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("codec name"),
+        marker,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    for (name, op) in [
+        ("g", native_inert("Ground", Some(TimelineMarker::Grounding))),
+        (
+            "c",
+            native_inert("Canvas", Some(TimelineMarker::ReferenceImage)),
+        ),
+        ("m", native_inert("MotionLink", None)),
+    ] {
+        design
+            .ir
+            .design
+            .features
+            .iter_mut()
+            .find(|f| f.id == feature_id(name))
+            .expect("feature")
+            .definition
+            .operation = op;
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let b_rec = design.scope.items[&feature_id("b")].1;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("ctx");
+    let scan = crate::container::scan(&ctx, root).expect("scan");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    let h0_states: Vec<i64> = h_list[0].states.keys().copied().collect();
+    let tail = |state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((STREAM, a_rec), tail(h0_states[1], Some(h0_states[0]))),
+        ((STREAM, b_rec), tail(h0_states[2], Some(h0_states[1]))),
+    ]);
+    let empty_scopes = HashMap::new();
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &empty_scopes,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+
+    let (base_ctx, _) = DecodeContext::from_root_bytes(&zip, &arena, &policy).expect("base ctx");
+    let base = prepare_projection_with_workers_and_ids(
+        &base_ctx,
+        &design.ir,
+        &Records::default(),
+        &walk,
+        &design.scope,
+        &tails,
+        (1, &shared_ids),
+    )
+    .expect("base");
+    let PreparedOutcome::Projected(base_proj) = base.outcome else {
+        panic!("expected Projected");
+    };
+
+    let MemberOutcome::Complete(Ok(pending)) = prepare_pending_projection(
+        &ctx,
+        &design.ir,
+        &Records::default(),
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::Standalone,
+            member_path: None,
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("pending") else {
+        panic!("expected Complete(Ok)");
+    };
+    let pending = *pending;
+
+    // Inspect DeferredStep structure: `first` is `m` (first inert), `rest` is `[c, g, a]`.
+    let all_ids = pending.eval_ids().expect("eval_ids").to_vec();
+    assert_eq!(all_ids.len(), 4, "must include m, c, g, a");
+    if let PendingOutcome::Resident { ref projection, .. } = pending.outcome {
+        assert_eq!(projection.items.len(), 1);
+        let super::super::memo::DeferredItem::Stepped(ref step) = projection.items[0] else {
+            panic!("expected Stepped");
+        };
+        assert_eq!(step.first.of, super::after("m"));
+        assert_eq!(step.rest.len(), 3);
+        assert_eq!(step.rest[0].of, super::after("c"));
+        assert_eq!(step.rest[1].of, super::after("g"));
+        assert_eq!(step.rest[2].of, super::after("a"));
+    } else {
+        panic!("expected Resident");
+    }
+
+    // `keeps_eval_ids` checks ALL inert IDs: dropping any single inert ID fails!
+    assert!(pending.keeps_eval_ids(&all_ids));
+    for drop_idx in 0..all_ids.len() {
+        let mut subset = all_ids.clone();
+        subset.remove(drop_idx);
+        assert!(
+            !pending.keeps_eval_ids(&subset),
+            "dropping eval id at index {drop_idx} must fail keeps()"
+        );
+    }
+
+    let materialized = pending
+        .materialize(|_, _| panic!("resident"))
+        .expect("materialize");
+    let PreparedOutcome::Projected(proj) = materialized.outcome else {
+        panic!("expected Projected");
+    };
+    assert_eq!(proj.evaluations, base_proj.evaluations);
+    assert_eq!(proj.losses, base_proj.losses);
+}

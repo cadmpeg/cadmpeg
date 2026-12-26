@@ -502,6 +502,23 @@ fn scale_center(record: &records::Feature) -> Option<Locus> {
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
+    let stored = reader.body_selection().cloned();
+    let scale = classify(reader.record) == Some(FeatureClass::Scale);
+    let motion = reader.context.read.body_motion(reader.record);
+    if let Some(motion) = motion.filter(|_| !scale) {
+        let (transformation, mode) = super::body_move::motion(&mut reader, motion);
+        let stated = body_copies(reader.record);
+        if stated.is_some_and(|stated| stated != motion.copies.unwrap_or(0)) {
+            reader.configuration_conflict();
+        }
+        return FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            bodies: reader.bodies(stored.as_ref()),
+            transformation,
+            mode: Some(mode),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     let mode = match body_copies(reader.record) {
         Some(0) => Some(TransformMode::Move),
         Some(count) => {
@@ -517,8 +534,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None => None,
     };
-    let stored = reader.body_selection().cloned();
-    let step = if classify(reader.record) == Some(FeatureClass::Scale) {
+    let step = if scale {
         let center = scale_center(reader.record);
         match &center {
             None => reader.unread("the center of a scale"),

@@ -709,3 +709,39 @@ fn an_endpoint_just_below_the_seam_starts_the_arc_at_zero() {
         Some([0.0, std::f64::consts::TAU])
     );
 }
+
+#[test]
+fn orients_reversed_nonperiodic_nurbs_edges_within_stored_sample_tolerance() {
+    let mut nurbs = nurbs_curve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    );
+    assert_eq!(
+        with_service_context(|ctx| orient_nonperiodic_nurbs_edge_carrier(
+            ctx,
+            &mut nurbs,
+            [[1.0e-6, 0.0, 0.0], [2.0 - 1.0e-6, 0.0, 0.0]]
+        ))
+        .expect("orient quadratic NURBS within stored-sample tolerance"),
+        Some([0.0, 1.0])
+    );
+    assert_eq!(evaluated(&nurbs, 0.0), [0.0, 0.0, 0.0]);
+    assert_eq!(evaluated(&nurbs, 1.0), [2.0, 0.0, 0.0]);
+
+    assert_eq!(
+        with_service_context(|ctx| orient_nonperiodic_nurbs_edge_carrier(
+            ctx,
+            &mut nurbs,
+            [[0.0, 0.0, 0.0], [2.0, 0.1, 0.0]]
+        ))
+        .expect("refuse mismatched quadratic NURBS"),
+        None
+    );
+}

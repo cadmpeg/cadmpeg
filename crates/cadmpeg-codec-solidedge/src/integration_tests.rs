@@ -9,6 +9,7 @@ mod standalone_profiles;
 mod edges;
 mod embedded_documents;
 
+mod body_owners;
 mod body_targets;
 mod family_assemblies;
 
