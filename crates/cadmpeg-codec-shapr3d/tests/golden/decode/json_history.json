@@ -62,7 +62,7 @@
                 },
                 "profile": {
                   "at": {
-                    "kind": "input"
+                    "kind": "current"
                   },
                   "picks": {
                     "kind": "named",
@@ -76,6 +76,10 @@
                               1
                             ]
                           }
+                        },
+                        "resolution": {
+                          "kind": "unresolved",
+                          "reason": "not_found"
                         },
                         "target": {
                           "kind": "native",
@@ -1968,7 +1972,7 @@
             "namespace": "shapr3d"
           }
         },
-        "message": "Extrude step `20` profile keeps native HistoryNames references",
+        "message": "Extrude step `20` keeps 1 unresolved profile reference(s)",
         "severity": "warning"
       },
       {

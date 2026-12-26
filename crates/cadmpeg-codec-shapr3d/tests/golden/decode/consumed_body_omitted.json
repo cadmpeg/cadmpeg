@@ -31,7 +31,15 @@
               "kind": "native",
               "value": {
                 "kind": "shapr3d:CustomCreate",
-                "native_options": {},
+                "native_options": {
+                  "shapr3d:output_state": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "partially_consumed"
+                    }
+                  }
+                },
                 "source_settings": {
                   "shapr3d:step_version": {
                     "kind": "integer",

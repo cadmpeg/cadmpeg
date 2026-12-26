@@ -2301,6 +2301,30 @@
         },
         "message": "ConstraintConcentricCirclesOrArcs row cc1 in sketch 00000000000000000000000000000001: concentric constraint kept native",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.constraint-unverified",
+            "kind": "feature_history_retained",
+            "namespace": "shapr3d"
+          }
+        },
+        "message": "ConstraintMidpointOnLine row mp1 in sketch 00000000000000000000000000000001: legacy table layout and semantics are not established",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "sketch.constraint-unverified",
+            "kind": "feature_history_retained",
+            "namespace": "shapr3d"
+          }
+        },
+        "message": "ConstraintTangentLineAndLine row tl1 in sketch 00000000000000000000000000000001: legacy table layout and semantics are not established",
+        "severity": "warning"
       }
     ],
     "notes": [],

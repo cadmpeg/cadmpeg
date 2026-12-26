@@ -62,7 +62,7 @@
                 },
                 "profile": {
                   "at": {
-                    "kind": "input"
+                    "kind": "current"
                   },
                   "picks": {
                     "kind": "named",
@@ -77,6 +77,12 @@
                             ]
                           }
                         },
+                        "resolved": [
+                          {
+                            "kind": "face",
+                            "value": "shapr3d:p500:face#6"
+                          }
+                        ],
                         "target": {
                           "kind": "native",
                           "value": {}
@@ -2089,19 +2095,7 @@
             "namespace": "shapr3d"
           }
         },
-        "message": "expression node 201 on distance uses arithmetic AST operations pending wider verification",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.reference-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "shapr3d"
-          }
-        },
-        "message": "Extrude step `20` profile keeps native HistoryNames references",
+        "message": "expression node 201 on distance uses arithmetic operations whose full edge-case rules are not established",
         "severity": "warning"
       }
     ],
