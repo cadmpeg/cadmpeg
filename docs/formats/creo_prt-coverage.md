@@ -1323,3 +1323,21 @@ loop, and complete sample paths supply loop chart polygons when start-vertex
 polygons are degenerate. Synthetic coverage checks the curve and both chart
 pcurves, refuses a mismatched sample and an incomplete chart path, and checks
 the NURBS two-edge classification.
+
+## Complete cone, torus, and sphere rows
+
+The complete row reader supplies each cone apex, signed axis, reference
+direction, and half angle, and each torus or sphere centre, frame, and radii.
+One scalar lane reads the envelope, frame, and suffix. The same reader owns
+bounded inline cones and named first instances. A complete named local-system
+close preserves subsequent positional rows in a counted surface array.
+Complete type-26 rows supply their own carriers in round features; other
+round-family admission rules remain in force.
+
+Synthetic bytes cover all three kinds, negative cone angles and axial limits,
+scalar replacements, bounded repeats, complete named frames, and the next
+counted row. Refusal cases cover missing fields and closes, malformed
+references, invalid frames, domains, radii and angles, nonfinite values, and
+inconsistent extents. Exact extents incur no assumption note. An admitted
+shortened extent charges `geometry.revolved-row-extent-assumed`; GS-4066 tracks
+the unresolved shortening rule. Tests check both paths at decode.

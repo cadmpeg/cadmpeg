@@ -15,7 +15,8 @@ use crate::container::ContainerScan;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::surface::cylinder_frame_readers::CylinderRotationFrame;
-use crate::surface::SurfaceParameterRecord;
+use crate::surface::revolution::complete_rows;
+use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
 use crate::vecmath::{dot, local_system_lanes};
@@ -564,6 +565,35 @@ pub(in super::super) fn frame_places_plane(
         && dot(offset, normal).abs() <= EPS_PROTOTYPE_AGREEMENT * scale
 }
 
+fn first_instance_parameter<'a>(
+    scan: &'a ContainerScan<'_>,
+    row: &crate::surface::SurfaceRow,
+) -> Option<&'a SurfaceParameterRecord> {
+    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
+        .filter(|parameter| parameter.offset == row.offset)
+}
+
+fn complete_named_carrier<T>(
+    scan: &ContainerScan<'_>,
+    row: &crate::surface::SurfaceRow,
+    record: &SurfacePrototypeRecord,
+    read: fn(Option<&SurfaceParameterRecord>, &SurfacePrototypeRecord) -> Option<T>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<T> {
+    let parameter = first_instance_parameter(scan, row);
+    let stated = scan
+        .surfaces
+        .parameters
+        .iter()
+        .any(|candidate| candidate.surface_id == row.id);
+    (parameter.is_some() || !stated).then_some(())?;
+    let carrier = read(parameter, record)?;
+    if complete_rows::named_extent_assumed(row.kind, parameter, record) {
+        losses.push(complete_rows::extent_assumed_note(row.id, row.offset));
+    }
+    Some(carrier)
+}
+
 pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -652,32 +682,44 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 ))
             }
             SupportedPrototype::Torus(_) => {
-                let Some((origin, axis, reference)) =
-                    prototype_analytic_local_frame(ctx, record, row.id, losses)?
-                else {
-                    continue;
+                let parameter = first_instance_parameter(scan, row);
+                let complete =
+                    complete_named_carrier(scan, row, record, complete_rows::named_torus, losses);
+                let (origin, axis, reference, radius1, radius2) = if let Some(frame) = complete {
+                    (
+                        frame.frame().origin(),
+                        frame.frame().axis(),
+                        frame.frame().ref_direction(),
+                        frame.major_radius().get(),
+                        frame.minor_radius().get(),
+                    )
+                } else {
+                    let Some((origin, axis, reference)) =
+                        prototype_analytic_local_frame(ctx, record, row.id, losses)?
+                    else {
+                        continue;
+                    };
+                    let prototype_radii = match (
+                        prototype_scalar(record, "radius1")
+                            .filter(|radius| radius.is_finite() && *radius >= 0.0),
+                        prototype_scalar(record, "radius2")
+                            .filter(|radius| radius.is_finite() && *radius > 0.0),
+                    ) {
+                        (Some(radius1), Some(radius2)) => Some([radius1, radius2]),
+                        _ => None,
+                    };
+                    let radii = parameter
+                        .and_then(SurfaceParameterRecord::torus_radius_overrides)
+                        .map(|overrides| [overrides.radius1, overrides.radius2])
+                        .or(prototype_radii);
+                    let Some([radius1, radius2]) = radii else {
+                        continue;
+                    };
+                    (origin, axis, reference, radius1, radius2)
                 };
                 let point = Point3::from(origin);
                 let axis = Vector3::from(axis);
                 let reference = Vector3::from(reference);
-                let prototype_radii = match (
-                    prototype_scalar(record, "radius1")
-                        .filter(|radius| radius.is_finite() && *radius >= 0.0),
-                    prototype_scalar(record, "radius2")
-                        .filter(|radius| radius.is_finite() && *radius > 0.0),
-                ) {
-                    (Some(radius1), Some(radius2)) => Some([radius1, radius2]),
-                    _ => None,
-                };
-                let radii =
-                    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
-                        .filter(|parameter| parameter.offset == row.offset)
-                        .and_then(SurfaceParameterRecord::torus_radius_overrides)
-                        .map(|overrides| [overrides.radius1, overrides.radius2])
-                        .or(prototype_radii);
-                let Some([radius1, radius2]) = radii else {
-                    continue;
-                };
                 if radius1 == 0.0 {
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
                         match cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
@@ -699,13 +741,9 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                let Some(frame) =
-                    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
-                        .filter(|parameter| parameter.offset == row.offset)
-                        .and_then(|parameter| {
-                            crate::surface::revolution::named_cone_frame(parameter, record)
-                        })
-                        .or_else(|| crate::surface::prototype_cone_frame(record))
+                let complete =
+                    complete_named_carrier(scan, row, record, complete_rows::named_cone, losses);
+                let Some(frame) = complete.or_else(|| crate::surface::prototype_cone_frame(record))
                 else {
                     continue;
                 };

@@ -908,9 +908,11 @@ pub(crate) fn project(
                 },
             );
             if !settled.is_empty() {
-                let noted = ops::operand_note(&typed.unread);
+                let before = ops::merge_unread(&typed.unread, &typed.configured_unread);
+                let after = ops::merge_unread(&unread, &typed.configured_unread);
+                let noted = ops::operand_note(&before);
                 losses.retain(|loss| Some(loss) != noted.as_ref());
-                losses.extend(ops::operand_note(&unread));
+                losses.extend(ops::operand_note(&after));
                 inferred.extend(
                     settled
                         .into_iter()
