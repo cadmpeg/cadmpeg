@@ -870,29 +870,22 @@ impl RetentionAdmissionState {
         if self.raw_curves.get(&id).is_some_and(|old| **old == curve) {
             return;
         }
-        if let Some(old) = self
-            .localized_curves
-            .get(&id)
-            .or_else(|| self.raw_curves.get(&id))
-            .cloned()
-        {
+        if let Some(old) = self.localized_curves.get(&id).cloned() {
             self.unlink_curve_construction(&id, &old);
         }
         self.link_curve_construction(&id, &curve);
         let arc = Arc::new(curve);
         self.raw_curves.insert(id.clone(), Arc::clone(&arc));
+        self.localized_curves.insert(id.clone(), arc);
         if self.subset_shifts.contains_key(&id) {
             self.dirty_subset_owners.insert(id.clone());
-        } else {
-            self.localized_curves.insert(id.clone(), arc);
         }
         self.invalidate_edges_for_curve(&id);
     }
 
     pub(crate) fn remove_curve(&mut self, id: &CurveId) {
-        let old_effective = self.localized_curves.remove(id);
-        let old_raw = self.raw_curves.remove(id);
-        if let Some(old) = old_effective.or(old_raw) {
+        self.raw_curves.remove(id);
+        if let Some(old) = self.localized_curves.remove(id) {
             self.unlink_curve_construction(id, &old);
             self.invalidate_edges_for_curve(id);
         }
@@ -2948,5 +2941,69 @@ mod tests {
                 .endpoints(),
             [0.0, 2.0]
         );
+    }
+
+    #[test]
+    fn attached_subset_curve_upserted_after_subset_proc_does_not_double_link_admits_tracker() {
+        let curve_id = CurveId::mint("f3d:brep:curve#attached-sub").unwrap();
+        let proc_id = ProceduralCurveId::mint("f3d:brep:proc#attached-sub").unwrap();
+
+        let sub_proc = ProceduralCurve::new(
+            proc_id.clone(),
+            json::from_value(cadmpeg_core::json!({
+                "kind": "subset",
+                "source": "f3d:brep:curve#base",
+                "parameter_range": [0.0, 2.0],
+                "sense": false
+            }))
+            .unwrap(),
+        );
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![-2.0, -2.0, 0.0, 0.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        let attached_curve = Curve {
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id.clone(),
+                cache: Some(SolvedCurveGeometry::Nurbs(nurbs.clone())),
+            },
+            parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
+            source_object: None,
+        };
+
+        // Case 1: procedural subset registered BEFORE attached curve is upserted.
+        let mut state = RetentionAdmissionState::new(Tolerances::default());
+        state.upsert_procedural_curve(Some(curve_id.clone()), sub_proc.clone());
+        state.upsert_curve(attached_curve.clone());
+        state.localize_dirty_subsets().unwrap();
+        assert_eq!(state.admits_tracker().validate(), Ok(()));
+        assert_eq!(
+            state
+                .localized_curve(&curve_id)
+                .unwrap()
+                .parameter_range
+                .unwrap()
+                .endpoints(),
+            [0.0, 2.0]
+        );
+
+        // Case 2: existing Solved curve updated to attached Procedural while subset_shifts holds it.
+        let mut state2 = RetentionAdmissionState::new(Tolerances::default());
+        let solved_curve = Curve {
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
+            source_object: None,
+        };
+        state2.upsert_curve(solved_curve);
+        state2.upsert_procedural_curve(Some(curve_id.clone()), sub_proc);
+        state2.upsert_curve(attached_curve);
+        state2.localize_dirty_subsets().unwrap();
+        assert_eq!(state2.admits_tracker().validate(), Ok(()));
     }
 }
