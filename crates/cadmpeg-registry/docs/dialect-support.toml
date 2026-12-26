@@ -1569,3 +1569,62 @@ refusal = "no-framing-grammar"
 reason = """
 `vwx:unknown` means no Vectorworks outer document header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# 3dxml
+# --------------------------------------------------------------------------
+
+[format.3dxml]
+level = 0
+scored = ["3dxml:archive", "3dxml:xml"]
+
+[[support]]
+dialect = "3dxml:archive"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+
+[[support]]
+dialect = "3dxml:xml"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+
+[[support]]
+dialect = "3dxml:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
+`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
+forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# skp
+# --------------------------------------------------------------------------
+
+[format.skp]
+level = 0
+scored = ["skp:classic", "skp:vff"]
+
+[[support]]
+dialect = "skp:classic"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, preamble, GUID, saved path, timestamp, CVersionMap, and CDib PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:vff"
+read = "detected"
+write = "none"
+reason = "Content detection, VFF header and embedded ZIP container inspection, meta/meta.dat TLV metadata, model.dat section counting, PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`skp:unknown` means no SketchUp classic or VFF identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
