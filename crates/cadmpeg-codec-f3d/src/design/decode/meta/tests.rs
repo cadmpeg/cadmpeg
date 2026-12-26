@@ -449,7 +449,18 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
         };
         let decoded = with_scan(&archive(&bulk), decode_component_naming_spaces)
             .expect("definition selects the local namespace");
-        assert_eq!(decoded.reference_contexts, 1);
+        assert_eq!(
+            decoded.reference_contexts,
+            crate::loss::named_records::NamedRecords::from_iter([
+                "component 17 of FusionAssetName[Active]/Design1/BulkStream.dat"
+            ])
+        );
+        assert_eq!(
+            crate::design::decode::components::reference_contexts_loss(&decoded.reference_contexts)
+                .unwrap()
+                .code,
+            crate::loss::F3dLossCode::ComponentReferenceContextAssumed.kind()
+        );
         let spaces = decoded.spaces;
         assert_eq!(spaces.len(), 1);
         assert_eq!(spaces[0].context_uuid.as_str(), CONTEXT_UUID);
@@ -568,7 +579,13 @@ fn unbound_component_entity_is_tolerated_and_reported() {
     let decoded = with_scan(&archive(&[]), decode_component_naming_spaces)
         .expect("an unbound component entity is tolerated");
     assert!(decoded.spaces.is_empty());
-    assert_eq!(decoded.unbound, 1);
+    assert_eq!(decoded.unbound.count(), 1);
+    assert_eq!(
+        crate::design::decode::components::unbound_naming_spaces_loss(&decoded.unbound)
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.kind()
+    );
 }
 
 #[test]

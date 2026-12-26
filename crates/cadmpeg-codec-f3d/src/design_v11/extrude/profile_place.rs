@@ -3,16 +3,24 @@
 //! another component (f3d.md §3.1).
 
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickContext, Picked, Picks, Witness,
+};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
-use super::super::read::ProfileReach;
+use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
@@ -48,6 +56,96 @@ pub(super) fn state(
     };
     if let Some(context) = place(&reach, HOLDER, native_options, source) {
         reached(profile, &context);
+    }
+}
+
+/// The record that names `pick`.
+fn picked_record(pick: &Picked) -> Option<u32> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    let [record] = values.as_slice() else {
+        return None;
+    };
+    u32::try_from(*record).ok()
+}
+
+/// The witness of `face`, whose plane has the outward normal of the face.
+fn outward_witness(face: &DesignInputEntity) -> Witness {
+    let mut witness = face.witness.clone();
+    if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
+        if face.reversed {
+            *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
+        }
+    }
+    witness
+}
+
+/// State the faces of another component that the picks of `profile` select: the
+/// occurrence that holds them, and their outward surfaces in its frame. Returns whether
+/// each pick has one.
+pub(super) fn state_faces(
+    profile: &mut OrderedSelection,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> bool {
+    let faces = source.scope.extrude_profile_faces();
+    let Some(first) = faces.first() else {
+        return false;
+    };
+    let Some(LimitReach {
+        context,
+        placement,
+        own_confirmed,
+    }) = source.read.profile_face_reach(first, source.component)
+    else {
+        return false;
+    };
+    let picks = named(profile)
+        .iter()
+        .map(|pick| {
+            let record = picked_record(pick)?;
+            let face = faces.iter().find(|face| face.record_index == record)?;
+            Some(Picked {
+                context: context.clone(),
+                witness: Some(outward_witness(&face.face)),
+                ..pick.clone()
+            })
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(members) = picks.and_then(|picks| Members::new(picks).ok()) else {
+        return false;
+    };
+    profile.picks = Picks::Named(members);
+    let slots = faces.iter().map(|face| face.face.slot).collect::<Vec<_>>();
+    source.assume(
+        F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
+        format_args!(
+            "the profile selects the faces {slots:?} of state {} of BREP stream {} by the persistent names of its recipes; they lie in another component (DR-335)",
+            first.state_id, first.brep_source
+        ),
+    );
+    let Some(picked) = first.target.placement_in(&first.own) else {
+        source.unread.push(HOLDER);
+        return true;
+    };
+    if own_confirmed && placement.is_some_and(|present| agree(present, picked)) {
+        return true;
+    }
+    if !own_confirmed || !state_placement(picked, native_options, source) {
+        source.unread.push(HOLDER);
+    }
+    true
+}
+
+/// Charge the profile whose faces in another component [`state_faces`] does not
+/// state.
+pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNote>) {
+    if !source.scope.extrude_profile_faces().is_empty() {
+        losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
+            source.feature
+        )));
     }
 }
 
@@ -152,10 +250,23 @@ fn place(
     {
         return None;
     }
-    let rigid = reach.picked.is_proper_rigid();
-    let Some(placement) = rigid.then(|| frame(reach.picked)).flatten() else {
+    if !state_placement(reach.picked, native_options, source) {
         source.unread.push(holder);
         return None;
+    }
+    Some(reach.context.clone())
+}
+
+/// Keep the placement `picked` of the component of the profile at the pick.
+/// Returns whether it is rigid; no other one is kept.
+fn state_placement(
+    picked: Transform,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> bool {
+    let rigid = picked.is_proper_rigid();
+    let Some(placement) = rigid.then(|| frame(picked)).flatten() else {
+        return false;
     };
     source
         .unread
@@ -164,7 +275,7 @@ fn place(
         cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
         NativeOption::Frame(placement),
     );
-    Some(reach.context.clone())
+    true
 }
 
 fn reached(selection: &mut OrderedSelection, context: &PickContext) {

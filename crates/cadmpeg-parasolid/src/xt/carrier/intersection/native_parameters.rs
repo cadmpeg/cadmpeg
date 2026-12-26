@@ -269,13 +269,15 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
 ) -> Result<Vec<SolvedChartBatchItem>, ResourceLimit> {
     let mut results = Vec::new();
     let shared_projections = crate::xt::carrier::geometry_work::projections::Projections::current();
-    let start_serial = if workers > 1 && items.len() >= 4 && !budget.exhausted() {
+    let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
         let ctx = budget.ctx;
         let remaining = budget.remaining();
+        let batch_workers = workers.min(items.len() / 2).max(1);
         let work_pool = Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
-            remaining, workers,
+            remaining,
+            batch_workers,
         ));
-        let forks = ctx.fork_each(workers, items, |fork_ctx, item| {
+        let forks = ctx.fork_each(batch_workers, items, |fork_ctx, item| {
             let Some((supports, chart)) = supports_and_chart(item) else {
                 return Some(ForkPointChartSolve {
                     parameters: None,

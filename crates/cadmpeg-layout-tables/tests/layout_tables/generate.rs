@@ -274,6 +274,7 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("iges", "crates/cadmpeg-codec-iges/src/layout.rs"),
     ("inventor", "crates/cadmpeg-codec-inventor/src/layout.rs"),
     ("ironcad", "crates/cadmpeg-codec-ironcad/src/layout.rs"),
+    ("jt", "crates/cadmpeg-jt/src/layout.rs"),
     ("nx", "crates/cadmpeg-codec-nx/src/layout.rs"),
     ("parasolid", "crates/cadmpeg-parasolid/src/layout.rs"),
     (

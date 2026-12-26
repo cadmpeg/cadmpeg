@@ -131,6 +131,7 @@ impl Serialize for DesignParameterScope {
                 "extrude_target_words",
                 extrude.extrude_target_words.as_ref()
             );
+            emit_opt!("extrude_walls", extrude.extrude_walls.as_ref());
             emit_opt!(
                 "fixed_extrude_parameters",
                 extrude.fixed_extrude_parameters.as_ref()
@@ -150,6 +151,7 @@ impl Serialize for DesignParameterScope {
                 extrude.extrude_opposed_normal.as_ref()
             );
             emit_some!("extrude_profile_places", extrude.extrude_profile_places);
+            emit_some!("extrude_profile_faces", extrude.extrude_profile_faces);
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {

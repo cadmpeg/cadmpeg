@@ -2223,7 +2223,6 @@ fn try_decode_standard_populations<'a>(
         typed.sphere,
         typed.torus,
     )));
-    crate::assemble::insert_unresolved_carrier_loss(&merged.ir, &mut merged.report.losses);
     Ok(Some(merged))
 }
 

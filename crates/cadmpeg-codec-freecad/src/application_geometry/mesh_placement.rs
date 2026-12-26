@@ -104,6 +104,11 @@ pub(crate) fn project(
         .filter(|property| property.name == "Placement")
         .map(|property| (property.owner.as_str(), property))
         .collect::<HashMap<_, _>>();
+    let shape_owners = properties
+        .iter()
+        .filter(|property| property.name == "Shape")
+        .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
     let allowance = records
         .len()
         .checked_add(ir.model.occurrences.len())
@@ -139,8 +144,18 @@ pub(crate) fn project(
         };
         let own_placement = match placements.get(property.owner.as_str()).copied() {
             None => Some(Transform::identity()),
-            Some(placement) => crate::placement::placement_matrix_unreported(placement)
-                .map(crate::native::frame::FiniteFrame::transform),
+            Some(placement) => crate::placement::own_placement_matrix(placement)
+                .ok()
+                .and_then(|frame| match frame {
+                    Some(frame) => Some(frame.transform()),
+                    None if !shape_owners.contains(property.owner.as_str()) => {
+                        Some(Transform::identity())
+                    }
+                    None => scene
+                        .own_occurrences
+                        .get(property.owner.as_str())
+                        .and_then(|occurrence| occurrence.transform),
+                }),
         };
         let transform = match scene.own_occurrences.get(property.owner.as_str()).copied() {
             Some(occurrence) => world_transform(

@@ -2231,10 +2231,14 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = super::geometry_work::projections::Projections::current();
     for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
-        let forks = match (workers > 1 && batch.len() > 1).then(&ahead).flatten() {
+        let batch_workers = workers.min(batch.len() / 2);
+        let forks = match (batch_workers > 1 && batch.len() >= 8)
+            .then(&ahead)
+            .flatten()
+        {
             Some(inputs) => {
                 let batch_grids = &*grids;
-                ctx.fork_each(workers, batch, |fork, task| {
+                ctx.fork_each(batch_workers, batch, |fork, task| {
                     super::geometry_work::projections::Projections::scoped(
                         projections.as_ref(),
                         || speculate(fork, &inputs, batch_grids, task),
@@ -2542,7 +2546,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             }
         }
 
-        if launch.len() <= 1 {
+        if launch.len() < 4 {
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2561,7 +2565,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
         let batch_grids = &*grids;
         let forks = ctx.fork_each_with(
             cadmpeg_core::decode::ForkOptions {
-                workers,
+                workers: workers.min(launch.len()),
                 max_inflight_weight: None,
             },
             &launch,
@@ -5096,7 +5100,8 @@ fn measure_departures(
         done += 1;
     }
     let rest = &mut statements[done..];
-    if rest.len() <= 2 || schedule.workers <= 1 {
+    let min_parallel = if started.is_none() { 8 } else { 4 };
+    if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
             statement.finish(index, budget)?;
         }

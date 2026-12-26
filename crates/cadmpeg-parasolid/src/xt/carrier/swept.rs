@@ -3,15 +3,24 @@
 
 use super::geometry_work::GeometryWorkBudget;
 use super::offset::{model_surface_foot, refine_offset_surface_parameters_with_index_and_budget};
+use crate::precision::MM_PER_METRE;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
+use cadmpeg_ir::eval::{
+    curve_second_derivative_solved, curve_tangent_solved, finite_or_refusal,
+    model_curve_point_by_id, nurbs_curve_parameter_domain,
+};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3};
+
+/// The `SWEPT_SURF` scale, in metres, of a section without curvature.
+const STRAIGHT_SECTION_SCALE: f64 = 1.0e4;
+
+const SCALE_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn swept_surface_parameters_with_index_and_budget(
     index: &ModelIndex<'_>,
@@ -70,6 +79,67 @@ pub(super) fn swept_surface_parameters_with_index_and_budget(
         fit_tolerance,
         geometry_budget,
     )
+}
+
+/// Whether a `SWEPT_SURF` scale, in metres, is the least curvature radius of
+/// its section (`parasolid.md` §6.1).
+pub(crate) fn scale_is_section_radius(
+    admission: EvaluationAdmission<'_, '_>,
+    section: &SolvedCurveGeometry,
+    scale: f64,
+) -> Result<bool, ResourceLimit> {
+    let samples = match section {
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_) => vec![vec![0.0]],
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
+                return Ok(false);
+            };
+            let [start, end] = domain.endpoints();
+            let span_midpoints = nurbs
+                .knots()
+                .windows(2)
+                .filter(|span| start <= span[0] && span[0] < span[1] && span[1] <= end)
+                .map(|span| span[0].midpoint(span[1]))
+                .collect();
+            vec![span_midpoints, vec![start, end]]
+        }
+        _ => return Ok(false),
+    };
+    let scale = scale * MM_PER_METRE;
+    'samples: for parameters in samples {
+        let mut least = STRAIGHT_SECTION_SCALE * MM_PER_METRE;
+        for parameter in parameters {
+            let Some(radius) = curvature_radius(admission, section, parameter)? else {
+                continue 'samples;
+            };
+            least = least.min(radius);
+        }
+        if (scale - least).abs() <= SCALE_RELATIVE_TOLERANCE * least {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn curvature_radius(
+    admission: EvaluationAdmission<'_, '_>,
+    curve: &SolvedCurveGeometry,
+    parameter: f64,
+) -> Result<Option<f64>, ResourceLimit> {
+    let Some(first) = finite_or_refusal(curve_tangent_solved(admission, curve, parameter))? else {
+        return Ok(None);
+    };
+    let Some(second) =
+        finite_or_refusal(curve_second_derivative_solved(admission, curve, parameter))?
+    else {
+        return Ok(None);
+    };
+    let (first, second) = (first.get(), second.get());
+    let speed = first.norm();
+    let radius = speed * speed * speed / first.cross(second).norm();
+    Ok((!radius.is_nan()).then_some(radius))
 }
 
 #[cfg(test)]

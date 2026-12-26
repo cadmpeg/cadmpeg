@@ -32,7 +32,7 @@ pub mod offset;
 pub mod pcurves;
 pub(crate) mod polyline;
 pub mod support_uv;
-mod swept;
+pub(crate) mod swept;
 
 use std::collections::BTreeMap;
 

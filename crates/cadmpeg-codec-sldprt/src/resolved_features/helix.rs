@@ -74,9 +74,15 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_display_length(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
+            // A helix of a pitch and turns shows no height: its height is the pitch times
+            // the turns, and gives the sense of the axis alone.
+            let rise = parameters.get("D3").or_else(|| {
+                let cylinder = !parameters.contains_key("D6");
+                parameters.get("D4").filter(|_| cylinder)
+            });
+            let rise = parse_dimension_display_length(rise?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
             Some((rise, turns, angle))
         })() else {
@@ -905,6 +911,100 @@ mod tests {
             &multiplicities,
             &distinct,
         )
+    }
+
+    fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
+        let mut payload = vec![0; 16];
+        payload.extend(interpolating_helix_stream(65));
+        let record = crate::records::Feature {
+            id: "coil".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: crate::records::FeatureSource::from_value(9),
+            ordinal: 9,
+            name: "Coil".into(),
+            kind: "Helix/Spiral".into(),
+            input_class: Some("moHelix_c".into()),
+            suppressed: false,
+            parameters: dimensions
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
+                        (*value).to_owned(),
+                    )
+                })
+                .collect(),
+            dimension_properties: std::collections::BTreeMap::new(),
+            properties: std::collections::BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let history = crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![record],
+        };
+        (payload, history)
+    }
+
+    fn lane_of(payload: Vec<u8>) -> crate::records::FeatureInputLane {
+        crate::records::FeatureInputLane {
+            id: "lane#1".into(),
+            configuration: None,
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![crate::records::FeatureInputName {
+                id: "name:coil".into(),
+                parent: "lane#1".into(),
+                ordinal: 0,
+                offset: 0,
+                object_id: crate::records::ObjectId::from_value(9),
+                value: "Coil".into(),
+            }],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    }
+
+    /// A helix of a pitch and turns shows no height.
+    #[test]
+    fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
+        for (dimensions, fits) in [
+            (&[("D4", "5"), ("D5", "2"), ("D7", "0°")][..], true),
+            (
+                &[("D4", "5"), ("D5", "2"), ("D6", "3°"), ("D7", "0°")][..],
+                false,
+            ),
+            (&[("D5", "2"), ("D7", "0°")][..], false),
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let radius = read.get("coil").map(|fit| fit.radius.get());
+            assert_eq!(
+                radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+                fits
+            );
+        }
     }
 
     #[test]

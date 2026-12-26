@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -252,6 +252,43 @@ fn display_points_select_the_long_arc_of_a_coaxial_circle() {
     assert!((high - low - 0.75 * TAU).abs() < 1.0e-9);
     let middle = points(&ir)[20];
     assert!(middle.x < 0.0);
+}
+
+/// An edge between two sides of one sphere, through points at `height` over
+/// the plane of the great circle.
+fn seam(height: impl Fn(f64) -> f64) -> CadIr {
+    let arc = (0..=8)
+        .map(|step| {
+            let part = f64::from(step) / 8.0;
+            let (angle, z) = (0.5 * TAU * part, height(part));
+            let reach = (25.0 - z * z).sqrt();
+            Point3::new(reach * angle.cos(), reach * angle.sin(), z)
+        })
+        .collect::<Vec<_>>();
+    let sphere = || {
+        SolvedSurfaceGeometry::Sphere(SphereSurface::try_new(ORIGIN, Z, X, 5.0).expect("sphere"))
+    };
+    edge_between([sphere(), sphere()], &arc, true)
+}
+
+#[test]
+fn the_seam_of_one_sphere_is_a_great_circle() {
+    let mut ir = seam(|_| 0.0);
+    assert!(complete(&mut ir).is_empty());
+    let (curve, [low, high]) = curve(&ir);
+    let SolvedCurveGeometry::Circle(circle) = curve else {
+        panic!("the seam is a circle");
+    };
+    assert_eq!(circle.center().get(), ORIGIN);
+    assert_eq!(circle.radius().get(), 5.0);
+    assert!((high - low - 0.5 * TAU).abs() < 1.0e-9);
+}
+
+#[test]
+fn a_seam_off_the_great_circle_is_no_circle() {
+    let mut ir = seam(|part| 0.1 * (TAU * part).sin());
+    complete(&mut ir);
+    assert!(!matches!(curve(&ir).0, SolvedCurveGeometry::Circle(_)));
 }
 
 #[test]

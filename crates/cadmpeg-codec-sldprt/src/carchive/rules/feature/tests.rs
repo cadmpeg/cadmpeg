@@ -1,11 +1,13 @@
 //! Byte-level tests of the feature rules.
 
 mod bend_table;
+mod plane_geometry;
 mod shell;
 mod surface_extension;
 
 mod bounding_box_bodies;
 mod cut_list;
+mod table_pattern;
 
 #[test]
 fn a_temporary_axis_reference_names_the_feature_of_its_component() {
@@ -55,5 +57,17 @@ fn a_temporary_axis_in_a_context_names_no_feature_of_the_part() {
             let named = pattern::own_turned_axis(reader, 10, &axis);
             assert_eq!(named.is_some(), known);
         }
+    });
+}
+
+#[test]
+fn an_imported_graphics_feature_holds_its_mesh() {
+    use super::note_imported_mesh;
+    use crate::carchive::reader::{MeshSource, V};
+
+    crate::test_support::carchive::read_with(&[0; 8], None, |reader| {
+        note_imported_mesh(reader, &V::map([("oid", V::from(26_u32))]));
+        note_imported_mesh(reader, &V::None);
+        assert_eq!(reader.mesh_sources, [(26, MeshSource::Held)]);
     });
 }
