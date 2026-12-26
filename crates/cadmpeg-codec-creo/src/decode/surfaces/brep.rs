@@ -1619,31 +1619,6 @@ fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
     }
 }
 
-fn model_typed_nonlinear_curve_ids(
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> BTreeSet<u32> {
-    let mut ids = BTreeSet::new();
-    for curve in &ir.geometry.curves {
-        let Some(id) = curve
-            .id
-            .as_str()
-            .strip_prefix("creo:visibgeom:curve#")
-            .and_then(|text| text.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if source_carriers
-            .curve_geometry(curve)
-            .solved()
-            .is_some_and(curve_geometry_is_typed_nonlinear)
-        {
-            ids.insert(id);
-        }
-    }
-    ids
-}
-
 fn scalar_values_agree(first: f64, second: f64) -> bool {
     if !first.is_finite() || !second.is_finite() {
         return false;
@@ -1678,7 +1653,6 @@ struct NativeCircleLoop {
 
 #[derive(Clone, Copy)]
 struct NativeCurveEvidence<'a> {
-    typed_nonlinear_curve_ids: &'a BTreeSet<u32>,
     model_curves: &'a [Curve],
     curve_positions: &'a NumberedIdentityPositions,
     source_carriers: &'a crate::decode::source_carriers::SourceUnitCarriers,
@@ -1689,6 +1663,12 @@ impl<'a> NativeCurveEvidence<'a> {
         self.curve_positions
             .unique(curve_id)
             .map(|position| &self.model_curves[position])
+    }
+
+    fn is_typed_nonlinear(&self, curve_id: u32) -> bool {
+        self.model_curve(curve_id)
+            .and_then(|curve| self.source_carriers.curve_geometry(curve).solved())
+            .is_some_and(curve_geometry_is_typed_nonlinear)
     }
 }
 
@@ -2746,11 +2726,10 @@ fn native_parameter_loop_polygons(
     if segments.len() < 3
         && (segments.len() != 2
             || lp.half_edges()[0].curve_id == lp.half_edges()[1].curve_id
-            || lp.half_edges().iter().any(|half_edge| {
-                !curve_evidence
-                    .typed_nonlinear_curve_ids
-                    .contains(&half_edge.curve_id)
-            })
+            || lp
+                .half_edges()
+                .iter()
+                .any(|half_edge| !curve_evidence.is_typed_nonlinear(half_edge.curve_id))
             || segments
                 .iter()
                 .any(|segment| parameter_points_agree(segment[0], segment[1])))
@@ -4262,7 +4241,6 @@ pub(in super::super) fn transfer_native_brep(
         boundary_curve_ids,
         legacy_nonvisible_face_reference_count,
     } = BrepFaceCandidateIndexes::from_scan(scan, &namespaces);
-    let typed_nonlinear_curve_ids = model_typed_nonlinear_curve_ids(ir, source_carriers);
     let mut diagnostics = BrepTransferDiagnostics {
         candidate_face_count: candidate_face_ids.len(),
         legacy_nonvisible_face_reference_count,
@@ -4340,7 +4318,6 @@ pub(in super::super) fn transfer_native_brep(
         }
         let surface = &ir.geometry.surfaces[face_surface];
         let curve_evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
             model_curves: &ir.geometry.curves,
             curve_positions: &model_curves,
             source_carriers,
@@ -4445,7 +4422,6 @@ pub(in super::super) fn transfer_native_brep(
             solved_vertices,
             &native_pcurves,
             NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                 model_curves: &ir.geometry.curves,
                 curve_positions: &model_curves,
                 source_carriers,
@@ -4688,9 +4664,9 @@ pub(in super::super) fn transfer_native_brep(
     );
     let mut exact_curves =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|item| item.id.as_str()));
-    let mut numbered_edges = NumberedIdentityPositions::new(
+    let mut numbered_edges = NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.edges.iter().map(|item| item.id.as_str()),
-        "creo:visibgeom:edge#",
+        &["creo:visibgeom:edge#", "creo:novisgeom:edge#"],
     );
     let mut exact_pcurves =
         ExactIdPositions::new(ir.geometry.pcurves.iter().map(|item| item.id.as_str()));
@@ -5149,7 +5125,6 @@ pub(in super::super) fn transfer_native_brep(
                                 &incidence,
                                 solved_vertices,
                                 NativeCurveEvidence {
-                                    typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                                     model_curves: &ir.geometry.curves,
                                     curve_positions: &numbered_curves,
                                     source_carriers,

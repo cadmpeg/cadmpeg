@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -77,7 +77,6 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         points.insert(id, [start[0], start[1], 0.0]);
         bindings.push((id, id, outer_ids[next]));
     }
-    let mut nonlinear = BTreeSet::new();
     for (hole, (center, radius)) in holes.iter().enumerate() {
         let first = 10 + 2 * u32::try_from(hole).expect("hole index");
         let [start, end] = [first, first + 1];
@@ -91,7 +90,6 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         points.insert(end, [center[0] - radius, center[1], 0.0]);
         bindings.push((first, start, end));
         bindings.push((first + 1, end, start));
-        nonlinear.extend([first, first + 1]);
     }
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -127,7 +125,6 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &nonlinear,
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
         )

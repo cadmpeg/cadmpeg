@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -125,7 +125,6 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("context");
-        let nonlinear = BTreeSet::from([5, 6, 11, 12]);
         let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let groups = partition(
             &ctx,
@@ -135,7 +134,6 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
             &vertices,
             &NativePcurveCandidates::new(),
             NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &nonlinear,
                 model_curves: &curves,
                 curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
@@ -247,7 +245,6 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
                 .map(|point| Point3::new(point[0], point[1], 0.0))
         })
         .collect();
-    let nonlinear = BTreeSet::from([1]);
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     for valid in [true, false] {
         if !valid {
@@ -255,7 +252,6 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
                 IncreasingParameterInterval::new([0.0, std::f64::consts::TAU]);
         }
         let evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &nonlinear,
             model_curves: &curves,
             curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
                 curves.iter().map(|curve| curve.id.as_str()),
@@ -412,7 +408,6 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("context");
-        let nonlinear = BTreeSet::from([4, 5, 6]);
         let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let groups = partition(
             &ctx,
@@ -422,7 +417,6 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
             &vertices,
             &NativePcurveCandidates::new(),
             NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &nonlinear,
                 model_curves: &curves,
                 curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
@@ -551,7 +545,6 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("context");
-    let nonlinear = BTreeSet::from([1, 5]);
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let groups = partition(
         &ctx,
@@ -561,7 +554,6 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
         &vertices_by_id,
         &NativePcurveCandidates::new(),
         NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &nonlinear,
             model_curves: &curves,
             curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
                 curves.iter().map(|curve| curve.id.as_str()),

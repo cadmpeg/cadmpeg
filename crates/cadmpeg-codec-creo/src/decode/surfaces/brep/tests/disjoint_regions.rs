@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -71,7 +71,6 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
         );
         let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let curve_evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &BTreeSet::new(),
             model_curves: &[],
             curve_positions: &curve_positions,
             source_carriers: &source_carriers,
@@ -223,9 +222,7 @@ fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let nonlinear = BTreeSet::new();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &nonlinear,
         model_curves: &curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -467,9 +464,7 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let nonlinear = BTreeSet::new();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &nonlinear,
         model_curves: &curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,

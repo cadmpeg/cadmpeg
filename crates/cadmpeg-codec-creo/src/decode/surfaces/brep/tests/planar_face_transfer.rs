@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
@@ -206,6 +206,39 @@ impl PlanarFace {
 }
 
 #[test]
+fn hidden_boundary_curves_bound_a_face_as_visible_ones_do() {
+    let half = |curve, reference: f64| BoundaryEdge {
+        curve,
+        ends: [[2.0 * reference, 0.0], [-2.0 * reference, 0.0]],
+        geometry: SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(reference, 0.0, 0.0),
+                2.0,
+                1.0,
+            )
+            .expect("ellipse"),
+        ),
+        range: Some([0.0, std::f64::consts::PI]),
+    };
+    for hidden in [false, true] {
+        let mut face = PlanarFace::new(&[vec![half(10, 1.0), half(11, -1.0)]], hidden);
+        let (diagnostics, _) = face.transfer();
+        assert_eq!(diagnostics.admitted_face_count, 1, "hidden: {hidden}");
+        assert_eq!(face.ir.geometry.coedges.len(), 2, "hidden: {hidden}");
+        assert!(
+            face.ir
+                .geometry
+                .coedges
+                .iter()
+                .all(|coedge| coedge.pcurves.len() == 1),
+            "hidden: {hidden}"
+        );
+    }
+}
+
+#[test]
 fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
     let loops = [[1, 2, 3, 4].as_slice(), [5, 6].as_slice()].map(|curves| {
         crate::test_support::closed_loop(
@@ -255,7 +288,6 @@ fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
                             curves.iter().map(|curve| curve.id.as_str()),
                             &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
                         ),
-                    typed_nonlinear_curve_ids: &BTreeSet::from([5, 6]),
                     source_carriers: &carriers,
                 },
             )

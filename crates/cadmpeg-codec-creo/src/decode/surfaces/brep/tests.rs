@@ -520,7 +520,6 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &BTreeSet::new(),
         model_curves: &[],
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -583,14 +582,12 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         z_circle_curve(20, 1.0),
         z_circle_curve(21, 1.0),
     ];
-    let typed_nonlinear_curve_ids = BTreeSet::from([10, 11, 20, 21]);
     let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
         model_curves: &model_curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -608,7 +605,10 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         ),
         Some(vec![[2.0, 0.0], [-2.0, 0.0]])
     );
-    let empty_typed = BTreeSet::new();
+    let no_curves = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        std::iter::empty::<&str>(),
+        "creo:visibgeom:curve#",
+    );
     assert!(native_parameter_loop_polygon_service(
         &outer,
         5,
@@ -617,7 +617,7 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         &solved_vertices,
         &native_pcurves,
         NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &empty_typed,
+            curve_positions: &no_curves,
             ..curve_evidence
         },
     )
@@ -982,7 +982,6 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
         );
@@ -1146,7 +1145,6 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
         );
@@ -1175,7 +1173,6 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &carriers,
             };
             assert_eq!(
@@ -1612,7 +1609,6 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
         ((11, 5), vec![([[-5.0, 0.0], [5.0, 0.0]], 0)]),
     ]);
     let model_curves = vec![z_circle_curve(10, 5.0), z_circle_curve(11, 5.0)];
-    let typed_nonlinear_curve_ids = BTreeSet::from([10, 11]);
     let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
@@ -1628,7 +1624,6 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
             &solved_vertices,
             &native_pcurves,
             NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
                 model_curves: &model_curves,
                 curve_positions: &curve_positions,
                 source_carriers: &source_carriers,
