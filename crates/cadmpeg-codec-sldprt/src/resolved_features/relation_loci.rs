@@ -44,7 +44,6 @@ use std::collections::{HashMap, HashSet};
 const RELATION_DIMENSION_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * QUANTUM;
 const EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9: f64 = 1e-9;
-const EPS_RELATION_LOCI_MARKER_CENTER_DIMENSIONED_ENTITY_E8: f64 = 1e-8;
 const EPS_RELATION_LOCI_SAME_DIMENSION_LENGTH_E9: f64 = 1e-9;
 
 pub(super) fn same_relation_dimension_length(left: f64, right: f64) -> bool {
@@ -1525,6 +1524,13 @@ fn relation_line_point_marker<'a>(
     selected
 }
 
+/// Whether a circle or an arc has this center and this radius.
+pub(super) fn is_circular_at(entity: &SketchEntity, center: GridPoint, radius: f64) -> bool {
+    circular(entity).is_some_and(|(at, own)| {
+        center.touches(quantize(at, QUANTUM)) && same_dimension_length(own, radius)
+    })
+}
+
 fn marker_center_dimensioned_entity(
     marker_id: &str,
     sketch: &SketchId,
@@ -1536,18 +1542,16 @@ fn marker_center_dimensioned_entity(
         sketch,
         sketch_entities,
     };
-    let cell = |point| quantize(point, EPS_RELATION_LOCI_MARKER_CENTER_DIMENSIONED_ENTITY_E8);
     let marked = profile
         .entities()
         .filter(|entity| entity.native_ref.as_deref() == Some(marker_id));
-    let center = cell(sole(
-        marked.filter_map(|entity| measure::position(entity, None)),
-    )?);
-    let dimensioned = sole(profile.entities().filter(|entity| {
-        circular(entity).is_some_and(|(at, radius)| {
-            center.touches(cell(at)) && same_dimension_length(radius, expected)
-        })
-    }))?;
+    let center = sole(marked.filter_map(|entity| measure::position(entity, None)))?;
+    let center = quantize(center, QUANTUM);
+    let dimensioned = sole(
+        profile
+            .entities()
+            .filter(|entity| is_circular_at(entity, center, expected)),
+    )?;
     Some(dimensioned.id().clone())
 }
 

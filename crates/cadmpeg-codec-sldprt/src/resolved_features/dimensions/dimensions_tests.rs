@@ -174,6 +174,37 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     ));
     assert_eq!(entities[1].geometry_ref.as_deref(), Some("relation"));
 
+    let border = 1.000_000_005;
+    let mut drawn = [
+        SketchGeometryDefinition::Point {
+            position: Point2::new(border + 1.0e-12, 2.0),
+        },
+        SketchGeometryDefinition::Circle {
+            center: Point2::new(border - 1.0e-12, 2.0),
+            radius: Length::new(2.0).unwrap(),
+        },
+    ]
+    .into_iter()
+    .zip(["center", "circle"])
+    .map(|(geometry, name)| {
+        SketchEntity::new(
+            mint::<SketchEntityId>(&format!("synthetic:test:id#{name}")),
+            entities[0].sketch.clone(),
+            SketchGeometry::try_from(geometry).unwrap(),
+        )
+        .with_construction(true)
+        .with_native_ref((name == "center").then(|| marker_id.into()))
+    })
+    .collect::<Vec<_>>();
+    project_relation_point_dimensioned_circles(
+        &mut drawn,
+        std::slice::from_ref(&feature),
+        std::slice::from_ref(&parameter),
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    assert_eq!(drawn.len(), 2);
+
     let mut ambiguous = entities[..1].to_vec();
     ambiguous.push(
         SketchEntity::new(

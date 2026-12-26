@@ -16,7 +16,9 @@ use super::relation_geometry::{
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
     owned_relation_parameters, DeclaredEntityHandleOwner,
 };
-use super::relation_loci::{marker_transform_candidates_by_feature, same_dimension_length};
+use super::relation_loci::{
+    is_circular_at, marker_transform_candidates_by_feature, same_dimension_length,
+};
 use super::transforms::{
     dimensioned_circle_surface_transforms, dimensioned_circle_transform,
     marker_transforms_with_frame_fallback,
@@ -35,6 +37,7 @@ use crate::records::{
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::cell::OnceCell;
@@ -42,7 +45,18 @@ use std::collections::{HashMap, HashSet};
 
 type LaneRecords = OnceCell<Vec<(usize, usize, bool)>>;
 
-const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
+/// Whether the sketch has a full circle of this center and this radius.
+fn draws_circle(entities: &[SketchEntity], sketch: &SketchId, center: Point2, radius: f64) -> bool {
+    let center = quantize(center, QUANTUM);
+    entities.iter().any(|entity| {
+        entity.sketch == *sketch
+            && matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Circle { .. }
+            )
+            && is_circular_at(entity, center, radius)
+    })
+}
 
 #[derive(Debug, Clone)]
 struct DimensionedArcNative {
@@ -838,19 +852,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 .curve()
                 .and_then(DimensionedCurveNative::arc)
                 .is_none()
-                && entities.iter().any(|entity| {
-                    entity.sketch == **sketch
-                        && match entity.geometry.definition() {
-                            SketchGeometryDefinition::Circle {
-                                center: existing,
-                                radius: existing_radius,
-                            } => {
-                                quantize(existing.get(), QUANTUM) == quantize(center, QUANTUM)
-                                    && same_dimension_length(existing_radius.get(), radius)
-                            }
-                            _ => false,
-                        }
-                })
+                && draws_circle(entities, sketch, center, radius)
             {
                 continue;
             }
@@ -1025,19 +1027,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let Some(construction) = construction else {
                 continue;
             };
-            if entities.iter().any(|entity| {
-                entity.sketch == **sketch
-                    && matches!(entity.geometry.definition(), SketchGeometryDefinition::Circle { center: existing, radius: existing_radius }
-                        if quantize(
-                            existing.get(),
-                            EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8
-                        )
-                        == quantize(
-                            center.get(),
-                            EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8
-                        )
-                            && same_dimension_length(existing_radius.get(), radius))
-            }) {
+            if draws_circle(entities, sketch, center.get(), radius) {
                 continue;
             }
             let entity_id = format!(
@@ -2065,9 +2055,9 @@ pub(crate) fn project_marker_dimensioned_circles(
             else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.sketch == *sketch_id && matches!(entity.geometry.definition(),
-                SketchGeometryDefinition::Circle { center: existing, radius: existing_radius }
-                    if quantize(existing.get(), QUANTUM) == quantize(center, QUANTUM) && same_dimension_length(existing_radius.get(), radius))) { continue; }
+            if draws_circle(entities, sketch_id, center, radius) {
+                continue;
+            }
             let id_text = format!(
                 "sldprt:model:sketch-entity#marker-circle:{feature_key}:{}",
                 parameter.ordinal

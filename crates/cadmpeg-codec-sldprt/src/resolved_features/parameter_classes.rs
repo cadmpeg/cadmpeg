@@ -20,6 +20,7 @@ use crate::records::{
     FeatureInputScalarRole,
 };
 use crate::sole::unanimous;
+use crate::stored::finite_f64;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -648,7 +649,7 @@ fn stated(
                 {
                     return None;
                 }
-                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+                finite_f64(payload, offset)
             })
     };
     Some(match class {

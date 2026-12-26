@@ -24,7 +24,7 @@ use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header}
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::sole::{sole, unanimous, unanimous_by};
-use crate::stored::{triple, NATIVE_TO_IR};
+use crate::stored::{finite_f64, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -1029,7 +1029,7 @@ fn layout_dimension_points(
         bytes.is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
     };
     let triple = |field: usize| triple(payload, at(field)?);
-    View::f64_le_at(payload, at(layout.value)?).filter(|depth| depth.is_finite())?;
+    finite_f64(payload, at(layout.value)?)?;
     let framed = zero(layout.trailer_zero_prefix, layout.object_id)
         && zero(layout.zero_before_points, layout.start_point)
         && zero(layout.zero_after_points, layout.direction_marker)

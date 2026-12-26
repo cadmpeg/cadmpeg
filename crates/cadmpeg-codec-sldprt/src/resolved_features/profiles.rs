@@ -42,7 +42,7 @@ use super::markers::{
 use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_geometry::{declared_entity_handle_circular_marker, owned_relation_parameters};
-use super::relation_loci::same_dimension_length;
+use super::relation_loci::{is_circular_at, same_dimension_length};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::sketch_lists::{
     construction_record, external_record, helper_record, listed_entity, off_chord_arc,
@@ -1194,22 +1194,7 @@ pub(super) fn nested_profile_contains_declared_circular_carriers(
             return true;
         };
         entities.iter().any(|entity| {
-            entity.sketch == sketch.id
-                && match entity.geometry.definition() {
-                    SketchGeometryDefinition::Circle {
-                        center: existing,
-                        radius: existing_radius,
-                    }
-                    | SketchGeometryDefinition::Arc {
-                        center: existing,
-                        radius: existing_radius,
-                        ..
-                    } => {
-                        quantize(existing.get(), QUANTUM) == center
-                            && same_dimension_length(existing_radius.get(), *radius)
-                    }
-                    _ => false,
-                }
+            entity.sketch == sketch.id && is_circular_at(entity, center.into(), *radius)
         })
     })
 }
