@@ -23,10 +23,9 @@ use cadmpeg_ir::products::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::xt::encode::{
-    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model,
-    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies,
-    OccurrenceAssumption, OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure,
-    RestatedBodyKind, SchemaDiscriminant,
+    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model, CarrierFamily,
+    EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission, OmissionReason,
+    OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
 use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
@@ -209,7 +208,7 @@ pub(crate) fn encode(
             "the model holds no B-Rep topology for a Parasolid transmit stream".to_owned(),
         ));
     }
-    let stream = write_transmit_stream_with_parts(&writable.ir, &profile, &parts)?;
+    let stream = writable.transmit_stream(&profile, &parts)?;
     let mut bytes = preamble(&stream)?;
     bytes.extend_from_slice(&stream);
     let mut losses = Vec::new();

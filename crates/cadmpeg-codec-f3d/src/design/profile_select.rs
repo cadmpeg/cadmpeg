@@ -56,6 +56,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, ProfileLoop,
 };
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -2135,7 +2136,7 @@ fn bind_one_extrude_profile_selection_indexed(
         losses.extend(
             resolution
                 .profile_work
-                .coincident_losses(coincident, feature_id),
+                .coincident_losses(coincident, &format!("Feature {feature_id}")),
         );
     }
     Ok(())
@@ -6926,6 +6927,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         .iter()
         .map(|revolution| revolution.group.as_str())
         .collect();
+    let coincident = RefCell::new(Vec::new());
     let mut resolved_revolve_profiles = FastMap::default();
     let mut inferred = FastSet::default();
     for group in groups.iter().filter(|group| {
@@ -6938,6 +6940,11 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
+        let owner = revolutions
+            .iter()
+            .find(|revolution| revolution.group == group.id)
+            .map(|revolution| revolution.scope);
+        let _selection = profile_work.open_selection(selection_owner(owner, group), &coincident);
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -7092,7 +7099,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     {
                         Some(selected) => Some(selected),
                         None => {
-                            let coincident = profile_work.coincident_selections();
                             let (resolved, assumed) = profile_work.assuming(|| {
                                 let selected = region_members::resolve(
                                     stream,
@@ -7124,15 +7130,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                             });
                             let (selected, bridge) = resolved?;
                             losses.extend(bridge);
-                            if let Some(revolution) = revolutions
-                                .iter()
-                                .find(|revolution| revolution.group == group.id)
-                            {
-                                losses.extend(profile_work.coincident_losses(
-                                    coincident,
-                                    &crate::record_ids::neutral_feature_id(revolution.scope),
-                                ));
-                            }
                             if assumed {
                                 inferred.insert(group.id.clone());
                             }
@@ -7198,6 +7195,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
+        let owner = scope_of_record(scopes, stream, group.scope_record_index);
+        let _selection = profile_work.open_selection(selection_owner(owner, group), &coincident);
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -7334,19 +7333,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     )?
                     .map(ProfileRef::Planar);
                 }
-                let coincident = profile_work.coincident_selections();
-                profile_work.finish_selection();
-                if let Some(scope) = scopes.iter().find(|scope| {
-                    scope.record_index == group.scope_record_index
-                        && native_stream(&scope.id) == Some(stream)
-                }) {
-                    let feature = crate::record_ids::neutral_feature_id(scope);
-                    for loss in profile_work.coincident_losses(coincident, &feature) {
-                        if !losses.contains(&loss) {
-                            losses.push(loss);
-                        }
-                    }
-                }
                 match selected {
                     Some(selected) => {
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
@@ -7405,6 +7391,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         }
         resolved_profiles.insert(group.id.clone(), (resolved, profile));
     }
+    losses.extend(coincident.into_inner());
     for group in groups
         .iter()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5 && group.members().len() == 1)
@@ -7783,12 +7770,7 @@ fn section_owner(
     stream: &str,
     group: &DesignConstructionOperandGroup,
 ) -> String {
-    let feature = scopes
-        .iter()
-        .find(|scope| {
-            scope.record_index == group.scope_record_index
-                && native_stream(&scope.id) == Some(stream)
-        })
+    let feature = scope_of_record(scopes, stream, group.scope_record_index)
         .map(crate::record_ids::neutral_feature_id);
     match feature {
         Some(feature) => format!(
@@ -7847,14 +7829,75 @@ fn planar_selection_regions(
     )
 }
 
-fn bind_planar_selection_operand(
+/// The scope `record` of `stream`.
+fn scope_of_record<'a>(
+    scopes: &'a [DesignParameterScope],
     stream: &str,
-    owner_description: &str,
-    operand: &DesignSketchProfileOperand,
+    record: u32,
+) -> Option<&'a DesignParameterScope> {
+    scopes
+        .iter()
+        .find(|scope| scope.record_index == record && native_stream(&scope.id) == Some(stream))
+}
+
+/// The owner of the selection of `group` that a loss names: the feature of
+/// `scope`, or the group where no scope is known.
+fn selection_owner(
+    scope: Option<&DesignParameterScope>,
+    group: &DesignConstructionOperandGroup,
+) -> String {
+    scope.map_or_else(
+        || format!("Profile group {}", group.id),
+        |scope| format!("Feature {}", crate::record_ids::neutral_feature_id(scope)),
+    )
+}
+
+/// One planar sketch-profile operand that a scope or a carrier holds.
+struct PlanarSelectionOperand<'a> {
+    stream: &'a str,
+    /// The description of the operand and its holder.
+    description: String,
+    /// The owner of the selection that a loss names: a feature where the scope
+    /// is known.
+    owner: String,
+    operand: &'a DesignSketchProfileOperand,
+}
+
+impl<'a> PlanarSelectionOperand<'a> {
+    fn new(
+        stream: &'a str,
+        description: String,
+        scope: Option<&DesignParameterScope>,
+        operand: &'a DesignSketchProfileOperand,
+    ) -> Self {
+        let owner = scope.map_or_else(
+            || description.clone(),
+            |scope| format!("Feature {}", crate::record_ids::neutral_feature_id(scope)),
+        );
+        Self {
+            stream,
+            description,
+            owner,
+            operand,
+        }
+    }
+}
+
+/// Resolve the region selection of one planar sketch-profile operand and insert
+/// it into `bound`, recording a loss note under its description when the
+/// region selection matches no unique sketch region.
+fn bind_planar_selection_operand(
+    item: &PlanarSelectionOperand<'_>,
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
     bound: &mut BoundSketchSelections,
 ) -> Result<(), CodecError> {
+    let PlanarSelectionOperand {
+        stream,
+        description,
+        owner,
+        operand,
+    } = item;
     if operand.planar_region_selection().is_none() {
         return Ok(());
     }
@@ -7871,15 +7914,22 @@ fn bind_planar_selection_operand(
     else {
         return Ok(());
     };
-    match planar_selection_regions(stream, operand, sketch, resolution, scoped)? {
+    let coincident = RefCell::new(Vec::new());
+    let selection = scoped
+        .profile_work
+        .open_selection(owner.clone(), &coincident);
+    let selected = planar_selection_regions(stream, operand, sketch, resolution, scoped)?;
+    drop(selection);
+    bound.losses.extend(coincident.into_inner());
+    match selected {
         Some(selected) => {
             bound
                 .profiles
-                .insert((stream.to_owned(), operand.record_index), selected);
+                .insert(((*stream).to_owned(), operand.record_index), selected);
         }
         None => bound.losses.push(
             crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                "{owner_description} keeps its profile as a native pick within its Sketch: {}.",
+                "{description} keeps its profile as a native pick within its Sketch: {}.",
                 unresolved_region_reason(
                     stream,
                     operand,
@@ -7893,12 +7943,11 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
-/// Binds the region selection of each of `items`, a stream, an owner and an
-/// operand each, in order.
-fn bind_planar_selection_operands<'a>(
+/// Bind the selection of each operand in `items`, in order.
+fn bind_planar_selection_operands(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
-    items: &[(&'a str, String, &'a DesignSketchProfileOperand)],
+    items: &[PlanarSelectionOperand<'_>],
     resolution: &SketchProfileResolution<'_>,
 ) -> Result<BoundSketchSelections, CodecError> {
     let mut bound = BoundSketchSelections {
@@ -7910,7 +7959,7 @@ fn bind_planar_selection_operands<'a>(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = profile_work.forks(workers) {
-            let results = ctx.fork_prefix(workers, items, |local_ctx, (stream, owner, operand)| {
+            let results = ctx.fork_prefix(workers, items, |local_ctx, item| {
                 let local = forks.local();
                 let scoped = ScopedExtrudeProfileResolution {
                     entities: resolution.sketch_entities,
@@ -7926,15 +7975,7 @@ fn bind_planar_selection_operands<'a>(
                     profiles: HashMap::new(),
                     loft_sections: HashMap::new(),
                 };
-                bind_planar_selection_operand(
-                    stream,
-                    owner,
-                    operand,
-                    resolution,
-                    scoped,
-                    &mut item_bound,
-                )
-                .ok()?;
+                bind_planar_selection_operand(item, resolution, scoped, &mut item_bound).ok()?;
                 Some((item_bound, local.completed(&forks)?))
             });
             done = results.len();
@@ -7955,16 +7996,29 @@ fn bind_planar_selection_operands<'a>(
         profile_work,
         ctx,
     };
-    for (stream, owner, operand) in &items[done..] {
-        bind_planar_selection_operand(stream, owner, operand, resolution, scoped, &mut bound)?;
+    for item in &items[done..] {
+        bind_planar_selection_operand(item, resolution, scoped, &mut bound)?;
     }
+    // Several operands of one feature give one loss.
+    let mut losses = Vec::new();
+    for loss in bound.losses {
+        if !losses.contains(&loss) {
+            losses.push(loss);
+        }
+    }
+    bound.losses = losses;
     Ok(bound)
 }
 
+/// Resolve the region selection of each sketch-profile operand that the
+/// source pairs of a sheet-metal Face carrier hold. The map holds the
+/// regions of each resolved operand by stream and record index; a loss names
+/// each operand that stays a native pick and why.
 pub(crate) fn bind_face_source_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
     faces: &[cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup],
+    scopes: &[DesignParameterScope],
     resolution: &SketchProfileResolution<'_>,
 ) -> Result<BoundSketchSelections, CodecError> {
     let mut items = Vec::new();
@@ -7973,18 +8027,24 @@ pub(crate) fn bind_face_source_profiles(
             continue;
         };
         for operand in face.source_profiles.iter().flatten() {
-            let owner = format!(
+            let description = format!(
                 "Face source profile {} of {}",
                 operand.record_index, face.id
             );
-            items.push((stream, owner, operand));
+            let scope = scope_of_record(scopes, stream, face.scope_record_index);
+            items.push(PlanarSelectionOperand::new(
+                stream,
+                description,
+                scope,
+                operand,
+            ));
         }
     }
     let mut bound = bind_planar_selection_operands(ctx, profile_work, &items, resolution)?;
     bound.losses.extend(
         items
             .iter()
-            .filter_map(|(_, _, operand)| profile_member_kind_assumption_loss(operand)),
+            .filter_map(|item| profile_member_kind_assumption_loss(item.operand)),
     );
     Ok(bound)
 }
@@ -8016,8 +8076,13 @@ fn bind_scope_sketch_profiles(
             if !seen.insert(operand.record_index) {
                 continue;
             }
-            let owner = format!("{label} {} of {}", operand.record_index, scope.id);
-            items.push((stream, owner, operand));
+            let description = format!("{label} {} of {}", operand.record_index, scope.id);
+            items.push(PlanarSelectionOperand::new(
+                stream,
+                description,
+                Some(scope),
+                operand,
+            ));
         }
     }
     bind_planar_selection_operands(ctx, profile_work, &items, resolution)
@@ -8108,6 +8173,7 @@ pub(crate) fn bind_sketch_selections_parallel(
                                 local_ctx,
                                 &local,
                                 face_sources,
+                                scopes,
                                 resolution,
                             )
                             .ok()?;
@@ -8155,11 +8221,18 @@ pub(crate) fn bind_sketch_selections_parallel(
                                     ctx,
                                     profile_work,
                                     face_sources,
+                                    scopes,
                                     resolution,
                                 )?
                             }
                         } else {
-                            bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?
+                            bind_face_source_profiles(
+                                ctx,
+                                profile_work,
+                                face_sources,
+                                scopes,
+                                resolution,
+                            )?
                         };
                         (b0, b1)
                     } else {
@@ -8172,8 +8245,13 @@ pub(crate) fn bind_sketch_selections_parallel(
                             resolution,
                             (scopes, revolutions),
                         )?;
-                        let b1 =
-                            bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                        let b1 = bind_face_source_profiles(
+                            ctx,
+                            profile_work,
+                            face_sources,
+                            scopes,
+                            resolution,
+                        )?;
                         (b0, b1)
                     }
                 } else {
@@ -8186,8 +8264,13 @@ pub(crate) fn bind_sketch_selections_parallel(
                         resolution,
                         (scopes, revolutions),
                     )?;
-                    let b1 =
-                        bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                    let b1 = bind_face_source_profiles(
+                        ctx,
+                        profile_work,
+                        face_sources,
+                        scopes,
+                        resolution,
+                    )?;
                     (b0, b1)
                 }
             } else {
@@ -8200,7 +8283,8 @@ pub(crate) fn bind_sketch_selections_parallel(
                     resolution,
                     (scopes, revolutions),
                 )?;
-                let b1 = bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                let b1 =
+                    bind_face_source_profiles(ctx, profile_work, face_sources, scopes, resolution)?;
                 (b0, b1)
             };
 
@@ -8361,7 +8445,8 @@ mod prh16b_tests {
                             (&scopes, &mut revs_ser),
                         )
                         .unwrap(),
-                        bind_face_source_profiles(ctx, &work, &face_sources, &resolution).unwrap(),
+                        bind_face_source_profiles(ctx, &work, &face_sources, &scopes, &resolution)
+                            .unwrap(),
                         bind_sheet_metal_sketch_profiles(
                             ctx,
                             &work,

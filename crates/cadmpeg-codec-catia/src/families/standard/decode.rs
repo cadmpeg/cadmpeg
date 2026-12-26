@@ -1186,7 +1186,7 @@ fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
         let Some(surface) = surface else {
             continue;
         };
-        if let Some(Some(0xc9..=0xcc | 0xe7)) = record_classes.get(&surface) {
+        if let Some(Some(0xc9..=0xcc | 0xd2 | 0xd3 | 0xe7)) = record_classes.get(&surface) {
             carriers.insert(face, surface);
             continue;
         }
@@ -1317,7 +1317,85 @@ fn copy_standard_procedure(
                 parameter_interval: revolution.parameter_interval,
             }),
         ),
+        StandardSurfaceProcedure::E5Swept {
+            carrier_object_id,
+            definition,
+            directrix,
+        } => StandardSurfaceProcedure::E5Swept {
+            carrier_object_id: *carrier_object_id,
+            definition: Box::new((**definition).clone()),
+            directrix: directrix.clone(),
+        },
     })
+}
+
+/// Join standard freeform faces to exact E5 class-`0xd2`/`0xd3` swept surfaces.
+fn associate_standard_freeform_e5_swept_surfaces(
+    ctx: &DecodeContext<'_>,
+    records: &[StandardSurfaceRecord],
+    data: &[u8],
+    resolved_geometries: &HashMap<u32, SurfaceGeometry>,
+    resolved_procedures: &HashMap<u32, StandardSurfaceProcedure>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<HashMap<u32, StandardSurfaceProcedure>, CodecError> {
+    let unresolved_tags: HashSet<u32> = records
+        .iter()
+        .filter_map(|record| match record {
+            StandardSurfaceRecord::Freeform { tag, .. }
+                if !resolved_geometries.contains_key(tag)
+                    && !resolved_procedures.contains_key(tag) =>
+            {
+                Some(*tag)
+            }
+            _ => None,
+        })
+        .collect();
+    if unresolved_tags.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let carrier_ids = standard_freeform_e5_carrier_ids(data);
+    if !unresolved_tags
+        .iter()
+        .any(|tag| carrier_ids.contains_key(tag))
+    {
+        return Ok(HashMap::new());
+    }
+    let swept = crate::families::e5::sweeps::e5_swept_surfaces(ctx, data, refusal)?;
+    let mut by_id = HashMap::<u32, Option<crate::families::e5::records::E5Procedure>>::new();
+    for surface in swept {
+        let Some(procedure) = surface.procedure else {
+            continue;
+        };
+        if procedure.offset_base.is_some() {
+            continue;
+        }
+        match by_id.entry(surface.record_id) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(Some(procedure));
+            }
+        }
+    }
+    let mut associated = HashMap::new();
+    for tag in unresolved_tags {
+        let Some(&carrier_id) = carrier_ids.get(&tag) else {
+            continue;
+        };
+        let Some(Some(procedure)) = by_id.get(&carrier_id) else {
+            continue;
+        };
+        associated.insert(
+            tag,
+            StandardSurfaceProcedure::E5Swept {
+                carrier_object_id: carrier_id,
+                definition: Box::new(procedure.definition.clone()),
+                directrix: procedure.directrix.clone(),
+            },
+        );
+    }
+    Ok(associated)
 }
 
 /// Join standard freeform faces to exact E5 class-`0xd8` rolling-ball jets.
@@ -2355,6 +2433,18 @@ fn try_decode_standard_population<'a>(
         associate_standard_freeform_e5_rolling_ball_jets(&records, e5_stream, e5_jets),
         e5_jets,
     );
+    let e5_swept_procedures = match associate_standard_freeform_e5_swept_surfaces(
+        ctx,
+        &records,
+        e5_stream,
+        &freeform_geometries,
+        &freeform_procedural_surfaces,
+        refusal,
+    ) {
+        Ok(procedures) => procedures,
+        Err(error) => return Some(Err(error)),
+    };
+    freeform_procedural_surfaces.extend(e5_swept_procedures);
     let unresolved_freeform_record_count = records
         .iter()
         .filter(|record| {
@@ -2548,6 +2638,7 @@ fn try_decode_standard_population<'a>(
     let mut procedural_supports = HashMap::<u32, SurfaceId>::new();
     let mut extrusion_definitions = HashMap::new();
     let mut stated_directrices = HashSet::new();
+    let mut emitted_e5_directrices = HashSet::new();
     for (index, surface, tag, procedure) in procedural_surface_plans {
         let procedural_id = admitted!(crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "standard", "procedural-surf"),
@@ -2560,7 +2651,8 @@ fn try_decode_standard_population<'a>(
                 parameter_bounds, ..
             } => Some(parameter_record_bounds(*parameter_bounds)),
             StandardSurfaceProcedure::RollingBall { .. }
-            | StandardSurfaceProcedure::Revolution(_) => None,
+            | StandardSurfaceProcedure::Revolution(_)
+            | StandardSurfaceProcedure::E5Swept { .. } => None,
         };
         let (source, carrier, definition, exactness) = match procedure {
             StandardSurfaceProcedure::RollingBall {
@@ -2695,6 +2787,32 @@ fn try_decode_standard_population<'a>(
                     ProceduralSurfaceDefinition::Revolution(cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (revolution.axis_origin, revolution.axis_direction), revolution.angular_interval, Some(revolution.angular_parameter_interval), Some(revolution.parameter_interval), false, None).ok()?),
                     Exactness::Derived,
                 )
+            }
+            StandardSurfaceProcedure::E5Swept {
+                carrier_object_id,
+                definition,
+                directrix,
+            } => {
+                if let Some((directrix_id, directrix_geometry)) = directrix {
+                    if emitted_e5_directrices.insert(directrix_id.clone()) {
+                        admitted!(annotate(
+                            &mut annotations,
+                            &directrix_id,
+                            "e5_0d_03",
+                            None,
+                            "e5_swept_profile",
+                            Exactness::ByteExact
+                        ));
+                        admitted!(admission.charge());
+                        ir.geometry.curves.push(Curve {
+                            parameter_range: None,
+                            id: directrix_id,
+                            geometry: directrix_geometry,
+                            source_object: None,
+                        });
+                    }
+                }
+                ("e5_0d_03_swept", carrier_object_id, *definition, Exactness::ByteExact)
             }
         };
         let procedural = ProceduralSurface::new(procedural_id, definition, record_bounds);
@@ -2861,10 +2979,23 @@ fn try_decode_standard_population<'a>(
             Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
             Err(_) => return None,
         };
+    if let Err(error) = shared.ensure_a5_carriers(&scan.data, refusal) {
+        return match error {
+            error @ cadmpeg_core::CodecError::ResourceLimit(_) => Some(Err(error)),
+            _ => None,
+        };
+    }
+    let a5_carriers_ref = shared.a5_carriers.borrow();
+    let a5_carriers = a5_carriers_ref.as_deref().unwrap_or(&[]);
     let mut consolidated_curve_bindings = match append_freeform_surface_pools(
         &mut ir,
         &mut annotations,
-        (&scan.data, sources, &scan.edge_blocks),
+        crate::families::freeform::FreeformSurfacePoolSource {
+            data: &scan.data,
+            sources,
+            edge_blocks: &scan.edge_blocks,
+            predecoded_a5: Some(a5_carriers),
+        },
         consolidated_records,
         surface_alias_tags,
         refusal,
@@ -2876,14 +3007,6 @@ fn try_decode_standard_population<'a>(
     };
     let owner_binding_budget =
         cadmpeg_core::decode::WorkBudget::new(MAX_BINDING_OPERATIONS);
-    if let Err(error) = shared.ensure_a5_carriers(&scan.data, refusal) {
-        return match error {
-            error @ cadmpeg_core::CodecError::ResourceLimit(_) => Some(Err(error)),
-            _ => None,
-        };
-    }
-    let a5_carriers_ref = shared.a5_carriers.borrow();
-    let a5_carriers = a5_carriers_ref.as_deref().unwrap_or(&[]);
     consolidated_curve_bindings.standard_face_surfaces += match bind_standard_a5_owner_surfaces(
         ctx,
         &mut ir,
@@ -3280,6 +3403,11 @@ pub(super) enum StandardSurfaceProcedure {
     },
     Extrusion(Box<crate::families::b5::transfer::ResolvedExtrusionSurface>),
     Revolution(Box<crate::families::b5::transfer::ResolvedRevolutionSurface>),
+    E5Swept {
+        carrier_object_id: u32,
+        definition: Box<ProceduralSurfaceDefinition>,
+        directrix: Option<(CurveId, CurveGeometry)>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3415,7 +3543,8 @@ impl StandardEvidenceStore {
                     })
             }
             StandardSurfaceProcedure::RollingBall { .. }
-            | StandardSurfaceProcedure::Revolution(_) => true,
+            | StandardSurfaceProcedure::Revolution(_)
+            | StandardSurfaceProcedure::E5Swept { .. } => true,
         }
     }
 

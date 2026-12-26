@@ -32,8 +32,9 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Law, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout,
-    PatternRun, RadialDimension, RunSides, Spacing, ToolDisposition,
+    PatternRun, RadialDimension, RunSides, Spacing, Span, ToolDisposition,
 };
+use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{
     Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, Loft, LoftShape,
     ScalingLaw, Section, SectionForm, SectionPlacement, SectionShape, SpineLimits, Sweep,
@@ -186,6 +187,8 @@ impl Inputs<'_> {
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             }))),
+            "construction_axis" => self.construction_axis(record),
+            "sheet_contour" => self.sheet_contour(record),
             _ => None,
         }
     }
@@ -265,6 +268,97 @@ impl Inputs<'_> {
             plane.inputs = vec![input];
         }
         Some(plane)
+    }
+
+    fn construction_axis(&self, record: &Value) -> Option<FeatureOperation> {
+        let def = record.get("def")?;
+        let line = sketch::construction_axis(def, self.scope, self.planes)?;
+        let mut axis = make::axis(line.origin, line.direction)?;
+        if def.get("type").and_then(Value::as_str) == Some("two_planes") {
+            let a = def
+                .get("a")
+                .and_then(sketch::plane_operand)
+                .and_then(|plane| self.plane_input(plane));
+            let b = def
+                .get("b")
+                .and_then(sketch::plane_operand)
+                .and_then(|plane| self.plane_input(plane));
+            if let (Some(a), Some(b)) = (a, b) {
+                axis.inputs = vec![a, b];
+            }
+        }
+        Some(FeatureOperation::Datum(Box::new(Datum {
+            element: DatumElement::Axis(axis),
+            link: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })))
+    }
+
+    fn sheet_contour(&self, record: &Value) -> Option<FeatureOperation> {
+        const KNOWN: &[&str] = &[
+            "id",
+            "name",
+            "type",
+            "suppressed",
+            "component",
+            "param_names",
+            "body_names",
+            "participants",
+            "targets",
+            "sketch",
+            "curves",
+            "distance",
+            "thickness",
+            "bend_radius",
+        ];
+        if record
+            .as_object()?
+            .iter()
+            .any(|(key, value)| !value.is_null() && !KNOWN.contains(&key.as_str()))
+        {
+            return None;
+        }
+        let sketch = record.get("sketch")?.as_u64()?;
+        let profile = self.chain(sketch, record.get("curves")?)?;
+        let distance_expr = record.get("distance")?;
+        let distance = length(self.scope, Some(distance_expr))?;
+        let amount = bind::length_link(self.scope, distance_expr, distance)
+            .or_else(|| make::length(distance))?;
+        let thickness = match record.get("thickness").filter(|value| !value.is_null()) {
+            None => None,
+            Some(value) => Some(Thickness::OneSide {
+                value: Some(self.positive(Some(value))?),
+                side: None,
+            }),
+        };
+        let radius = match record.get("bend_radius").filter(|value| !value.is_null()) {
+            None => None,
+            Some(value) => {
+                let evaluated = self.scope.eval_json(value, Kind::Length)?;
+                let literal = make::non_negative(evaluated)?;
+                Some(bind::length_link(self.scope, value, evaluated).unwrap_or(literal))
+            }
+        };
+        Some(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::ContourFlange {
+                profile,
+                edges: None,
+                width: None,
+                extent: Some(Span::one_side(Limit::Amount(amount))),
+                thickness,
+                bend: BendSpec {
+                    radius,
+                    radius_side: None,
+                    relief: None,
+                },
+                vertex_bends: Vec::new(),
+                rule: None,
+            },
+            allowance: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })))
     }
 
     fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
