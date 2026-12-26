@@ -301,7 +301,7 @@ fn resolve_face_inner(
                         "SolidCraft edge names for offset extrudes are not resolved".into(),
                     ));
                 }
-                let [start, end] = extrude_caps(*reversed, *symmetric, *start_offset, *two_sided);
+                let [start, end] = extrude_caps((*reversed, *symmetric, *start_offset, *two_sided));
                 let (name, normal) = match role {
                     Some(GenerationRole::Start) => {
                         let positive = *reversed && (*start_offset || !*symmetric);

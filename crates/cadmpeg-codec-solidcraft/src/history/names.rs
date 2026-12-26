@@ -19,12 +19,10 @@ use serde_json::Value;
 use super::make;
 use super::sketch;
 
-/// The names of the start face and the end face of an extrude.
+/// The names of the start face and the end face of an extrude that is reversed,
+/// is symmetric, has a start offset, and has two sides.
 pub(crate) fn extrude_caps(
-    reversed: bool,
-    symmetric: bool,
-    start_offset: bool,
-    two_sided: bool,
+    (reversed, symmetric, start_offset, two_sided): (bool, bool, bool, bool),
 ) -> [&'static str; 2] {
     match (start_offset, reversed) {
         (true, true) => ["cap:high", "cap:low"],
@@ -48,8 +46,7 @@ pub(super) struct ExtrudeFace {
 
 impl ExtrudeFace {
     fn new(flags: (bool, bool, bool, bool), sketch: u64) -> Self {
-        let (reversed, symmetric, start_offset, two_sided) = flags;
-        let [start, end] = extrude_caps(reversed, symmetric, start_offset, two_sided);
+        let [start, end] = extrude_caps(flags);
         Self { start, end, sketch }
     }
 
