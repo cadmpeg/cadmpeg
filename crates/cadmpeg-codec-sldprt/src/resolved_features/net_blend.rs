@@ -97,9 +97,9 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     found
 }
 
-/// The tail length the declared `swVersion` prefers.
-fn preferred_tail(version: Option<&str>) -> usize {
-    let Some(version) = version.and_then(|value| value.parse::<u32>().ok()) else {
+/// The tail length the part's `swVersion` prefers.
+fn preferred_tail(version: Option<u32>) -> usize {
+    let Some(version) = version else {
         return tail::LEN;
     };
     if version >= EXTENDED_TAIL_VERSION {
@@ -114,7 +114,7 @@ fn preferred_tail(version: Option<&str>) -> usize {
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    version: Option<&str>,
+    version: Option<u32>,
 ) -> Vec<LossNote> {
     let preferred = preferred_tail(version);
     let mut losses = Vec::new();

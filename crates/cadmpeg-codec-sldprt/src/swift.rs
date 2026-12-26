@@ -527,8 +527,7 @@ pub(crate) fn annotations(
         &root,
         &mut projected,
         face_identities,
-        crate::container::declared_sw_version(scan)
-            .and_then(|version| version.trim().parse::<u32>().ok()),
+        crate::container::part_version(scan),
         losses,
     )?;
     let without_datums = projected

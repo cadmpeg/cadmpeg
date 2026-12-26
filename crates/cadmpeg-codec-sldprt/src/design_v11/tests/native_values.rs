@@ -166,6 +166,98 @@ fn net_blend_cells_reach_the_loft_native_options() {
     );
 }
 
+fn net_blend_payload(tail_len: usize) -> Vec<u8> {
+    use crate::layout::feature_object_block_tail as tail;
+
+    let mut payload = resolved_feature_classes_with_ids(&[("moNetBlend_c", "Boundary", 11)]);
+    payload.extend([0xff, 0xfe, 0xff, 0]);
+    let mut trailer = vec![0; tail_len];
+    trailer[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
+    trailer[tail::TWO..tail::TWO + 2].copy_from_slice(&2u16.to_le_bytes());
+    payload.extend(trailer);
+    payload.extend(0u16.to_le_bytes());
+    for reference in [17u16, 29] {
+        payload.extend(1u32.to_le_bytes());
+        payload.extend(1u16.to_le_bytes());
+        payload.extend(reference.to_le_bytes());
+    }
+    payload.extend(0u16.to_le_bytes());
+    for value in [1u32, 42, 3, 1] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(1u16.to_le_bytes());
+    payload
+}
+
+fn decode_net_blend_losses(tail_len: usize, extra_blocks: &[(&str, &[u8])]) -> Vec<String> {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &net_blend_payload(tail_len),
+    ));
+    for (name, bytes) in extra_blocks {
+        source.extend(make_block(0x43, name, bytes));
+    }
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode net blend part");
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::FeatureArchiveLayoutAssumed.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn net_blend_uses_storage_version_when_sw_version_is_absent() {
+    let extended_tail = crate::layout::feature_object_block_tail::LEN + 4;
+    let assumed =
+        decode_net_blend_losses(extended_tail, &[("_MO_VERSION_14000/Biography", &[0; 4])]);
+    assert!(
+        assumed.is_empty(),
+        "storage version 14000 should prefer the extended tail without assumption losses: {assumed:?}"
+    );
+}
+
+#[test]
+fn net_blend_uses_whitespace_padded_and_rejects_zero_sw_version() {
+    let default_tail = crate::layout::feature_object_block_tail::LEN;
+    let extended_tail = default_tail + 4;
+    let padded = decode_net_blend_losses(
+        extended_tail,
+        &[(
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion=" 15000 "/>"#,
+        )],
+    );
+    assert!(
+        padded.is_empty(),
+        "whitespace-padded swVersion 15000 should prefer the extended tail: {padded:?}"
+    );
+    let zero = decode_net_blend_losses(
+        default_tail,
+        &[(
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+        )],
+    );
+    assert!(
+        zero.is_empty(),
+        "swVersion=\"0\" must not trigger the pre-10000 short tail: {zero:?}"
+    );
+}
+
 #[test]
 fn light_type_tokens_leave_later_history_reachable() {
     for kind in [

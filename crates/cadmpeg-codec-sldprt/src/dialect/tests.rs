@@ -554,6 +554,26 @@ fn envelope_version_wins_and_each_storage_disagreement_is_reported() {
     }
 }
 
+#[test]
+fn whitespace_padded_sw_version_classifies_into_its_row() {
+    assert_eq!(
+        SldprtDialect::from_declaration(Some(" 15000 ")),
+        SldprtDialect::SwVersion12000Plus
+    );
+    let bytes = container_declaring(" 15000 ");
+    let scan = scan(&bytes);
+    let matched = SldprtDialect::classify_scan(&scan);
+    assert_eq!(matched.dialect().as_str(), "sldprt:sw-version-12000-plus");
+    assert_eq!(matched.admission(), &Admission::Admitted);
+    assert_eq!(
+        matched
+            .declared()
+            .get(DECLARED_SW_VERSION)
+            .map(String::as_str),
+        Some(" 15000 ")
+    );
+}
+
 fn outer_version_losses(version: u32) -> Vec<String> {
     let mut source = synthetic_sldprt();
     source[4..8].copy_from_slice(&version.to_be_bytes());

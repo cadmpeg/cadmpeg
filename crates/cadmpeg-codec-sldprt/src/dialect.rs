@@ -153,15 +153,8 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             kernels.push((schema, cadmpeg_parasolid::Carrier::new(carrier)));
         }
     }
-    let declaration = crate::container::declared_sw_version(scan);
-    let storage = crate::container::storage_sw_version(scan);
-    let host = SldprtDialect::from_declaration(declaration.or_else(|| {
-        crate::container::solidworks_envelope(scan)
-            .is_none()
-            .then_some(storage)
-            .flatten()
-    }));
-    let mut layers = DialectLayers::of(host.matched(declaration, storage));
+    let (host, host_match) = SldprtDialect::classify_host(scan);
+    let mut layers = DialectLayers::of(host_match);
     let report = cadmpeg_parasolid::add_layers(
         &mut layers,
         kernels,
@@ -194,12 +187,16 @@ impl SldprtDialect {
         }
     }
 
-    pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
-        match sw_version.and_then(|value| value.parse::<u32>().ok()) {
-            Some(1..12_000) => Self::SwVersionPre12000,
-            Some(12_000..) => Self::SwVersion12000Plus,
-            _ => Self::Unknown,
+    pub(crate) const fn from_version(version: Option<std::num::NonZeroU32>) -> Self {
+        match version {
+            Some(version) if version.get() < 12_000 => Self::SwVersionPre12000,
+            Some(_) => Self::SwVersion12000Plus,
+            None => Self::Unknown,
         }
+    }
+
+    pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
+        Self::from_version(sw_version.and_then(crate::container::parse_sw_version))
     }
 
     pub(crate) const fn form_code_padding(self) -> Option<usize> {
@@ -241,17 +238,21 @@ impl SldprtDialect {
         .with_declared(declared)
     }
 
-    #[cfg(test)]
-    fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
+    fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
         let declaration = crate::container::declared_sw_version(scan);
         let storage = crate::container::storage_sw_version(scan);
-        Self::from_declaration(declaration.or_else(|| {
-            crate::container::solidworks_envelope(scan)
-                .is_none()
-                .then_some(storage)
-                .flatten()
-        }))
-        .matched(declaration, storage)
+        let version = if crate::container::solidworks_envelope(scan).is_some() {
+            declaration.and_then(crate::container::parse_sw_version)
+        } else {
+            crate::container::effective_sw_version(scan)
+        };
+        let host = Self::from_version(version);
+        (host, host.matched(declaration, storage))
+    }
+
+    #[cfg(test)]
+    fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
+        Self::classify_host(scan).1
     }
 }
 

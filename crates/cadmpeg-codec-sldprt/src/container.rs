@@ -1896,17 +1896,31 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
+/// Parses a SolidWorks `swVersion` token, trimming ASCII whitespace and
+/// rejecting zero.
+pub(crate) fn parse_sw_version(value: &str) -> Option<std::num::NonZeroU32> {
+    value.trim_ascii().parse().ok()
+}
+
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
+/// The effective version of the part: the `swVersion` declaration when
+/// present, else the version that the `_MO_VERSION_<n>` storage names give
+/// (`sldprt.md` §8.2). An explicit invalid `swVersion` does not fall back to
+/// storage names.
+pub(crate) fn effective_sw_version(scan: &ContainerScan<'_>) -> Option<std::num::NonZeroU32> {
+    declared_sw_version(scan)
+        .or_else(|| storage_sw_version(scan))
+        .and_then(parse_sw_version)
+}
+
 /// The version of the part: the `swVersion` declaration, else the version
 /// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
 pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
-    declared_sw_version(scan)
-        .or_else(|| storage_sw_version(scan))
-        .and_then(|version| version.trim().parse().ok())
+    effective_sw_version(scan).map(std::num::NonZeroU32::get)
 }
 
 const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
