@@ -238,28 +238,33 @@ fn angles(
     stored: &DesignDraftOperation,
     two_sided: Option<DesignDraftTwoSided>,
     flipped: bool,
-    source: &Source<'_>,
+    source: &mut Source<'_>,
 ) -> Option<DraftAngle> {
     let sign = if flipped { -1.0 } else { 1.0 };
     let first = (stored.angle.get(), stored.angle_record_index);
-    let lane = |(value, record): (f64, u32)| angle(0.0 + sign * value, record, source);
+    let lane = |(value, record): (f64, u32), source: &Source<'_>| {
+        angle(0.0 + sign * value, record, source)
+    };
     Some(match two_sided {
         None => DraftAngle::One(angle(first.0, first.1, source)?),
-        Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first)?),
+        Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first, source)?),
         Some(DesignDraftTwoSided::TwoAngles) => {
-            let second = (
-                stored.opposite_angle?.get(),
-                stored.opposite_angle_record_index,
-            );
-            let [first, second] = if flipped {
-                [second, first]
-            } else {
-                [first, second]
-            };
-            DraftAngle::Two {
-                first: Some(lane(first)?),
-                second: Some(lane(second)?),
+            let along = lane(first, source);
+            let opposite = stored.opposite_angle.and_then(|opposite| {
+                lane((opposite.get(), stored.opposite_angle_record_index), source)
+            });
+            match (&along, &opposite) {
+                (None, None) => return None,
+                (None, Some(_)) => source.unstated("the angle of the first side"),
+                (Some(_), None) => source.unstated("the angle of the opposite side"),
+                (Some(_), Some(_)) => {}
             }
+            let [first, second] = if flipped {
+                [opposite, along]
+            } else {
+                [along, opposite]
+            };
+            DraftAngle::Two { first, second }
         }
     })
 }

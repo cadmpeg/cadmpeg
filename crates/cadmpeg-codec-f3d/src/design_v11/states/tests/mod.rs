@@ -54,6 +54,7 @@ mod hidden_bodies;
 mod independent_stops;
 mod linked_scopes;
 mod member_bindings;
+mod memo_and_pending;
 mod native_carry;
 mod occurrence_poses;
 mod owned_states;

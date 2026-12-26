@@ -180,7 +180,11 @@ impl HistoryFraming {
     /// matching [`Self::scan`] bit-for-bit.
     #[must_use]
     pub fn slice_for_boundary(&self, bytes: &[u8], history_boundary: usize) -> Self {
-        let start = history_boundary.saturating_sub(1).min(bytes.len());
+        let start = if history_boundary > 0 {
+            (history_boundary - 1).min(bytes.len())
+        } else {
+            0
+        };
         let preamble_offset = match self.preamble_offset {
             Some(offset) if offset >= start => Some(offset),
             None => None,

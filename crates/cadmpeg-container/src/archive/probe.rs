@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seekable directory evidence without acquiring archive payloads.
 
-use super::locate::{before_signature, candidates, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW};
-use super::preflight_central_directory;
-use super::records::{directory_signature_len, CentralHeader};
-use crate::layout::{central_header, digital_signature, end_record, zip64_end, zip64_locator};
+use super::locate::{
+    self, before_signature, candidates, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW,
+};
+use super::records::{directory_signature_len, CentralHeader, LocalHeader};
+use super::{central_header_at, index, preflight_central_directory, ZipCompression};
+use crate::compression::PROBE_BYTES;
+use crate::layout::{
+    central_header, digital_signature, end_record, local_header, zip64_end, zip64_locator,
+};
 use cadmpeg_core::{
     decode::{u64_from_index, DecodeContext},
     CodecError, ReadSeek,
@@ -30,27 +35,123 @@ impl ZipBytes for SeekBytes<'_, '_, '_> {
     }
 }
 
+pub(super) struct Directory {
+    /// The directory records with offsets rebased to the image.
+    pub(super) image: Vec<u8>,
+    /// Source offset of the first byte of the archive, which the local-header
+    /// offsets of the directory count from.
+    archive_offset: Option<u64>,
+}
+
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     source: &mut dyn ReadSeek,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<Directory>, CodecError> {
+    at_same_position(source, |source| read_inner(ctx, source))
+}
+
+fn at_same_position<T>(
+    source: &mut dyn ReadSeek,
+    read: impl FnOnce(&mut dyn ReadSeek) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
     let position = source.stream_position()?;
-    let result = read_inner(ctx, source);
+    let result = read(source);
     source.seek(SeekFrom::Start(position))?;
     result
+}
+
+pub(super) fn has_member(
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    mut matches: impl FnMut(&str, Option<&[u8]>) -> bool,
+) -> Result<bool, CodecError> {
+    at_same_position(source, |source| {
+        let Some(Directory {
+            image,
+            archive_offset: Some(archive_offset),
+        }) = read_inner(ctx, source)?
+        else {
+            return Ok(false);
+        };
+        let mut central = 0;
+        while let Some((header, next)) = central_header_at(&image, central) {
+            let (name, _) = index::declaration_name(&image, central, next)?;
+            let extra = locate::bytes_at(&image, central).get(header.extra());
+            let start = member_start(
+                ctx,
+                source,
+                &header,
+                extra.unwrap_or_default(),
+                archive_offset,
+            )?;
+            if matches(&name, start.as_deref()) {
+                return Ok(true);
+            }
+            central = next;
+        }
+        Ok(false)
+    })
+}
+
+fn member_start(
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    central: &CentralHeader,
+    extra: &[u8],
+    archive_offset: u64,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    let Some((local, compressed)) = central
+        .extent(extra)
+        .ok()
+        .filter(|_| central.flags & 1 == 0)
+        .and_then(|extent| Some((extent.local.checked_add(archive_offset)?, extent.compressed)))
+    else {
+        return Ok(None);
+    };
+    let mut head = [0_u8; local_header::LEN];
+    let length = read_up_to(source, local, &mut head)?;
+    let Some(data) = LocalHeader::read(&head[..length])
+        .and_then(|header| local.checked_add(u64_from_index(header.len())))
+    else {
+        return Ok(None);
+    };
+    let mut stored = [0_u8; PROBE_BYTES];
+    let cap = usize::try_from(compressed).map_or(PROBE_BYTES, |size| size.min(PROBE_BYTES));
+    let length = read_up_to(source, data, &mut stored[..cap])?;
+    Ok(ZipCompression::of(central.method)
+        .start(ctx, &stored[..length], PROBE_BYTES)?
+        .map(Cow::into_owned))
+}
+
+fn read_up_to(
+    source: &mut dyn ReadSeek,
+    start: u64,
+    output: &mut [u8],
+) -> Result<usize, CodecError> {
+    source.seek(SeekFrom::Start(start))?;
+    let mut filled = 0;
+    while filled < output.len() {
+        match source.read(&mut output[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(filled)
 }
 
 fn read_inner(
     ctx: &DecodeContext<'_>,
     source: &mut dyn ReadSeek,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<Directory>, CodecError> {
     let length = source.seek(SeekFrom::End(0))?;
     let mut bytes = SeekBytes { ctx, source };
     let tail_len =
         usize::try_from(length).map_or(FOOTER_WINDOW, |length| length.min(FOOTER_WINDOW));
     let tail_start = length - u64_from_index(tail_len);
     let (candidates, mut records) = candidates(&bytes.read(tail_start, tail_len)?, tail_start);
-    let image = sole(&candidates, |candidate| {
+    let directory = sole(&candidates, |candidate| {
         let Some(claim) = candidate.claim(&mut bytes, &mut records)? else {
             return Ok(Err(CodecError::malformed("ZIP64 end record is absent")));
         };
@@ -59,13 +160,16 @@ fn read_inner(
         };
         let image = directory_image(&mut bytes, candidate, start, claim.end)?;
         match preflight_central_directory(ctx, &image) {
-            Ok(_) => Ok(Ok(image)),
+            Ok(_) => Ok(Ok(Directory {
+                image,
+                archive_offset: start.checked_sub(claim.position),
+            })),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(error)),
         }
     })?;
-    Ok(match image {
-        Sole::One(image) => Some(image),
+    Ok(match directory {
+        Sole::One(directory) => Some(directory),
         Sole::Absent(_) | Sole::Ambiguous => None,
     })
 }

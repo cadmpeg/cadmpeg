@@ -10,14 +10,15 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::super::{pointer, push_entity_loss, push_entity_loss_needing};
+use super::super::{pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing};
 use super::{
-    placement_affine, subfigure_definition_directory_fields_valid,
+    placement_affine, subfigure_definition_directory_fields,
     subfigure_definition_label_display_valid, subfigure_definition_transform_valid,
-    PlacementFailure, PlacementRejection,
+    PlacementFailure, PlacementRejection, SubfigureDirectoryFields,
 };
 use crate::directory::DirectoryEntry;
 use crate::global::{GlobalTable, ProjectedGlobal};
+use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,7 @@ struct Definition {
     members: Vec<u32>,
     connect_points: Vec<Option<u32>>,
     fields_valid: bool,
+    noncanonical_use_flag: bool,
 }
 
 struct Instance {
@@ -156,9 +158,11 @@ impl<'a> Sources<'a> {
         let Some(connect_points) = network.connect_points else {
             return Ok(Err("network definition connect-point count is invalid"));
         };
+        let directory_fields =
+            subfigure_definition_directory_fields(entry, self.global.global_table());
         let fields_valid = record.string(2).is_some_and(|name| !name.is_empty())
             && network.valid
-            && subfigure_definition_directory_fields_valid(entry, self.global.global_table())
+            && directory_fields != SubfigureDirectoryFields::Invalid
             && subfigure_definition_label_display_valid(entry, self.entries)
             && subfigure_definition_transform_valid(
                 entry,
@@ -173,6 +177,8 @@ impl<'a> Sources<'a> {
             members,
             connect_points,
             fields_valid,
+            noncanonical_use_flag: directory_fields
+                == SubfigureDirectoryFields::NoncanonicalUseFlag,
         }))
     }
 }
@@ -280,7 +286,7 @@ pub(super) fn project(
         }
     }
 
-    let member = |member: u32, depth: usize| {
+    let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
         let Some(member_entry) = entries.get(&member) else {
             return Member::Needed(member);
         };
@@ -292,7 +298,21 @@ pub(super) fn project(
             return Member::Needed(member);
         };
         match definitions.get(&instance.definition) {
-            Some(child) if child.depth >= depth => Member::TooDeep(member),
+            Some(child) if child.depth >= depth => {
+                if kind == Subfigure::Plain
+                    && child.fields_valid
+                    && matches!(instance.fields, InstanceFields::Valid)
+                    && !definition_reaches_cycle(owner, &definitions, &instances)
+                {
+                    Member::NoncanonicalDepth {
+                        member,
+                        child_definition: instance.definition,
+                        child_depth: child.depth,
+                    }
+                } else {
+                    Member::TooDeep(member)
+                }
+            }
             Some(child)
                 if child.fields_valid && matches!(instance.fields, InstanceFields::Valid) =>
             {
@@ -306,13 +326,13 @@ pub(super) fn project(
             let members = definition
                 .members
                 .iter()
-                .map(|sequence| member(*sequence, definition.depth))
+                .map(|member_seq| member(*sequence, *member_seq, definition.depth, kind))
                 .collect::<Vec<_>>();
             settle_definition(
                 losses,
                 decoded,
                 entries[sequence],
-                definition.fields_valid,
+                definition,
                 &members,
                 kind,
             );
@@ -425,8 +445,51 @@ pub(super) fn network_connectivity_valid(
 #[derive(Clone, Copy)]
 enum Member {
     Held,
+    NoncanonicalDepth {
+        member: u32,
+        child_definition: u32,
+        child_depth: usize,
+    },
     TooDeep(u32),
     Needed(u32),
+}
+
+fn definition_reaches_cycle(
+    start: u32,
+    definitions: &BTreeMap<u32, Definition>,
+    instances: &BTreeMap<u32, Instance>,
+) -> bool {
+    fn dfs(
+        current: u32,
+        definitions: &BTreeMap<u32, Definition>,
+        instances: &BTreeMap<u32, Instance>,
+        visiting: &mut BTreeSet<u32>,
+        visited: &mut BTreeSet<u32>,
+    ) -> bool {
+        if !visiting.insert(current) {
+            return true;
+        }
+        if let Some(definition) = definitions.get(&current) {
+            for &member in &definition.members {
+                if let Some(instance) = instances.get(&member) {
+                    let next = instance.definition;
+                    if visiting.contains(&next)
+                        || (!visited.contains(&next)
+                            && dfs(next, definitions, instances, visiting, visited))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        visiting.remove(&current);
+        visited.insert(current);
+        false
+    }
+
+    let mut visiting = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    dfs(start, definitions, instances, &mut visiting, &mut visited)
 }
 
 /// Decodes the Type 308 or Type 320 definition `entry` whose members are
@@ -438,16 +501,16 @@ fn settle_definition(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     decoded: &mut BTreeSet<u32>,
     entry: &DirectoryEntry,
-    fields_valid: bool,
+    definition: &Definition,
     members: &[Member],
     kind: Subfigure,
 ) {
     let kind = kind.name();
     let too_deep = members.iter().find_map(|member| match member {
         Member::TooDeep(sequence) => Some(*sequence),
-        Member::Held | Member::Needed(_) => None,
+        Member::Held | Member::NoncanonicalDepth { .. } | Member::Needed(_) => None,
     });
-    if !fields_valid {
+    if !definition.fields_valid {
         push_entity_loss(
             losses,
             entry,
@@ -472,10 +535,42 @@ fn settle_definition(
         .iter()
         .filter_map(|member| match member {
             Member::Needed(sequence) => Some(*sequence),
-            Member::Held | Member::TooDeep(_) => None,
+            Member::Held | Member::NoncanonicalDepth { .. } | Member::TooDeep(_) => None,
         })
         .collect::<Vec<_>>();
     if needed.is_empty() {
+        if definition.noncanonical_use_flag {
+            push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 308 entity-use flag is not definition; subfigure \
+                     definition retained",
+                    entry.sequence
+                ),
+            );
+        }
+        for member in members {
+            if let Member::NoncanonicalDepth {
+                member,
+                child_definition,
+                child_depth,
+            } = member
+            {
+                push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 308 nesting depth {} is not greater than child \
+                         definition D{child_definition} (via D{member}) depth {child_depth}; \
+                         acyclic subfigure definition retained",
+                        entry.sequence, definition.depth
+                    ),
+                );
+            }
+        }
         decoded.insert(entry.sequence);
         return;
     }

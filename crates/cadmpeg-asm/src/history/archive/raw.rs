@@ -30,12 +30,15 @@ use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
 use crate::stream_error::StreamFailure;
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard};
+use cadmpeg_core::decode::{
+    index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::index::FastBuildHasher;
 
 /// Byte length above which a revision keeps no chunk descriptors; structural
 /// queries on it stream through an [`ArchiveLease`] instead.
+// resource-cap: MAX_RECORD_DESCRIPTOR_BYTES = N
 pub const MAX_RECORD_DESCRIPTOR_BYTES: u64 = 1 << 20;
 
 /// Record heads whose reference and integer chunks the archive summarizes.
@@ -60,8 +63,9 @@ impl Span {
     }
 
     fn range(self) -> Range<usize> {
-        let start = usize::try_from(self.start).unwrap_or(usize::MAX);
-        start..start.saturating_add(usize::try_from(self.len).unwrap_or(0))
+        let start = index_from_u32(self.start);
+        let end = start.checked_add(index_from_u32(self.len)).unwrap_or(start);
+        start..end
     }
 }
 
@@ -185,9 +189,8 @@ impl RevisionMeta {
     /// owned strings.
     #[must_use]
     pub fn materialization_bytes(&self) -> u64 {
-        u64::from(self.token_count)
-            .saturating_mul(u64_from_index(std::mem::size_of::<Token>()))
-            .saturating_add(u64::from(self.estimated_string_bytes))
+        u64::from(self.token_count) * u64_from_index(std::mem::size_of::<Token>())
+            + u64::from(self.estimated_string_bytes)
     }
 }
 
@@ -347,8 +350,8 @@ impl RawSabArchive {
     /// `active_count..revision_count`.
     #[must_use]
     pub fn archived_ids(&self) -> Range<i64> {
-        let start = i64::try_from(self.active_count).unwrap_or(i64::MAX);
-        let end = i64::try_from(self.meta.len()).unwrap_or(i64::MAX);
+        let start = i64::try_from(self.active_count).unwrap_or(0);
+        let end = i64::try_from(self.meta.len()).unwrap_or(start);
         start..end
     }
 
@@ -578,7 +581,11 @@ impl RawSabArchive {
                         byte_offset: row.byte_start,
                         raw_bytes: usize::try_from(row.byte_start)
                             .ok()
-                            .zip(usize::try_from(row.byte_start.saturating_add(row.byte_len)).ok())
+                            .zip(
+                                row.byte_start
+                                    .checked_add(row.byte_len)
+                                    .and_then(|end| usize::try_from(end).ok()),
+                            )
                             .and_then(|(start, end)| bytes.get(start..end))
                             .unwrap_or_default(),
                         name: self.kind_name(row.kind),
@@ -604,7 +611,9 @@ impl RawSabArchive {
             + std::mem::size_of_val(&*self.changes)
             + std::mem::size_of_val(&*self.rows)
             + self.slots_keyed_earlier.capacity() * std::mem::size_of::<SlotId>();
-        u64_from_index(bytes).saturating_add(self.unbound_parse_trace.retained_bytes_estimate())
+        u64_from_index(bytes)
+            .checked_add(self.unbound_parse_trace.retained_bytes_estimate())
+            .unwrap_or_else(|| u64_from_index(bytes))
     }
 }
 
@@ -615,6 +624,7 @@ pub(super) fn fingerprint(bytes: &[u8]) -> u64 {
     let mut hash = OFFSET;
     let mut mix = |byte: u8| {
         hash ^= u64::from(byte);
+        // wrapping-exception: FNV-1a 64-bit hash uses modular multiplication mod 2^64
         hash = hash.wrapping_mul(PRIME);
     };
     for byte in u64_from_index(bytes.len()).to_le_bytes() {
@@ -903,7 +913,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
-        let string_bytes = self.string_bytes.saturating_add(u64_from_index(name.len()));
+        let string_bytes = self.string_bytes.checked_add(u64_from_index(name.len()))?;
         if self.state_bits & IDX_OVERFLOW != 0 {
             return None;
         }
@@ -913,7 +923,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             resolved_slot: SlotId::ZERO,
             kind: tables.intern(name)?,
             token_count: u32::try_from(self.token_count).ok()?,
-            estimated_string_bytes: u32::try_from(string_bytes).unwrap_or(u32::MAX),
+            estimated_string_bytes: u32::try_from(string_bytes).ok()?,
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
             attr_layout: AttributeBase::to_bits(layout),
@@ -1162,7 +1172,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
     fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
-        let scan_start = self.history_boundary.saturating_sub(1).min(bytes.len());
+        let scan_start = if self.history_boundary > 0 {
+            (self.history_boundary - 1).min(bytes.len())
+        } else {
+            0
+        };
         let offsets: Vec<usize> = delta_state_offsets(&bytes[scan_start..])
             .into_iter()
             .map(|offset| scan_start + offset)
@@ -1198,7 +1212,8 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 self.frame_span(start, limit, |tables, name, row_start, row_end, meta| {
                     let keep = name != ACTIVE_DATA_END;
                     let snapshot = keep.then(|| {
-                        let terminated = bytes.get(row_end.wrapping_sub(1)) == Some(&0x11);
+                        let terminated =
+                            row_end.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&0x11);
                         snapshots.push((meta, terminated));
                         snapshots.len() - 1
                     });
