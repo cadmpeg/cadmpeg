@@ -974,7 +974,8 @@ pub(crate) enum WalkedEndTarget {
         foreign: Option<ForeignVertex>,
     },
     Plane(u32),
-    Body(Vec<u32>),
+    /// A solid or surface body, by one of its faces.
+    Body(Box<WalkedEntity>),
 }
 
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
