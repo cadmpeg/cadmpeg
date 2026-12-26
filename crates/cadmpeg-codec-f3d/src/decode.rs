@@ -4003,7 +4003,7 @@ fn project_mesh_bodies(
         .design_mesh_features
         .iter()
         .flat_map(|feature| &feature.texture_table)
-        .flat_map(|table| table.resources())
+        .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshTextureTable::resources)
     {
         if ir
             .model
@@ -6421,7 +6421,7 @@ fn build_geometry_ir(
     }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
-        source_attributes_and_tolerances(scan, Some(primary_model_brep))?;
+        source_attributes_and_tolerances(scan, Some(primary_model_brep));
     ir.tolerances = tolerances;
     let Brep {
         asm,
@@ -6472,7 +6472,7 @@ fn build_geometry_ir(
 fn source_attributes_and_tolerances(
     scan: &ContainerScan,
     brep: Option<&BrepFacts>,
-) -> Result<(std::collections::BTreeMap<String, String>, Tolerances), CodecError> {
+) -> (std::collections::BTreeMap<String, String>, Tolerances) {
     let mut attributes = std::collections::BTreeMap::new();
     if let Some(folder) = scan.design_asset_folder() {
         {
@@ -6513,7 +6513,7 @@ fn source_attributes_and_tolerances(
         }
     }
 
-    Ok((attributes, tolerances))
+    (attributes, tolerances)
 }
 
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -6719,7 +6719,7 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let mut unknowns = Vec::new();
 
     let brep = container::select_fallback_brep(scan);
-    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
+    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep);
     ir.tolerances = tolerances;
     if let Some(brep) = brep {
         append_metadata_unknown(scan, &mut unknowns, brep)?;

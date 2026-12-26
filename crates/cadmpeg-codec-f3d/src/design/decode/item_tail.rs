@@ -126,7 +126,7 @@ impl<'a> ItemTails<'a> {
             .filter_map(|(form, length)| {
                 let slot = end.checked_sub(length)?;
                 let closing = form.read(bytes, slot)?;
-                let own = closing.own(bytes)?;
+                let own = closing.own(bytes).ok()?;
                 (self.refers(closing.timestamps, TIMESTAMPS_TYPE_GUID)
                     && self.refers(closing.companion, COMPANION_TYPE_GUID)
                     && closing

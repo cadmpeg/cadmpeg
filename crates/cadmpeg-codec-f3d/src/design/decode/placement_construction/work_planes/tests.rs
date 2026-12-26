@@ -154,7 +154,8 @@ fn feature_names(
     scan: &crate::container::ContainerScan,
 ) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
     super::feature_names(
-        &super::decode_constructed_plane_entities(scan, &mut Default::default()).unwrap(),
+        &super::decode_constructed_plane_entities(scan, &mut super::NamedRecords::default())
+            .unwrap(),
     )
 }
 
@@ -286,7 +287,7 @@ fn a_plane_name_of_another_type_version_is_reported() {
             let expected =
                 reported.then(|| crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded.kind());
             let codes = losses.iter().map(|loss| loss.code.clone());
-            assert_eq!(Vec::from_iter(codes), Vec::from_iter(expected));
+            assert!(codes.eq(expected));
         });
     }
 }

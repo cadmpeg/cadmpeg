@@ -91,10 +91,10 @@ fn every_path_to_a_carrier_out_of_range_is_counted() {
         limits: cadmpeg_core::decode::ResourceLimits::default(),
     };
     let mut projector = super::super::super::Projector::new(&sources);
-    projector.place_root_contained_carriers().unwrap();
+    projector.place_root_contained_carriers();
     projector.attach_root_occurrences();
-    projector.expand_nested_carriers().unwrap();
-    projector.apply_path_poses().unwrap();
+    projector.expand_nested_carriers();
+    projector.apply_path_poses();
     assert_eq!(
         projector.path_poses.unresolved,
         paths.iter().map(|path| path.id.as_str()).collect()

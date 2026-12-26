@@ -508,7 +508,7 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
         let mut resources = feature
             .texture_table
             .iter()
-            .flat_map(|table| table.resources())
+            .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshTextureTable::resources)
             .collect::<Vec<_>>();
         resources.sort_by_key(|left| left.filename_ordinal);
         let mut resources_valid = true;

@@ -124,20 +124,20 @@ impl ClosingForm {
 }
 
 impl<'a> Closing<'a> {
-    /// The optional reference of the item to itself, when it and a zero byte
-    /// end the bytes.
+    /// The optional reference of the item to itself. It is an error when it
+    /// and a zero byte do not end the bytes.
     pub(in crate::design::decode) fn own(
         &self,
         bytes: &'a [u8],
-    ) -> Option<Option<TailReference<'a>>> {
+    ) -> Result<Option<TailReference<'a>>, ()> {
         let mut at = self.end;
         let own = if bytes.get(at) == Some(&0) {
             at += 1;
             None
         } else {
-            Some(reference(bytes, &mut at)?)
+            Some(reference(bytes, &mut at).ok_or(())?)
         };
-        (bytes.get(at..) == Some(&[0])).then_some(own)
+        (bytes.get(at..) == Some(&[0])).then_some(own).ok_or(())
     }
 }
 

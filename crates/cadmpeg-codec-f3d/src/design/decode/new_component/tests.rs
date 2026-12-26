@@ -182,7 +182,7 @@ fn a_group_of_another_type_version_is_reported() {
     .read();
     assert!(groups.is_empty());
     let codes = losses.iter().map(|loss| loss.code.local_code());
-    assert_eq!(Vec::from_iter(codes), ["history.new-component-unread"]);
+    assert_eq!(codes.collect::<Vec<_>>(), ["history.new-component-unread"]);
 }
 
 #[test]

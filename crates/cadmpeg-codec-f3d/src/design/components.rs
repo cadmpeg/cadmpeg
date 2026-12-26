@@ -154,7 +154,7 @@ pub(crate) fn project_local_components_with_types(
                         root.transform()
                             .map_or(IDENTITY_ROWS, |frame| frame.value.into())
                     }),
-                )?;
+                );
                 if pose.is_some() {
                     projector.current_poses.insert(&root.id);
                     projector
@@ -170,19 +170,19 @@ pub(crate) fn project_local_components_with_types(
                 ComponentIdentity::CarrierGuid(&operation.component_guid),
                 &operation.source_occurrence_guid,
                 operation.source_transform,
-            )?;
+            );
             projector.place(
                 stream,
                 ComponentIdentity::CarrierGuid(&operation.component_guid),
                 &operation.copied_occurrence_guid,
                 operation.copied_transform,
-            )?;
+            );
         }
         if let Some(construction) = scope.derived_instance_construction() {
             if construction.places_no_source() {
                 unplaced_copies.push((stream, scope.id.as_str(), construction));
             } else {
-                projector.place_derived(stream, &scope.id, construction)?;
+                projector.place_derived(stream, &scope.id, construction);
             }
         }
         let Some(
@@ -203,11 +203,11 @@ pub(crate) fn project_local_components_with_types(
                 ComponentIdentity::CarrierGuid(component_guid),
                 &occurrence.occurrence_guid,
                 occurrence.instance.transform.value,
-            )?;
+            );
         }
     }
     for (stream, scope, construction) in unplaced_copies {
-        projector.place_derived(stream, scope, construction)?;
+        projector.place_derived(stream, scope, construction);
     }
     projector.path_poses.operation_placed = projector
         .occurrences
@@ -215,10 +215,10 @@ pub(crate) fn project_local_components_with_types(
         .filter(|key| !qualifier_placed.contains(*key))
         .cloned()
         .collect();
-    projector.place_root_contained_carriers()?;
+    projector.place_root_contained_carriers();
     projector.attach_root_occurrences();
-    projector.expand_nested_carriers()?;
-    projector.apply_path_poses()?;
+    projector.expand_nested_carriers();
+    projector.apply_path_poses();
     projector.reject_unproven_object_poses();
     projector.retain_unplaced_definitions();
     projector.finish()
@@ -663,17 +663,17 @@ impl<'a> Projector<'a> {
         component: ComponentIdentity<'_>,
         occurrence_guid: &impl cadmpeg_f3d_native::records::mesh::OccurrenceIdentity,
         transform: impl Into<[[f64; 4]; 4]>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
+    ) {
         let occurrence_id = self.occurrence_id(stream, occurrence_guid);
         if self.occurrences.contains_key(occurrence_id.as_str()) {
-            return Ok(());
+            return;
         }
         let Some(transform) = neutral_affine(transform) else {
             self.unplaced
                 .entry(Unplaced::PoseOutOfRange)
                 .or_default()
                 .push(occurrence_id.as_str());
-            return Ok(());
+            return;
         };
         let carrier = self
             .native_by_guid
@@ -702,7 +702,6 @@ impl<'a> Projector<'a> {
             .and_then(DesignComponentOccurrence::instance_name)
             .map(str::to_owned);
         self.occurrences.insert(key, (occurrence, carrier));
-        Ok(())
     }
 
     fn place_derived(
@@ -710,7 +709,7 @@ impl<'a> Projector<'a> {
         stream: &str,
         scope: &str,
         construction: &cadmpeg_f3d_native::records::feature::assembly_features::DesignDerivedInstanceConstruction,
-    ) -> Result<(), cadmpeg_core::CodecError> {
+    ) {
         use cadmpeg_f3d_native::records::feature::assembly_features::DesignDerivedInstancePlacement;
 
         if matches!(
@@ -779,17 +778,16 @@ impl<'a> Projector<'a> {
                 ComponentIdentity::Record(carrier.component_record_index),
                 &carrier.occurrence_guid,
                 transform,
-            )?;
+            );
             if unplaced_copy {
                 if let Some((placed, _)) = self.occurrences.get_mut(occurrence.as_str()) {
                     placed.suppressed = Some(true);
                 }
             }
         }
-        Ok(())
     }
 
-    fn place_root_contained_carriers(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+    fn place_root_contained_carriers(&mut self) {
         let bodies_owned = match self.sources.bodies {
             None => Err(Unplaced::BodiesPending),
             Some(_) if !self.every_body_has_a_definition() => Err(Unplaced::BodyOutsideComponents),
@@ -868,14 +866,13 @@ impl<'a> Projector<'a> {
                 ComponentIdentity::CarrierGuid(&carrier.component_guid),
                 &carrier.occurrence_guid,
                 transform,
-            )?;
+            );
             if current_pose.is_some() {
                 self.path_poses
                     .applied_instances
                     .insert(occurrence_id.as_str().to_owned());
             }
         }
-        Ok(())
     }
 
     fn attach_root_occurrences(&mut self) {
@@ -916,7 +913,7 @@ impl<'a> Projector<'a> {
         }
     }
 
-    fn expand_nested_carriers(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+    fn expand_nested_carriers(&mut self) {
         let mut operation_placements = BTreeMap::new();
         for carrier in self.sources.occurrences {
             let nested = self
@@ -1145,14 +1142,13 @@ impl<'a> Projector<'a> {
                 }
             }
         }
-        Ok(())
     }
 
     fn world_of(&self, key: &str) -> Option<cadmpeg_ir::transform::Transform> {
         world_in(&self.occurrences, &self.parents, key)
     }
 
-    fn apply_path_poses(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+    fn apply_path_poses(&mut self) {
         self.path_poses.path_streams = self
             .sources
             .paths
@@ -1161,7 +1157,7 @@ impl<'a> Projector<'a> {
             .map(str::to_owned)
             .collect();
         if self.sources.paths.is_empty() {
-            return Ok(());
+            return;
         }
         let mut carriers = BTreeMap::<(&str, u64), &DesignComponentOccurrence>::new();
         for carrier in self.sources.occurrences {
@@ -1417,11 +1413,10 @@ impl<'a> Projector<'a> {
                     }
                 }
                 PathJob::Group(index) => {
-                    self.infer_path_group(&instances, &groups[index], &claimed, &rows_of)?;
+                    self.infer_path_group(&instances, &groups[index], &claimed, &rows_of);
                 }
             }
         }
-        Ok(())
     }
 
     /// `inverse(parent world) * pose` for the occurrence `key`, in
@@ -1464,7 +1459,7 @@ impl<'a> Projector<'a> {
         carriers: &[(&DesignComponentPath, Vec<usize>)],
         claimed: &BTreeSet<usize>,
         rows_of: &dyn Fn(&DesignComponentPath) -> [[f64; 4]; 4],
-    ) -> Result<(), cadmpeg_core::CodecError> {
+    ) {
         let mut options = Vec::new();
         for (path, candidates) in carriers {
             let mut row = Vec::new();
@@ -1520,7 +1515,6 @@ impl<'a> Projector<'a> {
                 }
             }
         }
-        Ok(())
     }
 
     fn closing_matrix_assumed(&self, carrier: &DesignComponentOccurrence) -> bool {
@@ -3491,7 +3485,7 @@ mod tests {
         let placed = carrier(
             100,
             "00000000-0000-4000-8000-000000000001",
-            identity.clone(),
+            identity,
             DOCUMENT_ROOT,
         );
         let mut back = carrier(

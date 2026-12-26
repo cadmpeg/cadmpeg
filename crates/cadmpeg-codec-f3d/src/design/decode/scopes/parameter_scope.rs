@@ -3554,7 +3554,7 @@ fn plain_scope_tail(
             return None;
         }
         let tail = form.read(bytes, cursor)?;
-        let own = tail.own(bytes)?;
+        let own = tail.own(bytes).ok()?;
         let references = [
             tail.middle,
             Some(tail.companion),
