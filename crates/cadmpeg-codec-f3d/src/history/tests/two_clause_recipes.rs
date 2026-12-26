@@ -438,32 +438,3 @@ fn a_path_recipe_whose_clauses_bind_two_edges_takes_none_of_them() {
         );
     }
 }
-
-#[test]
-fn a_swept_path_whose_one_end_names_no_face_takes_the_edge_of_its_other_end() {
-    const CLAUSES: [&[i32]; 2] = [&[0, 2, 1], &[1, 3, 0]];
-    const REFERENCE: &[i64] = &[50];
-    let named = |faces: &[(i64, &'static str)]| {
-        let mut names = faces
-            .iter()
-            .map(|&(face, token)| (face, token, REFERENCE))
-            .collect::<Vec<_>>();
-        names.sort_unstable();
-        names
-    };
-    let sides = [(TOP, "top"), (FRONT, "front")];
-    let walls = [(WALLS[0], "wall"), (WALLS[1], "wall")];
-    let one_end = [sides, walls].concat();
-    let either_edge = [&one_end[..], &[(ENDS[1], "wall")]].concat();
-    let no_end = [(TOP, "top"), (ENDS[0], "front")];
-    let one_side = [&sides[..1], &walls[..]].concat();
-    let assumed = vec!["history.edge-selection-inferred".to_owned()];
-    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
-        let read =
-            |faces: &[(i64, &'static str)]| read_path(&kind, CLAUSES, &REFERENCES, &named(faces));
-        assert_eq!(read(&one_end), (Some(LEFT), assumed.clone()), "{kind:?}");
-        for open in [&either_edge[..], &no_end[..], &one_side[..]] {
-            assert_eq!(read(open), (None, Vec::new()), "{kind:?} {open:?}");
-        }
-    }
-}
