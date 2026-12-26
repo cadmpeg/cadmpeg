@@ -2,11 +2,13 @@
 
 use super::Figure;
 use crate::decode::surfaces::intersections::carrier_intersection_components;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point2;
 
 use crate::decode::analytic::equations::{
     CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
 };
+use crate::decode::analytic::planes::point_on_carrier;
 
 #[test]
 fn numerical_ranges_meridian_circles_retain_two_small_intersections() {
@@ -226,4 +228,62 @@ fn numerical_followup_zero_radius_cone_retains_rotated_apex_plane() {
         normal: [1., 1., 1.],
     });
     assert!(!has_generators(far_plane, cone));
+}
+
+#[test]
+fn coaxial_circles_turn_about_the_framing_axis_and_lie_on_both_carriers() {
+    let up = [0., 0., 1.];
+    let down = [0., 0., -1.];
+    let reference = [1., 0., 0.];
+    let torus = |axis| {
+        CarrierEquation::Torus(TorusEquation {
+            center: [0.; 3],
+            axis,
+            ref_direction: reference,
+            major_radius: 5.,
+            minor_radius: 2.,
+        })
+    };
+    let cylinder = CarrierEquation::Cylinder(CylinderEquation {
+        origin: [0.; 3],
+        axis: up,
+        ref_direction: reference,
+        radius: 6.,
+    });
+    let touching = CarrierEquation::Plane(PlaneEquation {
+        origin: [0., 0., 2.],
+        normal: up,
+    });
+    let crossing = 3.0_f64.sqrt();
+    for (first, second, axis, radius, mut heights) in [
+        (cylinder, torus(down), up, 6., vec![-crossing, crossing]),
+        (touching, torus(down), down, 5., vec![2.]),
+        (touching, torus(up), up, 5., vec![2.]),
+    ] {
+        let sections = carrier_intersection_components(first, second);
+        assert_eq!(sections.len(), heights.len());
+        for (geometry, _) in sections {
+            let Some(SolvedCurveGeometry::Circle(circle)) = geometry.solved() else {
+                panic!("circle")
+            };
+            let center = circle.center().get();
+            assert!((circle.radius().get() - radius).abs() < 1e-12);
+            assert!(center.x.hypot(center.y) < 1e-12);
+            let near = heights
+                .iter()
+                .position(|height| (height - center.z).abs() < 1e-12)
+                .expect("a height of the crossing");
+            heights.remove(near);
+            assert_eq!(<[f64; 3]>::from(*circle.frame().axis().as_raw()), axis);
+            let [x, y] = [circle.frame().reference(), &circle.frame().binormal()]
+                .map(|direction| <[f64; 3]>::from(*direction.as_raw()));
+            for angle in [0.0_f64, 1., 2., 4.] {
+                let point = std::array::from_fn(|lane| {
+                    let along = angle.cos().mul_add(x[lane], angle.sin() * y[lane]);
+                    <[f64; 3]>::from(center)[lane] + radius * along
+                });
+                assert!(point_on_carrier(point, first) && point_on_carrier(point, second));
+            }
+        }
+    }
 }
