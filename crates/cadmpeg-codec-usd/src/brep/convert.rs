@@ -1801,27 +1801,46 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
     best.map(|(_, uv)| uv)
 }
 
-fn closes(surface: &NurbsSurfaceRecord, axis: usize, tolerance: f64) -> bool {
-    let Some(domain) = surface_domain(surface) else {
-        return false;
-    };
-    let other = 1 - axis;
-    (0..=SEARCH_CELLS).all(|step| {
-        let along = domain[other][0]
-            + (domain[other][1] - domain[other][0])
-                * cadmpeg_core::convert::f64_from_index(step).unwrap_or(0.0)
-                / cadmpeg_core::convert::f64_from_index(SEARCH_CELLS).unwrap_or(1.0);
-        let mut low = [0.0; 2];
-        let mut high = [0.0; 2];
-        low[axis] = domain[axis][0];
-        high[axis] = domain[axis][1];
-        low[other] = along;
-        high[other] = along;
-        match (surface_point(surface, low), surface_point(surface, high)) {
-            (Some(a), Some(b)) => dot(sub(a, b), sub(a, b)).sqrt() <= tolerance,
-            _ => false,
+/// The curve of `surface` along `axis` at the parameter `at` of the other
+/// axis.
+fn isocurve(surface: &NurbsSurfaceRecord, axis: usize, at: f64) -> Option<NurbsCurveRecord<3>> {
+    let u = (surface.u_order, surface.u_count, &surface.u_knots);
+    let v = (surface.v_order, surface.v_count, &surface.v_knots);
+    let ((order, count, knots), across) = if axis == 0 { (u, v) } else { (v, u) };
+    let degree = across.0.checked_sub(1)?;
+    let mut buffer = BasisBuffer::new();
+    let (span, blend, _) = basis::<false>(across.2, degree, across.1, at, &mut buffer)?;
+    let first = span.checked_sub(degree)?;
+    let poles = (0..count).map(|along| {
+        let mut sum = [0.0; 4];
+        for (row, share) in (first..).zip(blend) {
+            let index = if axis == 0 {
+                along * surface.v_count + row
+            } else {
+                row * surface.v_count + along
+            };
+            let weight = share * surface.weights.get(index)?;
+            for (sum, value) in sum.iter_mut().zip(surface.points.get(index)?) {
+                *sum += value * weight;
+            }
+            sum[3] += weight;
         }
+        let [x, y, z, weight] = sum;
+        (weight != 0.0).then(|| ([x, y, z].map(|value| value / weight), weight))
+    });
+    let (points, weights) = poles.collect::<Option<Vec<_>>>()?.into_iter().unzip();
+    Some(NurbsCurveRecord {
+        order,
+        points,
+        weights,
+        knots: knots.clone(),
+        form: Form::Open,
     })
+}
+
+fn closes(surface: &NurbsSurfaceRecord, axis: usize, tolerance: f64) -> bool {
+    let side = |end: usize| isocurve(surface, 1 - axis, surface_domain(surface)?[axis][end]);
+    matches!((side(0), side(1)), (Some(low), Some(high)) if low.same_side(&high, tolerance))
 }
 
 fn derived_guide(
