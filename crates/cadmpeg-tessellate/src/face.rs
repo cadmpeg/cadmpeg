@@ -14,6 +14,7 @@ use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, R
 use crate::pcurve::DerivedPcurve;
 use crate::plane::{cross, dot, length, scaled, sub, unit, Uv};
 use crate::refine::{Limits, Mesh};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
 use crate::triangulate::{triangulate, Rings};
 use crate::Options;
@@ -24,43 +25,6 @@ const FACE_WORK: usize = 1 << 28;
 const FOLDED_SHARE: f64 = 1e-3;
 const DEGENERATE_AREA_RATIO: f64 = 1e-20;
 const ISO_LINE_RATIO: f64 = 1e-9;
-
-/// Why a face has no tessellation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal {
-    reason: String,
-    misoriented: bool,
-}
-
-impl Refusal {
-    pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            misoriented: false,
-        }
-    }
-
-    pub(crate) fn misoriented(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            misoriented: true,
-        }
-    }
-
-    /// The reason.
-    #[must_use]
-    pub fn reason(&self) -> &str {
-        &self.reason
-    }
-}
-
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.reason)
-    }
-}
-
-impl std::error::Error for Refusal {}
 
 /// One coedge of a face in the face's parameter plane, in traversal order.
 #[derive(Debug, Clone, PartialEq)]

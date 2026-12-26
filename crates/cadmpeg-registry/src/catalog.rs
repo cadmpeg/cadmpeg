@@ -7,30 +7,10 @@
 //! format at once — and it settles nothing about a dialect.
 //! [`crate::resolve_and_inspect_with`] opens the resolved container.
 
+use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
-
-/// Explicit input selection that bypasses content detection.
-#[derive(Debug, Clone, Copy)]
-pub enum ForcedInput {
-    /// Force the registered native codec witnessed by this descriptor.
-    Codec(&'static crate::descriptors::NativeDescriptor),
-    /// Force CADIR JSON parsing.
-    Cadir,
-}
-
-impl PartialEq for ForcedInput {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
-            (Self::Cadir, Self::Cadir) => true,
-            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
-        }
-    }
-}
-
-impl Eq for ForcedInput {}
 
 enum InputKind {
     Neutral {
@@ -73,7 +53,7 @@ impl InputDescriptor {
         if let InputKind::Native { native, .. } = &self.kind {
             return native.scan_with_budget(input, budget);
         }
-        crate::scan::no_design_scan(self.format_id().as_str(), budget)
+        crate::descriptors::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -492,7 +472,8 @@ pub(crate) fn is_cadir_prefix(prefix: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     mod seekable;
-    use super::{ForcedInput, InputCatalog, ResolvedSource};
+    use super::{InputCatalog, ResolvedSource};
+    use crate::descriptors::ForcedInput;
 
     fn resolve<'a>(
         catalog: &'a InputCatalog,
