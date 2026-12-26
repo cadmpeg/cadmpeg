@@ -938,7 +938,6 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 target,
                 at,
                 domain,
-                0.0,
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);

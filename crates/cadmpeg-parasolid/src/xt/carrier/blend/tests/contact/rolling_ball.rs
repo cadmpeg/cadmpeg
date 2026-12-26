@@ -1407,6 +1407,41 @@ fn a_grid_place_across_a_seam_does_not_hide_the_place_beside_the_point() {
 }
 
 #[test]
+fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+            .unwrap()
+            .unwrap();
+        for turn in [0.9, 2.5] {
+            let target = blend_surface_point(ctx, &ir, &surface, turn, 0.5)
+                .unwrap()
+                .unwrap();
+            let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+                &index,
+                &surface,
+                target,
+                10.0,
+                &grid,
+                BlendSectionDomain::Canonical,
+                &budget,
+            )
+            .unwrap()
+            .expect("the point is on the surface");
+            assert!((found.u - turn).abs() < 1.0e-6, "{found:?}");
+        }
+    });
+}
+
+#[test]
 fn refine_blend_surface_parameters_wraps_periodic_nurbs_spine_seam() {
     crate::test_support::with_decode_context(|ctx| {
         let (ir, surface) = ring_blend(true);

@@ -137,6 +137,23 @@ fn an_unseeded_point_on_an_offset_of_a_nurbs_sweep_inverts() {
 }
 
 #[test]
+fn a_directrix_sample_within_a_wide_tolerance_is_not_the_answer() {
+    let (ir, sweep, offset) = sweep_model(cubic());
+    let uv = Point2::new(0.35, 2.5);
+    for surface in [sweep, offset] {
+        let found = invert_surface_point(
+            &ir,
+            &surface,
+            uv,
+            None,
+            10.0,
+            swept_surface_parameters_with_index_and_budget,
+        );
+        assert_parameters(found.expect("the point inverts"), uv);
+    }
+}
+
+#[test]
 fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
     let (ir, _, offset) = sweep_model(ellipse());
     let uv = Point2::new(1.0, 0.4);

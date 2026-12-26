@@ -55,15 +55,7 @@ pub(super) fn swept_surface_parameters_with_index_and_budget(
     let Some(start) = start else {
         return Ok(None);
     };
-    let foot = model_surface_foot(
-        index,
-        surface,
-        point,
-        start,
-        None,
-        fit_tolerance,
-        geometry_budget,
-    )?;
+    let foot = model_surface_foot(index, surface, point, start, None, geometry_budget)?;
     if let Some((parameters, _)) = foot.filter(|(_, distance)| *distance <= fit_tolerance) {
         return Ok(Some(parameters));
     }

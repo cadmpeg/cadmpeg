@@ -458,6 +458,24 @@ fn blend_surface_parameters_inner(
             Some([u, v])
         }))
     };
+    let seed_domain = spine_axis(index, spine).domain();
+    let fitting = seed.zip(fit_tolerance).filter(|(seed, _)| {
+        seed_domain.is_none_or(|[low, high]| (low..=high).contains(&seed.u))
+            && section_domain.contains(seed.v)
+    });
+    if let Some((seed, tolerance)) = fitting {
+        let place = blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            seed.u,
+            seed.v,
+            depth + 1,
+            geometry_budget,
+        )?;
+        if place.is_some_and(|place| place.distance(point) <= tolerance) {
+            return Ok(Some(seed));
+        }
+    }
     let found = canal_parameters(
         seed.filter(|_| fit_tolerance.is_some())
             .map(|seed| [seed.u, seed.v]),
@@ -640,9 +658,8 @@ fn blend_grid_starts(
         .map(move |(parameters, place)| (place.distance(point), [parameters.u, parameters.v]))
 }
 
-/// The parameters of `start`, or those of the foot that a search from it finds,
-/// where the surface is there within the tolerance of `point`. Without a
-/// tolerance, the foot.
+/// The foot of `point` that a search from the start finds, where it is within
+/// the tolerance.
 fn admitted_blend_parameters(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -653,29 +670,6 @@ fn admitted_blend_parameters(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
     let start = Point2::new(u, v);
-    let fits = |at: Point2| {
-        let place = if section_domain.contains(at.v) {
-            blend_surface_point_inner_with_index_and_budget(
-                index,
-                surface,
-                at.u,
-                at.v,
-                depth,
-                geometry_budget,
-            )?
-        } else {
-            None
-        };
-        Ok(place.is_some_and(|place| {
-            fit_tolerance.is_none_or(|tolerance| place.distance(point) <= tolerance)
-        }))
-    };
-    let along = blend_surface_definition_with_index(index, surface)
-        .and_then(|blend| spine_axis(index, blend.spine).domain());
-    let within = along.is_none_or(|[low, high]| (low..=high).contains(&u));
-    if fit_tolerance.is_some() && within && fits(start)? {
-        return Ok(Some([u, v]));
-    }
     let foot = refine_blend_surface_parameters_with_section_domain_and_budget(
         index,
         surface,
@@ -686,7 +680,21 @@ fn admitted_blend_parameters(
         geometry_budget,
     )?
     .unwrap_or(start);
-    Ok(fits(foot)?.then_some([foot.u, foot.v]))
+    if !section_domain.contains(foot.v) {
+        return Ok(None);
+    }
+    let place = blend_surface_point_inner_with_index_and_budget(
+        index,
+        surface,
+        foot.u,
+        foot.v,
+        depth,
+        geometry_budget,
+    )?;
+    let fits = place.is_some_and(|place| {
+        fit_tolerance.is_none_or(|tolerance| place.distance(point) <= tolerance)
+    });
+    Ok(fits.then_some([foot.u, foot.v]))
 }
 
 /// The spine parameters of a blend: the domain of a NURBS spine, any value on

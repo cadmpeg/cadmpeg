@@ -1132,15 +1132,8 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     let mut best = None;
     let mut process_start =
         |start: Point2| -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-            let Some((parameters, residual)) = model_surface_foot(
-                index,
-                surface,
-                point,
-                start,
-                foot_domain,
-                fit_tolerance.unwrap_or(0.0),
-                geometry_budget,
-            )?
+            let Some((parameters, residual)) =
+                model_surface_foot(index, surface, point, start, foot_domain, geometry_budget)?
             else {
                 return Ok(None);
             };
@@ -1240,7 +1233,6 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
         point,
         seed,
         (!linear_extension).then_some(domain).flatten(),
-        0.0,
         geometry_budget,
     )?;
     Ok(foot
@@ -1254,10 +1246,9 @@ pub(super) fn model_surface_foot(
     target: Point3,
     seed: Point2,
     domain: Option<[[f64; 2]; 2]>,
-    reach: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    let foot = model_surface_foot_by(target, seed, domain, reach, geometry_budget, |at| {
+    let foot = model_surface_foot_by(target, seed, domain, geometry_budget, |at| {
         model_surface_jet(index, surface, at, domain, geometry_budget)
     })?;
     let Some((foot, (base, _))) = foot.zip(offset_base(index, surface)) else {
@@ -1281,7 +1272,6 @@ pub(super) fn model_surface_foot_by(
     target: Point3,
     seed: Point2,
     domain: Option<[[f64; 2]; 2]>,
-    reach: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
     mut jet: impl FnMut(Point2) -> Result<Option<FootJet<2>>, cadmpeg_core::decode::ResourceLimit>,
 ) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
@@ -1292,7 +1282,7 @@ pub(super) fn model_surface_foot_by(
         axes: domain.map_or([FootAxis::Free; 2], |domain| domain.map(FootAxis::between)),
         steps: 32,
         trials: 8,
-        reach,
+        reach: 0.0,
     };
     surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         if !geometry_budget.charge() {
