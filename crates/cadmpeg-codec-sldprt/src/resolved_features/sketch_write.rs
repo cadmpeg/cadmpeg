@@ -59,17 +59,22 @@ pub(crate) fn patch_line_profile(
         .iter()
         .filter(|entity| entity.sketch == sketch.id)
     {
-        let [start, end] = entity.endpoint_refs.as_slice() else {
-            return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                "SLDPRT sketch entity {} lacks two endpoint references",
+        let lacks_references = || {
+            cadmpeg_core::CodecError::malformed(format_args!(
+                "SLDPRT sketch entity {} lacks its endpoint references",
                 entity.id()
-            )));
+            ))
         };
-        let geometry = match entity.geometry.definition() {
-            SketchGeometryDefinition::Point { position } => {
-                request(start, position.get())?;
-                continue;
-            }
+        let geometry = entity.geometry.definition();
+        if let SketchGeometryDefinition::Point { position } = geometry {
+            let point = entity.endpoint_refs.first().ok_or_else(lacks_references)?;
+            request(point, position.get())?;
+            continue;
+        }
+        let [start, end] = entity.endpoint_refs.as_slice() else {
+            return Err(lacks_references());
+        };
+        let geometry = match geometry {
             SketchGeometryDefinition::Line {
                 start: start_point,
                 end: end_point,
@@ -508,4 +513,80 @@ fn patch_direct_ellipse(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_line_profile;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use crate::design_read::DesignRead;
+    use crate::test_support::parasolid::{parasolid_with_body, triangle_body, BODY_SCHEMA};
+    use crate::test_support::records::feature_lane;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_test_support::ids::mint;
+
+    #[test]
+    fn a_free_point_with_its_one_reference_does_not_refuse_the_sketch() {
+        let entity = |id: &str, geometry, points: &[u32]| {
+            SketchEntity::new(
+                mint(id),
+                mint("synthetic:test:sketch#free-point"),
+                SketchGeometry::try_from(geometry).unwrap(),
+            )
+            .with_endpoint_refs(points.iter().map(|at| format!("0:point#{at}")).collect())
+        };
+        let read = DesignRead {
+            sketches: vec![Sketch {
+                id: mint("synthetic:test:sketch#free-point"),
+                name: None,
+                configuration: None,
+                placement: SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                profiles: SketchProfiles::try_from(Vec::new()).unwrap(),
+                native_ref: Some("lane#0".into()),
+            }],
+            sketch_entities: vec![
+                entity(
+                    "synthetic:test:entity#line",
+                    SketchGeometryDefinition::Line {
+                        start: Point2::new(250.0, 0.0),
+                        end: Point2::new(1000.0, 0.0),
+                    },
+                    &[60, 61],
+                ),
+                entity(
+                    "synthetic:test:entity#point",
+                    SketchGeometryDefinition::Point {
+                        position: Point2::new(0.0, 1000.0),
+                    },
+                    &[62],
+                ),
+            ],
+            ..DesignRead::default()
+        };
+        let payload = parasolid_with_body("feature input sketch", BODY_SCHEMA, &triangle_body());
+        let mut native = crate::native::SldprtNative {
+            feature_input_lanes: vec![feature_lane("lane#0", payload)],
+            ..Default::default()
+        };
+        patch_line_profile(
+            &read,
+            &read.sketches[0].id,
+            &mut native,
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            None,
+        )
+        .unwrap();
+        let written = &native.feature_input_lanes[0].native_payload;
+        assert!(written
+            .windows(8)
+            .any(|bytes| bytes == 0.25_f64.to_be_bytes()));
+    }
 }
