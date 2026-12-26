@@ -66,21 +66,6 @@ pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
     Ok(cam)
 }
 
-fn recover(
-    result: Result<(), CodecError>,
-    losses: &mut Vec<LossNote>,
-    item: &str,
-) -> Result<(), CodecError> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(F3dLossCode::CamDocumentUnreadable.note(format!("CAM {item}: {error}")));
-            Ok(())
-        }
-    }
-}
-
 pub(crate) fn collect(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -95,7 +80,13 @@ pub(crate) fn collect(
         return Ok(());
     }
     let result = admit(ctx, token, ir, &cam, losses);
-    recover(result, losses, "native projection")
+    crate::design::decode::record::contain(result, |error| {
+        losses.push(
+            F3dLossCode::CamDocumentUnreadable.note(format!("CAM native projection: {error}")),
+        );
+        Ok(())
+    })?;
+    Ok(())
 }
 
 fn admit(

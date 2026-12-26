@@ -1531,12 +1531,9 @@ fn place_contained_poses_in_members_cached(
                 else {
                     continue;
                 };
-                let Some(stored) =
-                    crate::design::components::neutral_affine(pose.transform.map_or(
-                        crate::xref::IDENTITY_ROWS,
-                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                    ))
-                else {
+                let Some(stored) = crate::design::components::neutral_affine(
+                    crate::xref::pose_rows(pose.transform),
+                ) else {
                     continue;
                 };
                 let mut stored = source_world
@@ -1557,12 +1554,9 @@ fn place_contained_poses_in_members_cached(
                             )
                         })
                 {
-                    if let Some(source) =
-                        crate::design::components::neutral_affine(reference.transform.map_or(
-                            crate::xref::IDENTITY_ROWS,
-                            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                        ))
-                    {
+                    if let Some(source) = crate::design::components::neutral_affine(
+                        crate::xref::pose_rows(reference.transform),
+                    ) {
                         let source_pose = source_world
                             .compose(source)
                             .and_then(|source| source.compose(*below))

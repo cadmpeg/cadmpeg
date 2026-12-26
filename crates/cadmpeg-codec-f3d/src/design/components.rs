@@ -17,6 +17,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use crate::xref::{pose_rows, IDENTITY_ROWS};
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::component_path::DesignComponentPath;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -30,13 +31,6 @@ use cadmpeg_f3d_native::records::feature::{
 };
 use cadmpeg_f3d_native::records::identity::LARGEST_CHAINED_TRANSLATION;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
-
-const IDENTITY: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-];
 
 pub(crate) struct LocalComponentSources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -158,7 +152,7 @@ pub(crate) fn project_local_components_with_types(
                     &root.occurrence_guid,
                     pose.unwrap_or_else(|| {
                         root.transform()
-                            .map_or(IDENTITY, |frame| frame.value.into())
+                            .map_or(IDENTITY_ROWS, |frame| frame.value.into())
                     }),
                 )?;
                 if pose.is_some() {
@@ -644,10 +638,7 @@ impl<'a> Projector<'a> {
     fn root_contained_pose(&self, carrier: &DesignComponentOccurrence) -> Option<[[f64; 4]; 4]> {
         let (_, components) = self.stream_components(carrier)?;
         let root = components.roots.get(&components.root_component?)?;
-        let rows = self.current_pose(carrier)?.transform.map_or(
-            IDENTITY,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        );
+        let rows = pose_rows(self.current_pose(carrier)?.transform);
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
 
@@ -806,13 +797,9 @@ impl<'a> Projector<'a> {
         };
         for carrier in self.sources.occurrences {
             if self.rejected.contains(carrier.id.as_str())
-                && self.current_pose(carrier).is_none_or(|pose| {
-                    neutral_affine(pose.transform.map_or(
-                        IDENTITY,
-                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                    ))
-                    .is_none()
-                })
+                && self
+                    .current_pose(carrier)
+                    .is_none_or(|pose| neutral_affine(pose_rows(pose.transform)).is_none())
             {
                 continue;
             }
@@ -870,14 +857,11 @@ impl<'a> Projector<'a> {
             let transform = match current_pose {
                 Some(pose) => {
                     self.current_poses.insert(&carrier.id);
-                    pose.transform.map_or(
-                        IDENTITY,
-                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                    )
+                    pose_rows(pose.transform)
                 }
                 None => carrier
                     .transform()
-                    .map_or(IDENTITY, |frame| frame.value.into()),
+                    .map_or(IDENTITY_ROWS, |frame| frame.value.into()),
             };
             self.place(
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id).unwrap_or_default(),
@@ -1107,7 +1091,7 @@ impl<'a> Projector<'a> {
                             .copied()
                             .or_else(|| {
                                 let stored = carrier.transform();
-                                let rows = stored.map_or(IDENTITY, |frame| frame.value.into());
+                                let rows = stored.map_or(IDENTITY_ROWS, |frame| frame.value.into());
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {
@@ -1367,7 +1351,7 @@ impl<'a> Projector<'a> {
         }
         let rows_of = |path: &DesignComponentPath| {
             path.transform.map_or(
-                IDENTITY,
+                IDENTITY_ROWS,
                 cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows,
             )
         };
@@ -2856,7 +2840,7 @@ mod tests {
     }
 
     fn external_owner_table(owner: u64) -> crate::xref::XrefTable {
-        let mut matrix = super::IDENTITY;
+        let mut matrix = crate::xref::IDENTITY_ROWS;
         matrix[0][3] = 2.0;
         crate::xref::XrefTable {
             references: vec![cadmpeg_f3d_native::records::xref::XrefReference {
@@ -2887,10 +2871,10 @@ mod tests {
     #[test]
     fn external_owner_repeats_local_children_under_each_containing_instance() {
         let components = two_component_stream(Some(276));
-        let mut first = super::IDENTITY;
+        let mut first = crate::xref::IDENTITY_ROWS;
         first[0] = [0.0, -1.0, 0.0, 3.0];
         first[1] = [1.0, 0.0, 0.0, 4.0];
-        let mut second = super::IDENTITY;
+        let mut second = crate::xref::IDENTITY_ROWS;
         second[0][3] = 8.0;
         let carriers = [
             carrier(
@@ -3017,7 +3001,7 @@ mod tests {
     #[test]
     fn four_placements_of_one_document_below_a_moved_owner_keep_their_own_poses() {
         let components = two_component_stream(Some(276));
-        let mut moved = super::IDENTITY;
+        let mut moved = crate::xref::IDENTITY_ROWS;
         moved[0] = [0.0, -1.0, 0.0, 3.0];
         moved[1] = [1.0, 0.0, 0.0, 4.0];
         let guid = "00000000-0000-4000-8000-000000000001";
@@ -3040,7 +3024,7 @@ mod tests {
             let mut reference = template.clone();
             reference.id = format!("f3d:xref:reference#0-occurrence-{placement}");
             reference.occurrence_ordinal = placement;
-            let mut matrix = super::IDENTITY;
+            let mut matrix = crate::xref::IDENTITY_ROWS;
             matrix[0][3] = 2.0 + f64::from(placement);
             reference.transform = Some(matrix.try_into().unwrap());
             table.references.push(reference);
@@ -3222,7 +3206,7 @@ mod tests {
         let mut binding = binding(1000, 194, COMPONENT_BODY);
         binding.component_owner = None;
         let bindings = [binding];
-        let mut transform = super::IDENTITY;
+        let mut transform = crate::xref::IDENTITY_ROWS;
         transform[0][3] = 20.0;
         let carriers = [carrier(
             100,
@@ -3446,7 +3430,7 @@ mod tests {
         let mut empty = carrier(
             200,
             "00000000-0000-4000-8000-000000000002",
-            placed(1, super::IDENTITY),
+            placed(1, crate::xref::IDENTITY_ROWS),
             DOCUMENT_ROOT,
         );
         empty.component_record_index = 219;
@@ -3461,7 +3445,7 @@ mod tests {
             carrier(
                 300,
                 "00000000-0000-4000-8000-000000000003",
-                placed(2, super::IDENTITY),
+                placed(2, crate::xref::IDENTITY_ROWS),
                 DOCUMENT_ROOT,
             ),
         ];
@@ -3609,7 +3593,7 @@ mod tests {
             DOCUMENT_ROOT,
         );
         parent.component_record_index = 100;
-        let mut translated = super::IDENTITY;
+        let mut translated = crate::xref::IDENTITY_ROWS;
         translated[0][3] = 1.0;
         (
             vec![
@@ -3635,7 +3619,7 @@ mod tests {
     fn a_root_contained_carrier_takes_its_component_path_pose() {
         let (mut carriers, components) = nested_fixture();
         let pose = |x: f64| {
-            let mut rows = super::IDENTITY;
+            let mut rows = crate::xref::IDENTITY_ROWS;
             rows[0][3] = x;
             Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
                 carrier_record_index: 900,
@@ -3889,7 +3873,7 @@ mod tests {
     fn an_operation_placement_stays_local_beneath_its_containing_instance() {
         const TOLERANCE: f64 = 1e-12;
         let (carriers, components) = nested_fixture();
-        let mut transform = super::IDENTITY;
+        let mut transform = crate::xref::IDENTITY_ROWS;
         transform[0][3] = 2.0;
         let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#600"),

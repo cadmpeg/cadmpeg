@@ -681,6 +681,16 @@ pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+/// The matrix of a placement; one that stores no matrix is the identity.
+pub(crate) fn pose_rows(
+    transform: Option<cadmpeg_f3d_native::records::xref::XrefPlacementTransform>,
+) -> [[f64; 4]; 4] {
+    transform.map_or(
+        IDENTITY_ROWS,
+        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
+    )
+}
+
 pub(crate) fn component_insert_scope_reference<'a>(
     references: &'a [XrefReference],
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
@@ -741,10 +751,7 @@ fn legacy_carrier_kept_moved_pose(
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
         && kept != <[[f64; 4]; 4]>::from(*construction.transform())
-        && reference.transform.map_or(
-            IDENTITY_ROWS,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        ) == kept
+        && pose_rows(reference.transform) == kept
 }
 
 pub(crate) fn unique_occurrence<'a>(
@@ -1452,12 +1459,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
         return Ok(
             source.occurrence_guid.as_ref() == Some(&details.occurrence_guid)
                 && details.role.eq_str(reference.neutron_role.as_str())
-                && reference.transform.map_or_else(
-                    || cadmpeg_ir::transform::Transform::identity().rows(),
-                    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                ) == details
-                    .transform
-                    .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
+                && pose_rows(reference.transform) == details.transform.unwrap_or(IDENTITY_ROWS)
                 && source.carrier_record_index == details.carrier_record_index
                 && source.owner.as_ref().is_some_and(|owner| {
                     owner.target == details.owner && owner.type_guid.is_none()
@@ -1469,13 +1471,8 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
             && source.owner.is_none()
             && role.eq_str(reference.neutron_role.as_str())
             && View::u64_le_at(&source.frame_bytes, 7) == Some(source.carrier_record_index)
-            && reference.transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-            ) == transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                |(_, matrix)| matrix,
-            ));
+            && pose_rows(reference.transform)
+                == transform.map_or(IDENTITY_ROWS, |(_, matrix)| matrix));
     }
     let Some(guid) = source.occurrence_guid.as_ref() else {
         return Ok(source.frame_bytes.is_empty());
@@ -3675,10 +3672,7 @@ pub(crate) fn legacy_typed_component_insert_carrier(
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = transform.map_or(
-        cadmpeg_ir::transform::Transform::identity().rows(),
-        |(_, matrix)| matrix,
-    );
+    let matrix = transform.map_or(IDENTITY_ROWS, |(_, matrix)| matrix);
     (matrix == expected_transform).then(|| {
         (
             role.to_string(),

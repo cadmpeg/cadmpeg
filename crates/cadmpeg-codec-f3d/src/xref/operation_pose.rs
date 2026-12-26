@@ -603,10 +603,7 @@ fn matches_pose(pose: &cadmpeg_f3d_native::records::xref::XrefOperationPose, tar
     parse(&pose.frame_bytes).is_some_and(|parsed| {
         parsed.target_record_index == target
             && carrier_index(&pose.frame_bytes) == Some(pose.carrier_record_index)
-            && pose.transform.map_or(
-                IDENTITY_ROWS,
-                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-            ) == parsed.matrix
+            && super::pose_rows(pose.transform) == parsed.matrix
     })
 }
 

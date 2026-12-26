@@ -828,7 +828,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     };
     use cadmpeg_f3d_native::records::identity::Located;
     let (mut carriers, components) = nested_fixture();
-    let mut saved = super::super::IDENTITY;
+    let mut saved = crate::xref::IDENTITY_ROWS;
     saved[0][3] = 0.5;
     carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,

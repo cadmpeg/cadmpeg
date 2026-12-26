@@ -209,7 +209,7 @@ pub(crate) fn recover_each<K: std::fmt::Display, R, T>(
     Ok(out)
 }
 
-fn contain<T>(
+pub(crate) fn contain<T>(
     result: Result<T, CodecError>,
     give_up: impl FnOnce(&CodecError) -> Result<(), CodecError>,
 ) -> Result<Option<T>, CodecError> {

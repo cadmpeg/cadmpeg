@@ -5687,6 +5687,18 @@ sha256 = "934b8229a77907b6ccd51404c6adf65390de95b8fa89b01d51624f40df288dff"
 notes = "CC0 Fusion API save. Circle of radius 4 mm on XY extruded to a construction plane at z = -12 mm with an offset of 2 mm; the body spans z = -10 to 0 mm."
 
 [[file]]
+filename = "f3d/extrude_to_vertex_behind_start.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "888d414c8daa23a0e0e3c6ab5933d34f602fc598b3c5dd1efd0dea14d9a74dae"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a 10 mm square on a plane at z = 25 mm extruded as a new body to the box vertex at (0, 0, 10) mm; the body spans z = 10 to 25 mm."
+
+[[file]]
 filename = "f3d/joint_record_freedom_lanes.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

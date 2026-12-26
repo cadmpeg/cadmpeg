@@ -56,7 +56,7 @@ pub(crate) fn placement(
         let local = super::neutral_transform(
             carrier
                 .transform()
-                .map_or(super::IDENTITY, |frame| frame.value.into()),
+                .map_or(crate::xref::IDENTITY_ROWS, |frame| frame.value.into()),
         )
         .ok()?;
         world = local.compose(world).ok()?;
