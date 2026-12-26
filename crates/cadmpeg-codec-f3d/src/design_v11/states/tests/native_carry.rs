@@ -46,8 +46,6 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             notes: Vec::new(),
             helix_axes_assumed: 0,
             sequence: 0,
-            dirty: None,
-            prior: None,
         }
     };
     let staged_text = u64::try_from(
@@ -149,8 +147,6 @@ fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, Str
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         4,
@@ -323,8 +319,6 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         5,
@@ -420,8 +414,6 @@ fn carry_spline_surface(
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];
