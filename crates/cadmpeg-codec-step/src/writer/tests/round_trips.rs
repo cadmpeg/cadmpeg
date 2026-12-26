@@ -861,6 +861,63 @@ pub(crate) fn ap242_writer_round_trips_indexed_tessellation_and_exact_body_link(
     assert!(mesh.of.body().is_some());
 }
 
+/// The mesh of a hidden body is hidden with it, by the record that the reader
+/// takes as the mesh, and the mesh of a visible body is not.
+#[test]
+fn the_mesh_of_a_hidden_body_is_written_hidden() {
+    for (visible, hidden_items) in [(Some(false), 2), (Some(true), 0), (None, 0)] {
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        ir.geometry.bodies[0].visible = visible;
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.model.tessellations.push(
+            Tessellation::new(
+                cadmpeg_ir::tessellation::TessellationId::mint(
+                    "synthetic:test:tessellation#hidden",
+                )
+                .expect("valid identity"),
+                cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
+                    vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(1.0, 0.0, 0.0),
+                        Point3::new(0.0, 1.0, 0.0),
+                    ],
+                    vec![[0, 1, 2]],
+                    None,
+                )
+                .expect("a triangle"),
+                Vec::new(),
+            )
+            .expect("valid tessellation")
+            .with_of(cadmpeg_ir::tessellation::Meshed::Body {
+                body,
+                faces: Vec::new(),
+            }),
+        );
+        let (text, _) = written_step(&ir, StepSchema::Ap242Edition3);
+        let items = text
+            .lines()
+            .filter_map(|line| line.split_once("INVISIBILITY(("))
+            .map(|(_, items)| items.matches('#').count())
+            .sum::<usize>();
+        assert_eq!(items, hidden_items, "{visible:?}\n{text}");
+
+        let decoded = decode_source(text);
+        assert!(
+            !decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::DecodeWarning.kind()),
+            "{:#?}",
+            decoded.report().losses
+        );
+        let found = decoded.ir().geometry.bodies[0].visible;
+        assert_eq!(found == Some(false), visible == Some(false));
+        let mesh = &decoded.ir().model.tessellations[0];
+        assert_eq!(mesh.of.body(), Some(&decoded.ir().geometry.bodies[0].id));
+    }
+}
+
 #[test]
 pub(crate) fn analytic_conics_round_trip_through_step() {
     let parabola = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
