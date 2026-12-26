@@ -35,7 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
-use super::structure::Structure;
+use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
     apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
     slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,

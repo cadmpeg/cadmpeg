@@ -1287,6 +1287,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
                 "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",

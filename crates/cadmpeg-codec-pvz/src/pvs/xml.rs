@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::unknown::part::{Cause, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
 use roxmltree::Node;
 
 use super::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Residue, Structure};

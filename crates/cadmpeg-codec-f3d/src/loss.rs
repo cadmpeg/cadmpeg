@@ -4409,6 +4409,8 @@ mod tests {
                 "parameter.owner-unparsed",
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
+                "material.texture-ambiguous",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
