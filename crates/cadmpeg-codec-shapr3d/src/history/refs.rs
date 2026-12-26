@@ -21,7 +21,9 @@ use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::Graph;
 use serde_json::Value as JsonValue;
 
-use crate::names::{CallTable, HistoryNameTable, BODY_QUALIFIER, SELF_TAG_LEGACY, SELF_TAG_MODERN};
+use crate::names::{
+    CallTable, HistoryNameTable, ReplayResult, BODY_QUALIFIER, SELF_TAG_LEGACY, SELF_TAG_MODERN,
+};
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 /// Maximum wrapper and anchor indirection depth when resolving a name.
@@ -296,12 +298,18 @@ impl TopologyResolver {
                     }
                 }
                 if rec.op_name.as_deref() == Some("MaterializeImportedBodies") {
-                    for &(pid, first_name_id) in &rec.record_first_names {
-                        if let Some((_, imp_id)) = names.unwrap_import_body_name(first_name_id) {
-                            if let Some(body_id) =
-                                partitions.get(&pid).and_then(|topo| topo.body_id.clone())
+                    for entry in &rec.record_entries {
+                        if let Some(&first_name_id) = entry.name_ids.first() {
+                            if let Some((_, imp_id)) = names.unwrap_import_body_name(first_name_id)
                             {
-                                imported_bodies.entry(imp_id).or_insert((pid, body_id));
+                                if let Some(body_id) = partitions
+                                    .get(&entry.partition_id)
+                                    .and_then(|topo| topo.body_id.clone())
+                                {
+                                    imported_bodies
+                                        .entry(imp_id)
+                                        .or_insert((entry.partition_id, body_id));
+                                }
                             }
                         }
                     }
@@ -983,12 +991,11 @@ type PartitionChunks = (i64, Vec<(i64, Vec<u8>)>);
 /// resolver can bind `node_id` values against exact current Parasolid graphs.
 pub(crate) fn load_active_partitions(
     db: &SqliteDb<'_>,
-    calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
 ) -> Result<ActivePartitions, CodecError> {
     let mut partitions = BTreeMap::new();
     let mut imported_bodies = BTreeMap::new();
     let mut scan_capped = false;
-    let removed = removed_partition_ids(calls);
 
     if db.has_table("BodyRevisionBlocks") && db.table_has_rows("BodyRevisionBlocks")? {
         let mut by_pid: BTreeMap<i64, PartitionChunks> = BTreeMap::new();
@@ -1014,7 +1021,7 @@ pub(crate) fn load_active_partitions(
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
         for (pid, (_, mut chunks)) in by_pid {
-            if removed.contains(&pid) {
+            if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
                 continue;
             }
             chunks.sort_by_key(|(idx, _)| *idx);
@@ -1031,37 +1038,42 @@ pub(crate) fn load_active_partitions(
     } else if db.has_table("BodyRevisionPartitions")
         && db.table_has_rows("BodyRevisionPartitions")?
     {
-        let mut rows: BTreeMap<i64, (Option<i64>, Vec<u8>)> = BTreeMap::new();
-        let mut has_is_deleted = false;
+        let mut rows: BTreeMap<i64, (Option<i64>, Option<Vec<u8>>)> = BTreeMap::new();
         let outcome = db.scan_table("BodyRevisionPartitions", |row| {
-            if row.has_column("IsDeleted") {
-                has_is_deleted = true;
-                if row.get_bool("IsDeleted").unwrap_or(false) {
-                    return Ok(());
-                }
-            }
             let Some(pid) = row.get_i64("PartitionID") else {
                 return Ok(());
             };
+            let is_deleted =
+                row.has_column("IsDeleted") && row.get_bool("IsDeleted").unwrap_or(false);
             let phase = row
                 .has_column("Phase")
                 .then(|| row.get_i64("Phase").unwrap_or(0));
+            let replace = match (rows.get(&pid), phase) {
+                (None, _) => true,
+                (Some((old, _)), Some(new)) => {
+                    old.is_none_or(|p| new > p || (new == p && is_deleted))
+                }
+                (Some(_), None) => is_deleted,
+            };
+            if !replace {
+                return Ok(());
+            }
+            if is_deleted {
+                rows.insert(pid, (phase, None));
+                return Ok(());
+            }
             let Some(block) = row.get_bytes("Block").filter(|b| !b.is_empty()) else {
                 return Ok(());
             };
-            let replace = match (rows.get(&pid), phase) {
-                (None, _) => true,
-                (Some((old, _)), Some(new)) => old.is_none_or(|p| new > p),
-                (Some(_), None) => false,
-            };
-            if replace {
-                rows.insert(pid, (phase, block.to_vec()));
-            }
+            rows.insert(pid, (phase, Some(block.to_vec())));
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
-        for (pid, (_, bytes)) in rows {
-            if !has_is_deleted && removed.contains(&pid) {
+        for (pid, (_, maybe_bytes)) in rows {
+            let Some(bytes) = maybe_bytes else {
+                continue;
+            };
+            if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
                 continue;
             }
             let scope = signed_scope("shapr3d:p", pid);
@@ -1117,43 +1129,6 @@ pub(crate) fn load_active_partitions(
         imported_bodies,
         scan_capped,
     })
-}
-
-fn removed_partition_ids(calls: Option<&CallTable>) -> BTreeSet<i64> {
-    let mut removed = BTreeSet::new();
-    let Some(table) = calls else {
-        return removed;
-    };
-    for rec in &table.records {
-        for entry in &rec.record_entries {
-            if entry.mark == -1 {
-                removed.insert(entry.partition_id);
-            } else if entry.mark >= 0 {
-                removed.remove(&entry.partition_id);
-            }
-        }
-        for entry in &rec.touched {
-            match entry.state {
-                crate::names::TouchState::UsedUp => {
-                    removed.insert(entry.partition_id);
-                }
-                crate::names::TouchState::Changed => {
-                    removed.remove(&entry.partition_id);
-                }
-                crate::names::TouchState::Kept => {}
-            }
-        }
-        for op in &rec.placements {
-            if let crate::names::PlacementOp::Remove { tag } = op {
-                for entry in &rec.touched {
-                    if entry.tag == *tag {
-                        removed.insert(entry.partition_id);
-                    }
-                }
-            }
-        }
-    }
-    removed
 }
 
 fn signed_scope(prefix: &str, id: i64) -> String {

@@ -19,7 +19,7 @@ use crate::dialect;
 use crate::history;
 use crate::items;
 use crate::loss::Shapr3dLossCode;
-use crate::names::{self, CallTable, HistoryNameTable};
+use crate::names::{self, CallTable, HistoryNameTable, ReplayResult};
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
 
@@ -92,10 +92,29 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     record_workspace_metadata(&summary, &mut attributes, &mut declared);
                     let mut scan_capped = summary.scan_capped;
                     let mut shared_names: Option<HistoryNameTable> = None;
+                    let mut names_loaded = false;
                     let mut shared_calls: Option<CallTable> = None;
                     let mut calls_loaded = false;
+                    let mut shared_replay: Option<ReplayResult> = None;
+                    let empty_names = HistoryNameTable::default();
                     let mut body_sources = Vec::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
+                        names_loaded = true;
+                        shared_names = match HistoryNameTable::load(&db) {
+                            Ok(table) => {
+                                scan_capped |= table.scan_capped() || table.dedup_capped();
+                                Some(table)
+                            }
+                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                return Err(error);
+                            }
+                            Err(error) => {
+                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                                    "`workspace` HistoryNames table could not be read: {error}"
+                                )));
+                                None
+                            }
+                        };
                         calls_loaded = true;
                         shared_calls = match names::read_calls(&db) {
                             Ok(table) => {
@@ -107,15 +126,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             }
                             Err(error) => {
                                 losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                                    "`workspace` item metadata could not be read: {error}"
+                                    "`workspace` call records could not be read: {error}; deleted partitions could not be filtered"
                                 )));
                                 None
                             }
                         };
+                        shared_replay = shared_calls.as_ref().map(|calls| {
+                            names::replay_instances(
+                                calls,
+                                shared_names.as_ref().unwrap_or(&empty_names),
+                            )
+                        });
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
-                            shared_calls.as_ref(),
+                            shared_replay.as_ref(),
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -135,26 +160,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         }
                     }
                     if ctx.depth().scope().holds(ArenaClass::Model) {
-                        let loaded_names = match HistoryNameTable::load(&db) {
-                            Ok(table) => Some(table),
-                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                                return Err(error);
-                            }
-                            Err(error) => {
-                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                                    "`workspace` item metadata could not be read: {error}"
-                                )));
-                                None
-                            }
-                        };
-                        if let (Some(names), Some(calls)) =
-                            (loaded_names.as_ref(), shared_calls.as_ref())
-                        {
+                        if let (Some(names), Some(calls), Some(replay)) = (
+                            shared_names.as_ref(),
+                            shared_calls.as_ref(),
+                            shared_replay.as_ref(),
+                        ) {
                             match items::read_workspace_items_with_history(
                                 &db,
                                 &summary.settings,
                                 names,
                                 calls,
+                                replay,
                             ) {
                                 Ok(ws_items) => {
                                     scan_capped |= ws_items.scan_capped;
@@ -177,40 +193,78 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 }
                             }
                         }
-                        shared_names = loaded_names;
                     }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
-                            let loaded = if db.has_table("HistoryTreeNodes") {
-                                if shared_names.is_none() {
-                                    shared_names = Some(HistoryNameTable::load(&db)?);
-                                }
-                                if !calls_loaded {
-                                    shared_calls = match names::read_calls(&db) {
-                                        Ok(table) => Some(table),
+                            if db.has_table("HistoryTreeNodes") {
+                                if !names_loaded {
+                                    shared_names = match HistoryNameTable::load(&db) {
+                                        Ok(table) => {
+                                            scan_capped |=
+                                                table.scan_capped() || table.dedup_capped();
+                                            Some(table)
+                                        }
                                         Err(
                                             error @ (CodecError::ResourceLimit(_)
                                             | CodecError::Io(_)),
                                         ) => return Err(error),
-                                        Err(_) => None,
+                                        Err(error) => {
+                                            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                                format!(
+                                                    "`workspace` HistoryNames table could not be read: {error}"
+                                                ),
+                                            ));
+                                            None
+                                        }
                                     };
                                 }
+                                if !calls_loaded {
+                                    shared_calls = match names::read_calls(&db) {
+                                        Ok(table) => {
+                                            scan_capped |= table.scan_capped;
+                                            Some(table)
+                                        }
+                                        Err(
+                                            error @ (CodecError::ResourceLimit(_)
+                                            | CodecError::Io(_)),
+                                        ) => return Err(error),
+                                        Err(error) => {
+                                            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                                format!(
+                                                    "`workspace` call records could not be read: {error}"
+                                                ),
+                                            ));
+                                            None
+                                        }
+                                    };
+                                    shared_replay = shared_calls.as_ref().map(|calls| {
+                                        names::replay_instances(
+                                            calls,
+                                            shared_names.as_ref().unwrap_or(&empty_names),
+                                        )
+                                    });
+                                }
                                 if let Some(names) = shared_names.as_ref() {
-                                    history::decode_into(
+                                    let loaded = history::decode_into(
                                         &db,
                                         &summary.settings,
                                         names,
                                         shared_calls.as_ref(),
+                                        shared_replay.as_ref(),
                                         &mut ir,
                                         &mut losses,
-                                    )?
+                                    )?;
+                                    if !loaded {
+                                        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                                            "HistoryTreeNodes table could not be decoded into a timeline",
+                                        ));
+                                    }
                                 } else {
-                                    false
+                                    losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                                        "history decoding skipped because HistoryNames could not be read",
+                                    ));
                                 }
                             } else {
-                                false
-                            };
-                            if !loaded {
                                 losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                     "workspace carries history tables without a HistoryTreeNodes table",
                                 ));

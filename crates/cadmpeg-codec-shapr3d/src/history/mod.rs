@@ -24,7 +24,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
-use crate::names::{CallTable, HistoryNameTable};
+use crate::names::{CallTable, HistoryNameTable, ReplayResult};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext};
@@ -41,6 +41,7 @@ pub(crate) fn decode_into(
     settings: &BTreeMap<String, String>,
     names: &HistoryNameTable,
     calls: Option<&CallTable>,
+    replay: Option<&ReplayResult>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -73,7 +74,7 @@ pub(crate) fn decode_into(
         )));
     }
 
-    let active = load_active_partitions(db, calls)?;
+    let active = load_active_partitions(db, replay)?;
     if names.scan_capped() || calls.is_some_and(|table| table.scan_capped) || active.scan_capped {
         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
             "history reference or partition scan reached its work bound; references may be incomplete",

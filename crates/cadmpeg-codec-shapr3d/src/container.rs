@@ -201,7 +201,7 @@ fn is_shapr3d_sqlite(db: &SqliteDb<'_>) -> bool {
             || db.has_table("SketchControllers"))
 }
 
-pub(crate) fn entry_role(name: &str) -> ContainerRole {
+fn entry_role(name: &str) -> ContainerRole {
     match name {
         WORKSPACE_MEMBER => ContainerRole::ModelData,
         METADATA_MEMBER => ContainerRole::Metadata,

@@ -12,11 +12,9 @@ use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const OWN_COLOR_PLACEHOLDER: u32 = 0xcafe_babe;
 const DEFAULT_GREY_RGB: u32 = 0x00a0_a0a4;
-const UNSET_FLOAT_SENTINEL: f64 = 1337.0;
-const SENTINEL_TOL: f64 = 1e-9;
 
 /// Resolved color state of one `MaterialInstances` row.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaterialColor {
     /// Explicit packed RGBA color (`0xRRGGBBAA`).
     Rgba { r: u8, g: u8, b: u8, a: u8 },
@@ -38,15 +36,10 @@ impl MaterialColor {
 }
 
 /// One decoded row from `MaterialInstances`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MaterialInstance {
-    pub(crate) instance_id: i64,
     pub(crate) definition_id: i64,
     pub(crate) color: MaterialColor,
-    pub(crate) transmission: Option<f64>,
-    pub(crate) ior: Option<f64>,
-    pub(crate) roughness_scale: Option<f64>,
-    pub(crate) scale: Option<f64>,
 }
 
 /// Decoded `MaterialInstances` and `MaterialDefinitions` tables.
@@ -91,7 +84,7 @@ impl MaterialTable {
                         .ok_or_else(|| CodecError::malformed("MaterialInstances count overflow"))?;
                     return Ok(());
                 };
-                match parse_instance_properties(instance_id, definition_id, bytes) {
+                match parse_instance_properties(definition_id, bytes) {
                     Some(mut inst) => {
                         if inst.color == MaterialColor::DefinitionRequired {
                             if let Some(&def_color) =
@@ -130,11 +123,7 @@ impl MaterialTable {
     }
 }
 
-fn parse_instance_properties(
-    instance_id: i64,
-    definition_id: i64,
-    bytes: &[u8],
-) -> Option<MaterialInstance> {
+fn parse_instance_properties(definition_id: i64, bytes: &[u8]) -> Option<MaterialInstance> {
     if bytes.is_empty() {
         return None;
     }
@@ -145,25 +134,8 @@ fn parse_instance_properties(
         let base_color = json.get("baseColor").and_then(JsonValue::as_u64);
         let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
         return Some(MaterialInstance {
-            instance_id,
             definition_id,
             color,
-            transmission: json
-                .get("transmission")
-                .and_then(JsonValue::as_f64)
-                .and_then(filter_sentinel),
-            ior: json
-                .get("ior")
-                .and_then(JsonValue::as_f64)
-                .and_then(filter_sentinel),
-            roughness_scale: json
-                .get("roughnessScale")
-                .and_then(JsonValue::as_f64)
-                .and_then(filter_sentinel),
-            scale: json
-                .get("scale")
-                .and_then(JsonValue::as_f64)
-                .and_then(filter_sentinel),
         });
     }
 
@@ -171,40 +143,9 @@ fn parse_instance_properties(
     let arr = val.as_array()?;
     let base_color = arr.first().and_then(MsgPackValue::as_u64);
     let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
-    let (transmission, ior, roughness_scale, scale) = match arr.len() {
-        0..=4 => (
-            None,
-            None,
-            arr.get(1)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-            arr.get(2)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-        ),
-        _ => (
-            arr.get(1)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-            arr.get(2)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-            arr.get(3)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-            arr.get(4)
-                .and_then(MsgPackValue::as_f64)
-                .and_then(filter_sentinel),
-        ),
-    };
     Some(MaterialInstance {
-        instance_id,
         definition_id,
         color,
-        transmission,
-        ior,
-        roughness_scale,
-        scale,
     })
 }
 
@@ -220,7 +161,9 @@ fn parse_definition_color(bytes: &[u8]) -> Option<MaterialColor> {
 }
 
 fn decode_rgba_u64(raw: u64) -> MaterialColor {
-    let packed = u32::try_from(raw & 0xffff_ffff).unwrap_or(0);
+    let Ok(packed) = u32::try_from(raw) else {
+        return MaterialColor::Unset;
+    };
     if packed == OWN_COLOR_PLACEHOLDER {
         return MaterialColor::DefinitionRequired;
     }
@@ -232,18 +175,14 @@ fn decode_rgba_u64(raw: u64) -> MaterialColor {
     MaterialColor::Rgba { r, g, b, a }
 }
 
-fn filter_sentinel(value: f64) -> Option<f64> {
-    (value.is_finite() && (value - UNSET_FLOAT_SENTINEL).abs() > SENTINEL_TOL).then_some(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{parse_instance_properties, MaterialColor};
 
     #[test]
-    fn decodes_json_and_msgpack_material_instances_and_filters_sentinels() {
+    fn decodes_json_and_msgpack_material_colors_and_rejects_overflow() {
         let json = br#"{"baseColor":632345087,"roughnessScale":1337.0,"scale":2.5,"autoRotation":false,"manualRotation":[0.0,0.0,0.0]}"#;
-        let parsed = parse_instance_properties(1, 0, json).unwrap();
+        let parsed = parse_instance_properties(0, json).unwrap();
         assert_eq!(
             parsed.color,
             MaterialColor::Rgba {
@@ -253,8 +192,6 @@ mod tests {
                 a: 0xff,
             }
         );
-        assert_eq!(parsed.roughness_scale, None);
-        assert_eq!(parsed.scale, Some(2.5));
 
         let mut mp = Vec::new();
         crate::msgpack::test_encode::write_array_len(&mut mp, 7);
@@ -268,15 +205,15 @@ mod tests {
         crate::msgpack::test_encode::write_f64(&mut mp, 0.0);
         crate::msgpack::test_encode::write_f64(&mut mp, 0.0);
         crate::msgpack::test_encode::write_f64(&mut mp, 0.0);
-        let parsed_mp = parse_instance_properties(2, 0, &mp).unwrap();
+        let parsed_mp = parse_instance_properties(0, &mp).unwrap();
         assert_eq!(parsed_mp.color, MaterialColor::DefaultGrey);
-        assert_eq!(parsed_mp.transmission, None);
-        assert_eq!(parsed_mp.ior, None);
-        assert_eq!(parsed_mp.roughness_scale, Some(0.4));
-        assert_eq!(parsed_mp.scale, None);
 
         let placeholder = br#"{"baseColor":3405691582,"scale":1.0}"#;
-        let parsed_ph = parse_instance_properties(3, 118, placeholder).unwrap();
+        let parsed_ph = parse_instance_properties(118, placeholder).unwrap();
         assert_eq!(parsed_ph.color, MaterialColor::DefinitionRequired);
+
+        let overflow = br#"{"baseColor":4294967296}"#;
+        let parsed_ov = parse_instance_properties(0, overflow).unwrap();
+        assert_eq!(parsed_ov.color, MaterialColor::Unset);
     }
 }

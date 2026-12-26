@@ -351,10 +351,6 @@ fn mp_int(value: i64) -> Vec<u8> {
     }
 }
 
-fn mp_bool(value: bool) -> Vec<u8> {
-    vec![if value { 0xc3 } else { 0xc2 }]
-}
-
 fn mp_f64(value: f64) -> Vec<u8> {
     let mut out = Vec::with_capacity(9);
     out.push(0xcb);
@@ -551,7 +547,6 @@ fn decodes_msgpack_history_frame_with_root_tag_and_five_slot_step() {
         mp_arr(&[mp_int(40), mp_int(41)]),
     ]);
     let lit_int = mp_lit_int(3);
-    let _ = mp_bool(true);
 
     let db = sqlite_db_with_tables(&[TableData {
         name: "HistoryTreeNodes",
