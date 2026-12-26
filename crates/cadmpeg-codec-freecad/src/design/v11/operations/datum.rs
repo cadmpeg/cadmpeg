@@ -54,7 +54,16 @@ pub(super) fn state(
             ))
         }
         ReadElement::Line => {
-            no_roles(&mut frame, stating, losses);
+            if stating
+                .context
+                .scope
+                .source
+                .property(stating.object, "MapMode")
+                .and_then(crate::attachment::map_mode_name)
+                != Some("TwoPointLine")
+            {
+                no_roles(&mut frame, stating, losses);
+            }
             let resolved = origin.zip(axis(read.z_axis));
             DatumElement::Axis(of_kind(
                 frame,

@@ -924,14 +924,36 @@ select a spreadsheet carrier.
 An attached sketch or datum has one construction input for each fact that its map mode gives. The
 resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
 with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
-steps of the construction. For the two modes below the decoder states a role only where the attached
-frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+steps of the construction. For the modes below the decoder states a role only where the attached
+frame agrees with the stored geometry of the references, within the document tolerances. Edge, face,
 and vertex are placed by the `Placement` of the object that stores the shape.
 
-| Mode | References | Roles of the whole plane |
+| Mode | References | Roles of the whole attached entity |
 |---|---|---|
+| `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | `Coincident` with the line, or one `Coincident` input for each vertex |
 | `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+
+FreeCAD's public user documentation for Part EditAttachment defines `TwoPointLine` as a line
+through two vertices or along one straight edge. Stored datum-line records in this mode also have
+one `AttachmentSupport` link to a whole origin axis, with an empty subelement, and an
+`AttachmentOffset` of (0, 25, 0) without rotation. These records establish the reference and the
+offset. They do not establish the attached frame by themselves.
+
+For `TwoPointLine`, the attached frame's Z axis must lie on the reference line within the document's
+linear and angular tolerances. For two vertices, the vertices must define a line within the linear
+tolerance, and the inputs keep their stored order. A whole datum line supplies the Z axis of its
+stored `Placement`. A whole origin axis supplies its principal axis in its owner's frame. The
+comparison places each reference and the attached frame through its owning Body's `Placement`.
+An unreadable owner placement, a curved edge, another reference count or kind, a missing reference,
+or a frame that does not agree gives one input with no role and the loss described below. Other
+attachment modes of datum lines and points keep their existing role limits.
+
+A datum whose sole input would be `Whole` `Coincident` on a principal axis or plane, with no
+post-step, keeps that input without a role. The loss names the zero-offset principal restatement.
+This rule applies to `TwoPointLine` axes and `FlatFace` planes. It prevents the datum from restating
+the principal entity while a sketch still picks that principal entity. A sketch can state the role;
+a datum with attachment post-steps can also state it.
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
