@@ -5,10 +5,14 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
+use crate::loss::MeshLossCode;
 use crate::{ColladaCodec, GltfCodec, ObjCodec, OffCodec, PlyCodec, StlCodec, ThreeMfCodec};
 
 const CUBE_OFF: &str = "OFF\n8 6 0\n0 0 0\n10 0 0\n10 10 0\n0 10 0\n0 0 10\n10 0 10\n10 10 10\n0 10 10\n4 0 3 2 1\n4 4 5 6 7\n4 0 1 5 4\n4 1 2 6 5\n4 2 3 7 6\n4 3 0 4 7\n";
@@ -149,4 +153,76 @@ fn damaged_files_are_refused() {
         let empty = read.map_or(true, |read| read.ir().model.tessellations.is_empty());
         assert!(empty, "{}", codec.id());
     }
+}
+
+fn read_reports(codec: &dyn Codec, text: &str, code: MeshLossCode) -> bool {
+    let read = codec
+        .decode(&mut Cursor::new(text.as_bytes()), &DecodeOptions::default())
+        .expect("decode mesh file");
+    let losses = &read.report().losses;
+    losses.iter().any(|loss| loss.code == code.note("").code)
+}
+
+fn write_reports(ir: &CadIr, code: MeshLossCode) -> bool {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 1024)
+        .expect("admit input");
+    let written = crate::collect::collect(&ctx, ir).expect("collect the shown meshes");
+    let losses = &written.losses;
+    losses.iter().any(|loss| loss.code == code.note("").code)
+}
+
+#[test]
+fn a_reader_reports_what_a_mesh_file_does_not_carry_over() {
+    assert!(read_reports(
+        &OffCodec,
+        CUBE_OFF,
+        MeshLossCode::SourceUnitAssumed
+    ));
+    let plain = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let painted = format!("usemtl red\n{plain}");
+    let broken = format!("{plain}f 1 2 99\n");
+    for (text, material, facet) in [
+        (plain, false, false),
+        (painted.as_str(), true, false),
+        (broken.as_str(), false, true),
+    ] {
+        let reports = |code| read_reports(&ObjCodec, text, code);
+        assert_eq!(reports(MeshLossCode::SourceMaterialOmitted), material);
+        assert_eq!(reports(MeshLossCode::SourceFacetSkipped), facet);
+    }
+}
+
+#[test]
+fn a_face_without_a_surface_leaves_a_reported_hole() {
+    let mut solid = faceted(&decode(&OffCodec, CUBE_OFF.as_bytes()));
+    assert!(!write_reports(&solid, MeshLossCode::WriterFaceUnmeshed));
+    assert!(!write_reports(&solid, MeshLossCode::WriterMeshOpen));
+    solid.model.tessellations.clear();
+    solid.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    assert!(write_reports(&solid, MeshLossCode::WriterFaceUnmeshed));
+    assert!(write_reports(&solid, MeshLossCode::WriterMeshOpen));
+}
+
+#[test]
+fn an_assembly_that_contains_itself_is_written_without_placements() {
+    let definition = |name: &str| {
+        ProductDefinitionId::mint(format!("test:model:product-definition#{name}"))
+            .expect("a definition id")
+    };
+    let occurrence = |name: &str| {
+        OccurrenceId::mint(format!("test:model:occurrence#{name}")).expect("an occurrence id")
+    };
+    let mut ir = faceted(&decode(&OffCodec, CUBE_OFF.as_bytes()));
+    let mut root = ProductDefinition::root(definition("root"), ExternalDocument::default());
+    root.occurrences = vec![occurrence("part")];
+    let mut part = ProductDefinition::new(definition("part"), Storage::Embedded);
+    part.occurrences = vec![occurrence("itself")];
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![
+        Occurrence::new(occurrence("part"), definition("part"), None),
+        Occurrence::new(occurrence("itself"), definition("part"), None),
+    ];
+    assert!(write_reports(&ir, MeshLossCode::WriterPlacementUnresolved));
 }

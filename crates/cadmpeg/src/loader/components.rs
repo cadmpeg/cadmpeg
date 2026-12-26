@@ -37,14 +37,19 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
 /// The id of a `File` definition between its format and its key.
 const FILE_DEFINITION: &str = ":xref:product-definition#";
+// resource-cap: MAX_NESTING = N
 const MAX_NESTING: usize = 32;
+// resource-cap: MAX_FILES = N
 const MAX_FILES: usize = 4096;
 /// The folders of a stored path that are looked for beside the assembly.
+// resource-cap: MAX_FOLDERS = N
 const MAX_FOLDERS: usize = 8;
 
 /// How deep, and through how many files and folders, a component is searched
 /// for below the folder of the assembly.
+// resource-cap: MAX_SEARCH_DEPTH = N
 const MAX_SEARCH_DEPTH: usize = 3;
+// resource-cap: MAX_SEARCH_ENTRIES = N
 const MAX_SEARCH_ENTRIES: usize = 5000;
 
 /// Why a component is unread whose file is not there.
@@ -52,6 +57,7 @@ const NOT_FOUND: &str = "not found beside the assembly";
 
 /// The bytes before the first document identity of a CATIA file, its own.
 const CATIA_IDENTITY: [u8; 8] = [0x03, 0x00, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00];
+// resource-cap: MAX_CATIA_BYTES = N
 const MAX_CATIA_BYTES: u64 = 512 << 20;
 const SECONDS_OF_A_DAY: u32 = 86_400;
 

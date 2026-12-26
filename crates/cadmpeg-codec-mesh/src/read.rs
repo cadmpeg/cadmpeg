@@ -21,6 +21,7 @@ use crate::loss::MeshLossCode;
 use crate::mesh::Mesh;
 
 const TEXT_PROBE_BYTES: usize = 4096;
+// resource-cap: MAX_NESTING = 2
 const MAX_NESTING: usize = 64;
 
 /// The meshes of a file, with the dialect that the file states.

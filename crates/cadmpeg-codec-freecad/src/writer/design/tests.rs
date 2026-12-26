@@ -212,3 +212,114 @@ fn only_an_operation_without_a_parametric_form_takes_the_design_writer() {
         .retain(|feature| !super::features::is_solid(&feature.definition.operation));
     assert!(!super::exceeds_parametric(&ir));
 }
+
+fn reports(losses: &[LossNote], code: FreecadLossCode) -> bool {
+    losses.iter().any(|loss| loss.code == code.note("").code)
+}
+
+/// The document of the extruded rectangle whose last feature is a fillet
+/// of `set`.
+fn with_fillet(set: cadmpeg_ir::design::ops::dressup::FilletSet) -> CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{BlendControls, Fillet};
+
+    let mut ir = rectangle_extrusion();
+    let fillet = FeatureOperation::Fillet(Box::new(Fillet {
+        sets: vec![set],
+        controls: BlendControls::default(),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    }));
+    let id = cadmpeg_test_support::design::feature_id("fillet");
+    ir.design
+        .features
+        .push(cadmpeg_test_support::design::bare_feature(id, fillet));
+    ir
+}
+
+#[test]
+fn a_fillet_is_reported_whether_it_is_suppressed_or_left_out() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::dressup::{FilletSection, FilletSet, FilletSize, RoundSide};
+    use cadmpeg_ir::design::selection::PickTarget;
+    use cadmpeg_ir::scalar::PositiveLength;
+
+    let sketch = rectangle_extrusion().design.sketches[0].id.clone();
+    let radius = PositiveLength::new(1.0).expect("a radius");
+    let (text, losses) = document(&with_fillet(FilletSet::Edges {
+        edges: cadmpeg_test_support::design::picked(PickTarget::Sketch(sketch.clone())),
+        section: FilletSection {
+            size: Some(FilletSize::Radius(Dimension::Literal(radius))),
+            profile: None,
+            weight: None,
+        },
+        spine: None,
+        hold: [None, None],
+    }));
+    assert!(text.contains(r#"type="PartDesign::Fillet""#));
+    assert!(reports(
+        &losses,
+        FreecadLossCode::WriterEdgeReferencesUnresolved
+    ));
+    assert!(!reports(
+        &losses,
+        FreecadLossCode::WriterFeatureNotTransferred
+    ));
+
+    let (text, losses) = document(&with_fillet(FilletSet::FullRound {
+        first: RoundSide::Automatic {},
+        center: cadmpeg_test_support::design::picked(PickTarget::Sketch(sketch)),
+        second: RoundSide::Automatic {},
+    }));
+    assert!(!text.contains(r#"type="PartDesign::Fillet""#));
+    assert!(reports(
+        &losses,
+        FreecadLossCode::WriterFeatureNotTransferred
+    ));
+}
+
+#[test]
+fn a_sketch_and_its_parameters_report_what_sketcher_does_not_hold() {
+    let (_, losses) = document(&rectangle_extrusion());
+    assert!(reports(
+        &losses,
+        FreecadLossCode::WriterSketchConstraintNotTransferred
+    ));
+    for code in [
+        FreecadLossCode::WriterSketchEntityNotTransferred,
+        FreecadLossCode::WriterParameterExpressionNotTransferred,
+        FreecadLossCode::WriterDesignReadingAssumed,
+    ] {
+        assert!(!reports(&losses, code), "{losses:#?}");
+    }
+
+    let mut ir = rectangle_extrusion();
+    let endless = cadmpeg_core::json!({
+        "id": "test:model:sketch-entity#endless", "sketch": "test:model:sketch#profile", "roles": [],
+        "construction": true, "native_options": {}, "source_settings": {},
+        "definition": {"kind": "free", "value": {"kind": "infinite_line", "value": {
+            "through": {"u": 0.0, "v": 5.0}, "direction": {"u": 1.0, "v": 0.0}}}}
+    });
+    let formula = parameter(
+        "test:model:parameter#formula",
+        "test:model:feature#extrude",
+        "twice the width",
+        2.0,
+        false,
+    );
+    let read = cadmpeg_core::serde_erase::json::from_value;
+    ir.design
+        .sketch_entities
+        .push(read(endless).expect("an entity"));
+    ir.design.parameters.push(
+        cadmpeg_core::serde_erase::json::from_value(formula).expect("a parameter of the extrusion"),
+    );
+    let (_, losses) = document(&ir);
+    for code in [
+        FreecadLossCode::WriterSketchEntityNotTransferred,
+        FreecadLossCode::WriterParameterExpressionNotTransferred,
+        FreecadLossCode::WriterDesignReadingAssumed,
+    ] {
+        assert!(reports(&losses, code), "{losses:#?}");
+    }
+}

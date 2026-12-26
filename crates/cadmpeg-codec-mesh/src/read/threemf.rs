@@ -17,6 +17,7 @@ use crate::mesh::Mesh;
 
 const DEFAULT_MODEL: &str = "3D/3dmodel.model";
 const MODEL_RELATIONSHIP: &str = "/3dmodel";
+// resource-cap: MAX_INSTANCES = 2
 const MAX_INSTANCES: usize = 1 << 16;
 
 pub(super) fn is_model_name(name: &str) -> bool {

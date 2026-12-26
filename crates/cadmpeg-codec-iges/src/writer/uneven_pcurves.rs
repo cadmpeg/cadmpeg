@@ -30,8 +30,10 @@ use cadmpeg_ir::CadIr;
 
 /// The widest distance in millimeters between an edge and its parameter curve
 /// at one parameter.
+// resource-cap: MAX_DISTANCE_MM = N
 const MAX_DISTANCE_MM: f64 = 1e-6;
 /// The widest distance in millimeters between their ends.
+// resource-cap: MAX_END_DISTANCE_MM = N
 const MAX_END_DISTANCE_MM: f64 = 1e-2;
 /// The compared places, as parts of the edge.
 const PLACES: [f64; 7] = [0.0, 0.13, 0.31, 0.5, 0.71, 0.89, 1.0];

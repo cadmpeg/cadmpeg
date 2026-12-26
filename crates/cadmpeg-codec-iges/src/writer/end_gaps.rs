@@ -27,6 +27,7 @@ use super::{
 use crate::loss::IgesLossCode;
 
 /// The widest gap in millimeters that is a tolerance and no other place.
+// resource-cap: MAX_GAP_MM = N
 const MAX_GAP_MM: f64 = 1e-2;
 /// Room for the rounding when a transform moves the vertex and the curve.
 const ROUNDING_MM: f64 = 1e-9;

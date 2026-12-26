@@ -25,6 +25,7 @@ const FINEST_CHORD_RATIO: f64 = 2.0e-5;
 const CHORD_LIMIT: f64 = 0.1;
 const CHORD_TOLERANCES: f64 = 10.0;
 const ANGLE: f64 = 0.261_8;
+// resource-cap: MAX_FACE_VERTICES = N
 const MAX_FACE_VERTICES: usize = 200_000;
 const JOIN_RATIO: f64 = 0.1;
 

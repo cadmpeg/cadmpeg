@@ -898,3 +898,21 @@ fn stream_attribute_records_stay_beside_document_metadata() {
             .any(|attribute| attribute.id.as_str() == key.as_str())));
     assert_valid(&result);
 }
+
+#[test]
+fn components_that_the_assembly_cuts_are_reported_and_not_added() {
+    let code = crate::loss::SldprtLossCode::AssemblyCutComponentsNotPlaced;
+    let reported = |bytes: Vec<u8>| {
+        let result = decode(bytes);
+        let losses = &result.report().losses;
+        losses.iter().any(|loss| loss.code == code.note("").code)
+    };
+    let mut source = synthetic_sldprt();
+    assert!(!reported(source.clone()));
+    source.extend_from_slice(&make_block(
+        0x20,
+        "Contents/Config-0_caBodyPartition_1",
+        b"cut",
+    ));
+    assert!(reported(source));
+}
