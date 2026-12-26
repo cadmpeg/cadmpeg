@@ -116,7 +116,14 @@ fn legacy_public_access_parses_v14_and_v11_trees_and_ignores_stale_tail() {
     assert!(is_legacy_public_access(&bytes));
     let tree = parse_public_access(View::over_retained(&bytes)).unwrap();
     assert_eq!(tree.version, LegacyVersion::V14);
-    assert_eq!(tree.top_level_ids, [43]);
+    let [part] = &tree.parts[..] else {
+        panic!("one part: {:?}", tree.parts);
+    };
+    assert_eq!((part.id, part.children.len()), (43, 1));
+    assert_eq!(
+        (part.children[0].id, part.children[0].copy_path.len()),
+        (1, 0)
+    );
 
     let linked = access_leaf(ACCESS_TAG_V11, 2, &[9, 24, 1]);
     let part_a = access_branch(ACCESS_TAG_V11, 9, &[linked], &[vec![0u8; 16]]);
@@ -125,7 +132,9 @@ fn legacy_public_access_parses_v14_and_v11_trees_and_ignores_stale_tail() {
     assert!(is_legacy_public_access(&v11));
     let tree = parse_public_access(View::over_retained(&v11)).unwrap();
     assert_eq!(tree.version, LegacyVersion::V11);
-    assert_eq!(tree.top_level_ids, [9, 10]);
+    let ids: Vec<u32> = tree.parts.iter().map(|part| part.id).collect();
+    assert_eq!(ids, [9, 10]);
+    assert_eq!(tree.parts[0].children[0].copy_path, [9, 24, 1]);
 }
 
 #[test]
