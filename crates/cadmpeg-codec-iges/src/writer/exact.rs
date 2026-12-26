@@ -162,11 +162,7 @@ fn computed_pcurve_id(index: &TopologyIndex<'_>, coedge: &Coedge) -> Option<Pcur
 }
 
 fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Option<PcurveId> {
-    let id = PcurveId::try_from(format!(
-        "iges:writer:{kind}#{}",
-        coedge.id.as_str().replace('#', "/")
-    ))
-    .ok()?;
+    let id = PcurveId::try_from(crate::ids::writer_id(kind, coedge.id.as_str(), "")).ok()?;
     (!index.pcurves.contains_key(id.as_str())).then_some(id)
 }
 

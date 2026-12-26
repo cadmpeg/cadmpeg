@@ -10,7 +10,7 @@ use crate::directory::{integer_field, render_field};
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::entities::geometry::{
     classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
-    ControlPointPlane,
+    ControlPointPlane, SourceObjectId,
 };
 use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::entities::{affine_parameter_map, directrix_file_interval};
@@ -7226,8 +7226,8 @@ const UNBOUNDED_LINE_DIRECTION: f64 = 8.0 * f64::EPSILON;
 fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u32> {
     source
         .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
-        .and_then(|source| source.object_id.as_str().strip_prefix('D'))
-        .and_then(|sequence| sequence.parse::<u32>().ok())
+        .and_then(|source| SourceObjectId::parse(source.object_id.as_str()))
+        .map(SourceObjectId::sequence)
 }
 
 fn source_line_forms(token: NativeToken, ir: &CadIr) -> BTreeMap<u32, i64> {
@@ -7238,11 +7238,7 @@ fn source_line_forms(token: NativeToken, ir: &CadIr) -> BTreeMap<u32, i64> {
         .flatten()
         .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(110))
         .filter_map(|record| {
-            let sequence = record
-                .id()
-                .strip_prefix("iges:entity:directory#")?
-                .parse::<u32>()
-                .ok()?;
+            let sequence = dispositions::entity_sequence(record.id())?;
             let form = record.field("form").and_then(|value| value.as_i64())?;
             Some((sequence, form))
         })

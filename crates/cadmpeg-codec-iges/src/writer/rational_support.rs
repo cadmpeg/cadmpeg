@@ -844,11 +844,11 @@ fn restated_support(
             for mut image in loop_images.images {
                 let source = image.id.clone();
                 if let Some(piece) = image.piece {
-                    format!(
-                        "iges:writer:pcurve#{}@{face_key}/{piece}",
-                        source.replace('#', "/")
-                    )
-                    .clone_into(&mut image.id);
+                    image.id = crate::ids::writer_id(
+                        "pcurve",
+                        &source,
+                        format_args!("@{face_key}/{piece}"),
+                    );
                 }
                 if chain.len() < loop_images.chain {
                     chain.push((image.id.clone(), image.traversed_ends(), image.turned));
@@ -875,9 +875,10 @@ fn restated_support(
                     }
                     Some(first) if same_ends(*first, ends) => {}
                     Some(_) => {
-                        let id = PcurveId::try_from(format!(
-                            "iges:writer:pcurve#{}@{face_key}",
-                            image.id.replace('#', "/"),
+                        let id = PcurveId::try_from(crate::ids::writer_id(
+                            "pcurve",
+                            &image.id,
+                            format_args!("@{face_key}"),
                         ))
                         .ok()?;
                         copies.push(FaceCopy {

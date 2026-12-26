@@ -8,6 +8,7 @@ use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
+use crate::parameter::pointers::{analytic_directions, ANALYTIC_LOCATION};
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -272,9 +273,11 @@ pub(super) fn project(
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
-    for entry in directory.iter().filter(|entry| {
-        matches!(entry.entity_type, 190 | 192 | 194 | 196 | 198) && matches!(entry.form, 0 | 1)
-    }) {
+    for (entry, [axis_index, reference_index]) in directory
+        .iter()
+        .filter(|entry| matches!(entry.form, 0 | 1))
+        .filter_map(|entry| Some((entry, analytic_directions(entry.entity_type)?)))
+    {
         let factor = global.length_factor_mm();
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_entity_loss(
@@ -300,7 +303,7 @@ pub(super) fn project(
                     continue;
                 }
             };
-        let Some(location_index) = pointer(record, 1) else {
+        let Some(location_index) = pointer(record, ANALYTIC_LOCATION) else {
             push_entity_loss(
                 &mut losses,
                 entry,
@@ -341,7 +344,7 @@ pub(super) fn project(
             190 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "plane normal",
                     transform,
                     &entries,
@@ -362,7 +365,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    3,
+                    reference_index,
                     "plane reference direction",
                     transform,
                     &entries,
@@ -398,7 +401,7 @@ pub(super) fn project(
             192 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cylinder axis",
                     transform,
                     &entries,
@@ -428,7 +431,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "cylinder reference direction",
                     transform,
                     &entries,
@@ -473,7 +476,7 @@ pub(super) fn project(
             194 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cone axis",
                     transform,
                     &entries,
@@ -517,7 +520,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "cone reference direction",
                     transform,
                     &entries,
@@ -579,7 +582,14 @@ pub(super) fn project(
                     continue;
                 };
                 let axis = if entry.form == 1 {
-                    transformed_direction(record, 3, "sphere axis", transform, &entries, &records)
+                    transformed_direction(
+                        record,
+                        axis_index,
+                        "sphere axis",
+                        transform,
+                        &entries,
+                        &records,
+                    )
                 } else {
                     transform
                         .apply_vector(Vector3::new(0.0, 0.0, 1.0))
@@ -602,7 +612,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "sphere reference direction",
                     transform,
                     &entries,
@@ -642,7 +652,7 @@ pub(super) fn project(
             198 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "torus axis",
                     transform,
                     &entries,
@@ -687,7 +697,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "torus reference direction",
                     transform,
                     &entries,

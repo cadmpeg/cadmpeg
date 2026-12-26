@@ -14,6 +14,10 @@ use super::{affine_parameter_map, directrix_file_interval, point_position, point
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
+use crate::parameter::pointers::{
+    CurveUses, BOUNDED_BOUNDARIES, CURVE_ON_SURFACE_PCURVE, TRIMMED_INNER_BOUNDARIES,
+    TRIMMED_OUTER_BOUNDARY,
+};
 use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -2838,7 +2842,7 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut sequences = Vec::new();
         let mut explicit_outer_sequence = None;
         if has_explicit_outer {
-            let Some(outer) = pointer(record, 4) else {
+            let Some(outer) = pointer(record, TRIMMED_OUTER_BOUNDARY) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -2900,7 +2904,7 @@ fn stage_trimmed_entry_reading<'entry>(
         }
         let mut valid = true;
         for index in 0..inner_count {
-            let Some(sequence) = pointer(record, 5 + index) else {
+            let Some(sequence) = pointer(record, TRIMMED_INNER_BOUNDARIES + index) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -2985,7 +2989,7 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut sequences = Vec::new();
         let mut valid = true;
         for index in 0..count {
-            let Some(sequence) = pointer(record, 4 + index) else {
+            let Some(sequence) = pointer(record, BOUNDED_BOUNDARIES + index) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -4246,7 +4250,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let pcurve = match record.integer(3) {
+        let pcurve = match record.integer(CURVE_ON_SURFACE_PCURVE) {
             Some(0) => None,
             Some(value) => u32::try_from(value)
                 .ok()
@@ -4254,7 +4258,7 @@ pub(super) fn project(
             None => None,
         };
         if record
-            .integer(3)
+            .integer(CURVE_ON_SURFACE_PCURVE)
             .is_none_or(|value| value != 0 && pcurve.is_none())
         {
             super::push_geometry_loss(
@@ -4366,7 +4370,10 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(segment_count) = record.count(4).filter(|count| *count > 0) else {
+        let Some(segment_count) = record
+            .count(CurveUses::BOUNDARY.count)
+            .filter(|count| *count > 0)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4375,7 +4382,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut index = 5;
+        let mut index = CurveUses::BOUNDARY.first();
         let mut segments = Vec::new();
         let mut valid = true;
         for _ in 0..segment_count {
@@ -4403,7 +4410,10 @@ pub(super) fn project(
                     break;
                 }
             };
-            let Some(pcurve_count) = record.count(index + 2) else {
+            let Some(pcurve_count) = CurveUses::BOUNDARY
+                .pcurve_count(index)
+                .and_then(|at| record.count(at))
+            else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -4422,7 +4432,10 @@ pub(super) fn project(
             }
             let mut pcurves = Vec::new();
             for pcurve_index in 0..pcurve_count {
-                let Some(pcurve) = pointer(record, index + 3 + pcurve_index) else {
+                let Some(pcurve) = CurveUses::BOUNDARY
+                    .pcurve(index, pcurve_index)
+                    .and_then(|at| pointer(record, at))
+                else {
                     pcurves.clear();
                     break;
                 };
@@ -4466,7 +4479,11 @@ pub(super) fn project(
                     _ => Preference::Either,
                 },
             });
-            index += 3 + pcurve_count;
+            let Some(next) = CurveUses::BOUNDARY.next(index, pcurve_count) else {
+                valid = false;
+                break;
+            };
+            index = next;
         }
         if valid {
             boundaries.insert(entry.sequence, BoundaryDefinition { surface, segments });

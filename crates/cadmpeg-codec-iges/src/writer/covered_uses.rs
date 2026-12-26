@@ -51,9 +51,10 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
 
 /// The first id `iges:writer:pcurve#{source}@{use_}{n}` that is not `taken`.
 fn copy_id(source: &str, use_: &str, taken: impl Fn(&str) -> bool) -> Option<PcurveId> {
-    let stem = source.replace('#', "/");
     (0..)
-        .map(|ordinal: usize| format!("iges:writer:pcurve#{stem}@{use_}{ordinal}"))
+        .map(|ordinal: usize| {
+            crate::ids::writer_id("pcurve", source, format_args!("@{use_}{ordinal}"))
+        })
         .find(|id| !taken(id))
         .and_then(|id| PcurveId::try_from(id).ok())
 }
