@@ -510,7 +510,7 @@ fn a_typed_scale_reference_requires_the_type_of_its_role() {
 #[test]
 fn a_scale_requires_the_owners_of_its_uniform_flag_and_a_body_group() {
     let table = [101, 102, 103, 104, 105];
-    let axes = [Some(101), Some(103), Some(104)];
+    let axes = [Some(201), Some(205), Some(209)];
     for (uniform_flag, uniform_owner, axis_owners) in [
         (0, Some(101), [None; 3]),
         (1, None, [None; 3]),
@@ -524,6 +524,8 @@ fn a_scale_requires_the_owners_of_its_uniform_flag_and_a_body_group() {
             axis_owners,
             ..ScaleMembers::uniform()
         };
+        let owners = [uniform_owner].into_iter().chain(axis_owners).flatten();
+        let table = owners.chain([102, 103, 105]).collect::<Vec<_>>();
         assert!(
             decode_scale(
                 &members.fixture(&table),
@@ -832,6 +834,39 @@ fn axis_owner_scale_form(modern: bool) {
         assert_eq!(read.body_group_record_index, 102);
         let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
         assert_eq!(codes, expected);
+    }
+    for (uniform_flag, uniform_owner, is_read) in [
+        (0, None, true),
+        (0, Some(101), false),
+        (1, None, false),
+        (2, None, false),
+    ] {
+        let members = ScaleMembers {
+            marked_head: modern,
+            factor: 0.0,
+            uniform_flag,
+            uniform_owner,
+            axis_owners: axis_records.map(Some),
+            ..ScaleMembers::uniform()
+        };
+        let named = uniform_owner.into_iter().chain(axis_records);
+        let bytes = members.fixture(&named.chain([102, 103, 105]).collect::<Vec<_>>());
+        let mut scope = parse_scope(&bytes, 0).unwrap();
+        scope.id = format!("{STREAM}:design-parameter-scope#0");
+        let operation = exact_scale_operation(
+            &bytes,
+            &indexed_record_offsets_for_test(&bytes),
+            &scope,
+            &types,
+            &parameters,
+            &owners,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            operation.is_some(),
+            is_read,
+            "{uniform_flag} {uniform_owner:?}"
+        );
     }
     assert!(decode(&parameters, &owners[..2]).is_none());
     owners.push(owners[1].clone());
