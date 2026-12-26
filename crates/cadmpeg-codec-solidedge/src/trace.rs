@@ -5,8 +5,8 @@
 //! points depart from the supports by up to the chart's stated fit bound. The
 //! refinement moves each chart point onto both supports and bisects each
 //! segment until the chord stays within a target of the supports. Two solved
-//! surfaces take alternating projection; a pair with a linear sweep, or the
-//! offset of one, takes the intersection solve of `cadmpeg-ir`.
+//! surfaces take alternating projection; a pair with a linear sweep, the offset
+//! of one, or a rolling-ball blend takes the intersection solve of `cadmpeg-ir`.
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -169,8 +169,9 @@ fn midpoint(from: Point3, to: Point3) -> Point3 {
 
 /// The chart moved onto both supports, or `None` where the solve fails or the
 /// result would depart further from the supports than the stored chart. A
-/// `Model` pair keeps the stored end points; a chord that ends on a point off
-/// the supports is as close to them as that point.
+/// `Model` pair keeps the stored end points, and with a rolling ball all stored
+/// points; a chord that ends on a point off the supports is as close to them as
+/// that point.
 pub(crate) fn refine(
     ctx: &DecodeContext<'_>,
     supports: impl Into<Supports<'_, '_, '_>>,
@@ -189,6 +190,7 @@ pub(crate) fn refine(
         Supports::Solved(..) => None,
         Supports::Model(_, stated) => Some(*stated),
     };
+    let keeps_stored = matches!(&supports, Supports::Model(pair, _) if pair.has_rolling_ball());
     let mut snapped = Vec::with_capacity(points.len() + 2);
     for (index, point) in points.iter().enumerate() {
         if index == last_index && ring {
@@ -216,9 +218,11 @@ pub(crate) fn refine(
             departure_limit = departure_limit.max(moved.distance(chord));
         }
         vertex_limit = departure_limit.max(stated);
-        for end in [0, last_index] {
-            gaps[end] = points[end].distance(snapped[end]);
-            snapped[end] = points[end];
+        for (index, point) in points.iter().enumerate() {
+            if keeps_stored || index == 0 || index == last_index {
+                gaps[index] = point.distance(snapped[index]);
+                snapped[index] = *point;
+            }
         }
         let ordered = points
             .windows(2)
