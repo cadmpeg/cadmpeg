@@ -27,6 +27,7 @@ use crate::container::ContainerScan;
 use super::super::expanded::attach_expanded_sections;
 use super::super::native::annotate;
 use super::super::surfaces::brep::BrepTransferDiagnostics;
+use super::super::uniqueness::UniqueById;
 use super::arenas::{emit_geometry_arenas, emit_reference_arenas};
 use super::coverage::collect_feature_coverage;
 use super::ir_features::{emit_model_features, finish_feature_transfers};
@@ -409,9 +410,21 @@ fn transfer_datum_plane_surfaces(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
+    let by_id = UniqueById::new(&scan.planes.datums, |plane| plane.id);
     for plane in &scan.planes.datums {
+        if by_id.get(plane.id).is_none() {
+            losses.push(
+                crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                    "ActDatums plane {} at byte {} shares its id with another plane and gives no \
+                     carrier",
+                    plane.id, plane.offset_in_payload
+                )),
+            );
+            continue;
+        }
         let normal = plane.plane().normal();
         let id = crate::identity::compose_checked::<SurfaceId>(
             &crate::identity::ACTDATUM_SURFACE,
@@ -580,7 +593,14 @@ pub(in super::super) fn build_ir(
     transfer_reference_circles(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_ellipses(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_display_tessellations(ctx, scan, &mut ir, &mut annotations)?;
-    transfer_datum_plane_surfaces(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
+    transfer_datum_plane_surfaces(
+        ctx,
+        scan,
+        &mut ir,
+        &mut annotations,
+        &mut transfer_losses,
+        &mut source_carriers,
+    )?;
     transfer_placed_plane_surfaces_into_ir(
         ctx,
         scan,
