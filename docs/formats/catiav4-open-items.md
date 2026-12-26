@@ -2,7 +2,7 @@
 
 # CATIA V4 open items
 
-### CV-0000. Sequential `.exp` export container framing
+### CV-5381. Sequential `.exp` export container framing
 
 **Question.** How does a CATIA V4 `.exp` sequential export container wrap one or more `.model` payloads, and what fixed header records distinguish `.exp` streams from standalone `.model` files?
 
@@ -10,7 +10,7 @@
 
 **Need.** Export a single-part model and a two-part assembly to `.exp` sequential containers, then compare the outer record framing and embedded model headers against the standalone `.model` layout.
 
-### CV-0000A. Exact B-rep, surface, and curve record layouts inside Chunk 1
+### CV-5381A. Exact B-rep, surface, and curve record layouts inside Chunk 1
 
 **Question.** Which attribute-tag tuples and floating-point encodings govern `*PLN`, `*SUR`, `*CRV`, `*FAC`, and `*VOL` records in Chunk 1, and how do topology pointers bind faces, surfaces, trim curves, and solid bodies?
 
@@ -18,7 +18,7 @@
 
 **Need.** Author minimal `.model` files containing a single point, line, plane, cylindrical surface, and unit box solid, then compare the sub-block tags and big-endian IEEE 754 or IBM floating-point coordinates inside each element record.
 
-### CV-0000B. Chunk 2 directory index table and trailer tag checksum
+### CV-5381B. Chunk 2 directory index table and trailer tag checksum
 
 **Question.** What record framing and entry schema map element identifiers in Chunk 2 to byte or word offsets in Chunk 1, and what algorithm produces the 8-byte `TCX-` ASCII trailer tag at the end of Chunks 1 and 2?
 
