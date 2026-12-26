@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, CornerRelief, SheetMetal, SheetMetalKind,
+    BendAllowance, CornerRelief, CornerReliefCentre, SheetMetal, SheetMetalKind,
 };
 
 use crate::design::corner_relief::{ReadCut, ReliefForm};
@@ -32,6 +32,7 @@ pub(super) fn corner_relief(
                 ReliefForm::Round => CornerRelief::Round { diameter: measure },
                 ReliefForm::Square => CornerRelief::Square { width: measure },
             },
+            centre: CornerReliefCentre::BendCentreLines,
         },
         allowance: Some(BendAllowance::KFactor(stating.dimension(
             "kfactor",

@@ -10,8 +10,9 @@ use std::f64::consts::PI;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
+use super::lane_objects::{before, from_object};
 use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
@@ -22,7 +23,7 @@ const F64_BYTES: usize = 8;
 const BLOCK_ANGLE_AT: usize = 0;
 const BLOCK_CONSTANT_AT: usize = F64_BYTES;
 const BLOCK_LENGTH_AT: usize = 2 * F64_BYTES;
-const BLOCK_REPEAT_AT: usize = 3 * F64_BYTES;
+const BLOCK_RADIUS_AT: usize = 3 * F64_BYTES;
 const BLOCK_WORDS_AT: usize = 4 * F64_BYTES;
 const WORD_BYTES: usize = 4;
 const POSITION_WORD: usize = 2;
@@ -71,6 +72,10 @@ pub(crate) struct EdgeFlange {
     pub(crate) bend: Option<String>,
     pub(crate) bends: Vec<String>,
     pub(crate) children_disagree: bool,
+    /// The profile feature that states the outline of the flange: the one its
+    /// window names, or the object directly before the flange. `None` where
+    /// the lanes do not agree.
+    pub(crate) outline: Option<String>,
     pub(crate) form: Option<Form>,
     pub(crate) picks: Option<Picks>,
 }
@@ -80,6 +85,7 @@ struct Reading {
     bend: Option<String>,
     bends: Vec<String>,
     children_disagree: bool,
+    outline: Option<String>,
     form: Option<Form>,
     picks: Option<Picks>,
 }
@@ -103,6 +109,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                 bend: reading.bend,
                 bends: reading.bends,
                 children_disagree: reading.children_disagree,
+                outline: reading.outline,
                 form: reading.form,
                 picks: reading.picks,
             });
@@ -133,6 +140,11 @@ fn agreed(
         .all(|other| other.picks == first.picks)
         .then_some(first.picks)
         .flatten();
+    let outline = rest
+        .iter()
+        .all(|other| other.outline == first.outline)
+        .then(|| first.outline.clone())
+        .flatten();
     let bends = first
         .bends
         .iter()
@@ -148,6 +160,7 @@ fn agreed(
         bend,
         bends,
         children_disagree,
+        outline,
         form,
         picks,
     }
@@ -158,37 +171,24 @@ fn lane_reading(
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
+    let (begin, after) = from_object(lane, source)?;
     let mut bends = Vec::new();
+    let mut outlines = Vec::new();
     let mut end = lane.native_payload.len();
-    for &(offset, id) in &order[at + 1..] {
+    for (offset, id) in after {
         match by_source.get(&id) {
             Some(Some(feature)) if feature.input_class.as_deref() == Some(BEND_CLASS) => {
                 bends.push(feature.id.clone());
             }
-            Some(Some(feature)) if is_profile_feature_object(feature) => {}
+            Some(Some(feature)) if is_profile_feature_object(feature) => {
+                outlines.push(feature.id.clone());
+            }
             _ => {
-                end = usize::try_from(offset).ok()?;
+                end = offset;
                 break;
             }
         }
     }
-    let begin = usize::try_from(start).ok()?;
     let window = lane.native_payload.get(begin..end)?;
     let bend = match bends.as_slice() {
         [only] => Some(only.clone()),
@@ -198,15 +198,24 @@ fn lane_reading(
         bend,
         bends,
         children_disagree: false,
+        outline: match outlines.as_slice() {
+            [only] => Some(only.clone()),
+            [] => before(lane, begin)
+                .first()
+                .and_then(|source| *by_source.get(source)?)
+                .filter(|feature| is_profile_feature_object(feature))
+                .map(|feature| feature.id.clone()),
+            _ => None,
+        },
         form: form(window),
         picks: picks(lane, begin, window),
     })
 }
 
 /// The form words of the one bend block of `window`: an f64 angle between
-/// zero and π, the f64 constant, an f64 length in metres and its repeat, then u32 words
-/// of which the first is `0` or `1` and the second `0`. Two such blocks state
-/// no form.
+/// zero and π, the f64 constant, two f64 lengths in metres, then u32 words of
+/// which the first is `0` or `1` and the second `0`. The two lengths are equal
+/// where the first word is `1`. Two such blocks state no form.
 fn form(window: &[u8]) -> Option<Form> {
     let mut found = None;
     for at in 0..window.len() {
@@ -224,15 +233,19 @@ fn form_at(window: &[u8], at: usize) -> Option<Form> {
     let angle = View::f64_le_at(window, at + BLOCK_ANGLE_AT)?;
     let constant = View::f64_le_at(window, at + BLOCK_CONSTANT_AT)?;
     let length = View::f64_le_at(window, at + BLOCK_LENGTH_AT)?;
-    let repeat = View::f64_le_at(window, at + BLOCK_REPEAT_AT)?;
+    let radius = View::f64_le_at(window, at + BLOCK_RADIUS_AT)?;
     let word = |index: usize| View::u32_le_at(window, at + BLOCK_WORDS_AT + index * WORD_BYTES);
     let block = angle > 0.0
         && angle < PI
         && constant.to_bits() == BLOCK_CONSTANT.to_bits()
-        && length > 0.0
-        && length <= BLOCK_LENGTH_CEILING
-        && length.to_bits() == repeat.to_bits()
-        && word(0)? <= 1
+        && [length, radius]
+            .iter()
+            .all(|value| *value > 0.0 && *value <= BLOCK_LENGTH_CEILING)
+        && match word(0)? {
+            0 => true,
+            1 => length.to_bits() == radius.to_bits(),
+            _ => false,
+        }
         && word(1)? == 0;
     if !block {
         return None;
