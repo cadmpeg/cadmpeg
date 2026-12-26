@@ -2669,9 +2669,10 @@ pub(super) fn append_freeform_surface_pools(
 
     let offsets = crate::families::b2::records::b2_offset_supports_from_records(data, records);
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
+    let mut unbound = Vec::new();
     for (offset, carrier) in offsets.iter().zip(bindings) {
         let Some(carrier) = carrier else {
-            refusal.push_offset_support_unbound(offset.pos);
+            unbound.push(offset.pos);
             continue;
         };
         let surface_index = ir.geometry.surfaces.len();
@@ -2723,6 +2724,7 @@ pub(super) fn append_freeform_surface_pools(
             ),
         );
     }
+    refusal.push_offset_supports_unbound(&unbound);
 
     append_consolidated_line_profiles(
         ir,

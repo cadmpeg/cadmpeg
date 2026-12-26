@@ -204,7 +204,7 @@ where
                         let base = self.carrier_inner(ir, base, carriers, refusal, visiting)?;
                         let offset = base.offset(scalars.distance.get(), scalars.bounds());
                         if offset.is_none() {
-                            refusal.push_offset_support_unbound(record.byte_offset());
+                            refusal.push_offset_supports_unbound(&[record.byte_offset()]);
                         }
                         offset
                     })

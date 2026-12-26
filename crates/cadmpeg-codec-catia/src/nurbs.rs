@@ -978,11 +978,13 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_offset_support_unbound(&mut self, source_offset: usize) {
+    pub(crate) fn push_offset_supports_unbound(&mut self, source_offsets: &[usize]) {
+        let [first, ..] = source_offsets else { return };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
-                "The offset surface record at byte {source_offset} is not transferred: its \
-                 support is not a carrier that the offset applies to."
+                "{} offset surface record(s), the first at byte {first}, are not transferred: \
+                 the support is not a carrier that the offset applies to.",
+                source_offsets.len()
             )),
         );
     }
