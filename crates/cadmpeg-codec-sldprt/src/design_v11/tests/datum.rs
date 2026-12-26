@@ -640,6 +640,176 @@ fn a_plane_that_constraints_place_states_its_references() {
     assert_unread(&placed(0.2, 999));
 }
 
+/// The reference of a point places it at the center of an edge, or at a distance
+/// along a curve. The distance is that of `D1` where the dimension holds it. A
+/// reference to a feature that the part does not hold leaves the point as it was.
+#[test]
+fn a_point_states_the_reference_that_places_it() {
+    use crate::carchive::reader::{PointPlace, WalkedEntity, WalkedPoint};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="7"/><Feature Name="Axis1" Type="RefAxis" id="31"/><Feature Name="Point1" Type="RefPoint" id="34"><Dimension Name="D1">10mm</Dimension></Feature></Keywords>"#,
+        &[
+            ("moExtrusion_c", "Boss", 7),
+            ("moRefAxis_c", "Axis1", 31),
+            ("moRefPoint_c", "Point1", 34),
+        ],
+    );
+    let axis = || WalkedEntity::Datum(31);
+    let edge = || {
+        let side = |local: u32| vec![74, 7, 9, 0, local];
+        WalkedEntity::Edge(vec![side(1), side(2)])
+    };
+    let placed = |place, entity| {
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let lane = &native.feature_input_lanes[0];
+        let name = lane.names.iter().find(|name| name.value == "Point1");
+        let point = WalkedPoint {
+            end: usize::try_from(name.unwrap().offset).unwrap(),
+            place,
+            entity: Some(entity),
+        };
+        let mut exact = ExactProfiles::default();
+        exact.insert_point_references(&lane.id, vec![point]);
+        let part = Part {
+            ir: ir.clone(),
+            native,
+            datums: Datums::default(),
+            walked: Some(exact),
+        };
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Points(points) = element(&timeline, "Point1") else {
+            panic!("a point")
+        };
+        points[0].inputs.clone()
+    };
+    for (place, entity, relation, held) in [
+        (PointPlace::EdgeCenter, edge(), Relation::Center, None),
+        (
+            PointPlace::AlongCurve(0.01),
+            edge(),
+            Relation::AtParameter,
+            Some(true),
+        ),
+        (
+            PointPlace::AlongCurve(0.02),
+            axis(),
+            Relation::AtParameter,
+            Some(false),
+        ),
+    ] {
+        let datum = entity == axis();
+        let inputs = placed(place, entity);
+        let [input] = &inputs[..] else {
+            panic!("one reference")
+        };
+        assert_eq!(
+            input.role.as_ref().map(|role| &role.relation),
+            Some(&relation)
+        );
+        let target = &pick(input).target;
+        assert_eq!(matches!(target, PickTarget::Datum { .. }), datum);
+        assert_eq!(matches!(target, PickTarget::Entity(_)), !datum);
+        let by_dimension = input
+            .value
+            .as_ref()
+            .map(|value| matches!(value, ScalarDimension::Length(Dimension::Parameter(_))));
+        assert_eq!(by_dimension, held);
+    }
+    let missing = WalkedEntity::Datum(999);
+    assert_unread(&placed(PointPlace::AlongCurve(0.01), missing));
+    // An axis has no center.
+    assert_unread(&placed(PointPlace::EdgeCenter, axis()));
+}
+
+/// A plane through the origin of the part, and through a point of a sketch.
+#[test]
+fn a_plane_through_a_sketch_point_names_the_point() {
+    use crate::carchive::reader::{PlaneRelation, WalkedEntity, WalkedPlane, WalkedPlaneReference};
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Sketch Name="Origin" Type="OriginProfileFeature" id="1"/><Sketch Name="Sketch1" id="8"/><Feature Name="Plane1" Type="RefPlane" id="30"/></Keywords>"#,
+        &[
+            ("moOriginProfileFeature_c", "Origin", 1),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moRefPlane_c", "Plane1", 30),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let lanes = &native.feature_input_lanes;
+    let mut nodes = crate::design_read::nodes::read(histories, &Datums::default(), lanes).unwrap();
+    let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
+    let mut records = histories[0].features.iter();
+    let record = records.find(|record| record.name == "Sketch1").unwrap();
+    let node = nodes.iter_mut().find(|node| node.native_ref == record.id);
+    node.unwrap().role = Role::Sketch(Some(sketch.clone()));
+    let point = SketchEntityId::mint("synthetic:test:entity#point").unwrap();
+    let position = SketchGeometryDefinition::Point {
+        position: Point2::new(5.0, 7.0),
+    };
+    let entity = SketchEntity::new(
+        point.clone(),
+        sketch.clone(),
+        SketchGeometry::try_from(position).unwrap(),
+    );
+    let read = crate::design_read::DesignRead {
+        nodes,
+        sketches: vec![Sketch {
+            id: sketch,
+            name: None,
+            configuration: None,
+            placement: SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            profiles: SketchProfiles::default(),
+            native_ref: None,
+        }],
+        sketch_entities: vec![entity.with_read_construction(false)],
+        ..Default::default()
+    };
+    let placed = |sketch, held| {
+        let plane = WalkedPlane {
+            name: "Plane1".to_owned(),
+            references: vec![WalkedPlaneReference {
+                relation: Some(PlaneRelation::Coincident),
+                entity: Some(WalkedEntity::SketchPoint {
+                    sketch,
+                    slot: None,
+                    held,
+                }),
+            }],
+        };
+        let mut exact = ExactProfiles::default();
+        exact.insert_plane_references(&lanes[0].id, vec![plane]);
+        let mut objects = super::objects(histories, lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
+            panic!("a plane")
+        };
+        plane.inputs.clone()
+    };
+    let origin = placed(1, None);
+    assert!(matches!(
+        pick(&origin[0]).target,
+        PickTarget::Datum { .. } | PickTarget::Principal { .. }
+    ));
+    let at = placed(8, Some([0.005, 0.007, 0.0]));
+    assert_eq!(pick(&at[0]).target, PickTarget::SketchEntity(point));
+    assert_unread(&placed(8, Some([0.005, 0.009, 0.0])));
+}
+
 #[test]
 fn a_datum_states_its_geometry_in_a_configuration() {
     let part = part();

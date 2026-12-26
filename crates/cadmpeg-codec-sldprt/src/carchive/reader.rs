@@ -898,6 +898,24 @@ pub(crate) struct WalkedPlane {
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
+/// How the reference of a point places it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointPlace {
+    /// On a curve, at this distance in metres along it.
+    AlongCurve(f64),
+    /// At the center of an edge.
+    EdgeCenter,
+}
+
+/// The reference of a point, and where its data object ends.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPoint {
+    pub(crate) end: usize,
+    pub(crate) place: PointPlace,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -1066,6 +1084,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) plane_references: Vec<WalkedPlane>,
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<HelixWords>,
+    pub(crate) point_references: Vec<WalkedPoint>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1260,6 +1279,7 @@ pub(crate) struct Snapshot {
     drafts: usize,
     plane_references: usize,
     helices: usize,
+    point_references: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1366,6 +1386,7 @@ impl<'b> Reader<'b> {
             drafts: Vec::new(),
             plane_references: Vec::new(),
             helices: Vec::new(),
+            point_references: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1513,6 +1534,7 @@ impl<'b> Reader<'b> {
             drafts: self.drafts.len(),
             plane_references: self.plane_references.len(),
             helices: self.helices.len(),
+            point_references: self.point_references.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1608,6 +1630,7 @@ impl<'b> Reader<'b> {
         self.drafts.truncate(snapshot.drafts);
         self.plane_references.truncate(snapshot.plane_references);
         self.helices.truncate(snapshot.helices);
+        self.point_references.truncate(snapshot.point_references);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2759,6 +2782,20 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn entity_from(&self, start: usize) -> Option<WalkedEntity> {
         self.entity_in(start..usize::MAX)
+    }
+
+    /// Keep the reference of a point, whose component stands in `named`.
+    pub(crate) fn note_point_reference(
+        &mut self,
+        named: std::ops::Range<usize>,
+        place: PointPlace,
+    ) {
+        let entity = self.entity_in(named);
+        self.point_references.push(WalkedPoint {
+            end: self.p,
+            place,
+            entity,
+        });
     }
 
     pub(crate) fn entity_in(&self, span: std::ops::Range<usize>) -> Option<WalkedEntity> {

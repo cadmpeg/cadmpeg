@@ -394,6 +394,16 @@ impl Read<'_> {
         exact.plane_references(&self.lane(held)?.id, &record.name)
     }
 
+    /// The reference that places the point `record`.
+    pub(in crate::design_v11) fn point_reference(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        self.held(record, |exact, lane, span| {
+            exact.point_reference(&lane.id, span)
+        })
+    }
+
     pub(in crate::design_v11) fn mirror_plane(
         &self,
         record: &records::Feature,
