@@ -38,7 +38,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::dialect::{Admission, DialectLayers, DialectMatch};
+use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::{ArenaHome, ArenaName, CensusKey, SourceMeta};
+use cadmpeg_measure::reason::Category;
 use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -705,6 +707,9 @@ impl LossCodeProbe {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "iges")]
+    mod report_keys;
+
     use super::{push_dialect_layers_summary, DecodeReportProbe};
     use cadmpeg_core::serde_erase::json;
 
@@ -773,19 +778,19 @@ mod tests {
     }
 
     #[test]
-    fn json_payload_start_skips_a_leading_utf8_bom() {
+    fn a_leading_utf8_bom_is_skipped() {
         use std::io::Cursor;
 
         let mut bom = Cursor::new([0xEF, 0xBB, 0xBF, b'{', b'}']);
-        assert_eq!(super::json_payload_start(&mut bom).unwrap(), 3);
+        super::skip_utf8_bom(&mut bom).unwrap();
         assert_eq!(bom.position(), 3);
 
         let mut plain = Cursor::new(*b"{\"a\":1}");
-        assert_eq!(super::json_payload_start(&mut plain).unwrap(), 0);
+        super::skip_utf8_bom(&mut plain).unwrap();
         assert_eq!(plain.position(), 0);
 
         let mut partial = Cursor::new([0xEF, 0xBB]);
-        assert_eq!(super::json_payload_start(&mut partial).unwrap(), 0);
+        super::skip_utf8_bom(&mut partial).unwrap();
         assert_eq!(partial.position(), 0);
     }
 }
@@ -1017,7 +1022,7 @@ fn detect_large_file(path: &Path, len: u64) -> Result<Artifact> {
         let file =
             std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
         let mut reader = BufReader::new(file);
-        json_payload_start(&mut reader)?;
+        skip_utf8_bom(&mut reader)?;
         Ok(IoRead::new(reader))
     };
     parse_artifact(sniff(open()?, path)?, open()?, path)
@@ -1025,6 +1030,7 @@ fn detect_large_file(path: &Path, len: u64) -> Result<Artifact> {
 
 fn read_input(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
+    let mut stated = 0;
     if path == Path::new("-") {
         let input = std::io::stdin().lock();
         input
@@ -1032,11 +1038,16 @@ fn read_input(path: &Path) -> Result<Vec<u8>> {
             .read_to_end(&mut bytes)
             .context("reading standard input")?;
     } else {
-        std::fs::File::open(path)
-            .and_then(|file| file.take(MAX_QUERY_INPUT_BYTES + 1).read_to_end(&mut bytes))
-            .with_context(|| format!("reading {}", path.display()))?;
+        let reading = || format!("reading {}", path.display());
+        let file = std::fs::File::open(path).with_context(reading)?;
+        stated = file.metadata().with_context(reading)?.len();
+        if stated <= MAX_QUERY_INPUT_BYTES {
+            file.take(MAX_QUERY_INPUT_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .with_context(reading)?;
+        }
     }
-    if u64::try_from(bytes.len())? > MAX_QUERY_INPUT_BYTES {
+    if stated.max(u64::try_from(bytes.len())?) > MAX_QUERY_INPUT_BYTES {
         bail!(
             "{} exceeds the query input limit of 256 MiB",
             path.display()
@@ -1062,8 +1073,8 @@ fn strip_leading_utf8_bom(bytes: &mut Vec<u8>) {
     }
 }
 
-/// Byte offset of the JSON text, after a leading UTF-8 BOM.
-fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
+/// Moves `reader` to the JSON text, after a leading UTF-8 BOM.
+fn skip_utf8_bom(reader: &mut (impl Read + Seek)) -> Result<()> {
     let mut prefix = [0u8; 3];
     let mut filled = 0;
     while filled < prefix.len() {
@@ -1074,7 +1085,7 @@ fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
     }
     let start = u64::try_from(leading_utf8_bom_len(&prefix[..filled]))?;
     reader.seek(SeekFrom::Start(start))?;
-    Ok(start)
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1304,8 +1315,11 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                         format!(
                             "{} ({} error, {} warning)",
                             validation.findings.len(),
-                            count_severity(&validation.findings, &["error", "blocking"]),
-                            count_severity(&validation.findings, &["warning"]),
+                            count_severity(
+                                &validation.findings,
+                                &[Severity::Error, Severity::Blocking]
+                            ),
+                            count_severity(&validation.findings, &[Severity::Warning]),
                         )
                         .into(),
                     ));
@@ -1423,8 +1437,6 @@ fn emit_summary(rows: Vec<(String, SummaryCell)>, json_output: bool) -> Result<(
     Ok(())
 }
 
-const UNDEFINED_CATEGORY: &str = "undefined";
-
 fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &MeasureProbe) {
     for (level, count) in [
         ("bodies", measure.bodies.len()),
@@ -1441,7 +1453,7 @@ fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &Measure
     let mut per_category: Vec<(&String, u64)> = Vec::new();
     for (category, codes) in &document.unavailable {
         let count = codes.values().sum::<u64>();
-        if category.as_str() == UNDEFINED_CATEGORY {
+        if category == Category::Undefined.as_str() {
             undefined += count;
         } else {
             per_category.push((category, count));
@@ -1639,14 +1651,14 @@ fn push_dialect_summary(
     Ok(())
 }
 
-fn count_severity(findings: &[FindingProbe], severities: &[&str]) -> usize {
+fn count_severity(findings: &[FindingProbe], severities: &[Severity]) -> usize {
     findings
         .iter()
         .filter(|finding| {
             finding
                 .severity
                 .as_deref()
-                .is_some_and(|severity| severities.contains(&severity))
+                .is_some_and(|stated| severities.iter().any(|one| one.to_string() == stated))
         })
         .count()
 }

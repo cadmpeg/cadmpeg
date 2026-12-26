@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::feature::FeatureOperation;
 use super::ids::FeatureId;
 use super::names::TopoName;
-use super::refs::{EntityRef, Evaluated, Member, Position};
+use super::refs::EntityRef;
 use crate::document::Design;
 use crate::ids::BodyId;
 
@@ -38,11 +38,9 @@ impl Design {
         let evaluated = self
             .evaluations
             .iter()
-            .filter_map(|evaluation| match (&evaluation.of, &evaluation.content) {
-                (Evaluated::State(Position::After(Member::Feature(feature))), Some(content)) => {
-                    Some((&content.delta.records.bodies, feature))
-                }
-                _ => None,
+            .filter_map(|evaluation| {
+                let feature = evaluation.of.state()?.feature()?;
+                Some((&evaluation.content.as_ref()?.delta.records.bodies, feature))
             })
             .flat_map(|(bodies, feature)| bodies.iter().map(move |body| (&body.id, feature)));
         let current = self

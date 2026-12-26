@@ -401,10 +401,11 @@ impl<'a> ProductPlan<'a> {
         let mut definitions = Vec::with_capacity(self.idef_defs.len());
         for (pos, def) in self.idef_defs.clone().into_iter().enumerate() {
             let def_id = def.id.as_str();
-            let raw_name = def
-                .source_name
-                .as_deref()
-                .or(def.label.as_deref())
+            // The archive's own name comes first, so that a read name is written back.
+            let raw_name = [&def.source_name, &def.label]
+                .into_iter()
+                .filter_map(Option::as_deref)
+                .find(|name| !name.trim().is_empty())
                 .unwrap_or("");
             let cut_name = super::written_name(Some(raw_name)).unwrap_or("");
             if cut_name != raw_name {

@@ -1481,10 +1481,7 @@ fn restated<'a>(
         {
             return None;
         }
-        match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => written.get(feature),
-            _ => None,
-        }
+        written.get(evaluation.of.state()?.feature()?)
     };
     let mut restated = BTreeMap::new();
     let limits = ResourceLimits::default();
