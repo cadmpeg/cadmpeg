@@ -492,6 +492,7 @@ fn decode_exchange_mode(
             exchange,
             &geometry.value,
             &product.value.product_definition_ids_by_shape,
+            &product.value.prototypes_by_definition,
             &mut aspects,
             &mut session.ir,
             session.ctx,

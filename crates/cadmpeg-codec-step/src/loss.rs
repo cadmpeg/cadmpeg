@@ -244,6 +244,9 @@ pub(crate) enum StepLossCode {
     TorusSheetUnresolved,
     TorusSheetAssumed,
     CalloutTextApart,
+    PmiNoteUnread,
+    PmiDimensionTextUnread,
+    PmiNoteLineOrderAssumed,
     PmiAspectUnresolved,
     PmiAspectDirectionAssumed,
     PmiDatumFeatureItemsAssumed,
@@ -497,6 +500,9 @@ impl StepLossCode {
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiNoteUnread => "pmi.note-unread",
+            Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
+            Self::PmiNoteLineOrderAssumed => "pmi.note-line-order-assumed",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
             Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
@@ -784,6 +790,9 @@ impl StepLossCode {
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
             | Self::CalloutTextApart
+            | Self::PmiNoteUnread
+            | Self::PmiDimensionTextUnread
+            | Self::PmiNoteLineOrderAssumed
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
             | Self::PmiDatumFeatureItemsAssumed
@@ -1064,6 +1073,9 @@ mod tests {
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
                 "pmi.callout-text-apart",
+                "pmi.note-unread",
+                "pmi.dimension-text-unread",
+                "pmi.note-line-order-assumed",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
                 "pmi.datum-feature-items-assumed",
