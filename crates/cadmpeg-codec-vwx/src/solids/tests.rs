@@ -1516,3 +1516,203 @@ fn extracts_unsorted_type_114_section_19_slots_within_end_limit() {
         Some(sec19_bytes.as_slice())
     );
 }
+
+#[test]
+fn min_profile_x_includes_holes() {
+    use crate::curves::{Curve2d, Shape2d, ShapeSegment};
+    let mut shape = Shape2d {
+        segments: vec![ShapeSegment {
+            curve: Curve2d::Line {
+                start: [5.0, 0.0],
+                end: [10.0, 0.0],
+            },
+            visible: true,
+        }],
+        holes: vec![Shape2d {
+            segments: vec![ShapeSegment {
+                curve: Curve2d::Line {
+                    start: [-2.0, 1.0],
+                    end: [3.0, 1.0],
+                },
+                visible: true,
+            }],
+            holes: Vec::new(),
+            is_closed: true,
+            point: None,
+            raw_vertex_count: 2,
+            unverified_flags: 0,
+        }],
+        is_closed: true,
+        point: None,
+        raw_vertex_count: 2,
+        unverified_flags: 0,
+    };
+    assert!((super::min_profile_x(&[shape.clone()]) - (-2.0)).abs() < 1e-12);
+    shape.holes.clear();
+    assert!((super::min_profile_x(&[shape]) - 5.0).abs() < 1e-12);
+}
+
+#[test]
+fn has_raw_parasolid_transmit_scans_past_decoy_magic() {
+    let mut payload = vec![0_u8; 400];
+    payload[0..4].copy_from_slice(b"PS\x00\x00");
+    payload[320..324].copy_from_slice(b"PS\x00\x00");
+    payload[340..353].copy_from_slice(b"TRANSMIT FILE");
+    assert!(super::has_raw_parasolid_transmit(&payload));
+
+    let mut only_decoy = vec![0_u8; 400];
+    only_decoy[0..4].copy_from_slice(b"PS\x00\x00");
+    only_decoy[320..333].copy_from_slice(b"TRANSMIT FILE");
+    assert!(!super::has_raw_parasolid_transmit(&only_decoy));
+}
+
+#[test]
+fn damaged_profile_and_failed_multiple_extrude_report_precise_losses_without_double_count() {
+    let layout = RecordHeaderLayout::V200;
+    let ab_rel = 0x3c_usize;
+    let mut body = Vec::new();
+    body.extend_from_slice(&build_layer_record(
+        layout,
+        FORMAT_V210,
+        1,
+        ROOT_ADDR,
+        1,
+        0,
+        0.0,
+        1.0,
+        "Design",
+        "",
+        "",
+    ));
+
+    // Type 24 extrude with one valid rectangle and one truncated rectangle profile.
+    let mut ext_pay = vec![0_u8; ab_rel + 0xb8];
+    let frame = identity_mat();
+    for (i, v) in frame.iter().enumerate() {
+        let off = ab_rel + 0x40 + i * 8;
+        ext_pay[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    ext_pay[ab_rel + 0xa4..ab_rel + 0xac].copy_from_slice(&0.0_f64.to_le_bytes());
+    ext_pay[ab_rel + 0xac..ab_rel + 0xb4].copy_from_slice(&5.0_f64.to_le_bytes());
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::EXTRUDE,
+        10,
+        0,
+        LAYER_ADDR,
+        uuid(91),
+        &ext_pay,
+    ));
+    let mut rect_pay = vec![0_u8; ab_rel + 0x30];
+    rect_pay[ab_rel + 0x18..ab_rel + 0x20].copy_from_slice(&1.0_f64.to_le_bytes());
+    rect_pay[ab_rel + 0x20..ab_rel + 0x28].copy_from_slice(&4.0_f64.to_le_bytes());
+    rect_pay[ab_rel + 0x28..ab_rel + 0x30].copy_from_slice(&3.0_f64.to_le_bytes());
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECTANGLE,
+        11,
+        0,
+        0x2100,
+        uuid(92),
+        &rect_pay,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECTANGLE,
+        12,
+        0,
+        0x2100,
+        uuid(93),
+        &[0_u8; 12],
+    ));
+    body.extend_from_slice(&end_rec(layout, 0x2100));
+
+    // Type 38 multiple extrude with duplicate base points that causes build_multiple_extrude Err.
+    let mut mx_pay = vec![0_u8; ab_rel + 0xb8];
+    for (i, v) in frame.iter().enumerate() {
+        let off = ab_rel + 0x40 + i * 8;
+        mx_pay[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::MULTIPLE_EXTRUDE,
+        20,
+        0,
+        LAYER_ADDR,
+        uuid(94),
+        &mx_pay,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECTANGLE,
+        21,
+        0,
+        0x2200,
+        uuid(95),
+        &rect_pay,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECTANGLE,
+        22,
+        0,
+        0x2200,
+        uuid(96),
+        &rect_pay,
+    ));
+    // Valid grid42 with coplanar distinct bottom/top, but duplicate apex-like invalid frustum
+    // forces Err via degenerate plane normal inside build_frustum (same plane top and bottom).
+    let mut grid = vec![0_u8; 0x22 + 8 * 24];
+    grid[0x1c..0x1e].copy_from_slice(&4_u16.to_le_bytes());
+    grid[0x1e..0x20].copy_from_slice(&2_u16.to_le_bytes());
+    let pts: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [4.0, 3.0, 0.0],
+        [4.0, 3.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [0.0, 3.0, 0.0],
+    ];
+    for (i, p) in pts.iter().enumerate() {
+        let base = 0x22 + i * 24;
+        grid[base..base + 8].copy_from_slice(&p[0].to_le_bytes());
+        grid[base + 8..base + 16].copy_from_slice(&p[1].to_le_bytes());
+        grid[base + 16..base + 24].copy_from_slice(&p[2].to_le_bytes());
+    }
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::PROFILE_GRID,
+        23,
+        0,
+        0x2200,
+        uuid(97),
+        &grid,
+    ));
+    body.extend_from_slice(&end_rec(layout, 0x2200));
+    body.extend_from_slice(&end_rec(layout, LAYER_ADDR));
+    body.extend_from_slice(&end_rec(layout, ROOT_ADDR));
+
+    let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let file = build_vwx(&VwxFixtureSpec {
+        version_banner: "VectorWorks 210",
+        format_version: FORMAT_V210,
+        doc_header_override: Some(&doc_hdr),
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&file), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("record 1")));
+    let missing_38 = losses
+        .iter()
+        .filter(|l| VwxLossCode::SolidCacheMissing.matches(l) && l.message.contains("type 38"))
+        .count();
+    assert_eq!(missing_38, 1, "losses: {losses:#?}");
+}

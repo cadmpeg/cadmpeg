@@ -1099,3 +1099,126 @@ fn rejects_corrupt_dashed_linetype_degenerate_dim_axis_and_zero_origin_callout()
         .iter()
         .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("style, worksheet")));
 }
+
+#[test]
+fn text_style_109_validates_exact_30_byte_length() {
+    let layout = RecordHeaderLayout::V200;
+    let root_addr = 0x1000_u64;
+    let mut body = Vec::new();
+    let mut valid_109 = vec![0_u8; 30];
+    valid_109[8..16].copy_from_slice(&0.5_f64.to_le_bytes());
+    let short_109 = vec![0_u8; 29];
+    let long_109 = vec![0_u8; 31];
+    body.extend_from_slice(&build_record(
+        layout, 109, 1, 0, root_addr, [0; 16], &valid_109,
+    ));
+    body.extend_from_slice(&build_record(
+        layout, 109, 2, 0, root_addr, [0; 16], &short_109,
+    ));
+    body.extend_from_slice(&build_record(
+        layout, 109, 3, 0, root_addr, [0; 16], &long_109,
+    ));
+    push_end(&mut body, layout, root_addr);
+    let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let file = build_vwx(&VwxFixtureSpec {
+        version_banner: "VW24.0.0 VW32.1.0",
+        format_version: 232,
+        doc_header_override: Some(&doc_hdr),
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = decode_bytes(&file);
+    let ir = decoded.ir();
+    let ns = ir
+        .native
+        .namespace_any("vwx")
+        .expect("vwx native namespace");
+    let styles_arena = ns.arenas().get("styles").expect("styles arena");
+    let styles: Vec<_> = styles_arena
+        .iter()
+        .filter(|r| {
+            r.fields().ok().is_some_and(|f| {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("text_style")
+            })
+        })
+        .collect();
+    assert_eq!(styles.len(), 1);
+    let fields = styles[0].fields().expect("text style fields");
+    assert_eq!(
+        fields.get("size_pt").and_then(serde_json::Value::as_f64),
+        Some(36.0)
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("style, worksheet")));
+}
+
+#[test]
+fn nested_dimensions_collect_texts_linearly_and_charge_work_budget() {
+    let layout = RecordHeaderLayout::V200;
+    let chain = 2_000_usize;
+    let mut body = Vec::new();
+    for i in 0..chain {
+        let parent = 0x1000_u64 + u64::try_from(i).unwrap();
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::DIMENSION,
+            0,
+            0,
+            parent,
+            [0; 16],
+            &build_dim_payload_v232(0, 0.0, 0.0, 10.0, 0.0, [0.0, 1.0]),
+        ));
+    }
+    let last_parent = 0x1000_u64 + u64::try_from(chain).unwrap();
+    let text_pl = vec![0_u8; 0x100];
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::TEXT,
+        0,
+        0,
+        last_parent,
+        [0; 16],
+        &text_pl,
+    ));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &body,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let tree = crate::records::RecordTree::parse(
+        &ctx,
+        view,
+        layout,
+        &cadmpeg_core::decode::WorkBudget::new(100_000),
+    )
+    .unwrap();
+    let dim_indices: Vec<u32> = tree
+        .iter()
+        .filter(|r| r.rec_type() == kind::DIMENSION)
+        .map(crate::records::Record::index)
+        .collect();
+    assert_eq!(dim_indices.len(), chain);
+    let found = super::annotations::collect_dimension_texts(
+        &tree,
+        &dim_indices,
+        &cadmpeg_core::decode::WorkBudget::new(20_000),
+    );
+    assert!(!found.capped);
+    assert_eq!(found.consumed.len(), 1);
+    let text_idx = u32::try_from(chain).unwrap();
+    assert!(found.consumed.contains(&text_idx));
+    assert_eq!(found.by_dim.get(&0).copied(), Some((Some(text_idx), 1)));
+    // Tight budget stops cleanly.
+    let found2 = super::annotations::collect_dimension_texts(
+        &tree,
+        &dim_indices,
+        &cadmpeg_core::decode::WorkBudget::new(10),
+    );
+    assert!(found2.capped);
+    ctx.finish_session().unwrap();
+}

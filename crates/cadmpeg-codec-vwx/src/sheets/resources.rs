@@ -353,6 +353,10 @@ fn push_style_record(
             push_native(&mut out.styles, "tile", rec_idx, fields);
         }
         KIND_TEXT_STYLE => {
+            if pl.len() != 30 {
+                out.damaged += 1;
+                return;
+            }
             let mut fields = Map::new();
             fields.insert("kind".to_owned(), Value::String("text_style".to_owned()));
             set_opt_name(&mut fields, tables, ref_num);

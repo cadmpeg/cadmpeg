@@ -591,6 +591,7 @@ fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
                 | kind::MULTIPLE_EXTRUDE
                 | kind::MESH
                 | kind::MESH_FACE
+                | kind::PROFILE_GRID
                 | kind::VIEW
                 | kind::RECORD_FORMAT
                 | kind::RECORD
@@ -603,6 +604,7 @@ fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
                 | kind::HATCH
                 | kind::WALL
                 | kind::SLAB
+                | 74 // font table (read by sheets::annotations)
                 | kind::USER_DATA
                 | 83 // roof
                 | kind::CSG_SOLID
@@ -618,6 +620,7 @@ fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
                 | 109 // text style
                 | 110 // associative constraint (reported via ConstraintUnread)
                 | kind::NURBS_CURVE
+                | 112 // print paper dimensions (intentionally skipped; see §7.2)
                 | kind::NURBS_SURFACE
                 | kind::BODY
                 | kind::BITMAP_FILL
@@ -732,4 +735,62 @@ fn parse_schema_token(payload: &[u8], start: usize) -> Option<String> {
         return None;
     }
     Some(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::loss::VwxLossCode;
+    use crate::records::{kind, RecordHeaderLayout};
+    use crate::test_support::{build_doc_header, build_record, build_vwx, VwxFixtureSpec};
+    use crate::VwxCodec;
+
+    #[test]
+    fn count_unread_records_excludes_types_42_74_and_112() {
+        let layout = RecordHeaderLayout::V200;
+        let mut body = Vec::new();
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::PROFILE_GRID,
+            0,
+            0,
+            0x1000,
+            [0; 16],
+            &[0; 8],
+        ));
+        body.extend_from_slice(&build_record(layout, 74, 0, 0, 0x1000, [0; 16], &[0; 2]));
+        body.extend_from_slice(&build_record(layout, 112, 0, 0, 0x1000, [0; 16], &[0; 8]));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            0x1000,
+            [0; 16],
+            &[0; 8],
+        ));
+        let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+        let file = build_vwx(&VwxFixtureSpec {
+            version_banner: "VectorWorks 210",
+            format_version: 210,
+            doc_header_override: Some(&doc_hdr),
+            body_bytes: &body,
+            ..VwxFixtureSpec::default()
+        });
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&file), &DecodeOptions::default())
+            .unwrap();
+        assert!(
+            !decoded
+                .report()
+                .losses
+                .iter()
+                .any(|l| VwxLossCode::ScenePending.matches(l)),
+            "unexpected losses: {:#?}",
+            decoded.report().losses
+        );
+    }
 }

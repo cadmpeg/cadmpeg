@@ -365,7 +365,7 @@ struct StructureBuilder<'a, 'ctx> {
     def_by_record: BTreeMap<u32, ProductDefinitionId>,
     def_by_symref: HashMap<u32, ProductDefinitionId>,
     def_index_by_id: HashMap<ProductDefinitionId, usize>,
-    edges: HashMap<ProductDefinitionId, Vec<ProductDefinitionId>>,
+    edges: HashMap<ProductDefinitionId, BTreeSet<ProductDefinitionId>>,
     color_appearances: BTreeMap<AppearanceId, Color>,
     pending_occ_appearances: Vec<(OccurrenceId, AppearanceId, Option<bool>)>,
     pending_body_appearances: Vec<(BodyId, AppearanceId, Option<bool>)>,
@@ -391,6 +391,7 @@ struct StructureBuilder<'a, 'ctx> {
     leaf_records_48: u64,
     unverified_elev_195_203: u64,
     unverified_elev_210_220: u64,
+    unverified_elev_223_232: u64,
     unverified_sym_scale: u64,
     unverified_plain_transparency: u64,
     unverified_legacy_non_ascii: u64,
@@ -456,6 +457,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             leaf_records_48: 0,
             unverified_elev_195_203: 0,
             unverified_elev_210_220: 0,
+            unverified_elev_223_232: 0,
             unverified_sym_scale: 0,
             unverified_plain_transparency: 0,
             unverified_legacy_non_ascii: 0,
@@ -1027,6 +1029,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                                 .unverified_elev_210_220
                                 .checked_add(1)
                                 .unwrap_or(self.unverified_elev_210_220);
+                        }
+                        223..=232 => {
+                            self.unverified_elev_223_232 = self
+                                .unverified_elev_223_232
+                                .checked_add(1)
+                                .unwrap_or(self.unverified_elev_223_232);
                         }
                         _ => {}
                     }
@@ -1759,7 +1767,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         self.edges
             .entry(owner_def_id.clone())
             .or_default()
-            .push(prototype_id.clone());
+            .insert(prototype_id.clone());
         self.record_layer_item(
             layer_id,
             rec.class_num(),
@@ -1777,6 +1785,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
     ) -> CycleCheck {
         if owner == prototype {
             return CycleCheck::Cycle;
+        }
+        if self
+            .edges
+            .get(owner)
+            .is_some_and(|nexts| nexts.contains(prototype))
+        {
+            return CycleCheck::NoCycle;
         }
         if !self.edges.contains_key(prototype) {
             return CycleCheck::NoCycle;
@@ -2328,6 +2343,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     self.unverified_elev_210_220
                 )));
         }
+        if self.unverified_elev_223_232 > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} nonzero layer elevation(s) at offset 0x1be (versions 223-232) are not fully verified across 3 design groups",
+                    self.unverified_elev_223_232
+                )));
+        }
         if self.unverified_sym_scale > 0 {
             self.losses
                 .push(VwxLossCode::LayoutUnsupported.note(format!(
@@ -2443,7 +2465,9 @@ fn decode_fixed_field(payload: &[u8], pos: usize, field_kind: u16) -> Option<Fie
         2 => View::u16_le_at(payload, pos).map(|v| FieldValue::Boolean(v != 0)),
         27 => payload.get(pos).map(|&v| FieldValue::Integer(i64::from(v))),
         28 => View::u16_le_at(payload, pos).map(|v| FieldValue::Integer(i64::from(v))),
-        3 | 7 | 10 | 11 | 20 | 21 | 22 => View::f64_le_at(payload, pos).map(FieldValue::Float),
+        3 | 7 | 10 | 11 | 20 | 21 | 22 => View::f64_le_at(payload, pos)
+            .filter(|v| v.is_finite())
+            .map(FieldValue::Float),
         _ => None,
     }
 }
@@ -2822,6 +2846,19 @@ fn parse_r48_v195_legacy(
     let mut values = Vec::with_capacity(sorted.len());
     let mut incomplete = fmt.noncanonical;
     let mut saw_non_ascii = false;
+    let mut fixed_end = fixed_start;
+    for field in &sorted {
+        let Some(width) = v195_field_width(field.kind) else {
+            break;
+        };
+        let Some(end) = fixed_end.checked_add(width) else {
+            break;
+        };
+        if end > p.len() {
+            break;
+        }
+        fixed_end = end;
+    }
     let mut cursor = fixed_start;
     let mut max_end = fixed_start;
     for field in sorted {
@@ -2849,7 +2886,9 @@ fn parse_r48_v195_legacy(
             if len == 0 {
                 values.push((field.name.clone(), FieldValue::Text(String::new())));
             } else if let Some(s_start) = fixed_start.checked_add(usize::from(rel_off)) {
-                if let Some(s_end) = s_start.checked_add(len) {
+                if s_start < fixed_end {
+                    incomplete = true;
+                } else if let Some(s_end) = s_start.checked_add(len) {
                     if let Some(slice) = p.get(s_start..s_end) {
                         max_end = max_end.max(s_end);
                         let (text, non_ascii) = decode_single_byte_text(slice);
@@ -2998,7 +3037,9 @@ mod tests {
     use cadmpeg_ir::CadIr;
 
     use super::{
-        decode_structure, OwnerHintTarget, SolidOwnerHint, StructureInputs, VersionOffsets,
+        decode_fixed_field, decode_structure, parse_r48_v195_legacy, symdef_product_id, CycleCheck,
+        FieldValue, OwnerHintTarget, RecordFormatDef, RecordFormatField, SolidOwnerHint,
+        StructureBuilder, StructureInputs, VersionOffsets,
     };
     use crate::loss::VwxLossCode;
     use crate::records::{kind, RecordHeaderLayout, RecordTree};
@@ -4364,5 +4405,151 @@ mod tests {
             .iter()
             .any(|l| VwxLossCode::RecordFieldsIncomplete.matches(l)
                 && l.message.contains("did not tile cleanly")));
+    }
+
+    #[test]
+    fn v228_nonzero_layer_elevation_warns_and_zero_does_not() {
+        let layout = RecordHeaderLayout::V200;
+        let run = |elev: f64| {
+            let mut body = Vec::new();
+            body.extend_from_slice(&build_layer_record(
+                layout, 228, 1, 0x1000, 1, 0, elev, 1.0, "Design", "", "",
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::END,
+                0,
+                0,
+                0x2000,
+                [0; 16],
+                &[0; 8],
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::END,
+                0,
+                0,
+                0x1000,
+                [0; 16],
+                &[0; 8],
+            ));
+            let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+            let file = build_vwx(&VwxFixtureSpec {
+                version_banner: "VW24.0.0 VW31.5.0",
+                format_version: 228,
+                doc_header_override: Some(&doc_hdr),
+                body_bytes: &body,
+                ..VwxFixtureSpec::default()
+            });
+            let decoded = cadmpeg_ir::codec::Codec::decode(
+                &crate::VwxCodec,
+                &mut std::io::Cursor::new(&file),
+                &cadmpeg_ir::codec::DecodeOptions::default(),
+            )
+            .unwrap();
+            decoded.report().losses.clone()
+        };
+        let nonzero = run(500.0);
+        assert!(nonzero
+            .iter()
+            .any(|l| VwxLossCode::LayoutUnsupported.matches(l) && l.message.contains("0x1be")));
+        let zero = run(0.0);
+        assert!(!zero
+            .iter()
+            .any(|l| VwxLossCode::LayoutUnsupported.matches(l) && l.message.contains("0x1be")));
+    }
+
+    #[test]
+    fn legacy_r48_rejects_string_inside_fixed_area_and_nonfinite_floats() {
+        let fmt = RecordFormatDef {
+            name: "Legacy".to_owned(),
+            fields: vec![
+                RecordFormatField {
+                    kind: 4,
+                    offset: 0,
+                    name: "s".to_owned(),
+                },
+                RecordFormatField {
+                    kind: 3,
+                    offset: 4,
+                    name: "x".to_owned(),
+                },
+            ],
+            noncanonical: false,
+        };
+        // fixed_start=6, fixed_end=6+4+10=20; rel_off=2 points inside fixed area (s_start=8 < 20).
+        let mut p = vec![0_u8; 24];
+        p[6..8].copy_from_slice(&4_u16.to_le_bytes());
+        p[8..10].copy_from_slice(&2_u16.to_le_bytes());
+        p[10..18].copy_from_slice(&f64::NAN.to_le_bytes());
+        let (vals, complete, _max_end, _non_ascii) = parse_r48_v195_legacy(&p, 6, &fmt);
+        assert!(!complete);
+        assert!(vals.is_empty());
+        assert!(decode_fixed_field(&f64::INFINITY.to_le_bytes(), 0, 3).is_none());
+        assert!(decode_fixed_field(&f64::NAN.to_le_bytes(), 0, 3).is_none());
+        assert!(matches!(
+            decode_fixed_field(&1.5_f64.to_le_bytes(), 0, 3),
+            Some(FieldValue::Float(v)) if (v - 1.5).abs() < 1e-12
+        ));
+    }
+
+    #[test]
+    fn symbol_edges_deduplicate_and_detect_indirect_cycles_fast() {
+        let layout = RecordHeaderLayout::V200;
+        let sym_a = symdef_product_id("A");
+        let sym_b = symdef_product_id("B");
+        let sym_c = symdef_product_id("C");
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(20_000);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let tables = DocumentTables::default();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let inputs = StructureInputs {
+            ctx: &ctx,
+            tree: &tree,
+            doc_header: None,
+            tables: &tables,
+            format_version: 210,
+            solid_hints: &[],
+            work: &work,
+        };
+        let offsets = VersionOffsets::for_format_version(210).unwrap();
+        let mut builder = StructureBuilder::new(&inputs, offsets, &mut ir, &mut losses);
+
+        // Chain B -> d0 -> d1 -> ... -> d399 -> C.
+        let mut prev = sym_b.clone();
+        for i in 0..400 {
+            let next = symdef_product_id(&format!("D{i}"));
+            builder.edges.entry(prev).or_default().insert(next.clone());
+            prev = next;
+        }
+        builder.edges.entry(prev).or_default().insert(sym_c.clone());
+        builder
+            .edges
+            .entry(sym_a.clone())
+            .or_default()
+            .insert(sym_b.clone());
+        // 2,000 repeated checks for the already-present A -> B edge stay O(1) each.
+        for _ in 0..2_000 {
+            assert_eq!(
+                builder.would_create_cycle(&sym_a, &sym_b),
+                CycleCheck::NoCycle
+            );
+            builder
+                .edges
+                .entry(sym_a.clone())
+                .or_default()
+                .insert(sym_b.clone());
+        }
+        assert_eq!(builder.edges[&sym_a].len(), 1);
+        // Indirect cycle C -> A is still caught.
+        assert_eq!(
+            builder.would_create_cycle(&sym_c, &sym_a),
+            CycleCheck::Cycle
+        );
+        ctx.finish_session().unwrap();
     }
 }

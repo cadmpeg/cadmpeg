@@ -5,7 +5,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::convert::truncate_f64_to_i64;
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -111,35 +113,81 @@ pub(crate) fn parse_grid_42(raw: &[u8], header_len: usize, is_v195_or_199: bool)
     Some(Grid42 { ppr, rings, points })
 }
 
+/// Error returned when reconstructing a B-rep body from 2D profiles.
+#[derive(Debug)]
+pub(crate) enum BrepError {
+    Policy(CodecError),
+    Malformed(String),
+}
+
+impl From<CodecError> for BrepError {
+    fn from(err: CodecError) -> Self {
+        Self::Policy(err)
+    }
+}
+
+impl From<String> for BrepError {
+    fn from(msg: String) -> Self {
+        Self::Malformed(msg)
+    }
+}
+
+impl From<&str> for BrepError {
+    fn from(msg: &str) -> Self {
+        Self::Malformed(msg.to_owned())
+    }
+}
+
+impl std::fmt::Display for BrepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Policy(err) => write!(f, "{err}"),
+            Self::Malformed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Parameters for reconstructing one extruded profile (`24`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ExtrudeParams {
+    pub(crate) bot: f64,
+    pub(crate) top: f64,
+    pub(crate) placement: Option<Transform>,
+}
+
 /// Reconstructs one extruded solid (closed profile) or sheet (open profile)
 /// body in `topology`.
 pub(crate) fn build_extrude_one(
+    ctx: &DecodeContext<'_>,
     scope: &str,
     shape: &Shape2d,
-    bot: f64,
-    top: f64,
-    placement: Option<Transform>,
+    params: ExtrudeParams,
     work: &WorkBudget,
     topology: &mut Topology,
-) -> Result<BodyId, String> {
+) -> Result<BodyId, BrepError> {
+    let ExtrudeParams {
+        bot,
+        top,
+        placement,
+    } = params;
     if !(bot.is_finite() && top.is_finite()) {
-        return Err("non-finite extrude heights".to_owned());
+        return Err("non-finite extrude heights".into());
     }
     let z0 = bot.min(top);
     let z1 = bot.max(top);
     let dz = z1 - z0;
     if !(dz > DEGENERATE_LEN_TOL && dz.is_finite()) {
-        return Err("degenerate extrude height".to_owned());
+        return Err("degenerate extrude height".into());
     }
     if shape.point.is_some() || shape.segments.is_empty() {
-        return Err("extrude profile contains no curves".to_owned());
+        return Err("extrude profile contains no curves".into());
     }
     if shape.holes.len() > MAX_PROFILE_HOLES {
-        return Err("extrude profile exceeds maximum hole count".to_owned());
+        return Err("extrude profile exceeds maximum hole count".into());
     }
 
     let mut local = Topology::default();
-    let mut b = BodyBuilder::new(scope, work, &mut local);
+    let mut b = BodyBuilder::new(ctx, scope, work, &mut local);
     let body_kind = if shape.is_closed {
         BodyKind::Solid
     } else {
@@ -156,7 +204,7 @@ pub(crate) fn build_extrude_one(
                 continue;
             }
             if !hole_shape.is_closed {
-                return Err("extrude hole profile is not closed".to_owned());
+                return Err("extrude hole profile is not closed".into());
             }
             let mut hole = chain_shape(hole_shape, true, work)?;
             orient_loop(&mut hole, false)?;
@@ -258,12 +306,13 @@ pub(crate) struct SweepParams {
 }
 
 pub(crate) fn build_sweep_one(
+    ctx: &DecodeContext<'_>,
     scope: &str,
     shape: &Shape2d,
     params: SweepParams,
     work: &WorkBudget,
     topology: &mut Topology,
-) -> Result<BodyId, String> {
+) -> Result<BodyId, BrepError> {
     let SweepParams {
         axis_x,
         z_offset,
@@ -272,16 +321,16 @@ pub(crate) fn build_sweep_one(
     } = params;
     if !(axis_x.is_finite() && z_offset.is_finite() && start_deg.is_finite() && arc_deg.is_finite())
     {
-        return Err("non-finite sweep parameters".to_owned());
+        return Err("non-finite sweep parameters".into());
     }
     if arc_deg.abs() <= ZERO_SWEEP_DEG_TOL {
-        return Err("degenerate sweep angle".to_owned());
+        return Err("degenerate sweep angle".into());
     }
     if shape.point.is_some() || shape.segments.is_empty() {
-        return Err("sweep profile contains no curves".to_owned());
+        return Err("sweep profile contains no curves".into());
     }
     if !shape.holes.is_empty() {
-        return Err("sweep profile with holes is not yet supported".to_owned());
+        return Err("sweep profile with holes is not yet supported".into());
     }
 
     let is_full = arc_deg.abs() >= 360.0 - FULL_TURN_DEG_TOL;
@@ -293,12 +342,12 @@ pub(crate) fn build_sweep_one(
         ((start_deg + arc_deg).to_radians(), start_deg.to_radians())
     };
     if !is_full && ((a1 - a0).is_nan() || a1 - a0 <= ZERO_ARC_RAD_TOL) {
-        return Err("degenerate partial sweep arc".to_owned());
+        return Err("degenerate partial sweep arc".into());
     }
 
     let side_sign = detect_sweep_side(shape, axis_x)?;
     let mut local = Topology::default();
-    let mut b = BodyBuilder::new(scope, work, &mut local);
+    let mut b = BodyBuilder::new(ctx, scope, work, &mut local);
     let body_kind = if shape.is_closed {
         BodyKind::Solid
     } else {
@@ -314,10 +363,10 @@ pub(crate) fn build_sweep_one(
     for seg in &chain.segments {
         let (rmin, rmax) = segment_rho_range(seg.curve, axis_x, side_sign)?;
         if rmin < -AXIS_TOL {
-            return Err("sweep profile crosses the revolution axis".to_owned());
+            return Err("sweep profile crosses the revolution axis".into());
         }
         if rmax <= AXIS_TOL && shape.segments.len() == 1 {
-            return Err("degenerate sweep profile lies entirely on the axis".to_owned());
+            return Err("degenerate sweep profile lies entirely on the axis".into());
         }
     }
 
@@ -365,13 +414,14 @@ pub(crate) fn build_sweep_one(
 /// example, curved profiles, missing grid, or non-planar side quads) so the
 /// caller emits a precise loss.
 pub(crate) fn build_multiple_extrude(
+    ctx: &DecodeContext<'_>,
     scope: &str,
     shapes: &[Shape2d],
     grid42: Option<&Grid42>,
     placement: Option<Transform>,
     work: &WorkBudget,
     topology: &mut Topology,
-) -> Result<Option<BodyId>, String> {
+) -> Result<Option<BodyId>, BrepError> {
     let Some(grid) = grid42 else {
         return Ok(None);
     };
@@ -407,12 +457,12 @@ pub(crate) fn build_multiple_extrude(
     let mut bot_pts = Vec::with_capacity(n);
     for i in 0..n {
         if !work.charge() {
-            return Err("work budget exhausted while reading type-38 grid".to_owned());
+            return Err("work budget exhausted while reading type-38 grid".into());
         }
         top_pts.push(grid.points[2 * i]);
         bot_pts.push(grid.points[2 * i + 1]);
     }
-    if !points_all_distinct(&bot_pts) || !points_coplanar(&bot_pts) {
+    if !points_all_distinct(&bot_pts, work)? || !points_coplanar(&bot_pts) {
         return Ok(None);
     }
 
@@ -427,7 +477,8 @@ pub(crate) fn build_multiple_extrude(
     }
 
     let mut local = Topology::default();
-    let mut b = BodyBuilder::new(scope, work, &mut local);
+    let mut b = BodyBuilder::new(ctx, scope, work, &mut local);
+
     let (body_id, shell_id) = b.begin_body(BodyKind::Solid)?;
 
     if top_collapsed {
@@ -436,7 +487,7 @@ pub(crate) fn build_multiple_extrude(
         }
         build_pyramid(&mut b, &shell_id, &bot_pts, top_pts[0])?;
     } else {
-        if poly_count != 2 || !points_all_distinct(&top_pts) || !points_coplanar(&top_pts) {
+        if poly_count != 2 || !points_all_distinct(&top_pts, work)? || !points_coplanar(&top_pts) {
             return Ok(None);
         }
         for i in 0..n {
@@ -458,11 +509,11 @@ pub(crate) fn build_multiple_extrude(
 }
 
 fn build_pyramid(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     base_in: &[Point3],
     apex: Point3,
-) -> Result<(), String> {
+) -> Result<(), BrepError> {
     let n = base_in.len();
     let (base_n, base_u) = fit_plane_frame(base_in)?;
     let centroid = avg_points(base_in);
@@ -562,17 +613,17 @@ fn build_pyramid(
 }
 
 fn build_frustum(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     bot_in: &[Point3],
     top_in: &[Point3],
-) -> Result<(), String> {
+) -> Result<(), BrepError> {
     let n = bot_in.len();
     let bot_c = avg_points(bot_in);
     let top_c = avg_points(top_in);
     let axis = vec_sub(top_c, bot_c);
     if vec_len(axis) <= DEGENERATE_LEN_TOL {
-        return Err("type-38 frustum profiles lie in the same plane".to_owned());
+        return Err("type-38 frustum profiles lie in the same plane".into());
     }
     let mut bot = bot_in.to_vec();
     let mut top = top_in.to_vec();
@@ -702,12 +753,12 @@ fn build_frustum(
 // ---------------------------------------------------------------------------
 
 fn build_extrude_closed_loop(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     loop_2d: &ChainedLoop,
     z0: f64,
     z1: f64,
-) -> Result<(Vec<EdgeUse>, Vec<EdgeUse>), String> {
+) -> Result<(Vec<EdgeUse>, Vec<EdgeUse>), BrepError> {
     if loop_2d.single_closed {
         let seg = loop_2d.segments[0];
         let e_bot = b.push_closed_planar_edge(seg.curve, z0)?;
@@ -825,12 +876,12 @@ fn build_extrude_closed_loop(
 }
 
 fn build_extrude_open_chain(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     chain: &ChainedLoop,
     z0: f64,
     z1: f64,
-) -> Result<(), String> {
+) -> Result<(), BrepError> {
     let nv = chain.vertices.len();
     let mut bot_verts = Vec::with_capacity(nv);
     let mut top_verts = Vec::with_capacity(nv);
@@ -890,11 +941,11 @@ fn build_extrude_open_chain(
 }
 
 fn make_extrude_side_surface(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     seg: OrientedSeg,
     z0: f64,
     z1: f64,
-) -> Result<(SurfaceId, Sense), String> {
+) -> Result<(SurfaceId, Sense), BrepError> {
     let sense = if seg.reversed {
         Sense::Reversed
     } else {
@@ -907,7 +958,7 @@ fn make_extrude_side_surface(
             let dy = end[1] - start[1];
             let len = dx.hypot(dy);
             if !(len > DEGENERATE_LEN_TOL && len.is_finite()) {
-                return Err("degenerate line segment in extrude".to_owned());
+                return Err("degenerate line segment in extrude".into());
             }
             let ux = dx / len;
             let uy = dy / len;
@@ -1114,11 +1165,11 @@ fn segment_rho_range(curve: Curve2d, axis_x: f64, side_sign: f64) -> Result<(f64
 }
 
 fn build_sweep_single_closed(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     seg: OrientedSeg,
     spec: &SweepSpec,
-) -> Result<(), String> {
+) -> Result<(), BrepError> {
     let SweepSpec {
         axis_x,
         side_sign,
@@ -1223,12 +1274,12 @@ fn build_sweep_single_closed(
 }
 
 fn build_sweep_segmented(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     shell_id: &ShellId,
     chain: &ChainedLoop,
     is_closed: bool,
     spec: &SweepSpec,
-) -> Result<(), String> {
+) -> Result<(), BrepError> {
     let SweepSpec {
         axis_x,
         side_sign,
@@ -1307,7 +1358,7 @@ fn build_sweep_segmented(
             built_any = true;
         }
         if !built_any {
-            return Err("sweep produced no non-degenerate faces".to_owned());
+            return Err("sweep produced no non-degenerate faces".into());
         }
         return Ok(());
     }
@@ -1428,7 +1479,7 @@ fn build_sweep_segmented(
         built_any = true;
     }
     if !built_any {
-        return Err("partial sweep produced no non-degenerate faces".to_owned());
+        return Err("partial sweep produced no non-degenerate faces".into());
     }
 
     if is_closed {
@@ -1476,10 +1527,10 @@ fn build_sweep_segmented(
 }
 
 fn make_sweep_surface(
-    b: &mut BodyBuilder<'_, '_>,
+    b: &mut BodyBuilder<'_, '_, '_>,
     seg: OrientedSeg,
     spec: &SweepSpec,
-) -> Result<(SurfaceId, Sense), String> {
+) -> Result<(SurfaceId, Sense), BrepError> {
     let SweepSpec {
         axis_x,
         side_sign,
@@ -1514,7 +1565,7 @@ fn make_sweep_surface(
             let dy = p1[1] - p0[1];
             let seg_len = dr.hypot(dy);
             if !(seg_len > DEGENERATE_LEN_TOL && seg_len.is_finite()) {
-                return Err("degenerate line segment in sweep".to_owned());
+                return Err("degenerate line segment in sweep".into());
             }
             let want_n = desired_normal(dr, dy);
             if dy.abs() <= AXIS_TOL {
@@ -1526,7 +1577,7 @@ fn make_sweep_surface(
             if dr.abs() <= AXIS_TOL {
                 let rho = 0.5 * (rho0 + rho1).max(0.0);
                 if rho.is_nan() || rho <= AXIS_TOL {
-                    return Err("degenerate cylinder on revolution axis".to_owned());
+                    return Err("degenerate cylinder on revolution axis".into());
                 }
                 let cyl =
                     CylinderSurface::try_new(Point3::new(axis_x, p0[1], 0.0), axis, e_u, rho)?;
@@ -1573,10 +1624,11 @@ fn make_sweep_surface(
         }
         Curve2d::Circle { center, radius } => {
             let rho_c = side_sign * (center[0] - axis_x);
-            let sense = if seg.reversed {
-                Sense::Reversed
-            } else {
+            let dir = if seg.reversed { -1.0 } else { 1.0 };
+            let sense = if dir * side_sign >= 0.0 {
                 Sense::Forward
+            } else {
+                Sense::Reversed
             };
             if rho_c.abs() <= AXIS_TOL {
                 let sph =
@@ -1669,12 +1721,15 @@ fn make_sweep_surface(
             let t_mid = 0.5 * (angles[0] + angles[1]);
             let (st, ct) = t_mid.sin_cos();
             let dir = if seg.reversed { -1.0 } else { 1.0 };
-            let dx = dir * (-radii[0] * major[0] * st + radii[1] * minor[0] * ct);
-            let dy = dir * (-radii[0] * major[1] * st + radii[1] * minor[1] * ct);
-            let want_n = desired_normal(side_sign * dx, dy);
-            let d_prof = Vector3::new(side_sign * dir * dx, dir * dy, 0.0);
-            let intr_n = d_prof.cross(Vector3::new(0.0, 0.0, -side_sign));
-            let sense = if intr_n.dot(want_n) >= 0.0 {
+            let dx_p = -radii[0] * major[0] * st + radii[1] * minor[0] * ct;
+            let dy_p = -radii[0] * major[1] * st + radii[1] * minor[1] * ct;
+            let want_n = desired_normal(side_sign * dir * dx_p, dir * dy_p);
+            let du = Vector3::new(
+                (side_sign * dx_p) * r_hat.x + dy_p * axis.x,
+                (side_sign * dx_p) * r_hat.y + dy_p * axis.y,
+                (side_sign * dx_p) * r_hat.z + dy_p * axis.z,
+            );
+            let sense = if du.cross(theta_hat).dot(want_n) >= 0.0 {
                 Sense::Forward
             } else {
                 Sense::Reversed
@@ -1707,12 +1762,19 @@ fn make_sweep_surface(
             )
             .map_err(|e| format!("{e:?}"))?;
             let dir = if seg.reversed { -1.0 } else { 1.0 };
-            let dx = dir * (p2[0] - p0[0]);
-            let dy = dir * (p2[1] - p0[1]);
-            let want_n = desired_normal(side_sign * dx, dy);
-            let d_prof = Vector3::new(side_sign * dir * dx, dir * dy, 0.0);
-            let intr_n = d_prof.cross(Vector3::new(0.0, 0.0, -side_sign));
-            let sense = if intr_n.dot(want_n) >= 0.0 {
+            let mut dx_p = p2[0] - p0[0];
+            let mut dy_p = p2[1] - p0[1];
+            if dx_p.hypot(dy_p) <= DEGENERATE_LEN_TOL {
+                dx_p = 1.5 * (p1[0] - p0[0]) + 0.5 * (p2[0] - p1[0]);
+                dy_p = 1.5 * (p1[1] - p0[1]) + 0.5 * (p2[1] - p1[1]);
+            }
+            let want_n = desired_normal(side_sign * dir * dx_p, dir * dy_p);
+            let du = Vector3::new(
+                (side_sign * dx_p) * r_hat.x + dy_p * axis.x,
+                (side_sign * dx_p) * r_hat.y + dy_p * axis.y,
+                (side_sign * dx_p) * r_hat.z + dy_p * axis.z,
+            );
+            let sense = if du.cross(theta_hat).dot(want_n) >= 0.0 {
                 Sense::Forward
             } else {
                 Sense::Reversed
@@ -1746,6 +1808,9 @@ fn chain_shape(
     want_closed: bool,
     work: &WorkBudget,
 ) -> Result<ChainedLoop, String> {
+    type EndpointBuckets = std::collections::HashMap<(i64, i64), Vec<(usize, bool)>>;
+    const CHAIN_GRID_LIMIT: f64 = 1.0e10;
+
     if shape.segments.len() > MAX_PROFILE_SEGMENTS {
         return Err("profile exceeds maximum segment count".to_owned());
     }
@@ -1807,31 +1872,123 @@ fn chain_shape(
     let (mut cur_start, mut cur_end) = if rev0 { (e0, s0) } else { (s0, e0) };
     verts.push(cur_start);
 
+    let endpoints: Vec<([f64; 2], [f64; 2])> = raw
+        .iter()
+        .map(|&c| curve_endpoints(c).ok_or_else(|| "missing endpoints".to_owned()))
+        .collect::<Result<_, _>>()?;
+    let all_gridable = endpoints.iter().all(|&(s, e)| {
+        grid_cell_i64(s[0], CHAIN_TOL, CHAIN_GRID_LIMIT).is_some()
+            && grid_cell_i64(s[1], CHAIN_TOL, CHAIN_GRID_LIMIT).is_some()
+            && grid_cell_i64(e[0], CHAIN_TOL, CHAIN_GRID_LIMIT).is_some()
+            && grid_cell_i64(e[1], CHAIN_TOL, CHAIN_GRID_LIMIT).is_some()
+    });
+    let mut buckets: Option<EndpointBuckets> = if all_gridable {
+        let mut map: EndpointBuckets = std::collections::HashMap::with_capacity(n * 2);
+        for (idx, &(si, ei)) in endpoints.iter().enumerate().skip(1) {
+            if !work.charge() {
+                return Err("work budget exhausted while indexing profile segments".to_owned());
+            }
+            if let (Some(sx), Some(sy)) = (
+                grid_cell_i64(si[0], CHAIN_TOL, CHAIN_GRID_LIMIT),
+                grid_cell_i64(si[1], CHAIN_TOL, CHAIN_GRID_LIMIT),
+            ) {
+                map.entry((sx, sy)).or_default().push((idx, false));
+            }
+            if let (Some(ex), Some(ey)) = (
+                grid_cell_i64(ei[0], CHAIN_TOL, CHAIN_GRID_LIMIT),
+                grid_cell_i64(ei[1], CHAIN_TOL, CHAIN_GRID_LIMIT),
+            ) {
+                map.entry((ex, ey)).or_default().push((idx, true));
+            }
+        }
+        Some(map)
+    } else {
+        None
+    };
+
+    let mut last_idx = 0_usize;
     while ordered.len() < n {
         if !work.charge() {
             return Err("work budget exhausted while ordering profile segments".to_owned());
         }
         let mut best: Option<(usize, bool, f64)> = None;
-        for (idx, &c) in raw.iter().enumerate() {
-            if used[idx] {
-                continue;
-            }
-            let (si, ei) = curve_endpoints(c).ok_or_else(|| "missing endpoints".to_owned())?;
+        let seq_idx = last_idx + 1;
+        if seq_idx < n && !used[seq_idx] {
+            let (si, ei) = endpoints[seq_idx];
             let df = dist2(cur_end, si);
             let dr = dist2(cur_end, ei);
             let (rev, d) = if df <= dr { (false, df) } else { (true, dr) };
-            if best.is_none_or(|(_, _, bd)| d < bd) {
-                best = Some((idx, rev, d));
+            if d <= DEGENERATE_LEN_TOL {
+                best = Some((seq_idx, rev, d));
+            }
+        }
+        if best.is_none() {
+            if let Some(map) = buckets.as_mut() {
+                let (Some(cx), Some(cy)) = (
+                    grid_cell_i64(cur_end[0], CHAIN_TOL, CHAIN_GRID_LIMIT),
+                    grid_cell_i64(cur_end[1], CHAIN_TOL, CHAIN_GRID_LIMIT),
+                ) else {
+                    return Err("profile segment endpoint out of chaining range".to_owned());
+                };
+                'search: for dx in -1_i64..=1 {
+                    for dy in -1_i64..=1 {
+                        let Some(entries) = map.get_mut(&(cx + dx, cy + dy)) else {
+                            continue;
+                        };
+                        let mut k = 0_usize;
+                        while k < entries.len() {
+                            let (idx, is_end) = entries[k];
+                            if used[idx] {
+                                entries.swap_remove(k);
+                                continue;
+                            }
+                            if !work.charge() {
+                                return Err(
+                                    "work budget exhausted while ordering profile segments"
+                                        .to_owned(),
+                                );
+                            }
+                            let (si, ei) = endpoints[idx];
+                            let pt = if is_end { ei } else { si };
+                            let d = dist2(cur_end, pt);
+                            if d <= CHAIN_TOL && best.is_none_or(|(_, _, bd)| d < bd) {
+                                best = Some((idx, is_end, d));
+                                if d == 0.0 {
+                                    break 'search;
+                                }
+                            }
+                            k += 1;
+                        }
+                    }
+                }
+            } else {
+                for (idx, &(si, ei)) in endpoints.iter().enumerate() {
+                    if used[idx] {
+                        continue;
+                    }
+                    if !work.charge() {
+                        return Err(
+                            "work budget exhausted while ordering profile segments".to_owned()
+                        );
+                    }
+                    let df = dist2(cur_end, si);
+                    let dr = dist2(cur_end, ei);
+                    let (rev, d) = if df <= dr { (false, df) } else { (true, dr) };
+                    if best.is_none_or(|(_, _, bd)| d < bd) {
+                        best = Some((idx, rev, d));
+                    }
+                }
             }
         }
         let Some((idx, rev, d)) = best else {
-            break;
+            return Err("profile segment gap exceeds tolerance".to_owned());
         };
         if d > CHAIN_TOL {
             return Err(format!("profile segment gap {d:.6} exceeds tolerance"));
         }
         used[idx] = true;
-        let (si, ei) = curve_endpoints(raw[idx]).ok_or_else(|| "missing endpoints".to_owned())?;
+        last_idx = idx;
+        let (si, ei) = endpoints[idx];
         let (entry, exit) = if rev { (ei, si) } else { (si, ei) };
         verts.push([0.5 * (cur_end[0] + entry[0]), 0.5 * (cur_end[1] + entry[1])]);
         ordered.push(OrientedSeg {
@@ -1962,7 +2119,8 @@ fn reverse_edge_uses(uses: &[EdgeUse]) -> Vec<EdgeUse> {
         .collect()
 }
 
-struct BodyBuilder<'a, 't> {
+struct BodyBuilder<'a, 'c, 't> {
+    ctx: &'a DecodeContext<'c>,
     scope: &'a str,
     work: &'a WorkBudget,
     topology: &'t mut Topology,
@@ -1970,9 +2128,15 @@ struct BodyBuilder<'a, 't> {
     coedge_by_edge: std::collections::HashMap<String, Vec<usize>>,
 }
 
-impl<'a, 't> BodyBuilder<'a, 't> {
-    fn new(scope: &'a str, work: &'a WorkBudget, topology: &'t mut Topology) -> Self {
+impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
+    fn new(
+        ctx: &'a DecodeContext<'c>,
+        scope: &'a str,
+        work: &'a WorkBudget,
+        topology: &'t mut Topology,
+    ) -> Self {
         Self {
+            ctx,
             scope,
             work,
             topology,
@@ -1981,25 +2145,28 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         }
     }
 
-    fn mint<T>(&mut self, kind: &str) -> Result<T, String>
+    fn mint<T>(&mut self, kind: &str) -> Result<T, BrepError>
     where
         T: TryFrom<String>,
         T::Error: std::fmt::Debug,
     {
         if !self.work.charge() {
-            return Err("work budget exhausted while building B-rep body".to_owned());
+            return Err("work budget exhausted while building B-rep body".into());
         }
+        self.ctx.charge_entities(1, "vwx.brep")?;
         let id = self.next_id;
         self.next_id = self
             .next_id
             .checked_add(1)
             .ok_or_else(|| "B-rep entity counter overflow".to_owned())?;
-        T::try_from(format!("vwx:{}:{kind}#{id}", self.scope)).map_err(|e| format!("{e:?}"))
+        T::try_from(format!("vwx:{}:{kind}#{id}", self.scope))
+            .map_err(|e| BrepError::Malformed(format!("{e:?}")))
     }
 
-    fn begin_body(&mut self, kind: BodyKind) -> Result<(BodyId, ShellId), String> {
-        let body_id =
-            BodyId::try_from(format!("vwx:{}:body#0", self.scope)).map_err(|e| format!("{e:?}"))?;
+    fn begin_body(&mut self, kind: BodyKind) -> Result<(BodyId, ShellId), BrepError> {
+        self.ctx.charge_entities(1, "vwx.brep")?;
+        let body_id = BodyId::try_from(format!("vwx:{}:body#0", self.scope))
+            .map_err(|e| BrepError::Malformed(format!("{e:?}")))?;
         let region_id = self.mint::<RegionId>("region")?;
         let shell_id = self.mint::<ShellId>("shell")?;
         self.topology
@@ -2022,7 +2189,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         Ok((body_id, shell_id))
     }
 
-    fn push_vertex(&mut self, pos: Point3) -> Result<VertexId, String> {
+    fn push_vertex(&mut self, pos: Point3) -> Result<VertexId, BrepError> {
         let fp = FinitePoint3::new(pos).ok_or_else(|| "non-finite vertex position".to_owned())?;
         let pid = self.mint::<PointId>("point")?;
         let vid = self.mint::<VertexId>("vertex")?;
@@ -2035,7 +2202,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         Ok(vid)
     }
 
-    fn push_surface(&mut self, geom: SolvedSurfaceGeometry) -> Result<SurfaceId, String> {
+    fn push_surface(&mut self, geom: SolvedSurfaceGeometry) -> Result<SurfaceId, BrepError> {
         let sid = self.mint::<SurfaceId>("surface")?;
         self.topology.surfaces.push(Surface {
             id: sid.clone(),
@@ -2051,7 +2218,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         range: Option<ParameterInterval>,
         ends: Option<(VertexId, VertexId)>,
         tol: Option<f64>,
-    ) -> Result<EdgeId, String> {
+    ) -> Result<EdgeId, BrepError> {
         let cid = self.mint::<CurveId>("curve")?;
         let eid = self.mint::<EdgeId>("edge")?;
         self.topology.curves.push(Curve {
@@ -2084,11 +2251,11 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         p0: Point3,
         v1: &VertexId,
         p1: Point3,
-    ) -> Result<EdgeId, String> {
+    ) -> Result<EdgeId, BrepError> {
         let d = vec_sub(p1, p0);
         let len = vec_len(d);
         if !(len > DEGENERATE_LEN_TOL && len.is_finite()) {
-            return Err("degenerate line edge".to_owned());
+            return Err("degenerate line edge".into());
         }
         let line = LineCurve::try_new(p0, Vector3::new(d.x / len, d.y / len, d.z / len))?;
         let interval = ParameterInterval::new([0.0, len]).map_err(str::to_owned)?;
@@ -2100,7 +2267,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         )
     }
 
-    fn push_closed_planar_edge(&mut self, curve: Curve2d, z: f64) -> Result<EdgeId, String> {
+    fn push_closed_planar_edge(&mut self, curve: Curve2d, z: f64) -> Result<EdgeId, BrepError> {
         let geom = match curve {
             Curve2d::Circle { center, radius } => {
                 SolvedCurveGeometry::Circle(CircleCurve::try_new(
@@ -2122,7 +2289,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
                 radii[0],
                 radii[1],
             )?),
-            _ => return Err("expected closed primitive curve".to_owned()),
+            _ => return Err("expected closed primitive curve".into()),
         };
         self.push_curve_edge(geom, None, None, None)
     }
@@ -2135,7 +2302,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         p_start: [f64; 2],
         v_end: &VertexId,
         p_end: [f64; 2],
-    ) -> Result<(EdgeId, Sense), String> {
+    ) -> Result<(EdgeId, Sense), BrepError> {
         let (c_start, c_end) =
             curve_endpoints(seg.curve).ok_or_else(|| "missing curve endpoints".to_owned())?;
         let (ev_s, ev_e, fwd_sense) = if seg.reversed {
@@ -2207,7 +2374,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
                 (SolvedCurveGeometry::Nurbs(nurbs), Some(interval))
             }
             Curve2d::Circle { .. } | Curve2d::Ellipse { range: None, .. } => {
-                return Err("unexpected closed curve in segmented loop".to_owned());
+                return Err("unexpected closed curve in segmented loop".into());
             }
         };
         let eid = self.push_curve_edge(
@@ -2225,7 +2392,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         axis_x: f64,
         side_sign: f64,
         angle: f64,
-    ) -> Result<EdgeId, String> {
+    ) -> Result<EdgeId, BrepError> {
         let (_axis, e_u, e_v) = sweep_frame(side_sign);
         let r_hat = sweep_radial(angle, e_u, e_v);
         let theta_hat = sweep_theta_dir(angle, e_u, e_v);
@@ -2260,7 +2427,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
                     c3, normal, maj3, radii[0], radii[1],
                 )?)
             }
-            _ => return Err("expected closed primitive curve in sweep".to_owned()),
+            _ => return Err("expected closed primitive curve in sweep".into()),
         };
         self.push_curve_edge(geom, None, None, None)
     }
@@ -2272,7 +2439,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         angle: f64,
         start: (&VertexId, [f64; 2]),
         end: (&VertexId, [f64; 2]),
-    ) -> Result<(EdgeId, Sense), String> {
+    ) -> Result<(EdgeId, Sense), BrepError> {
         let axis_x = spec.axis_x;
         let side_sign = spec.side_sign;
         let (v_start, p_start) = start;
@@ -2348,7 +2515,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
                 (SolvedCurveGeometry::Nurbs(nurbs), Some(interval))
             }
             Curve2d::Circle { .. } | Curve2d::Ellipse { range: None, .. } => {
-                return Err("unexpected closed curve in segmented sweep".to_owned());
+                return Err("unexpected closed curve in segmented sweep".into());
             }
         };
         let eid = self.push_curve_edge(
@@ -2360,7 +2527,7 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         Ok((eid, fwd_sense))
     }
 
-    fn push_edge_loop(&mut self, face_id: &FaceId, uses: &[EdgeUse]) -> Result<LoopId, String> {
+    fn push_edge_loop(&mut self, face_id: &FaceId, uses: &[EdgeUse]) -> Result<LoopId, BrepError> {
         let lid = self.mint::<LoopId>("loop")?;
         let mut coedges = Vec::with_capacity(uses.len());
         for u in uses {
@@ -2390,7 +2557,11 @@ impl<'a, 't> BodyBuilder<'a, 't> {
         Ok(lid)
     }
 
-    fn push_vertex_loop(&mut self, face_id: &FaceId, vertex: VertexId) -> Result<LoopId, String> {
+    fn push_vertex_loop(
+        &mut self,
+        face_id: &FaceId,
+        vertex: VertexId,
+    ) -> Result<LoopId, BrepError> {
         let lid = self.mint::<LoopId>("loop")?;
         self.topology.loops.push(Loop {
             id: lid.clone(),
@@ -2547,15 +2718,73 @@ fn avg_points(pts: &[Point3]) -> Point3 {
     Point3::new(sx * inv, sy * inv, sz * inv)
 }
 
-fn points_all_distinct(pts: &[Point3]) -> bool {
-    for i in 0..pts.len() {
-        for j in (i + 1)..pts.len() {
-            if dist3(pts[i], pts[j]) <= VERTEX_MATCH_TOL {
-                return false;
+fn grid_cell_i64(value: f64, cell: f64, limit: f64) -> Option<i64> {
+    if !value.is_finite() || value.abs() > limit {
+        return None;
+    }
+    truncate_f64_to_i64((value / cell).floor())
+}
+
+fn points_all_distinct(pts: &[Point3], work: &WorkBudget) -> Result<bool, String> {
+    const GRID_LIMIT: f64 = 1.0e9;
+    if pts.len() <= 1 {
+        return Ok(true);
+    }
+    let all_gridable = pts.iter().all(|p| {
+        grid_cell_i64(p.x, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
+            && grid_cell_i64(p.y, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
+            && grid_cell_i64(p.z, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
+    });
+    if !all_gridable {
+        for i in 0..pts.len() {
+            for j in (i + 1)..pts.len() {
+                if !work.charge() {
+                    return Err(
+                        "work budget exhausted while checking point distinctness".to_owned()
+                    );
+                }
+                if dist3(pts[i], pts[j]) <= VERTEX_MATCH_TOL {
+                    return Ok(false);
+                }
             }
         }
+        return Ok(true);
     }
-    true
+    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> =
+        std::collections::HashMap::with_capacity(pts.len());
+    for (i, &p) in pts.iter().enumerate() {
+        if !work.charge() {
+            return Err("work budget exhausted while checking point distinctness".to_owned());
+        }
+        let (Some(cx), Some(cy), Some(cz)) = (
+            grid_cell_i64(p.x, VERTEX_MATCH_TOL, GRID_LIMIT),
+            grid_cell_i64(p.y, VERTEX_MATCH_TOL, GRID_LIMIT),
+            grid_cell_i64(p.z, VERTEX_MATCH_TOL, GRID_LIMIT),
+        ) else {
+            return Err("point coordinate out of distinctness grid range".to_owned());
+        };
+        for dx in -1_i64..=1 {
+            for dy in -1_i64..=1 {
+                for dz in -1_i64..=1 {
+                    if let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                        for &j in bucket {
+                            if !work.charge() {
+                                return Err(
+                                    "work budget exhausted while checking point distinctness"
+                                        .to_owned(),
+                                );
+                            }
+                            if dist3(p, pts[j]) <= VERTEX_MATCH_TOL {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        grid.entry((cx, cy, cz)).or_default().push(i);
+    }
+    Ok(true)
 }
 
 fn fit_plane_frame(pts: &[Point3]) -> Result<(Vector3, Vector3), String> {
@@ -2738,12 +2967,30 @@ mod tests {
 
     #[test]
     fn extrude_rect_negative_height_and_hole() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let work = WorkBudget::new(100_000);
         let mut ir = new_ir();
         let mut outer = rect_shape(0.0, 0.0, 10.0, 8.0);
         outer.holes.push(rect_shape(2.0, 2.0, 4.0, 6.0));
-        let bid = build_extrude_one("t1", &outer, 5.0, -3.0, None, &work, &mut ir.geometry)
-            .expect("extrude with hole");
+        let bid = build_extrude_one(
+            &ctx,
+            "t1",
+            &outer,
+            ExtrudeParams {
+                bot: 5.0,
+                top: -3.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("extrude with hole");
         let body = ir.geometry.bodies.iter().find(|b| b.id == bid).unwrap();
         assert_eq!(body.kind, BodyKind::Solid);
         let faces: Vec<_> = ir
@@ -2760,10 +3007,18 @@ mod tests {
             .collect();
         assert_eq!(cap_loops.len(), 2);
         assert_valid(&mut ir);
+        ctx.finish_session().unwrap();
     }
 
     #[test]
     fn extrude_mirrored_and_open_sheet() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let work = WorkBudget::new(100_000);
         let mut ir = new_ir();
         let mirror = Transform::from_matrix([
@@ -2774,11 +3029,14 @@ mod tests {
         ])
         .expect("mirror transform");
         let bid = build_extrude_one(
+            &ctx,
             "t2",
             &rect_shape(1.0, 2.0, 5.0, 4.0),
-            0.0,
-            6.0,
-            Some(mirror),
+            ExtrudeParams {
+                bot: 0.0,
+                top: 6.0,
+                placement: Some(mirror),
+            },
             &work,
             &mut ir.geometry,
         )
@@ -2817,15 +3075,34 @@ mod tests {
             raw_vertex_count: 4,
             unverified_flags: 0,
         };
-        let sid = build_extrude_one("t3", &open, 0.0, 3.0, None, &work, &mut ir.geometry)
-            .expect("open extrude sheet");
+        let sid = build_extrude_one(
+            &ctx,
+            "t3",
+            &open,
+            ExtrudeParams {
+                bot: 0.0,
+                top: 3.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("open extrude sheet");
         let sheet = ir.geometry.bodies.iter().find(|b| b.id == sid).unwrap();
         assert_eq!(sheet.kind, BodyKind::Sheet);
         assert_valid(&mut ir);
+        ctx.finish_session().unwrap();
     }
 
     #[test]
     fn extrude_circle_ellipse_bezier_and_degenerate_refusals() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let work = WorkBudget::new(100_000);
         let mut ir = new_ir();
         let circle = Shape2d {
@@ -2842,8 +3119,19 @@ mod tests {
             raw_vertex_count: 1,
             unverified_flags: 0,
         };
-        build_extrude_one("tc", &circle, 1.0, 6.0, None, &work, &mut ir.geometry)
-            .expect("circle extrude");
+        build_extrude_one(
+            &ctx,
+            "tc",
+            &circle,
+            ExtrudeParams {
+                bot: 1.0,
+                top: 6.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("circle extrude");
         let ellipse = Shape2d {
             segments: vec![ShapeSegment {
                 curve: Curve2d::Ellipse {
@@ -2860,8 +3148,19 @@ mod tests {
             raw_vertex_count: 1,
             unverified_flags: 0,
         };
-        build_extrude_one("te", &ellipse, 0.0, 2.0, None, &work, &mut ir.geometry)
-            .expect("ellipse extrude");
+        build_extrude_one(
+            &ctx,
+            "te",
+            &ellipse,
+            ExtrudeParams {
+                bot: 0.0,
+                top: 2.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("ellipse extrude");
         let bez = Shape2d {
             segments: vec![
                 ShapeSegment {
@@ -2886,38 +3185,64 @@ mod tests {
             raw_vertex_count: 3,
             unverified_flags: 0,
         };
-        build_extrude_one("tb", &bez, 0.0, 5.0, None, &work, &mut ir.geometry)
-            .expect("bezier extrude");
+        build_extrude_one(
+            &ctx,
+            "tb",
+            &bez,
+            ExtrudeParams {
+                bot: 0.0,
+                top: 5.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("bezier extrude");
         assert_valid(&mut ir);
 
         assert!(build_extrude_one(
+            &ctx,
             "d0",
             &rect_shape(0.0, 0.0, 1.0, 1.0),
-            2.0,
-            2.0,
-            None,
+            ExtrudeParams {
+                bot: 2.0,
+                top: 2.0,
+                placement: None,
+            },
             &work,
             &mut ir.geometry,
         )
         .is_err());
         assert!(build_extrude_one(
+            &ctx,
             "d1",
             &rect_shape(0.0, 0.0, 1.0, 1.0),
-            f64::NAN,
-            2.0,
-            None,
+            ExtrudeParams {
+                bot: f64::NAN,
+                top: 2.0,
+                placement: None,
+            },
             &work,
             &mut ir.geometry,
         )
         .is_err());
+        ctx.finish_session().unwrap();
     }
 
     #[test]
     fn sweep_primitives_partial_negative_side_and_refusals() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let work = WorkBudget::new(100_000);
         let mut ir = new_ir();
         // Full-turn off-axis rectangle (2 planes + 2 cylinders).
         build_sweep_one(
+            &ctx,
             "s1",
             &rect_shape(2.0, 0.0, 5.0, 4.0),
             SweepParams {
@@ -2932,6 +3257,7 @@ mod tests {
         .expect("full rect sweep");
         // Partial-turn 90-degree sweep on -X side (6 faces with end caps).
         build_sweep_one(
+            &ctx,
             "s2",
             &rect_shape(-6.0, 0.0, -3.0, 4.0),
             SweepParams {
@@ -2976,6 +3302,7 @@ mod tests {
             unverified_flags: 0,
         };
         build_sweep_one(
+            &ctx,
             "s3",
             &tri,
             SweepParams {
@@ -3017,6 +3344,7 @@ mod tests {
         let (arc_min_x, _) = segment_x_range(semi.segments[0].curve);
         assert!(arc_min_x.abs() < 1e-9, "semicircle min_x must be 0, not -r");
         build_sweep_one(
+            &ctx,
             "s4",
             &semi,
             SweepParams {
@@ -3049,6 +3377,7 @@ mod tests {
             unverified_flags: 0,
         };
         build_sweep_one(
+            &ctx,
             "s5",
             &circ,
             SweepParams {
@@ -3081,6 +3410,7 @@ mod tests {
             unverified_flags: 0,
         };
         let lid = build_sweep_one(
+            &ctx,
             "s6",
             &line,
             SweepParams {
@@ -3104,6 +3434,7 @@ mod tests {
         );
         // Crossing axis is refused.
         assert!(build_sweep_one(
+            &ctx,
             "s7",
             &rect_shape(-2.0, 0.0, 2.0, 4.0),
             SweepParams {
@@ -3117,10 +3448,18 @@ mod tests {
         )
         .is_err());
         assert_valid(&mut ir);
+        ctx.finish_session().unwrap();
     }
 
     #[test]
     fn multiple_extrude_frustum_pyramid_grid42_and_refusals() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let work = WorkBudget::new(100_000);
         let mut ir = new_ir();
         // Alternating (top_i, bot_i) pairs for a frustum.
@@ -3143,6 +3482,7 @@ mod tests {
             rect_shape(1.0, 1.0, 4.0, 3.0),
         ];
         let fid = build_multiple_extrude(
+            &ctx,
             "m1",
             &shapes,
             Some(&frustum_grid),
@@ -3193,6 +3533,7 @@ mod tests {
             ],
         };
         let pid = build_multiple_extrude(
+            &ctx,
             "m2",
             &[rect_shape(0.0, 0.0, 4.0, 4.0), locus],
             Some(&pyr_grid),
@@ -3224,6 +3565,7 @@ mod tests {
         twisted.points[0] = Point3::new(1.0, 0.0, 5.5);
         twisted.points[4] = Point3::new(4.0, 3.0, 4.0);
         assert!(build_multiple_extrude(
+            &ctx,
             "m3",
             &shapes,
             Some(&twisted),
@@ -3240,5 +3582,495 @@ mod tests {
         bad[0x50 + 0x1e..0x50 + 0x20].copy_from_slice(&0xffff_u16.to_le_bytes());
         assert!(parse_grid_42(&bad, 0x50, false).is_none());
         assert_valid(&mut ir);
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn sweep_ellipse_quad_bezier_and_circle_normals_point_outward() {
+        use cadmpeg_ir::eval::admission::EvaluationAdmission;
+        use cadmpeg_ir::eval::decode::nurbs_surface_point;
+
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
+        let work = WorkBudget::new(200_000);
+        let mut ir = new_ir();
+        let mut seq = 0_usize;
+
+        let check_nurbs_outward =
+            |ir: &CadIr, scope: &str, expected_outward_at_mid: &dyn Fn(Point3) -> Vector3| {
+                let face = ir
+                    .geometry
+                    .faces
+                    .iter()
+                    .find(|f| {
+                        f.id.as_str().starts_with(&format!("vwx:{scope}:"))
+                            && ir.geometry.surfaces.iter().any(|s| {
+                                s.id == f.surface
+                                    && matches!(
+                                        s.geometry,
+                                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                                    )
+                            })
+                    })
+                    .expect("revolved NURBS face");
+                let ns = ir
+                    .geometry
+                    .surfaces
+                    .iter()
+                    .find(|s| s.id == face.surface)
+                    .and_then(|s| match &s.geometry {
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns)) => Some(ns),
+                        _ => None,
+                    })
+                    .expect("NURBS surface");
+                let u_dom = ns.u_knots().as_slice();
+                let v_dom = ns.v_knots().as_slice();
+                let ud = usize::try_from(ns.u_degree()).unwrap();
+                let vd = usize::try_from(ns.v_degree()).unwrap();
+                let u0 = u_dom[ud];
+                let u1 = u_dom[u_dom.len() - ud - 1];
+                let v0 = v_dom[vd];
+                let v1 = v_dom[v_dom.len() - vd - 1];
+                let um = 0.5 * (u0 + u1);
+                let vm = 0.5 * (v0 + v1);
+                let eps_u = 1.0e-5 * (u1 - u0);
+                let eps_v = 1.0e-5 * (v1 - v0);
+                let adm = EvaluationAdmission::Standard;
+                let pm = nurbs_surface_point(adm, ns, um, vm).unwrap().get();
+                let pu = nurbs_surface_point(adm, ns, um + eps_u, vm).unwrap().get();
+                let pv = nurbs_surface_point(adm, ns, um, vm + eps_v).unwrap().get();
+                let raw_n = vec_sub(pu, pm).cross(vec_sub(pv, pm));
+                let face_n = match face.sense {
+                    Sense::Forward => raw_n,
+                    Sense::Reversed => neg_vec(raw_n),
+                };
+                let want = expected_outward_at_mid(pm);
+                assert!(
+                    face_n.dot(want) > 0.0,
+                    "scope={scope} sense={:?} face_n={face_n:?} want={want:?}",
+                    face.sense
+                );
+            };
+
+        for side in [1.0_f64, -1.0_f64] {
+            let cx = side * 10.0;
+            for start_deg in [0.0_f64, 40.0, 90.0, 150.0, 225.0, 310.0] {
+                for arc_deg in [45.0_f64, -45.0, 360.0] {
+                    // Closed ellipse revolved around axis_x = 0.
+                    seq += 1;
+                    let scope_e = format!("ell-{seq}");
+                    let ellipse = Shape2d {
+                        segments: vec![ShapeSegment {
+                            curve: Curve2d::Ellipse {
+                                center: [cx, 0.0],
+                                major: [1.0, 0.0],
+                                radii: [3.0, 1.5],
+                                range: None,
+                            },
+                            visible: true,
+                        }],
+                        holes: Vec::new(),
+                        is_closed: true,
+                        point: None,
+                        raw_vertex_count: 1,
+                        unverified_flags: 0,
+                    };
+                    build_sweep_one(
+                        &ctx,
+                        &scope_e,
+                        &ellipse,
+                        SweepParams {
+                            axis_x: 0.0,
+                            z_offset: 0.0,
+                            angles_deg: [start_deg, arc_deg],
+                            placement: None,
+                        },
+                        &work,
+                        &mut ir.geometry,
+                    )
+                    .expect("ellipse sweep");
+                    check_nurbs_outward(&ir, &scope_e, &|pm| {
+                        let rho = pm.x.hypot(pm.z);
+                        let c_rad = cx.abs();
+                        let scale = if rho > 1.0e-9 { c_rad / rho } else { 0.0 };
+                        Vector3::new(pm.x * (1.0 - scale), pm.y, pm.z * (1.0 - scale))
+                    });
+
+                    // Closed quadratic Bezier arch + flat chord revolved around axis_x = 0.
+                    seq += 1;
+                    let scope_b = format!("bez-{seq}");
+                    let x0 = side * 2.0;
+                    let x2 = side * 3.0;
+                    let bez = Shape2d {
+                        segments: vec![
+                            ShapeSegment {
+                                curve: Curve2d::QuadBezier {
+                                    p0: [x0, 0.0],
+                                    p1: [side * 2.5, 2.0],
+                                    p2: [x2, 1.0],
+                                },
+                                visible: true,
+                            },
+                            ShapeSegment {
+                                curve: Curve2d::Line {
+                                    start: [x2, 1.0],
+                                    end: [x0, 0.0],
+                                },
+                                visible: true,
+                            },
+                        ],
+                        holes: Vec::new(),
+                        is_closed: true,
+                        point: None,
+                        raw_vertex_count: 3,
+                        unverified_flags: 0,
+                    };
+                    build_sweep_one(
+                        &ctx,
+                        &scope_b,
+                        &bez,
+                        SweepParams {
+                            axis_x: 0.0,
+                            z_offset: 0.0,
+                            angles_deg: [start_deg, arc_deg],
+                            placement: None,
+                        },
+                        &work,
+                        &mut ir.geometry,
+                    )
+                    .expect("bezier sweep");
+                    // Arch bulges upward (+Y) above the chord, so outward normal has positive +Y.
+                    check_nurbs_outward(&ir, &scope_b, &|_pm| Vector3::new(0.0, 1.0, 0.0));
+                }
+            }
+            // Off-axis circle on both sides of axis must keep Sense::Forward.
+            seq += 1;
+            let scope_c = format!("circ-{seq}");
+            let circ = Shape2d {
+                segments: vec![ShapeSegment {
+                    curve: Curve2d::Circle {
+                        center: [cx, 0.0],
+                        radius: 2.0,
+                    },
+                    visible: true,
+                }],
+                holes: Vec::new(),
+                is_closed: true,
+                point: None,
+                raw_vertex_count: 1,
+                unverified_flags: 0,
+            };
+            build_sweep_one(
+                &ctx,
+                &scope_c,
+                &circ,
+                SweepParams {
+                    axis_x: 0.0,
+                    z_offset: 0.0,
+                    angles_deg: [0.0, 360.0],
+                    placement: None,
+                },
+                &work,
+                &mut ir.geometry,
+            )
+            .expect("circle sweep");
+            let cface = ir
+                .geometry
+                .faces
+                .iter()
+                .find(|f| f.id.as_str().starts_with(&format!("vwx:{scope_c}:")))
+                .unwrap();
+            assert_eq!(cface.sense, Sense::Forward);
+        }
+
+        // Loop-back QuadBezier (p0 == p2) must also point outward.
+        let loop_bez = Shape2d {
+            segments: vec![ShapeSegment {
+                curve: Curve2d::QuadBezier {
+                    p0: [4.0, 0.0],
+                    p1: [8.0, 2.0],
+                    p2: [4.0, 0.0],
+                },
+                visible: true,
+            }],
+            holes: Vec::new(),
+            is_closed: false,
+            point: None,
+            raw_vertex_count: 3,
+            unverified_flags: 0,
+        };
+        build_sweep_one(
+            &ctx,
+            "bez-open",
+            &loop_bez,
+            SweepParams {
+                axis_x: 0.0,
+                z_offset: 0.0,
+                angles_deg: [20.0, 60.0],
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("open loop-back bezier sweep");
+
+        // Sweeps reject profiles with holes cleanly.
+        let mut with_hole = rect_shape(2.0, 0.0, 8.0, 6.0);
+        with_hole.holes.push(rect_shape(3.0, 1.0, 5.0, 3.0));
+        assert!(matches!(
+            build_sweep_one(
+                &ctx,
+                "s-hole",
+                &with_hole,
+                SweepParams {
+                    axis_x: 0.0,
+                    z_offset: 0.0,
+                    angles_deg: [0.0, 360.0],
+                    placement: None,
+                },
+                &work,
+                &mut ir.geometry,
+            ),
+            Err(BrepError::Malformed(_))
+        ));
+
+        // Extrude supports ellipse and quadratic Bezier holes.
+        let mut ext_hole = rect_shape(-10.0, -10.0, 10.0, 10.0);
+        ext_hole.holes.push(Shape2d {
+            segments: vec![ShapeSegment {
+                curve: Curve2d::Ellipse {
+                    center: [0.0, 0.0],
+                    major: [1.0, 0.0],
+                    radii: [3.0, 2.0],
+                    range: None,
+                },
+                visible: true,
+            }],
+            holes: Vec::new(),
+            is_closed: true,
+            point: None,
+            raw_vertex_count: 1,
+            unverified_flags: 0,
+        });
+        build_extrude_one(
+            &ctx,
+            "ext-ell-hole",
+            &ext_hole,
+            ExtrudeParams {
+                bot: 0.0,
+                top: 4.0,
+                placement: None,
+            },
+            &work,
+            &mut ir.geometry,
+        )
+        .expect("extrude with ellipse hole");
+        assert_valid(&mut ir);
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn chain_shape_and_points_all_distinct_scale_linearly_and_charge_work() {
+        // Slit C-profile with coincident opposite edges preserves sequential source order.
+        let slit_pts: &[[f64; 2]] = &[
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 5.0],
+            [8.0, 5.0],
+            [8.0, 2.0],
+            [2.0, 2.0],
+            [2.0, 8.0],
+            [8.0, 8.0],
+            [8.0, 5.0],
+            [10.0, 5.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let slit_segs: Vec<ShapeSegment> = (0..slit_pts.len())
+            .map(|i| ShapeSegment {
+                curve: Curve2d::Line {
+                    start: slit_pts[i],
+                    end: slit_pts[(i + 1) % slit_pts.len()],
+                },
+                visible: true,
+            })
+            .collect();
+        let slit = Shape2d {
+            segments: slit_segs,
+            holes: Vec::new(),
+            is_closed: true,
+            point: None,
+            raw_vertex_count: slit_pts.len(),
+            unverified_flags: 0,
+        };
+        let slit_chain = chain_shape(&slit, true, &WorkBudget::new(1000)).expect("slit chains");
+        assert_eq!(slit_chain.segments.len(), slit_pts.len());
+
+        // Shuffled 20,000-segment polygon chains in linear time.
+        let n = 20_000_usize;
+        let nf = f64::from(u32::try_from(n).unwrap());
+        let mut segs = Vec::with_capacity(n);
+        for i in 0..n {
+            let a0 = TAU * f64::from(u32::try_from(i).unwrap()) / nf;
+            let a1 = TAU * f64::from(u32::try_from((i + 1) % n).unwrap()) / nf;
+            segs.push(ShapeSegment {
+                curve: Curve2d::Line {
+                    start: [100.0 * a0.cos(), 100.0 * a0.sin()],
+                    end: [100.0 * a1.cos(), 100.0 * a1.sin()],
+                },
+                visible: true,
+            });
+        }
+        // Deterministically reorder segments to defeat sequential shortcuts.
+        let mut shuffled = Vec::with_capacity(n);
+        let step = 7919_usize;
+        for i in 0..n {
+            shuffled.push(segs[(i * step) % n]);
+        }
+        let shape = Shape2d {
+            segments: shuffled,
+            holes: Vec::new(),
+            is_closed: true,
+            point: None,
+            raw_vertex_count: n,
+            unverified_flags: 0,
+        };
+        let work = WorkBudget::new(200_000);
+        let chained = chain_shape(&shape, true, &work).expect("20k polygon chains linearly");
+        assert_eq!(chained.segments.len(), n);
+
+        // Adversarial near-coincident segments inside one cell exhaust WorkBudget.
+        let cluster_n = 2_000_usize;
+        let mut cluster_segs = Vec::with_capacity(cluster_n);
+        for i in 0..cluster_n {
+            let t = 1.0e-6 + f64::from(u32::try_from(i).unwrap()) * 1.0e-8;
+            cluster_segs.push(ShapeSegment {
+                curve: Curve2d::Line {
+                    start: [t, 0.0],
+                    end: [t + 5.0e-9, 1.0e-6],
+                },
+                visible: true,
+            });
+        }
+        let cluster = Shape2d {
+            segments: cluster_segs,
+            holes: Vec::new(),
+            is_closed: false,
+            point: None,
+            raw_vertex_count: cluster_n + 1,
+            unverified_flags: 0,
+        };
+        let tight = WorkBudget::new(5_000);
+        let err = chain_shape(&cluster, false, &tight).expect_err("must hit work budget");
+        assert!(err.contains("work budget"));
+
+        // 50,000 distinct 3D points verify linearly.
+        let pts_n = 50_000_usize;
+        let pts: Vec<Point3> = (0..pts_n)
+            .map(|i| {
+                let x = f64::from(u32::try_from(i).unwrap()) * 1.0e-3;
+                Point3::new(x, 0.0, 0.0)
+            })
+            .collect();
+        let pwork = WorkBudget::new(300_000);
+        assert!(points_all_distinct(&pts, &pwork).expect("50k distinct ok"));
+
+        // Duplicate across cell boundary is detected.
+        let boundary = [
+            Point3::new(VERTEX_MATCH_TOL - 1.0e-9, 0.0, 0.0),
+            Point3::new(VERTEX_MATCH_TOL + 1.0e-9, 0.0, 0.0),
+        ];
+        assert!(!points_all_distinct(&boundary, &WorkBudget::new(100)).unwrap());
+
+        // Non-gridable huge points still charge work budget.
+        let huge: Vec<Point3> = (0..20)
+            .map(|i| {
+                Point3::new(
+                    1.0e12 + f64::from(u32::try_from(i).unwrap()) * 100.0,
+                    0.0,
+                    0.0,
+                )
+            })
+            .collect();
+        assert!(points_all_distinct(&huge, &WorkBudget::new(5))
+            .expect_err("must charge work budget")
+            .contains("work budget"));
+    }
+
+    #[test]
+    fn brep_builder_charges_decode_context_entities() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_entities = 10;
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let work = WorkBudget::new(10_000);
+        let mut ir = new_ir();
+        assert!(matches!(
+            build_extrude_one(
+                &ctx,
+                "cap-e",
+                &rect_shape(0.0, 0.0, 4.0, 4.0),
+                ExtrudeParams {
+                    bot: 0.0,
+                    top: 5.0,
+                    placement: None,
+                },
+                &work,
+                &mut ir.geometry,
+            ),
+            Err(BrepError::Policy(_))
+        ));
+        assert!(matches!(
+            build_sweep_one(
+                &ctx,
+                "cap-s",
+                &rect_shape(2.0, 0.0, 5.0, 4.0),
+                SweepParams {
+                    axis_x: 0.0,
+                    z_offset: 0.0,
+                    angles_deg: [0.0, 360.0],
+                    placement: None,
+                },
+                &work,
+                &mut ir.geometry,
+            ),
+            Err(BrepError::Policy(_))
+        ));
+        let frustum_grid = Grid42 {
+            ppr: 4,
+            rings: 2,
+            points: vec![
+                Point3::new(1.0, 1.0, 5.0),
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(4.0, 1.0, 5.0),
+                Point3::new(6.0, 0.0, 0.0),
+                Point3::new(4.0, 3.0, 5.0),
+                Point3::new(6.0, 4.0, 0.0),
+                Point3::new(1.0, 3.0, 5.0),
+                Point3::new(0.0, 4.0, 0.0),
+            ],
+        };
+        let shapes = vec![
+            rect_shape(0.0, 0.0, 6.0, 4.0),
+            rect_shape(1.0, 1.0, 4.0, 3.0),
+        ];
+        assert!(matches!(
+            build_multiple_extrude(
+                &ctx,
+                "cap-m",
+                &shapes,
+                Some(&frustum_grid),
+                None,
+                &work,
+                &mut ir.geometry,
+            ),
+            Err(BrepError::Policy(_))
+        ));
     }
 }

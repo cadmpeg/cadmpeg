@@ -331,7 +331,7 @@ impl SolidsWalker<'_, '_> {
                 let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
-                    if !self.try_build_extrude(rec, placed, owner_layer, owner_symdef) {
+                    if !self.try_build_extrude(rec, placed, owner_layer, owner_symdef)? {
                         self.missing.extrude_24 += 1;
                     }
                     return Ok(());
@@ -344,7 +344,7 @@ impl SolidsWalker<'_, '_> {
                 let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
-                    if !self.try_build_sweep(rec, placed, owner_layer, owner_symdef) {
+                    if !self.try_build_sweep(rec, placed, owner_layer, owner_symdef)? {
                         self.missing.sweep_34 += 1;
                     }
                     return Ok(());
@@ -360,7 +360,7 @@ impl SolidsWalker<'_, '_> {
                 let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
-                    if !self.try_build_multiple_extrude(rec, placed, owner_layer, owner_symdef) {
+                    if !self.try_build_multiple_extrude(rec, placed, owner_layer, owner_symdef)? {
                         self.missing.multiple_extrude_38 += 1;
                     }
                     return Ok(());
@@ -818,29 +818,44 @@ impl SolidsWalker<'_, '_> {
         result
     }
 
-    fn collect_profile_shapes(&self, owner_idx: u32) -> (Vec<Shape2d>, Option<f64>) {
+    fn collect_profile_shapes(&mut self, owner: Record<'_>) -> (Vec<Shape2d>, Option<f64>, bool) {
         let mut profiles = Vec::new();
         let mut locus_x = None;
-        for child_idx in self.tree.children(owner_idx) {
+        for child_idx in self.tree.children(owner.index()) {
             let Some(child) = self.tree.get(child_idx) else {
                 continue;
             };
             if !curves::is_shape_2d(child.rec_type()) {
                 continue;
             }
-            if let Ok(Some(shape)) =
-                curves::read_shape_2d(self.tree, child, self.format_version, self.work)
-            {
-                if child.rec_type() == kind::LOCUS {
-                    if locus_x.is_none() {
-                        locus_x = shape.point.map(|p| p[0]);
+            match curves::read_shape_2d(self.tree, child, self.format_version, self.work) {
+                Ok(Some(shape)) => {
+                    if child.rec_type() == kind::LOCUS {
+                        if locus_x.is_none() {
+                            locus_x = shape.point.map(|p| p[0]);
+                        }
+                        continue;
                     }
-                    continue;
+                    profiles.push(shape);
                 }
-                profiles.push(shape);
+                Ok(None) => {}
+                Err(curves::ShapeError::BudgetExceeded) => {
+                    self.missing.scan_capped = true;
+                    return (Vec::new(), None, true);
+                }
+                Err(err) => {
+                    self.losses.push(VwxLossCode::RecordDamaged.note(format!(
+                        "record {} (type {}): unreadable profile child record {} (type {}): {err:?}",
+                        owner.index(),
+                        owner.rec_type(),
+                        child.index(),
+                        child.rec_type()
+                    )));
+                    return (Vec::new(), None, true);
+                }
             }
         }
-        (profiles, locus_x)
+        (profiles, locus_x, false)
     }
 
     fn try_build_extrude(
@@ -849,7 +864,7 @@ impl SolidsWalker<'_, '_> {
         placement: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) -> bool {
+    ) -> Result<bool, CodecError> {
         let raw = rec.raw_bytes();
         let (Some(bot), Some(top)) = (
             self.layout
@@ -861,11 +876,14 @@ impl SolidsWalker<'_, '_> {
                 .checked_add(0xac)
                 .and_then(|off| cadmpeg_core::decode::View::f64_le_at(raw, off)),
         ) else {
-            return false;
+            return Ok(false);
         };
-        let (profiles, _) = self.collect_profile_shapes(rec.index());
+        let (profiles, _, aborted) = self.collect_profile_shapes(rec);
+        if aborted {
+            return Ok(true);
+        }
         if profiles.is_empty() {
-            return false;
+            return Ok(false);
         }
         let base_scope = object_scope(rec);
         let multi = profiles.len() > 1;
@@ -878,11 +896,14 @@ impl SolidsWalker<'_, '_> {
                 base_scope.clone()
             };
             match profile_brep::build_extrude_one(
+                self.ctx,
                 &scope,
                 shape,
-                bot,
-                top,
-                placement,
+                profile_brep::ExtrudeParams {
+                    bot,
+                    top,
+                    placement,
+                },
                 self.work,
                 &mut self.ir.geometry,
             ) {
@@ -890,7 +911,8 @@ impl SolidsWalker<'_, '_> {
                     self.record_body(rec, owner_layer, owner_symdef, body_id);
                     emitted_any = true;
                 }
-                Err(msg) => {
+                Err(profile_brep::BrepError::Policy(err)) => return Err(err),
+                Err(profile_brep::BrepError::Malformed(msg)) => {
                     failed += 1;
                     self.losses
                         .push(VwxLossCode::SolidCacheMissing.note(format!(
@@ -900,7 +922,7 @@ impl SolidsWalker<'_, '_> {
                 }
             }
         }
-        emitted_any || failed > 0
+        Ok(emitted_any || failed > 0)
     }
 
     fn try_build_sweep(
@@ -909,7 +931,7 @@ impl SolidsWalker<'_, '_> {
         placement: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) -> bool {
+    ) -> Result<bool, CodecError> {
         let raw = rec.raw_bytes();
         let ab = self.layout.ab;
         let read_f64 = |rel: usize| {
@@ -922,18 +944,21 @@ impl SolidsWalker<'_, '_> {
             read_f64(0xc4),
             read_f64(0xcc),
         ) else {
-            return false;
+            return Ok(false);
         };
         if !pitch.is_finite() || pitch.abs() > ZERO_PITCH_TOL {
-            return false;
+            return Ok(false);
         }
-        let (profiles, locus_x) = self.collect_profile_shapes(rec.index());
+        let (profiles, locus_x, aborted) = self.collect_profile_shapes(rec);
+        if aborted {
+            return Ok(true);
+        }
         if profiles.is_empty() {
-            return false;
+            return Ok(false);
         }
         let axis_x = locus_x.unwrap_or_else(|| min_profile_x(&profiles));
         if !axis_x.is_finite() {
-            return false;
+            return Ok(false);
         }
         let base_scope = object_scope(rec);
         let multi = profiles.len() > 1;
@@ -946,6 +971,7 @@ impl SolidsWalker<'_, '_> {
                 base_scope.clone()
             };
             match profile_brep::build_sweep_one(
+                self.ctx,
                 &scope,
                 shape,
                 profile_brep::SweepParams {
@@ -961,7 +987,8 @@ impl SolidsWalker<'_, '_> {
                     self.record_body(rec, owner_layer, owner_symdef, body_id);
                     emitted_any = true;
                 }
-                Err(msg) => {
+                Err(profile_brep::BrepError::Policy(err)) => return Err(err),
+                Err(profile_brep::BrepError::Malformed(msg)) => {
                     failed += 1;
                     self.losses
                         .push(VwxLossCode::SolidCacheMissing.note(format!(
@@ -971,7 +998,7 @@ impl SolidsWalker<'_, '_> {
                 }
             }
         }
-        emitted_any || failed > 0
+        Ok(emitted_any || failed > 0)
     }
 
     fn try_build_multiple_extrude(
@@ -980,7 +1007,7 @@ impl SolidsWalker<'_, '_> {
         placement: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) -> bool {
+    ) -> Result<bool, CodecError> {
         let mut shapes = Vec::new();
         let mut grid42 = None;
         for child_idx in self.tree.children(rec.index()) {
@@ -994,15 +1021,28 @@ impl SolidsWalker<'_, '_> {
                     self.layout.is_v195_or_199,
                 );
             } else if curves::is_shape_2d(child.rec_type()) {
-                if let Ok(Some(shape)) =
-                    curves::read_shape_2d(self.tree, child, self.format_version, self.work)
-                {
-                    shapes.push(shape);
+                match curves::read_shape_2d(self.tree, child, self.format_version, self.work) {
+                    Ok(Some(shape)) => shapes.push(shape),
+                    Ok(None) => {}
+                    Err(curves::ShapeError::BudgetExceeded) => {
+                        self.missing.scan_capped = true;
+                        return Ok(true);
+                    }
+                    Err(err) => {
+                        self.losses.push(VwxLossCode::RecordDamaged.note(format!(
+                            "record {} (type 38): unreadable profile child record {} (type {}): {err:?}",
+                            rec.index(),
+                            child.index(),
+                            child.rec_type()
+                        )));
+                        return Ok(true);
+                    }
                 }
             }
         }
         let scope = object_scope(rec);
         match profile_brep::build_multiple_extrude(
+            self.ctx,
             &scope,
             &shapes,
             grid42.as_ref(),
@@ -1012,16 +1052,17 @@ impl SolidsWalker<'_, '_> {
         ) {
             Ok(Some(body_id)) => {
                 self.record_body(rec, owner_layer, owner_symdef, body_id);
-                true
+                Ok(true)
             }
-            Ok(None) => false,
-            Err(msg) => {
+            Ok(None) => Ok(false),
+            Err(profile_brep::BrepError::Policy(err)) => Err(err),
+            Err(profile_brep::BrepError::Malformed(msg)) => {
                 self.losses
                     .push(VwxLossCode::SolidCacheMissing.note(format!(
                         "record {} (type 38): cannot reconstruct multiple extrude body: {msg}",
                         rec.index()
                     )));
-                false
+                Ok(true)
             }
         }
     }
@@ -1161,23 +1202,35 @@ impl SolidsWalker<'_, '_> {
 fn has_raw_parasolid_transmit(payload: &[u8]) -> bool {
     const MAGIC: &[u8] = b"PS\x00\x00";
     const TRANSMIT: &[u8] = b"TRANSMIT FILE";
-    let Some(pos) = memmem::find(payload, MAGIC) else {
-        return false;
-    };
-    let end = pos
-        .checked_add(256)
-        .map_or(payload.len(), |v| v.min(payload.len()));
-    payload
-        .get(pos..end)
-        .is_some_and(|w| memmem::find(w, TRANSMIT).is_some())
+    const WINDOW: usize = 256;
+    let ps_finder = memmem::Finder::new(MAGIC);
+    let tx_finder = memmem::Finder::new(TRANSMIT);
+    let mut next_tx: Option<usize> = None;
+    for offset in ps_finder.find_iter(payload) {
+        let end = offset
+            .checked_add(WINDOW)
+            .map_or(payload.len(), |v| v.min(payload.len()));
+        if next_tx.is_none_or(|tx| tx < offset) {
+            match tx_finder.find(&payload[offset..]) {
+                Some(rel) => next_tx = offset.checked_add(rel),
+                None => return false,
+            }
+        }
+        if next_tx.is_some_and(|tx| tx < end) {
+            return true;
+        }
+    }
+    false
 }
 
 fn min_profile_x(profiles: &[Shape2d]) -> f64 {
     let mut min_x = f64::INFINITY;
     for shape in profiles {
-        for seg in &shape.segments {
-            let (seg_min, _) = profile_brep::segment_x_range(seg.curve);
-            min_x = min_x.min(seg_min);
+        for loop_shape in std::iter::once(shape).chain(shape.holes.iter()) {
+            for seg in &loop_shape.segments {
+                let (seg_min, _) = profile_brep::segment_x_range(seg.curve);
+                min_x = min_x.min(seg_min);
+            }
         }
     }
     min_x

@@ -131,6 +131,7 @@ struct ShapesStats {
     constraints_join: usize,
     constraints_other: usize,
     partial_csg_operands: usize,
+    depth_capped: usize,
     budget_capped: bool,
 }
 
@@ -197,6 +198,12 @@ impl ShapesStats {
             losses.push(VwxLossCode::ConstraintUnread.note(format!(
                 "associative link records not transferred: {} endpoint-dim, {} wall-join, {} other",
                 self.constraints_dim, self.constraints_join, self.constraints_other
+            )));
+        }
+        if self.depth_capped > 0 {
+            losses.push(VwxLossCode::BodyScanCapped.note(format!(
+                "{} subtree(s) exceeded maximum traversal depth ({MAX_TREE_DEPTH}); output may be incomplete",
+                self.depth_capped
             )));
         }
         if self.budget_capped {
@@ -282,11 +289,9 @@ pub(crate) fn decode_shapes_and_steps(
         }
     }
 
-    if format_version >= 195 {
-        for rec in tree.iter() {
-            if rec.rec_type() == kind::SYMBOL_DEFINITION {
-                decoder.visit_design_child(rec.index(), 0.0, None, 0, ir)?;
-            }
+    for rec in tree.iter() {
+        if rec.rec_type() == kind::SYMBOL_DEFINITION {
+            decoder.visit_design_child(rec.index(), 0.0, None, 0, ir)?;
         }
     }
 
@@ -410,7 +415,11 @@ impl ShapesDecoder<'_, '_, '_> {
         depth: usize,
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
-        if depth > MAX_TREE_DEPTH || !self.visited_records.insert(idx) {
+        if depth > MAX_TREE_DEPTH {
+            self.stats.depth_capped += 1;
+            return Ok(());
+        }
+        if !self.visited_records.insert(idx) {
             return Ok(());
         }
         let Some(rec) = self.tree.get(idx) else {
@@ -421,12 +430,14 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(());
         }
         if rt == kind::SYMBOL_DEFINITION {
-            if self.format_version < 195 {
-                return Ok(());
-            }
-            self.ensure_symdef_bucket(rec);
+            let sym_owner = if self.format_version >= 195 {
+                self.ensure_symdef_bucket(rec);
+                Some(idx)
+            } else {
+                None
+            };
             for child_idx in self.tree.children(idx) {
-                self.visit_design_child(child_idx, 0.0, Some(idx), depth + 1, ir)?;
+                self.visit_design_child(child_idx, 0.0, sym_owner, depth + 1, ir)?;
             }
             return Ok(());
         }
@@ -887,10 +898,10 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         let (Some((frame, mirrored)), Some(pitch), Some(step_deg), Some(start_deg), Some(arc_deg)) = (
             read_frame(payload, self.ab + 0x40),
-            read_finite_f64(payload, self.ab + 0xb4),
-            read_finite_f64(payload, self.ab + 0xbc),
-            read_finite_f64(payload, self.ab + 0xc4),
-            read_finite_f64(payload, self.ab + 0xcc),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xb4).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xbc).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xc4).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xcc).map(|[v]| v),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
@@ -1025,7 +1036,7 @@ impl ShapesDecoder<'_, '_, '_> {
         depth: usize,
     ) -> Result<Option<FeatureId>, CodecError> {
         if depth > MAX_TREE_DEPTH {
-            self.stats.damaged_steps += 1;
+            self.stats.depth_capped += 1;
             return Ok(None);
         }
         if !self.work.charge() {
@@ -1158,73 +1169,83 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
             }
             0x11 => {
-                *self.stats.unverified_steps.entry("csg_fillet").or_default() += 1;
-                let radius = if payload.len() == self.ab + 0x140 {
-                    read_finite_f64(payload, self.ab + 0x126).and_then(PositiveLength::new)
+                if payload.len() == self.ab + 0x140 {
+                    *self.stats.unverified_steps.entry("csg_fillet").or_default() += 1;
+                    let radius = View::finite_f64s_le_at::<1>(payload, self.ab + 0x126)
+                        .and_then(|[v]| PositiveLength::new(v));
+                    let size = radius.map(|r| FilletSize::Radius(Dimension::Literal(r)));
+                    let edges = OrderedSelection::one(
+                        Anchor::Input,
+                        operand_picks
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| picked_native("edges")),
+                    );
+                    FeatureOperation::Fillet(Box::new(Fillet {
+                        sets: vec![FilletSet::Edges {
+                            edges,
+                            section: FilletSection {
+                                size,
+                                profile: None,
+                                weight: None,
+                            },
+                            spine: None,
+                            hold: [None, None],
+                        }],
+                        controls: BlendControls {
+                            corner_style: None,
+                            corners: Vec::new(),
+                            limits: Vec::new(),
+                            keep: None,
+                            transitions: Vec::new(),
+                            overflow: None,
+                            keep_features: None,
+                            round_corners: None,
+                        },
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    }))
                 } else {
                     self.stats.damaged_steps += 1;
-                    None
-                };
-                let size = radius.map(|r| FilletSize::Radius(Dimension::Literal(r)));
-                let edges = OrderedSelection::one(
-                    Anchor::Input,
-                    operand_picks
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| picked_native("edges")),
-                );
-                FeatureOperation::Fillet(Box::new(Fillet {
-                    sets: vec![FilletSet::Edges {
-                        edges,
-                        section: FilletSection {
-                            size,
-                            profile: None,
-                            weight: None,
-                        },
-                        spine: None,
-                        hold: [None, None],
-                    }],
-                    controls: BlendControls {
-                        corner_style: None,
-                        corners: Vec::new(),
-                        limits: Vec::new(),
-                        keep: None,
-                        transitions: Vec::new(),
-                        overflow: None,
-                        keep_features: None,
-                        round_corners: None,
-                    },
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                }))
+                    *self.stats.native_csg_ops.entry(0x11).or_default() += 1;
+                    FeatureOperation::native(cadmpeg_ir::codec_name!("vwx:csg_0x11"))
+                }
             }
             0x13 => {
-                *self.stats.unverified_steps.entry("csg_shell").or_default() += 1;
                 let thick = if payload.len() == self.ab + 0x144 {
-                    read_finite_f64(payload, self.ab + 0x126).and_then(PositiveLength::new)
+                    Some(
+                        View::finite_f64s_le_at::<1>(payload, self.ab + 0x126)
+                            .and_then(|[v]| PositiveLength::new(v)),
+                    )
                 } else if payload.len() == self.ab + 0x102 {
-                    None
+                    Some(None)
                 } else {
-                    self.stats.damaged_steps += 1;
                     None
                 };
-                let bodies = operand_picks
-                    .first()
-                    .cloned()
-                    .map(|p| SetSelection::one(Anchor::Input, p));
-                FeatureOperation::Shell(Box::new(ShellFeature {
-                    bodies,
-                    removed: SetSelection::one(Anchor::Input, picked_native("removed-faces")),
-                    thickness: thick.map(|v| Thickness::OneSide {
-                        value: Some(Dimension::Literal(v)),
-                        side: None,
-                    }),
-                    faces: Vec::new(),
-                    join: None,
-                    face_meeting: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                }))
+                if let Some(thick) = thick {
+                    *self.stats.unverified_steps.entry("csg_shell").or_default() += 1;
+                    let bodies = operand_picks
+                        .first()
+                        .cloned()
+                        .map(|p| SetSelection::one(Anchor::Input, p));
+                    FeatureOperation::Shell(Box::new(ShellFeature {
+                        bodies,
+                        removed: SetSelection::one(Anchor::Input, picked_native("removed-faces")),
+                        thickness: thick.map(|v| Thickness::OneSide {
+                            value: Some(Dimension::Literal(v)),
+                            side: None,
+                        }),
+                        faces: Vec::new(),
+                        join: None,
+                        face_meeting: None,
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    }))
+                } else {
+                    self.stats.damaged_steps += 1;
+                    *self.stats.native_csg_ops.entry(0x13).or_default() += 1;
+                    FeatureOperation::native(cadmpeg_ir::codec_name!("vwx:csg_0x13"))
+                }
             }
             0x1a => {
                 let bodies = self.bodies_by_rec.get(&rec.index()).cloned();
@@ -1853,11 +1874,6 @@ fn collect_pio_formats(tree: &RecordTree<'_>, tables: &DocumentTables) -> HashMa
     out
 }
 
-fn read_finite_f64(payload: &[u8], off: usize) -> Option<f64> {
-    let v = View::f64_le_at(payload, off)?;
-    v.is_finite().then_some(v)
-}
-
 fn read_frame(payload: &[u8], off: usize) -> Option<(FrameValue, bool)> {
     const ORTHO_MAX_DRIFT: f64 = 1e-2;
     let vals = View::finite_f64s_le_at::<12>(payload, off)?;
@@ -2107,5 +2123,244 @@ mod tests {
         };
         assert!(!dummy2.has_parasolid_body_child(0));
         ctx2.finish_session().unwrap();
+    }
+
+    #[test]
+    fn csg_fillet_and_shell_bad_lengths_emit_native_and_step_damaged() {
+        let layout = RecordHeaderLayout::V200;
+        let ab_rel = 0x3c_usize;
+        let make_csg = |opcode: u8, extra_len: usize| {
+            let mut pay = vec![0_u8; ab_rel + extra_len];
+            pay[ab_rel + 0xf1] = opcode;
+            build_record(layout, kind::CSG_SOLID, 1, 0, 0x1000, [3; 16], &pay)
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&make_csg(0x11, 0x100));
+        bytes.extend_from_slice(&make_csg(0x13, 0x104));
+        bytes.extend_from_slice(&make_csg(0x13, 0x102));
+
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(4096);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let mut decoder = ShapesDecoder {
+            ctx: &ctx,
+            tree: &tree,
+            format_version: 210,
+            work: &work,
+            ab: ab_rel,
+            stats: ShapesStats::default(),
+            active_members: Vec::new(),
+            root_bucket: ScopeBucket::default(),
+            symdef_buckets: Vec::new(),
+            symdef_bucket_idx: HashMap::new(),
+            features: Vec::new(),
+            sketches: Vec::new(),
+            sketch_entities: Vec::new(),
+            bodies_by_rec: HashMap::new(),
+            owner_hints: Vec::new(),
+            body_names: BTreeMap::new(),
+            pio_formats: HashMap::new(),
+            visited_records: BTreeSet::new(),
+        };
+        for i in 0..3 {
+            let rec = tree.get(i).unwrap();
+            let _ = decoder.emit_csg_solid(rec, 0).unwrap();
+        }
+        assert_eq!(decoder.features.len(), 3);
+        assert!(matches!(
+            decoder.features[0].definition.operation,
+            FeatureOperation::Native { .. }
+        ));
+        assert!(matches!(
+            decoder.features[1].definition.operation,
+            FeatureOperation::Native { .. }
+        ));
+        assert!(matches!(
+            decoder.features[2].definition.operation,
+            FeatureOperation::Shell(_)
+        ));
+        assert_eq!(decoder.stats.damaged_steps, 2);
+        let losses = decoder.stats.into_losses(false);
+        assert!(losses.iter().any(|l| VwxLossCode::StepDamaged.matches(l)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn deep_group_tree_emits_body_scan_capped_loss() {
+        let layout = RecordHeaderLayout::V200;
+        let depth_count = MAX_TREE_DEPTH + 4;
+        let mut bytes = Vec::new();
+        for i in 0..depth_count {
+            let parent = 0x1000_u64 + u64::try_from(i).unwrap();
+            bytes.extend_from_slice(&build_record(
+                layout,
+                kind::GROUP,
+                u32::try_from(i + 1).unwrap(),
+                0,
+                parent,
+                [u8::try_from(i + 1).unwrap(); 16],
+                &[0; 0x58],
+            ));
+        }
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(4096);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let mut decoder = ShapesDecoder {
+            ctx: &ctx,
+            tree: &tree,
+            format_version: 210,
+            work: &work,
+            ab: 0x3c,
+            stats: ShapesStats::default(),
+            active_members: Vec::new(),
+            root_bucket: ScopeBucket::default(),
+            symdef_buckets: Vec::new(),
+            symdef_bucket_idx: HashMap::new(),
+            features: Vec::new(),
+            sketches: Vec::new(),
+            sketch_entities: Vec::new(),
+            bodies_by_rec: HashMap::new(),
+            owner_hints: Vec::new(),
+            body_names: BTreeMap::new(),
+            pio_formats: HashMap::new(),
+            visited_records: BTreeSet::new(),
+        };
+        let mut ir = CadIr::empty();
+        decoder
+            .visit_design_child(0, 0.0, None, 0, &mut ir)
+            .unwrap();
+        assert!(decoder.stats.depth_capped > 0);
+        let losses = decoder.stats.into_losses(false);
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::BodyScanCapped.matches(l)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn legacy_v186_symbol_definition_preserves_wire_shapes_and_steps_on_root() {
+        let layout = RecordHeaderLayout::V182;
+        let ab_rel = 0x38_usize;
+        let mut bytes = Vec::new();
+        // Symbol definition at 0x2000 containing a standalone line and an extrude with rectangle.
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL_DEFINITION,
+            1,
+            0,
+            0x1000,
+            [0; 16],
+            &[],
+        ));
+        let mut line_pay = vec![0_u8; 0x3c];
+        line_pay[0x18..0x20].copy_from_slice(&1.0_f64.to_le_bytes());
+        line_pay[0x20..0x28].copy_from_slice(&2.0_f64.to_le_bytes());
+        line_pay[0x28..0x30].copy_from_slice(&5.0_f64.to_le_bytes());
+        line_pay[0x30..0x38].copy_from_slice(&6.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::LINE,
+            2,
+            0,
+            0x2000,
+            [0; 16],
+            &line_pay,
+        ));
+
+        let mut ext_pay = vec![0_u8; ab_rel + 0xb8];
+        let frame: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        for (i, v) in frame.iter().enumerate() {
+            let off = ab_rel + 0x40 + i * 8;
+            ext_pay[off..off + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        ext_pay[ab_rel + 0xa4..ab_rel + 0xac].copy_from_slice(&0.0_f64.to_le_bytes());
+        ext_pay[ab_rel + 0xac..ab_rel + 0xb4].copy_from_slice(&4.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::EXTRUDE,
+            3,
+            0,
+            0x2000,
+            [0; 16],
+            &ext_pay,
+        ));
+        let mut rect_pay = vec![0_u8; ab_rel + 0x30];
+        rect_pay[ab_rel..ab_rel + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+        rect_pay[ab_rel + 8..ab_rel + 16].copy_from_slice(&0.0_f64.to_le_bytes());
+        rect_pay[ab_rel + 0x10..ab_rel + 0x18].copy_from_slice(&0.0_f64.to_le_bytes());
+        rect_pay[ab_rel + 0x18..ab_rel + 0x20].copy_from_slice(&1.0_f64.to_le_bytes());
+        rect_pay[ab_rel + 0x20..ab_rel + 0x28].copy_from_slice(&3.0_f64.to_le_bytes());
+        rect_pay[ab_rel + 0x28..ab_rel + 0x30].copy_from_slice(&2.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::RECTANGLE,
+            4,
+            0,
+            0x2100,
+            [0; 16],
+            &rect_pay,
+        ));
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            0x2100,
+            [0; 16],
+            &[0; 8],
+        ));
+        bytes.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            0x2000,
+            [0; 16],
+            &[0; 8],
+        ));
+
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(4096);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let tables = DocumentTables::default();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let outcome = decode_shapes_and_steps(
+            &ShapesInputs {
+                ctx: &ctx,
+                tree: &tree,
+                tables: &tables,
+                solids_emitted: &[],
+                format_version: 186,
+                work: &work,
+            },
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(outcome.wire_bodies, 1);
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert_eq!(ir.design.features.len(), 2);
+        assert_eq!(ir.design.sketches.len(), 1);
+        assert_eq!(ir.design.scopes.len(), 1);
+        assert_eq!(
+            ir.design.scopes[0].definition,
+            crate::decode::root_definition_id()
+        );
+        crate::structure::ensure_root_body_ownership(&mut ir);
+        let root_def = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|d| d.is_root())
+            .unwrap();
+        assert_eq!(root_def.bodies.len(), 1);
+        ctx.finish_session().unwrap();
     }
 }

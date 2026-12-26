@@ -20,7 +20,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::loss::VwxLossCode;
-use crate::records::{kind, RecordTree};
+use crate::records::{kind, Record, RecordTree};
 use crate::structure::{self, FieldValue};
 use crate::tables::DocumentTables;
 
@@ -273,22 +273,65 @@ enum DimOutcome {
     Damaged,
 }
 
-fn collect_texts_in_subtree(tree: &RecordTree<'_>, root_idx: u32) -> Vec<u32> {
-    let mut found = Vec::new();
-    let mut stack = vec![root_idx];
-    while let Some(cur) = stack.pop() {
-        let Some(rec) = tree.get(cur) else {
-            continue;
-        };
-        if cur != root_idx && rec.rec_type() == kind::TEXT {
-            found.push(cur);
+pub(super) struct DimensionTexts {
+    pub(super) by_dim: BTreeMap<u32, (Option<u32>, usize)>,
+    pub(super) consumed: BTreeSet<u32>,
+    pub(super) capped: bool,
+}
+
+pub(super) fn collect_dimension_texts(
+    tree: &RecordTree<'_>,
+    dim_indices: &[u32],
+    work: &WorkBudget,
+) -> DimensionTexts {
+    let mut cache: BTreeMap<u32, (Option<u32>, usize)> = BTreeMap::new();
+    let mut consumed = BTreeSet::new();
+    let mut stack = Vec::new();
+    // Process dimensions in reverse pre-order so child dimensions are cached before ancestors.
+    for &root_idx in dim_indices.iter().rev() {
+        let mut first_text = None;
+        let mut text_count = 0_usize;
+        stack.clear();
+        stack.push(root_idx);
+        while let Some(cur) = stack.pop() {
+            if !work.charge() {
+                return DimensionTexts {
+                    by_dim: cache,
+                    consumed,
+                    capped: true,
+                };
+            }
+            let Some(rec) = tree.get(cur) else {
+                continue;
+            };
+            if cur != root_idx {
+                if rec.rec_type() == kind::TEXT {
+                    consumed.insert(cur);
+                    if first_text.is_none() {
+                        first_text = Some(cur);
+                    }
+                    text_count += 1;
+                    continue;
+                }
+                if let Some(&(sub_first, sub_count)) = cache.get(&cur) {
+                    if first_text.is_none() {
+                        first_text = sub_first;
+                    }
+                    text_count += sub_count;
+                    continue;
+                }
+            }
+            let start = stack.len();
+            stack.extend(tree.children(cur));
+            stack[start..].reverse();
         }
-        let children: Vec<u32> = tree.children(cur).collect();
-        for c in children.into_iter().rev() {
-            stack.push(c);
-        }
+        cache.insert(root_idx, (first_text, text_count));
     }
-    found
+    DimensionTexts {
+        by_dim: cache,
+        consumed,
+        capped: false,
+    }
 }
 
 fn annotation_shell(id: PmiId, name: Option<String>, definition: PmiDefinition) -> PmiAnnotation {
@@ -319,6 +362,7 @@ struct AnnotationFlags {
     dim_unparsed_angular: u64,
     callout_partial: u64,
     callout_bad_transform: u64,
+    budget_capped: bool,
 }
 
 struct AnnEnv<'a, 'b> {
@@ -368,25 +412,33 @@ fn emit_dimensions(
     flags: &mut AnnotationFlags,
 ) -> Result<BTreeSet<u32>, CodecError> {
     let d_layout = dimension_layout(env.format_version);
-    let mut consumed_texts = BTreeSet::new();
-    for rec in env.tree.iter() {
-        if rec.rec_type() != kind::DIMENSION {
-            continue;
-        }
-        let Some(dl) = d_layout else {
-            flags.unmapped_layout += 1;
-            continue;
-        };
-        let child_texts = collect_texts_in_subtree(env.tree, rec.index());
-        let child_text_idx = child_texts.first().copied();
-        if child_texts.len() > 1 {
-            flags.dim_extra_texts += u64::try_from(child_texts.len() - 1).unwrap_or(0);
-        }
-        for ti in child_texts {
-            consumed_texts.insert(ti);
+    let Some(dl) = d_layout else {
+        let count = env
+            .tree
+            .iter()
+            .filter(|rec| rec.rec_type() == kind::DIMENSION)
+            .count();
+        flags.unmapped_layout += u64::try_from(count).unwrap_or(0);
+        return Ok(BTreeSet::new());
+    };
+    let dim_indices: Vec<u32> = env
+        .tree
+        .iter()
+        .filter(|rec| rec.rec_type() == kind::DIMENSION)
+        .map(Record::index)
+        .collect();
+    let dim_texts = collect_dimension_texts(env.tree, &dim_indices, env.work);
+    if dim_texts.capped {
+        flags.budget_capped = true;
+    }
+    for dim_idx in dim_indices {
+        let (child_text_idx, text_count) =
+            dim_texts.by_dim.get(&dim_idx).copied().unwrap_or((None, 0));
+        if text_count > 1 {
+            flags.dim_extra_texts += u64::try_from(text_count - 1).unwrap_or(0);
         }
         let dim = DimEmit {
-            dim_idx: rec.index(),
+            dim_idx,
             dl,
             child_text_idx,
             t_layout,
@@ -407,7 +459,7 @@ fn emit_dimensions(
             }
         }
     }
-    Ok(consumed_texts)
+    Ok(dim_texts.consumed)
 }
 
 fn emit_texts(
@@ -609,6 +661,12 @@ fn push_annotation_losses(flags: &AnnotationFlags, losses: &mut Vec<LossNote>) {
         losses.push(
             VwxLossCode::LayoutUnsupported
                 .note("text or dimension records exist in an unverified format version layout"),
+        );
+    }
+    if flags.budget_capped {
+        losses.push(
+            VwxLossCode::BodyScanCapped
+                .note("dimension text scan reached its work bound; output may be incomplete"),
         );
     }
     if flags.damaged_font_table {
