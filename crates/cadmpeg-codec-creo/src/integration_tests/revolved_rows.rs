@@ -101,7 +101,7 @@ fn named_revolved_first_instance_keeps_the_following_counted_row() {
                 .collect::<Vec<_>>(),
             [7, 8]
         );
-        let result = decode_prt(&build_prt("c", &[("VisibGeom", payload)]));
+        let result = decode_prt(&build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
         for id in [7, 8] {
             assert!(matches!(
                 visible_surface(&result.ir().geometry.surfaces, id).geometry,
