@@ -38,7 +38,7 @@
 
 **Question.** Is `Extrude` mode `p[5] == 3` always subtract or an automatic union/subtract mode, and what exact meanings do `p[3]`/`p[4]`/`p[13]`/`p[14]` carry?
 
-**Known.** Mode `0` creates a new body even when `p[6]` is non-empty, mode `1` joins onto `p[6]`, and mode `3` subtracts in inspected geometry. In `14`-parameter extrudes, `p[9] == 1` applies `p[1]` symmetrically on each side, `p[10] == 1` carries a signed start offset in `p[11]` from the sketch plane, and `p[10] == 2` carries a target face name in `p[12]`.
+**Known.** Mode `0` creates a new body even when `p[6]` is non-empty, mode `1` joins onto `p[6]`, and mode `3` subtracts in inspected geometry. Negative `p[1]` values (literals, variable references, and expressions) extrude along the reversed sketch plane normal. In `14`-parameter extrudes, `p[9] == 1` maps to a symmetric span emitting `shapr3d:history.extrude-option-partial` (per-side versus total measure is unsettled), `p[10] == 1` carries a signed start offset in `p[11]` from the sketch plane, and `p[10] == 2` carries a target face name in `p[12]`.
 
 **Need.** Save a part containing one explicit union extrude, one explicit subtract extrude, one automatic extrude pushed both outward and inward, one intersect extrude, one symmetric extrude, one offset-start extrude, and one to-face extrude, then compare `HistoryTreeNodes` parameter slots and resulting body volumes.
 
