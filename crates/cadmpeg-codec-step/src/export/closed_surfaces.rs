@@ -51,8 +51,7 @@ impl Builder<'_> {
             self.surfaces
                 .get(face.surface.as_str())
                 .and_then(|s| s.geometry.solved())
-        })
-        else {
+        }) else {
             return Ok(None);
         };
         let forward = face.sense == Sense::Forward;

@@ -2452,9 +2452,10 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                     f.vector(metres_vec(base, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
                     for point in profile_points {
-                        f.vector(point.map_or([NULL_REAL; 3], |point| {
-                            metres_vec(point, sources.profile)
-                        }));
+                        f.vector(
+                            point
+                                .map_or([NULL_REAL; 3], |point| metres_vec(point, sources.profile)),
+                        );
                     }
                     let parameters = profile_range.unwrap_or([NULL_REAL; 2]);
                     f.real(parameters[0]);

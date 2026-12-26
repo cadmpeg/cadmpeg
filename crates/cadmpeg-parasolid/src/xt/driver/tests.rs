@@ -424,18 +424,39 @@ fn spun_profile_bounds_are_local_to_the_surface() {
     ir.geometry.curves.push(Curve {
         id: profile.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 5.0).unwrap(),
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
         )),
         parameter_range: None,
         source_object: None,
     });
     let range = [0.0, std::f64::consts::PI];
-    assert_eq!(super::bound_spun_profile(&mut ir, &profile, bounded.clone(), range).unwrap(), bounded);
+    assert_eq!(
+        super::bound_spun_profile(&mut ir, &profile, bounded.clone(), range).unwrap(),
+        bounded
+    );
     assert_eq!(ir.geometry.curves[0].parameter_range, None);
-    assert_eq!(ir.geometry.curves[1].parameter_range.unwrap().endpoints(), range);
-    assert_eq!(ir.geometry.curves[0].geometry, ir.geometry.curves[1].geometry);
+    assert_eq!(
+        ir.geometry.curves[1].parameter_range.unwrap().endpoints(),
+        range
+    );
+    assert_eq!(
+        ir.geometry.curves[0].geometry,
+        ir.geometry.curves[1].geometry
+    );
     let reverse_bounds = CurveId::mint("test:model:curve#reverse-bounds").unwrap();
     super::bound_spun_profile(&mut ir, &profile, reverse_bounds, [range[1], range[0]]).unwrap();
-    assert_eq!(ir.geometry.curves[2].parameter_range.unwrap().endpoints(), range);
-    assert_eq!(ir.geometry.curves[0].geometry, ir.geometry.curves[2].geometry);
+    assert_eq!(
+        ir.geometry.curves[2].parameter_range.unwrap().endpoints(),
+        range
+    );
+    assert_eq!(
+        ir.geometry.curves[0].geometry,
+        ir.geometry.curves[2].geometry
+    );
 }

@@ -1293,7 +1293,8 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         _ => None,
     };
     let surface = if let Some(sphere) = &sphere {
-        let reference = geometry::surface(s.emitter(), &SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        let reference =
+            geometry::surface(s.emitter(), &SolvedSurfaceGeometry::Sphere(sphere.sphere));
         if let Some(reference) = reference {
             s.note_consumed_surface(surface_id, reference);
         }

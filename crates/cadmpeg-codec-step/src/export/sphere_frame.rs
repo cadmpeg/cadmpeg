@@ -16,8 +16,8 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
 
 use super::face_emit::ModelTables;
@@ -122,7 +122,10 @@ pub(super) fn revolved_sphere<'a>(
     tables: &ModelTables<'a>,
     face: &Face,
 ) -> Option<Result<RevolvedSphere<'a>, &'static str>> {
-    let source = tables.procedural_surfaces.get(face.surface.as_str()).copied()?;
+    let source = tables
+        .procedural_surfaces
+        .get(face.surface.as_str())
+        .copied()?;
     let ProceduralSurfaceDefinition::AxisRevolution(spin) = source.definition() else {
         return None;
     };
@@ -133,20 +136,33 @@ pub(super) fn revolved_sphere<'a>(
     let axis = *spin.axis_direction().as_raw();
     let center = profile.center().get();
     let linear = tables.ir.tolerances.linear.get();
-    if center.vector_from(spin.axis_origin().get()).cross(axis).norm() > linear
+    if center
+        .vector_from(spin.axis_origin().get())
+        .cross(axis)
+        .norm()
+        > linear
         || profile.frame().axis().as_raw().dot(axis).abs() > PARALLEL_SINE
     {
         return None;
     }
     Some((|| {
-        let range = curve.parameter_range.ok_or("the profile states no single normal branch")?.endpoints();
+        let range = curve
+            .parameter_range
+            .ok_or("the profile states no single normal branch")?
+            .endpoints();
         let a = profile.frame().reference().as_raw().dot(axis);
-        let b = profile.frame().axis().as_raw().cross(*profile.frame().reference().as_raw()).dot(axis);
+        let b = profile
+            .frame()
+            .axis()
+            .as_raw()
+            .cross(*profile.frame().reference().as_raw())
+            .dot(axis);
         let phase = b.portable_atan2(a);
         let first = ((range[0] - phase) / std::f64::consts::PI).floor() + 1.0;
         let extremum = phase + first * std::f64::consts::PI;
         if range[1] - range[0] > std::f64::consts::PI + PARAMETER_ROUNDING
-            || (extremum > range[0] + PARAMETER_ROUNDING && extremum < range[1] - PARAMETER_ROUNDING)
+            || (extremum > range[0] + PARAMETER_ROUNDING
+                && extremum < range[1] - PARAMETER_ROUNDING)
         {
             return Err("the profile crosses a pole and states opposite normals");
         }
@@ -156,10 +172,20 @@ pub(super) fn revolved_sphere<'a>(
         if outward.abs() <= PARALLEL_SINE {
             return Err("the profile has no regular normal in its bounds");
         }
-        let sphere = SphereSurface::try_new(center, *profile.frame().axis().as_raw(), *profile.frame().reference().as_raw(), profile.radius().get())
-            .map_err(|_| "the sphere has no finite frame")?;
-        let bounds = face.loops.boundary().ok_or("the face boundary is incomplete")?;
-        if bounds.is_empty() && (range[1] - range[0] - std::f64::consts::PI).abs() > PARAMETER_ROUNDING {
+        let sphere = SphereSurface::try_new(
+            center,
+            *profile.frame().axis().as_raw(),
+            *profile.frame().reference().as_raw(),
+            profile.radius().get(),
+        )
+        .map_err(|_| "the sphere has no finite frame")?;
+        let bounds = face
+            .loops
+            .boundary()
+            .ok_or("the face boundary is incomplete")?;
+        if bounds.is_empty()
+            && (range[1] - range[0] - std::f64::consts::PI).abs() > PARAMETER_ROUNDING
+        {
             return Err("the profile states only part of the whole sphere");
         }
         let mut rim = None;
@@ -176,18 +202,35 @@ pub(super) fn revolved_sphere<'a>(
         }
         let sphere = if let Some(rim) = rim {
             SphereSurface::new(sphere.center(), *rim.frame(), sphere.radius())
-        } else if bounds.is_empty() || bounds.iter().all(|id| {
-            tables.loops.get(id.as_str()).is_some_and(|lp| matches!(lp.boundary, LoopBoundary::Vertex { .. }))
-        }) {
-            SphereSurface::try_new(center, axis, *spin.axis_direction().derived_reference().as_raw(), sphere.radius().get())
-                .map_err(|_| "the sphere has no finite frame")?
+        } else if bounds.is_empty()
+            || bounds.iter().all(|id| {
+                tables
+                    .loops
+                    .get(id.as_str())
+                    .is_some_and(|lp| matches!(lp.boundary, LoopBoundary::Vertex { .. }))
+            })
+        {
+            SphereSurface::try_new(
+                center,
+                axis,
+                *spin.axis_direction().derived_reference().as_raw(),
+                sphere.radius().get(),
+            )
+            .map_err(|_| "the sphere has no finite frame")?
         } else {
             return Err("no loop supplies a sphere axis with one winding");
         };
         for bound in bounds.iter() {
-            let lp = tables.loops.get(bound.as_str()).ok_or("a face loop is absent")?;
+            let lp = tables
+                .loops
+                .get(bound.as_str())
+                .ok_or("a face loop is absent")?;
             for id in lp.coedges() {
-                if tables.coedges.get(id.as_str()).is_some_and(|coedge| !coedge.pcurves.is_empty()) {
+                if tables
+                    .coedges
+                    .get(id.as_str())
+                    .is_some_and(|coedge| !coedge.pcurves.is_empty())
+                {
                     return Err("a stored parameter curve uses the revolution chart");
                 }
             }
@@ -201,7 +244,11 @@ pub(super) fn revolved_sphere<'a>(
     })())
 }
 
-fn winding_rim<'t>(tables: &'t ModelTables<'_>, sphere: &SphereSurface, id: &LoopId) -> Option<&'t CircleCurve> {
+fn winding_rim<'t>(
+    tables: &'t ModelTables<'_>,
+    sphere: &SphereSurface,
+    id: &LoopId,
+) -> Option<&'t CircleCurve> {
     let rim = latitude_rim(tables, sphere.center().get(), id)?;
     let height = rim.center().get().distance(sphere.center().get());
     let radial = rim.radius().get();
@@ -212,12 +259,27 @@ fn winding_rim<'t>(tables: &'t ModelTables<'_>, sphere: &SphereSurface, id: &Loo
     for id in tables.loops.get(id.as_str())?.coedges() {
         let coedge = tables.coedges.get(id.as_str())?;
         let edge = tables.edges.get(coedge.edge.as_str())?;
-        let SolvedCurveGeometry::Circle(circle) = tables.curves.get(edge.curve()?.as_str())?.geometry.solved()? else {
+        let SolvedCurveGeometry::Circle(circle) = tables
+            .curves
+            .get(edge.curve()?.as_str())?
+            .geometry
+            .solved()?
+        else {
             return None;
         };
         let [start, end] = edge.param_range()?.get();
-        let aligned = circle.frame().axis().as_raw().dot(*rim.frame().axis().as_raw()) > 0.0;
-        angle += (end - start) * if aligned == (coedge.sense == Sense::Forward) { 1.0 } else { -1.0 };
+        let aligned = circle
+            .frame()
+            .axis()
+            .as_raw()
+            .dot(*rim.frame().axis().as_raw())
+            > 0.0;
+        angle += (end - start)
+            * if aligned == (coedge.sense == Sense::Forward) {
+                1.0
+            } else {
+                -1.0
+            };
     }
     ((angle.abs() - std::f64::consts::TAU).abs() <= PARAMETER_ROUNDING).then_some(rim)
 }

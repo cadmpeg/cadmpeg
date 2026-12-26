@@ -1748,7 +1748,10 @@ impl<'a> Builder<'a> {
                 .surface_refs
                 .get(surface)
                 .is_some_and(|written| self.emitter.holds(written.reference))
-                || self.consumed_surfaces.get(surface).is_some_and(|reference| self.emitter.holds(*reference));
+                || self
+                    .consumed_surfaces
+                    .get(surface)
+                    .is_some_and(|reference| self.emitter.holds(*reference));
             if !held || !used.insert(surface) {
                 continue;
             }
@@ -1808,7 +1811,9 @@ impl<'a> Builder<'a> {
         };
         let written_around = self.construction_only.written_around(
             |owner| {
-                if self.surface_refs.contains_key(owner) || self.consumed_surfaces.contains_key(owner) {
+                if self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                {
                     used_surfaces.contains(owner)
                         && self
                             .procedural_surfaces
@@ -1822,7 +1827,11 @@ impl<'a> Builder<'a> {
                     curve_written(owner) && self.curve_is_stated(owner)
                 }
             },
-            |owner| self.surface_refs.contains_key(owner) || self.consumed_surfaces.contains_key(owner) || self.curve_refs.contains_key(owner),
+            |owner| {
+                self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                    || self.curve_refs.contains_key(owner)
+            },
             curve_written,
             |edge| {
                 self.edge_refs

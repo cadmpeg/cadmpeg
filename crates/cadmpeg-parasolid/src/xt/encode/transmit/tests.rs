@@ -1432,19 +1432,38 @@ fn spun_profile_limits_read_back_as_profile_parameters() {
     for range in [None, Some([-half, half]), Some([0.0, std::f64::consts::PI])] {
         let mut ir = example_cube();
         ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 5.0).unwrap(),
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
         ));
-        ir.geometry.curves[0].parameter_range = range.map(|range| IncreasingParameterInterval::new(range).unwrap());
-        let ir = derived_model(ir, |ir| ProceduralSurfaceDefinition::AxisRevolution(
-            AxisRevolutionSurfaceConstruction::try_new(ir.geometry.curves[0].id.clone(), Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        ));
+        ir.geometry.curves[0].parameter_range =
+            range.map(|range| IncreasingParameterInterval::new(range).unwrap());
+        let ir = derived_model(ir, |ir| {
+            ProceduralSurfaceDefinition::AxisRevolution(
+                AxisRevolutionSurfaceConstruction::try_new(
+                    ir.geometry.curves[0].id.clone(),
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )
+        });
         let stream = write_transmit_stream(&ir, &profile()).unwrap();
         let graph = read_back(&stream);
-        let [spun] = graph.spun_surfaces()[..] else { panic!("one spun surface"); };
+        let [spun] = graph.spun_surfaces()[..] else {
+            panic!("one spun surface");
+        };
         assert_eq!(spun.profile_range, range);
         assert_eq!(spun.full_revolution, range.is_none());
         let records = framed(&stream);
-        let node = records.nodes().find(|node| node.kind() == crate::records::node_type::SPUN_SURF).unwrap();
+        let node = records
+            .nodes()
+            .find(|node| node.kind() == crate::records::node_type::SPUN_SURF)
+            .unwrap();
         if range.is_none() {
             assert_eq!(node.is_null("start_param"), Some(true));
             assert_eq!(node.is_null("end_param"), Some(true));
