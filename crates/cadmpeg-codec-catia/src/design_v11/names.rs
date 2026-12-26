@@ -32,6 +32,7 @@ use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::operation::{Curve, Operation, Selected, SketchPick};
+use crate::sketch::geometry::projection_mode;
 use crate::sketch::record::SketchRecord;
 
 const SOLID: &str = "Solid";
@@ -168,7 +169,8 @@ pub(super) struct Names<'r, 'a> {
     stated: Stated,
     elements: HashMap<(u32, i32), Element>,
     recorded: HashMap<u32, Element>,
-    /// The unique element of each projected, intersected, or offset sketch set.
+    /// The unique element of each projected, intersected, silhouette, or
+    /// offset sketch set.
     projected_sets: HashMap<u32, Element>,
     /// The unique feature whose `_FtrList` holds each `CATSHM_FeatForTopoStorage`.
     shm_owners: HashMap<u32, Option<u32>>,
@@ -1124,7 +1126,7 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     /// The element of `sketch` with `key`, or the unique element of the
-    /// projected, intersected, or offset set that an empty-key node wraps.
+    /// projected, intersected, silhouette, or offset set that an empty-key node wraps.
     fn sketch_element(&self, sketch: u32, key: &str, children: &[Option<u32>]) -> Cell {
         if key.is_empty() {
             if let [Some(child)] = children {
@@ -1566,7 +1568,8 @@ impl<'r, 'a> Names<'r, 'a> {
 }
 
 /// The unique owning feature of each `CATSHM_FeatForTopoStorage`, and the
-/// unique decoded element of each projected, intersected, or offset sketch set.
+/// unique decoded element of each projected, intersected, silhouette, or
+/// offset sketch set.
 fn indexed_children(
     named: &NamedRecords<'_>,
     graph: &str,
@@ -1581,7 +1584,7 @@ fn indexed_children(
                 continue;
             }
             let members = record.fields().entities("_FtrList");
-            if is_projection_set(class) {
+            if projection_mode(class).is_some() {
                 let mut found = members.iter().filter_map(|id| recorded.get(id));
                 if let (Some(only), None) = (found.next(), found.next()) {
                     projected_sets.insert(record.entity.entity_id, only.clone());
@@ -1601,24 +1604,6 @@ fn indexed_children(
     (
         cadmpeg_core::decode::unique_index(shm_links),
         projected_sets,
-    )
-}
-
-fn is_projection_set(class: &str) -> bool {
-    matches!(
-        class,
-        "R21ProjectedGeometrySet"
-            | "R7ProjectedGeometrySet"
-            | "R6ProjectedGeometrySet"
-            | "Projected3DGeometrySet"
-            | "ProjectedGeomSet"
-            | "R21IntersectedGeometrySet"
-            | "R7IntersectedGeometrySet"
-            | "R6IntersectedGeometrySet"
-            | "Intersected3DGeometrySet"
-            | "IntersectedGeomSet"
-            | "OffsetGeometrySet"
-            | "Offset"
     )
 }
 

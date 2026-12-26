@@ -416,6 +416,16 @@ impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
     }
 }
 
+/// The angle swept from the start-to-end direction of one line to that of
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AngleSweep {
+    /// The direction of the second line is reversed.
+    pub(crate) second_reversed: bool,
+    /// The angle is swept clockwise about the sketch normal.
+    pub(crate) clockwise: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintDefinition {
     Coincident {
@@ -544,6 +554,9 @@ pub(crate) enum SketchConstraintDefinition {
     Angle {
         first: SketchEntityId,
         second: SketchEntityId,
+        /// Which angle between the lines the parameter is, where the frame
+        /// of the dimension states it.
+        sweep: Option<AngleSweep>,
         parameter: ParameterId,
     },
     AngleToAxis {
@@ -745,6 +758,19 @@ pub(crate) enum SpatialSketchGeometry {
     },
 }
 
+/// The same piece of a circle or an ellipse with a range that runs up. `across`
+/// is the normal or the minor axis: the point at the angle `t` about it is the
+/// point at `-t` about the opposite one.
+fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Angle; 2])> {
+    if start.get() <= end.get() {
+        return Some((across, [start, end]));
+    }
+    Some((
+        across.scale(-1.0),
+        [Angle::new(-start.get())?, Angle::new(-end.get())?],
+    ))
+}
+
 impl SpatialSketchGeometry {
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
@@ -805,8 +831,9 @@ impl SpatialSketchGeometry {
         normal: Vector3,
         reference_direction: Vector3,
         radius: Length,
-        [start_angle, end_angle]: [Angle; 2],
+        range: [Angle; 2],
     ) -> Option<Self> {
+        let (normal, [start_angle, end_angle]) = ascending(normal, range)?;
         let Self::Circle {
             center,
             normal,
@@ -832,6 +859,13 @@ impl SpatialSketchGeometry {
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> Option<Self> {
+        let (minor, range) = match range {
+            Some(range) => {
+                let (minor, range) = ascending(minor, range)?;
+                (minor, Some(range))
+            }
+            None => (minor, None),
+        };
         let normal =
             FiniteVector3::new(major.cross(minor)).and_then(UnitVector3::normalized_nonzero)?;
         let reference_direction = UnitVector3::new(major)?;

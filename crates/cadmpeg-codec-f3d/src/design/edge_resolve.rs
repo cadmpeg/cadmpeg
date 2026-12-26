@@ -421,6 +421,16 @@ pub(crate) fn first_side_pair_note(
     ))
 }
 
+/// The loss of a set that has every treated candidate edge of its members.
+pub(crate) fn treated_pieces_note(
+    group: &DesignConstructionOperandGroup,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionTreatedPiecesAssumed.note(format!(
+        "Group {} is read with the assumption that a member whose recipe names several edges selects each of them along which a new face of the transition runs.",
+        group.id
+    ))
+}
+
 fn mark_side_neighbor_selection(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
@@ -2171,6 +2181,25 @@ fn primary_side_changed_group_assignment(operands: &[&DesignEdgeOperand]) -> Opt
 /// and are together as many as its members.
 pub(crate) fn first_side_shared_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     covering_edges(&primary_side_changed_group_candidate_sets(operands)?)
+}
+
+/// The candidate edges of an unresolved member by each reading of its recipe
+/// that gives some: its selectors and references, and its first side.
+pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>> {
+    let selected = edge_group_assignment_candidates(
+        &operand.recipe_selectors,
+        edge_operand_reference_edge_sets(operand),
+    )
+    .and_then(|candidates| match candidates {
+        EdgeAssignmentCandidates::Edges(edges) => Some(edges),
+        EdgeAssignmentCandidates::Context => None,
+    });
+    let first_side = primary_side_changed_group_candidate_sets(&[operand]).unwrap_or_default();
+    selected
+        .into_iter()
+        .chain(first_side)
+        .filter(|edges| !edges.is_empty())
+        .collect()
 }
 
 fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Option<i64>>> {

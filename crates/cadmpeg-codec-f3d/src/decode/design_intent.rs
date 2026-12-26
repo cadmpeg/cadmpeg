@@ -414,8 +414,7 @@ fn decode_asm_history(
         match crate::history::decode_with_budget_from_pool(
             ctx,
             bytes,
-            scan.pool_scope(),
-            &history_brep.name,
+            (scan.pool_scope(), &history_brep.name),
             history_ref_width(history_brep),
             history_brep.history_boundary.unwrap_or(0),
             scan.history_pool(),
@@ -1850,6 +1849,16 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_profile_curve_selections,
         &design.sketch_curve_identities,
     )?;
+    let group_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
+    crate::design::decode::operands::limit_places::bind_extrude_profiles(
+        &mut extrusions,
+        &design.design_construction_operand_groups,
+        &group_places.profiles,
+    );
     losses.extend(
         crate::design::profile_select::bind_extrude_profile_selections(
             &mut extrusions,
@@ -1911,11 +1920,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
-    let group_places = crate::design::decode::operands::limit_places::read(
-        scan,
-        &design.design_parameter_scopes,
-        &design.design_construction_operand_groups,
-    )?;
     let withdrawn = crate::history::extrude_target::other_component::withdraw(
         &mut design.design_face_operands,
         &design.design_construction_operand_groups,
@@ -1937,7 +1941,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &sketches.planar,
         &mut limits,
     ));
-    let (targets, target_losses) = crate::history::extrude_target::bind(
+    let (mut targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
         &sketches.planar,
         &profile_normals,
@@ -1969,6 +1973,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    losses.extend(crate::history::former_start::bind(
+        &extrusions,
+        &sketches.planar,
+        &mut crate::history::former_start::Inputs {
+            groups: &design.design_construction_operand_groups,
+            places: &group_places.limits,
+            operands: &mut design.design_face_operands,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+        &mut targets,
+    )?);
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
@@ -2987,10 +3005,8 @@ fn extend_related_design_records(
                     .map_err(|_| CodecError::malformed("extrude selection history binding failed"));
                 (
                     extrude_res,
-                    h_body.join().unwrap_or_else(|_| {
-                        Err(CodecError::malformed(
-                            "body recipe operand history binding failed",
-                        ))
+                    h_body.join().map_err(|_| {
+                        CodecError::malformed("body recipe operand history binding failed")
                     }),
                     edge_res,
                     h_owners.join().unwrap_or_else(|_| {
@@ -3004,7 +3020,7 @@ fn extend_related_design_records(
         extrude_res?;
         (body_recipe_res, edge_res, owner_sources_res)
     } else {
-        let body_recipe_res = crate::history::combine_tools::bind_body_operands(
+        let body_recipe_losses = crate::history::combine_tools::bind_body_operands(
             &mut design.design_body_recipe_operands,
             &prereqs.construction_recipes,
             &design.design_parameter_scopes,
@@ -3041,7 +3057,7 @@ fn extend_related_design_records(
             &design.design_construction_operand_identities,
             &prereqs.design_body_bindings,
         )?;
-        (body_recipe_res, Ok(operands), Ok(owner_sources))
+        (Ok(body_recipe_losses), Ok(operands), Ok(owner_sources))
     };
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
@@ -3261,6 +3277,7 @@ fn extend_related_design_records(
     )?;
     let shell_wall_selections = post_swept.shell_wall_selections;
     profile_losses.extend(post_swept.vertex_losses?);
+    profile_losses.extend(post_swept.mirror_losses);
     post_swept.datum_inputs?;
     profile_losses.extend(
         crate::history::selection::bind_edge_identity_bounded_face_rules(

@@ -15,6 +15,7 @@ use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, 
 
 mod null_keys;
 mod serial_parity;
+mod shadow_oracle;
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -1441,6 +1442,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
             unit_workers: 1,
+            oracle: std::cell::RefCell::new(None),
             last: std::cell::RefCell::default(),
             shadow: std::cell::Cell::new(None),
         };
@@ -1452,7 +1454,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p0 = patch
             .records(ctx, &decoder, &asm0, Some(&orig0), &selected, 0)
             .unwrap();
-        let r0 = patch.commit(asm0, p0);
+        let r0 = patch.commit(asm0, p0, Some(&orig0));
         assert_eq!(r0.records.procedural_curves.len(), 2);
         let before0 = r0.records.clone();
 
@@ -1473,7 +1475,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p1 = patch
             .records(ctx, &decoder, &asm1, Some(&orig1), &selected, 1)
             .unwrap();
-        let r1 = patch.commit(asm1, p1);
+        let r1 = patch.commit(asm1, p1, Some(&orig1));
         assert_eq!(r1.records.procedural_curves.len(), 3);
         let dirty1 = r1.dirty.as_ref().expect("dirty1");
         super::patch::verify(dirty1, &before0, &r1.records);
@@ -1496,7 +1498,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p2 = patch
             .records(ctx, &decoder, &asm2, Some(&orig2), &selected, 2)
             .unwrap();
-        let r2 = patch.commit(asm2, p2);
+        let r2 = patch.commit(asm2, p2, Some(&orig2));
         assert_eq!(r2.records.procedural_curves.len(), 2);
         let dirty2 = r2.dirty.as_ref().expect("dirty2");
         super::patch::verify(dirty2, &before1, &r2.records);
@@ -1520,7 +1522,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p3 = patch
             .records(ctx, &decoder, &asm3, Some(&orig3), &selected, 3)
             .unwrap();
-        let r3 = patch.commit(asm3, p3);
+        let r3 = patch.commit(asm3, p3, Some(&orig3));
         assert!(
             r3.dirty.is_none(),
             "duplicate entity key must disable dirty mode"
@@ -1543,7 +1545,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p4 = patch
             .records(ctx, &decoder, &asm4, Some(&orig4), &selected, 4)
             .unwrap();
-        let r4 = patch.commit(asm4, p4);
+        let r4 = patch.commit(asm4, p4, Some(&orig4));
         assert!(
             r4.dirty.is_none(),
             "first unique state after non-unique decodes full"
@@ -1567,7 +1569,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p5 = patch
             .records(ctx, &decoder, &asm5, Some(&orig5), &selected, 5)
             .unwrap();
-        let r5 = patch.commit(asm5, p5);
+        let r5 = patch.commit(asm5, p5, Some(&orig5));
         let dirty5 = r5
             .dirty
             .as_ref()

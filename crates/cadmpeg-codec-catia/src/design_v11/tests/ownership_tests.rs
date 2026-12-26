@@ -64,22 +64,27 @@ fn an_owned_feature_is_right_before_the_listed_feature_that_owns_it() {
     assert!(!ungrouped(&result));
 }
 
+/// The tool that `GenerTool` selects holds copies, whose sketches restate the
+/// sketch of the repeated feature. A tool that no pattern selects holds none.
 #[test]
-fn a_sketch_of_a_pattern_copy_is_right_before_the_pattern() {
-    let result = admit(&named_stream(&part_records(
-        &[PAD, 6],
-        vec![
-            NamedEntity::new(PAD, "Pad"),
-            NamedEntity::new(6, "RectPattern").one("GenerTool", 10),
-            NamedEntity::new(10, "GenerativeTool").owned_by(6),
-            NamedEntity::new(11, "Pad").owned_by(10),
-            NamedEntity::new(12, "PRTSketch")
-                .named("Sketch")
-                .owned_by(11),
-        ],
-    )));
-    assert_eq!(members(&result, BODY, 3), [5, 12, 6]);
-    assert!(!ungrouped(&result));
+fn a_sketch_of_a_pattern_copy_is_not_stated() {
+    for (selected, expected) in [(10, vec![5, 6]), (11, vec![5, 12, 6])] {
+        let result = admit(&named_stream(&part_records(
+            &[PAD, 6],
+            vec![
+                NamedEntity::new(PAD, "Pad"),
+                NamedEntity::new(6, "RectPattern").one("GenerTool", selected),
+                NamedEntity::new(10, "GenerativeTool").owned_by(6),
+                NamedEntity::new(11, "Pad").owned_by(10),
+                NamedEntity::new(12, "PRTSketch")
+                    .named("Sketch")
+                    .owned_by(11),
+            ],
+        )));
+        assert_eq!(members(&result, BODY, 3), expected);
+        assert_eq!(result.ir().design.sketches.len(), expected.len() - 2);
+        assert!(!ungrouped(&result));
+    }
 }
 
 #[test]

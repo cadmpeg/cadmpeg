@@ -17,11 +17,8 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::procedural::{refine, skipped, ProceduralChart};
-use super::{
-    Chart, ConeChart, CylinderChart, NurbsChart, Partials, PlaneChart, SecondPartials, SphereChart,
-    TorusChart,
-};
+use super::procedural::{refine, refine_with_cache, skipped, RefineCache};
+use super::{Chart, Partials, SecondPartials};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::placement::Placement;
 use crate::context::Eval;
@@ -48,41 +45,22 @@ const CANAL_CURVE_FOOT_GRID: u32 = 32;
 
 const CANAL_SURFACE_FOOT_GRID: u32 = 8;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum SupportChart<'ir> {
-    Plane(PlaneChart),
-    Cylinder(CylinderChart),
-    Cone(ConeChart),
-    Sphere(SphereChart),
-    Torus(TorusChart),
-    Nurbs(NurbsChart<'ir>),
-    Procedural(ProceduralChart<'ir>),
-}
+/// Non-canal surface support chart stored by value inside `Box` so hot canal
+/// foot/Hessian paths borrow `&Chart<'ir>` directly without copying `Chart`.
+#[derive(Debug, Clone)]
+pub(crate) struct SupportChart<'ir>(Chart<'ir>);
 
 impl<'ir> SupportChart<'ir> {
     pub(crate) fn of(chart: &Chart<'ir>) -> Option<Self> {
-        Some(match *chart {
-            Chart::Plane(chart) => Self::Plane(chart),
-            Chart::Cylinder(chart) => Self::Cylinder(chart),
-            Chart::Cone(chart) => Self::Cone(chart),
-            Chart::Sphere(chart) => Self::Sphere(chart),
-            Chart::Torus(chart) => Self::Torus(chart),
-            Chart::Nurbs(chart) => Self::Nurbs(chart),
-            Chart::Procedural(chart) => Self::Procedural(chart),
-            Chart::Canal(_) => return None,
-        })
+        match chart {
+            Chart::Canal(_) => None,
+            other => Some(Self(other.clone())),
+        }
     }
 
-    fn chart(self) -> Chart<'ir> {
-        match self {
-            Self::Plane(chart) => Chart::Plane(chart),
-            Self::Cylinder(chart) => Chart::Cylinder(chart),
-            Self::Cone(chart) => Chart::Cone(chart),
-            Self::Sphere(chart) => Chart::Sphere(chart),
-            Self::Torus(chart) => Chart::Torus(chart),
-            Self::Nurbs(chart) => Chart::Nurbs(chart),
-            Self::Procedural(chart) => Chart::Procedural(chart),
-        }
+    #[inline]
+    const fn as_chart(&self) -> &Chart<'ir> {
+        &self.0
     }
 }
 
@@ -486,20 +464,30 @@ impl<'ir> CanalChart<'ir> {
         match &self.supports[index] {
             CanalSupport::Edge(_) => true,
             CanalSupport::Surface(chart) => {
-                matches!(
-                    **chart,
-                    SupportChart::Nurbs(_) | SupportChart::Procedural(_)
-                )
+                matches!(chart.as_chart(), Chart::Nurbs(_) | Chart::Procedural(_))
             }
         }
     }
 
+    #[cfg(test)]
     fn foot(
         &self,
         eval: &Eval<'_, '_>,
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
+    ) -> Measure<Foot> {
+        let mut cache = RefineCache::default();
+        self.foot_with_cache(eval, index, x, seed, &mut cache)
+    }
+
+    fn foot_with_cache(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        x: Point3,
+        seed: Option<[f64; 2]>,
+        cache: &mut RefineCache,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -513,7 +501,7 @@ impl<'ir> CanalChart<'ir> {
                 })
             }
             CanalSupport::Surface(chart) => {
-                let chart = (**chart).chart();
+                let chart = chart.as_chart();
                 if let Some((uv, foot)) = chart.closed_invert_point(x) {
                     return Ok(Foot {
                         point: foot,
@@ -523,12 +511,12 @@ impl<'ir> CanalChart<'ir> {
                 }
                 let start = match chart.closed_invert(x).or(seed) {
                     Some(start) => start,
-                    None => self.grid_start(eval, index, &chart, x)?,
+                    None => self.grid_start(eval, index, chart, x)?,
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
                 let Some((uv, reached)) =
-                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
+                    refine_with_cache(chart, eval, x, start, |uv| uv, (resolution, None), cache)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -579,7 +567,7 @@ impl<'ir> CanalChart<'ir> {
         let CanalSupport::Surface(chart) = &self.supports[index] else {
             return Ok(foot);
         };
-        let chart = (**chart).chart();
+        let chart = chart.as_chart();
         if matches!(
             chart,
             Chart::Plane(_) | Chart::Cylinder(_) | Chart::Sphere(_) | Chart::Torus(_)
@@ -678,10 +666,11 @@ impl<'ir> CanalChart<'ir> {
         let mut converged = None;
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
+        let mut support_caches = [RefineCache::default(), RefineCache::default()];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let feet = [
-                self.foot(eval, 0, centre, seeds[0])?,
-                self.foot(eval, 1, centre, seeds[1])?,
+                self.foot_with_cache(eval, 0, centre, seeds[0], &mut support_caches[0])?,
+                self.foot_with_cache(eval, 1, centre, seeds[1], &mut support_caches[1])?,
             ];
             let reseeded = [0, 1].map(|index| {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
@@ -700,9 +689,10 @@ impl<'ir> CanalChart<'ir> {
             let distances = [d0, d1];
             let tangent = contacts.tangent().unwrap_or(normal);
             let reach = centre.vector_from(anchor);
-            let residual = [distances[0] - r, distances[1] - r, reach.dot(tangent)];
+            let r_dot_t = reach.dot(tangent);
+            let residual = [distances[0] - r, distances[1] - r, r_dot_t];
             let length = contacts.cross().norm();
-            let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
+            let across = combine(&[(1.0, reach), (-r_dot_t, tangent)]).norm();
             let turns = length > 0.0
                 && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
             let mut second_cache = [None, None];
@@ -723,17 +713,19 @@ impl<'ir> CanalChart<'ir> {
                 }
                 None => tangent,
             };
-            let det = tangent.dot(contacts.cross());
-            let inv_det = 1.0 / det;
-            let [first, second] = contacts.normals();
-            let duals = [
-                second.cross(tangent).scale(inv_det),
-                tangent.cross(first).scale(inv_det),
-            ];
-            let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
-            let solved = residual[0].abs() <= resolution
-                && residual[1].abs() <= resolution
-                && residual[2].abs() <= band;
+            let solved = if residual[0].abs() <= resolution && residual[1].abs() <= resolution {
+                let det = tangent.dot(contacts.cross());
+                let inv_det = 1.0 / det;
+                let [first, second] = contacts.normals();
+                let duals = [
+                    second.cross(tangent).scale(inv_det),
+                    tangent.cross(first).scale(inv_det),
+                ];
+                let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
+                residual[2].abs() <= band
+            } else {
+                false
+            };
             converged = if solved {
                 let mut solved_feet = feet;
                 solved_feet[0].second = second_cache[0];
@@ -1118,7 +1110,7 @@ impl<'ir> CanalChart<'ir> {
                 Ok(Some((point, rows)))
             }
             CanalSupport::Surface(chart) => {
-                let chart = (**chart).chart();
+                let chart = chart.as_chart();
                 let second_partials = match *cached_second {
                     Some(second) => second,
                     None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
@@ -1358,7 +1350,9 @@ mod tests {
     use super::*;
     use crate::budget::PassAllowance;
     use crate::canonical::placement::Placement;
-    use crate::canonical::surface::NurbsChart;
+    use crate::canonical::surface::{
+        CylinderChart, NurbsChart, PlaneChart, SphereChart, TorusChart,
+    };
     use crate::context::Eval;
     use crate::owners::Owners;
     use crate::test_support::builders::{service_context, Builder};
