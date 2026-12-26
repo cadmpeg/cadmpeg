@@ -719,3 +719,104 @@ fn an_unread_carrier_and_its_record_have_two_identities() {
         )]
     );
 }
+
+#[test]
+fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);")
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE_SURFACE('',(#26),#28,.T.);",
+        );
+    let decoded = decode_source(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(matches!(
+        decoded
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id.as_str() == "step:data:surface#28")
+            .map(|surface| &surface.geometry),
+        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: Some(record) }))
+            if record.as_str() == "step:data:unsupported_surface#28"
+    ));
+    assert_valid(decoded.ir());
+}
+
+#[test]
+fn the_loop_that_encloses_the_others_is_outer_among_several_outer_bounds() {
+    for input in [
+        include_str!("data/tp10_duplicate_outer_first.p21"),
+        include_str!("data/tp10_duplicate_outer_reordered.p21"),
+    ] {
+        for (inner, enclosed) in [
+            ("(1.,1.,0.);(3.,1.,0.);(1.,3.,0.)", true),
+            ("(1.,1.,0.);(13.,1.,0.);(1.,3.,0.)", false),
+            ("(21.,1.,0.);(23.,1.,0.);(21.,3.,0.)", false),
+        ] {
+            let points = inner.split(';').zip(20..);
+            let points = points.fold(String::new(), |records, (point, id)| {
+                records + &format!("#{id}=CARTESIAN_POINT('',{point});\n")
+            });
+            let source = input.replace(
+                "#8=POLY_LOOP('outer loop two',(#3,#4,#5));",
+                &format!("{points}#8=POLY_LOOP('outer loop two',(#20,#21,#22));"),
+            );
+            let decoded = decode_source(source);
+            let [face] = decoded.ir().geometry.faces.as_slice() else {
+                panic!("one face")
+            };
+            let loops = &face.loops;
+            match loops {
+                cadmpeg_ir::topology::FaceLoops::Classified { outer, .. } => {
+                    assert!(enclosed, "{inner}: {loops:?}");
+                    assert!(outer.as_str().contains("loop#6"), "{outer}");
+                }
+                _ => assert!(!enclosed, "{inner}: {loops:?}"),
+            }
+            assert_eq!(loops.stated().count(), 2);
+            let losses = decoded.report().losses.iter();
+            let code = StepLossCode::FaceMultipleOuterBounds.kind();
+            assert_eq!(losses.filter(|loss| loss.code == code).count(), 1);
+            assert_valid(decoded.ir());
+        }
+    }
+}
+
+#[test]
+fn inner_vertices_inside_a_concave_loop_do_not_prove_enclosure() {
+    let source = include_str!("data/tp10_duplicate_outer_first.p21")
+        .replace(
+            "#6=POLY_LOOP('outer loop one',(#3,#4,#5));",
+            "#20=CARTESIAN_POINT('',(10.,10.,0.));
+#21=CARTESIAN_POINT('',(6.,10.,0.));
+#22=CARTESIAN_POINT('',(6.,4.,0.));
+#23=CARTESIAN_POINT('',(4.,4.,0.));
+#24=CARTESIAN_POINT('',(4.,10.,0.));
+#6=POLY_LOOP('outer loop one',(#3,#4,#20,#21,#22,#23,#24,#5));",
+        )
+        .replace(
+            "#8=POLY_LOOP('outer loop two',(#3,#4,#5));",
+            "#30=CARTESIAN_POINT('',(2.,8.,0.));
+#31=CARTESIAN_POINT('',(8.,8.,0.));
+#32=CARTESIAN_POINT('',(5.,2.,0.));
+#8=POLY_LOOP('outer loop two',(#30,#32,#31));",
+        );
+    let decoded = decode_source(source);
+    let [face] = decoded.ir().geometry.faces.as_slice() else {
+        panic!("one face")
+    };
+    assert!(matches!(
+        face.loops,
+        cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+    ));
+    assert_eq!(face.loops.stated().count(), 2);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::FaceMultipleOuterBounds.kind()));
+    assert_valid(decoded.ir());
+}

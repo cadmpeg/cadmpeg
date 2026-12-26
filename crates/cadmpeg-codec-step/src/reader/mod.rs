@@ -393,6 +393,13 @@ fn decode_exchange_mode(
         let mut topology =
             topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
         geometry::infer_edge_parameter_ranges(&mut session.ir, session.ctx, &mut geometry.losses)?;
+        topology::outer_bounds::settle(
+            exchange,
+            &topology.value,
+            &mut session.ir,
+            &mut topology.losses,
+            session.ctx,
+        )?;
         session.charge_pending_ir_entities("step_torus_sheet_selection")?;
         torus_sheet::select_spindle_sheets(&mut session.ir, session.ctx, &mut geometry.losses)?;
         let owned_carriers = geometry::topology_owned_carriers(&session.ir, &carrier_index);

@@ -1680,6 +1680,15 @@ parameter selects, because a Cartesian select needs a solved carrier.
 
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.
+`master_representation` has the type `trimming_preference`, which states the
+preferred way of trimming where the trimming is multiply defined. A trim that
+states one form is therefore defined by that form under each value of the
+attribute. CADIR decision: `decode.warning` names a stated preference for an
+absent form. A preferred form that gives no parameter of the basis leaves the
+trim to the other form, and an absent `master_representation` is read as
+`UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a
+parameter space follows the same rules, and its Cartesian selects are read on a
+line, a circle or an ellipse.
 Cartesian selects on lines, circles, and ellipses resolve through the basis
 curve's parameterization. Its local parameter domain is the directed trim
 interval measured from the first select. For basis parameter `t` and trim
@@ -2317,9 +2326,13 @@ loss, then applies the same attribute rule. An empty partial that supplies no
 boundary parameters cannot create a loop or an implicit surface.
 
 CADIR decision: when input declares more than one outer bound, the decoder
-keeps every bound loop in serialized source order and creates the neutral
-`Face` with unclassified loops. The source states no single outer boundary,
-so the decoder states none: it assigns no outer role and the face carries
+keeps every bound loop. The face domain is connected and finite (§5.5.19), so on
+a plane one loop encloses the others. Where the surface is a plane, every loop
+has straight edges, and one loop has the largest area and encloses every other
+loop, that loop is the outer loop and the others are inner loops. The areas
+and enclosure tests use the vertices of straight edges. Intersecting loops and
+loops outside the surface plane stay unclassified. Elsewhere the loops stay in
+serialized source order, no loop has the outer role, and the face carries
 `FaceLoops::Unspecified`. Loop, edge, coedge, surface, and shell admission
 follow the normal path, and the enclosing root is retained. The
 `topology.face-multiple-outer-bounds` warning identifies the face and the
@@ -3247,11 +3260,18 @@ second value. Distinct surface sides are handled by the CADIR side projection
 above. The format does not define a color or transparency precedence for other
 applicable style characteristics.
 
-CADIR decision: if a malformed rendering record contains multiple finite
-`SURFACE_STYLE_TRANSPARENT` values, the decoder retains the resolved color,
+CADIR decision: if a malformed rendering record contains multiple
+`SURFACE_STYLE_TRANSPARENT` values in `0.0..1.0`, or none in that range and
+multiple finite values outside it, the decoder retains the resolved color,
 omits transparency for that rendering, and records
 `presentation.surface-transparency-conflict`. It never selects a value from
-the SET serialization order.
+the SET serialization order. A sole value inside the range is the transparency
+of the rendering, also beside values outside the range. A sole finite value
+outside the range, with none inside it, is read as the nearer end of the range:
+0 for a negative value and 1 for a value above 1.
+`presentation.surface-transparency-out-of-range` names each value outside the
+range where a transparency transfers. The standard gives no meaning to such a
+value (open item AP-15).
 
 ISO 10303-46 lists the members of `surface_style_element_select`; a
 transparency enters a surface side style as a `rendering_properties_select`
@@ -3528,6 +3548,10 @@ A measure that is also a `QUALIFIED_REPRESENTATION_ITEM` holds qualifiers. A
 `TYPE_QUALIFIER` states a qualifier of the dimension, such as `maximum`,
 `minimum` or `average`. A `VALUE_FORMAT_TYPE_QUALIFIER` states the format of
 the number: `NR2 x.y` is `x` digits before the decimal mark and `y` after it.
+A `MEASURE_QUALIFICATION` gives the same qualifiers to the measure that its
+`qualified_measure` names (ISO 10303-45). It can name any `MEASURE_WITH_UNIT`,
+so it also qualifies the magnitude of a geometric tolerance and the bounds of a
+`TOLERANCE_VALUE`.
 The name of the `SHAPE_DIMENSION_REPRESENTATION` is `independency` or
 `envelope requirement` where it states a tolerance principle.
 
@@ -3540,7 +3564,11 @@ principle are modifiers of the dimension. The format of the nominal is the
 number format of the one dimension presentation that depicts the dimension, and
 `step:value_format` of the dimension where there is none or several. `NR2..x.y`
 shows no zeros at the ends and states `trim_zeros`; `NR2 x.y` adds them and states
-it false. Neither states a prefix or a suffix. Orientations or formats that disagree transfer none
+it false. Neither states a prefix or a suffix. The format and the type qualifier
+of a tolerance magnitude are `step:value_format` and `step:type_qualifier` of
+the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
+`step:tolerance_value_format` and `step:tolerance_type_qualifier` of the
+dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
@@ -3691,7 +3719,9 @@ complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
 characteristic leaf partial supplies the kind. `magnitude` is optional, and no
 measure of another partial stands for it: a tolerance with none transfers
-without a magnitude. A magnitude that is stated and is not a measure of at least
+without a magnitude. A measure whose type names no quantity, such as a
+`CONTEXT_DEPENDENT_MEASURE`, has the quantity of its length or plane angle unit.
+A magnitude that is stated and is not a measure of at least
 0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
@@ -3721,7 +3751,8 @@ partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
-by its type. A value of another quantity, or one that is not positive where the
+by its type. CADIR decision: a typed measure in the place of the
+`LENGTH_MEASURE_WITH_UNIT` is read in the length unit of the document. A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.
