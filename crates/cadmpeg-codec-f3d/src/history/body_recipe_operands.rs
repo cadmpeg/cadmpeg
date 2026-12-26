@@ -18,8 +18,12 @@ use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,
 };
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -237,29 +241,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             }
         }
     }
-    let identity = |operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand| -> Result<Option<_>, cadmpeg_core::CodecError> {
-        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&operand.id) else { return Ok(None) };
-        let Some(recipe) = recipes_by_id
-            .get(operand.recipe_id.as_str())
-            .and_then(|recipe| *recipe) else { return Ok(None) };
-        let Some(design) = recipe.design.as_ref() else { return Ok(None) };
-        let Some(selector) = design.selector else { return Ok(None) };
-        Ok(Some((
-            stream.to_owned(),
-            operand.asset_id.clone(),
-            operand.context_id.clone(),
-            operand
-                .references()
-                .iter()
-                .map(|reference| (reference.design_reference, reference.form)).collect::<Vec<_>>(),
-            design.id.value.clone(),
-            selector.value,
-        )))
-    };
     let mut resolved_by_identity = HashMap::<_, BTreeMap<usize, IdentitySlot>>::new();
     for (position, operand) in operands.iter().enumerate() {
         let (Some(identity), Some(body), Some((history, _))) = (
-            identity(operand)?,
+            recipe_identity(operand, &recipes_by_id),
             operand.resolved_body_slot,
             entered.get(&position),
         ) else {
@@ -285,7 +270,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         {
             continue;
         }
-        let Some(identity) = identity(operand)? else {
+        let Some(identity) = recipe_identity(operand, &recipes_by_id) else {
             continue;
         };
         let Some(by_history) = resolved_by_identity.get(&identity) else {
@@ -367,6 +352,37 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         }
     }
     Ok(losses)
+}
+
+/// What two operands that select one body by one recipe have in common.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) struct RecipeIdentity {
+    stream: String,
+    asset_id: DesignRelaxedGuidText,
+    context_id: DesignRelaxedGuidText,
+    references: Vec<(u64, u32)>,
+    design_id: String,
+    selector: u32,
+}
+
+pub(super) fn recipe_identity(
+    operand: &DesignBodyRecipeOperand,
+    recipes: &FastMap<&str, Option<&ConstructionRecipe>>,
+) -> Option<RecipeIdentity> {
+    let recipe = (*recipes.get(operand.recipe_id.as_str())?)?;
+    let design = recipe.design.as_ref()?;
+    Some(RecipeIdentity {
+        stream: native_stream(&operand.id)?.to_owned(),
+        asset_id: operand.asset_id.clone(),
+        context_id: operand.context_id.clone(),
+        references: operand
+            .references()
+            .iter()
+            .map(|reference| (reference.design_reference, reference.form))
+            .collect(),
+        design_id: design.id.value.clone(),
+        selector: design.selector?.value,
+    })
 }
 
 pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {

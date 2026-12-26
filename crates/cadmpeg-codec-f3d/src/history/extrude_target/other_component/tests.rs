@@ -103,6 +103,7 @@ fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNami
         name: None,
         name_offset: None,
         body_context: Some(DesignComponentBodyContext {
+            definition_record_index: record + 1,
             uuid: context.to_owned().try_into().unwrap(),
             uuid_offset: 0,
             blob_names: vec![format!("BREP.{source}.smbh")],
