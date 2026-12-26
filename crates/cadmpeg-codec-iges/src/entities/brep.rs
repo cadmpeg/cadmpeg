@@ -256,6 +256,7 @@ struct PcurveEndpointCheck {
     start: Point3,
     end: Point3,
     tolerance: f64,
+    allow_reversed: bool,
 }
 
 fn resolve_pcurve(
@@ -363,14 +364,15 @@ fn resolve_pcurve_uses<'a>(
     ctx: &DecodeContext<'_>,
     indexes: &mut BrepPcurveLookup<'a, '_>,
     body_pcurves: &mut BodyPcurves,
-) -> Result<Option<ResolvedPcurveUses>, super::composite::CompositeCurveError> {
+) -> Result<Option<(ResolvedPcurveUses, Sense)>, super::composite::CompositeCurveError> {
     let PcurveEndpointCheck {
         start: expected_start,
         end: expected_end,
         tolerance,
+        allow_reversed,
     } = endpoints;
     if uses.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Ok(Some((Vec::new(), Sense::Forward)));
     }
     let (index, composite_index) = match indexes {
         BrepPcurveLookup::Owned(owned) => {
@@ -415,10 +417,19 @@ fn resolve_pcurve_uses<'a>(
         resolved.push(pcurve.use_);
         mapped.push(pcurve.ends);
     }
-    let meets = chain_ends(&mapped, tolerance).is_some_and(|(start, end)| {
-        start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance
-    });
-    Ok(meets.then_some(resolved))
+    let Some((start, end)) = chain_ends(&mapped, tolerance) else {
+        return Ok(None);
+    };
+    if start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance {
+        return Ok(Some((resolved, Sense::Forward)));
+    }
+    if allow_reversed
+        && start.distance(expected_end) <= tolerance
+        && end.distance(expected_start) <= tolerance
+    {
+        return Ok(Some((resolved, Sense::Reversed)));
+    }
+    Ok(None)
 }
 
 struct BrepSharedContext<'a, 'entry> {
@@ -562,7 +573,7 @@ fn stage_brep_body<'a, 'entry>(
                                     .to_owned(),
                             );
                         }
-                        let Some(resolved) = (match resolve_pcurve_uses(
+                        let Some((resolved, _)) = (match resolve_pcurve_uses(
                             ir,
                             pcurves,
                             &SurfaceSupport {
@@ -575,6 +586,7 @@ fn stage_brep_body<'a, 'entry>(
                                 start: expected,
                                 end: expected,
                                 tolerance: shared.tolerance,
+                                allow_reversed: false,
                             },
                             ctx,
                             pcurve_indexes,
@@ -682,7 +694,7 @@ fn stage_brep_body<'a, 'entry>(
                                 .to_owned(),
                         );
                     }
-                    let Some(resolved) = (match resolve_pcurve_uses(
+                    let Some((resolved, mut pcurve_traversal)) = (match resolve_pcurve_uses(
                         ir,
                         pcurves,
                         &SurfaceSupport {
@@ -695,6 +707,7 @@ fn stage_brep_body<'a, 'entry>(
                             start: expected_start,
                             end: expected_end,
                             tolerance: shared.tolerance,
+                            allow_reversed: *sense == Sense::Reversed,
                         },
                         ctx,
                         pcurve_indexes,
@@ -829,11 +842,34 @@ fn stage_brep_body<'a, 'entry>(
                         edge_ids.insert(edge_key, id.clone());
                         id
                     };
+                    if *sense == Sense::Reversed
+                        && expected_start.distance(expected_end) <= shared.tolerance
+                        && resolved.len() == 1
+                    {
+                        if let Some(edge_record) = candidate
+                            .geometry()
+                            .edges
+                            .iter()
+                            .find(|edge| edge.id == edge_id)
+                        {
+                            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                            if super::trimming::closed_pcurve_direction(
+                                edge_record,
+                                &model_index,
+                                &surface_id,
+                                &resolved,
+                                ctx,
+                            )? == Some(Sense::Forward)
+                            {
+                                pcurve_traversal = Sense::Reversed;
+                            }
+                        }
+                    }
                     let projected = match project_pcurve_uses(
                         &mut candidate,
                         pcurves,
                         resolved,
-                        face_sense,
+                        compose_sense(face_sense, pcurve_traversal),
                         Some(shared.tolerance),
                         &shell_stem.child(loop_sequence).slot(use_index),
                         ctx,

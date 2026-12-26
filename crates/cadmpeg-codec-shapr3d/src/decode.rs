@@ -16,8 +16,10 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::bodies;
 use crate::container::{self, insert_attribute, OpenedSource, WORKSPACE_MEMBER};
 use crate::dialect;
+use crate::history;
 use crate::items;
 use crate::loss::Shapr3dLossCode;
+use crate::names::{self, CallTable, HistoryNameTable};
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
 
@@ -89,11 +91,31 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 Ok((db, summary)) => {
                     record_workspace_metadata(&summary, &mut attributes, &mut declared);
                     let mut scan_capped = summary.scan_capped;
+                    let mut shared_names: Option<HistoryNameTable> = None;
+                    let mut shared_calls: Option<CallTable> = None;
+                    let mut calls_loaded = false;
                     let mut body_sources = Vec::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
+                        calls_loaded = true;
+                        shared_calls = match names::read_calls(&db) {
+                            Ok(table) => {
+                                scan_capped |= table.scan_capped;
+                                Some(table)
+                            }
+                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                return Err(error);
+                            }
+                            Err(error) => {
+                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                                    "`workspace` item metadata could not be read: {error}"
+                                )));
+                                None
+                            }
+                        };
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
+                            shared_calls.as_ref(),
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -113,11 +135,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         }
                     }
                     if ctx.depth().scope().holds(ArenaClass::Model) {
-                        match items::read_workspace_items(&db, &summary.settings) {
-                            Ok(ws_items) => {
-                                scan_capped |= ws_items.scan_capped;
-                                items::apply_to_ir(&ws_items, &body_sources, &mut ir, &mut losses)?;
-                            }
+                        let loaded_names = match HistoryNameTable::load(&db) {
+                            Ok(table) => Some(table),
                             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                                 return Err(error);
                             }
@@ -125,23 +144,85 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                                     "`workspace` item metadata could not be read: {error}"
                                 )));
+                                None
                             }
+                        };
+                        if let (Some(names), Some(calls)) =
+                            (loaded_names.as_ref(), shared_calls.as_ref())
+                        {
+                            match items::read_workspace_items_with_history(
+                                &db,
+                                &summary.settings,
+                                names,
+                                calls,
+                            ) {
+                                Ok(ws_items) => {
+                                    scan_capped |= ws_items.scan_capped;
+                                    items::apply_to_ir(
+                                        &ws_items,
+                                        &body_sources,
+                                        &mut ir,
+                                        &mut losses,
+                                    )?;
+                                }
+                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                    return Err(error);
+                                }
+                                Err(error) => {
+                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                        format!(
+                                            "`workspace` item metadata could not be read: {error}"
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                        shared_names = loaded_names;
+                    }
+                    if summary.has_history_tables {
+                        if ctx.depth().scope().holds(ArenaClass::Design) {
+                            let loaded = if db.has_table("HistoryTreeNodes") {
+                                if shared_names.is_none() {
+                                    shared_names = Some(HistoryNameTable::load(&db)?);
+                                }
+                                if !calls_loaded {
+                                    shared_calls = match names::read_calls(&db) {
+                                        Ok(table) => Some(table),
+                                        Err(
+                                            error @ (CodecError::ResourceLimit(_)
+                                            | CodecError::Io(_)),
+                                        ) => return Err(error),
+                                        Err(_) => None,
+                                    };
+                                }
+                                if let Some(names) = shared_names.as_ref() {
+                                    history::decode_into(
+                                        &db,
+                                        &summary.settings,
+                                        names,
+                                        shared_calls.as_ref(),
+                                        &mut ir,
+                                        &mut losses,
+                                    )?
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if !loaded {
+                                losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                                    "workspace carries history tables without a HistoryTreeNodes table",
+                                ));
+                            }
+                        } else {
+                            holds_design = true;
                         }
                     }
                     if scan_capped {
                         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                             "SQLite catalog or table scan reached its work bound; output may be incomplete",
                         ));
-                    }
-                    if summary.has_history_tables {
-                        if ctx.depth().scope().holds(ArenaClass::Design) {
-                            losses.push(
-                                Shapr3dLossCode::HistoryPending
-                                    .note("Shapr3D parametric history decoding is pending"),
-                            );
-                        } else {
-                            holds_design = true;
-                        }
                     }
                     let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
                         || db.has_table("ConstructionGeometryLines");

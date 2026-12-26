@@ -17,6 +17,7 @@ mod bodies;
 mod container;
 mod decode;
 mod dialect;
+mod history;
 mod items;
 mod loss;
 mod material;

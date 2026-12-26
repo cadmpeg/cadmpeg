@@ -40,12 +40,11 @@ const NAME_REF_KEYS: &[&str] = &[
     "wrappedName",
 ];
 
-const BODY_QUALIFIER: i64 = 4;
+pub(crate) const BODY_QUALIFIER: i64 = 4;
 const IDENTITY_TOL: f64 = 1e-12;
 const RIGID_ROW_TOL: f64 = 1e-9;
 const ORTHO_TOL: f64 = 1e-5;
 const DET_TOL: f64 = 1e-5;
-#[cfg(test)]
 pub(crate) const SELF_TAG_LEGACY: i64 = 2_147_483_647;
 pub(crate) const SELF_TAG_MODERN: i64 = 0;
 const DELETED_MARK: i64 = -1;
@@ -513,13 +512,10 @@ pub(crate) struct PlaneFrame {
 /// One partition record from `ModelerEffects` or 3-slot `PersistedCalls`.
 #[derive(Debug, Clone)]
 pub(crate) struct LegacyEffectEntry {
-    #[cfg(test)]
     pub(crate) partition_id: i64,
-    #[cfg(test)]
     pub(crate) mark: i64,
-    #[cfg(test)]
+    pub(crate) consumed: bool,
     pub(crate) tags: Vec<i64>,
-    #[cfg(test)]
     pub(crate) name_ids: Vec<i64>,
 }
 
@@ -530,9 +526,7 @@ pub(crate) struct CallTouched {
     pub(crate) state: TouchState,
     pub(crate) own_body_name: Option<i64>,
     pub(crate) joined_tags: Vec<i64>,
-    #[cfg(test)]
     pub(crate) tags: Vec<i64>,
-    #[cfg(test)]
     pub(crate) name_ids: Vec<i64>,
 }
 
@@ -567,6 +561,7 @@ pub(crate) struct CallRecord {
     pub(crate) slot1_frame: Option<PlaneFrame>,
     pub(crate) frames: Vec<PlaneFrame>,
     pub(crate) partitions: Vec<(i64, i64)>,
+    pub(crate) partition_states: Vec<(i64, TouchState)>,
     pub(crate) record_first_names: Vec<(i64, i64)>,
     pub(crate) record_entries: Vec<LegacyEffectEntry>,
     pub(crate) touched: Vec<CallTouched>,
@@ -924,6 +919,23 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                 parse_frames(inner.first(), &mut rec.frames);
                 let entries = inner.get(1).and_then(MsgPackValue::as_array).unwrap_or(&[]);
                 let tags = inner.get(2).and_then(MsgPackValue::as_array).unwrap_or(&[]);
+                for entry in entries.iter().filter_map(MsgPackValue::as_array) {
+                    let Some(pid) = entry.first().and_then(MsgPackValue::as_i64) else {
+                        continue;
+                    };
+                    let detail = opt_true_payload(entry.get(1)).and_then(MsgPackValue::as_array);
+                    let state = match detail
+                        .and_then(|d| d.get(1))
+                        .and_then(MsgPackValue::as_array)
+                        .and_then(|a| a.first())
+                        .and_then(MsgPackValue::as_bool)
+                    {
+                        Some(true) => TouchState::Changed,
+                        Some(false) => TouchState::UsedUp,
+                        None => TouchState::Kept,
+                    };
+                    rec.partition_states.push((pid, state));
+                }
                 let tag_by_index: BTreeMap<i64, i64> = tags
                     .iter()
                     .filter_map(MsgPackValue::as_array)
@@ -997,9 +1009,7 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                         state,
                         own_body_name,
                         joined_tags,
-                        #[cfg(test)]
                         tags: d_tags,
-                        #[cfg(test)]
                         name_ids: d_names,
                     });
                 }
@@ -1151,10 +1161,6 @@ fn parse_legacy_effect_slots(
             let Some(&(pid, mark)) = partitions.get(idx) else {
                 continue;
             };
-            #[cfg(not(test))]
-            // discarded-value: LegacyEffectEntry.mark is retained only in test builds until history reads it
-            let _ = mark;
-            #[cfg(test)]
             let tags: Vec<i64> = entry
                 .get(3)
                 .and_then(MsgPackValue::as_array)
@@ -1168,14 +1174,17 @@ fn parse_legacy_effect_slots(
             if let Some(&first_name) = name_ids.first() {
                 first_names.push((pid, first_name));
             }
+            let consumed = entry
+                .get(2)
+                .and_then(MsgPackValue::as_array)
+                .and_then(|a| a.first())
+                .and_then(MsgPackValue::as_bool)
+                == Some(false);
             record_entries.push(LegacyEffectEntry {
-                #[cfg(test)]
                 partition_id: pid,
-                #[cfg(test)]
                 mark,
-                #[cfg(test)]
+                consumed,
                 tags,
-                #[cfg(test)]
                 name_ids,
             });
         }
@@ -1190,6 +1199,7 @@ fn empty_record(key: CallKey, op_name: Option<String>, kind: CallKind) -> CallRe
         slot1_frame: None,
         frames: Vec::new(),
         partitions: Vec::new(),
+        partition_states: Vec::new(),
         record_first_names: Vec::new(),
         record_entries: Vec::new(),
         touched: Vec::new(),

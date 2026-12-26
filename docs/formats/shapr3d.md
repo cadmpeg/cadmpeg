@@ -100,16 +100,39 @@ Two layouts exist:
 - `StandaloneConstraintPoints(PointID, SketchID, Data, Type)` stores standalone point records (`Data = {"x", "y"}` in meters); entries at `(0, 0)` reference the sketch plane origin.
 - `Symbols(SymbolID, SketchID, Data)` stores compound sketch symbols (for example rectangle symbols with `type: 0`, `lines`, `center: {"id", "x", "y"}`, `subtype`). The `center.id` point is a valid reference target for coincidences and constraints.
 - `Constraints(ConstraintID, SketchID, Data, IsBroken)` stores JSON objects discriminated by integer `type`. Settled type numbers:
+  - Type `0`: Angle between lines (`curve1`, `curve2`, `p1End`, `p2End`, optional `hasShared`, `angle` in radians). `p1End`/`p2End` select the direction pointing inward from the start (`false`) or end (`true`); the angle is measured counterclockwise from the first selected direction to the second.
+  - Type `1`: Arc radius (`arc`, `radius` in meters).
   - Type `2`: Circle radius (`circle`, `radius` in meters).
   - Type `3`: Point-to-point distance (`point1`, `point2`, `distance` in meters, `distanceType = 2` for Euclidean aligned distance).
+  - Type `4`: Point-to-line distance (`point`, `line`, `distance` in meters).
   - Type `5`: Point on curve (`point`, `curve`, optional `curveParam`).
   - Type `6`: Parallel lines (`line1`, `line2`).
   - Type `7`: Perpendicular lines (`line1`, `line2`).
   - Type `8`: Horizontal/vertical line (`line`, `axis`: `0` horizontal, `1` vertical).
+  - Type `9`: Equal length lines (`line1`, `line2`).
+  - Type `11`: Tangent (`curve1`, `curve2`, optional `curveParam1`/`curveParam2` endpoint parameters `0.0`/`1.0`, or optional `sharedPoint1`/`sharedPoint2` endpoint identifiers).
   - Type `12`: Midpoint (`line`, `point`).
   - Type `16`: Line-to-line distance (`line1`, `line2`, `distance` in meters).
   - Type `17`: Arc sweep angle (`arc`, `angle` in radians, counterclockwise).
-  - Type `21`: Unified radius (`curve`, `radius` in meters).
+  - Type `21`: Unified radius for circles and arcs (`curve`, `radius` in meters).
+- Legacy typed constraint tables (present alongside `SketchCurves.CurveType`, sharing `ConstraintPoints`):
+  - `ConstraintAngleBetweenCurves(ConstraintID, SketchID, CurveID1, CurveID2, PointOfCurve1IsEndPoint, PointOfCurve2IsEndPoint, Angle)` (angle in radians; matches JSON type `0`).
+  - `ConstraintArcRadius(ConstraintID, SketchID, ArcID, Radius)` and `ConstraintCircleRadius(ConstraintID, SketchID, CircleID, Radius)` (radius in meters; match JSON types `1`, `2`, `21`).
+  - `ConstraintDistanceBetweenPointAndLine(ConstraintID, SketchID, LineID, PointID, Distance)` (matches JSON type `4`).
+  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance).
+  - `ConstraintEqualLengthLines(ConstraintID, SketchID, Line1ID, Line2ID)` (matches JSON type `9`).
+  - `ConstraintHorizontalOrVerticalLine(ConstraintID, SketchID, LineID, Type)` (`0` horizontal, `1` vertical; matches JSON type `8`).
+  - `ConstraintMidpointOnLine(ConstraintID, SketchID, LineID, PointID)` (matches JSON type `12`).
+  - `ConstraintParallelLine(ConstraintID, SketchID, Line1ID, Line2ID)` and `ConstraintPerpendicularLine(ConstraintID, SketchID, Line1ID, Line2ID)` (match JSON types `6`, `7`).
+  - `ConstraintPointOnArc(ConstraintID, SketchID, CircleID, PointID)` (the arc foreign-key column is named `CircleID`), `ConstraintPointOnCircle`, `ConstraintPointOnLine`, and `ConstraintPointOnSpline` (match JSON type `5`).
+  - `ConstraintTangentArcOrCircle`, `ConstraintTangentLineAndArcOrCircle`, `ConstraintTangentLineAndLine`, and `ConstraintTangentSplineOnCurve(ConstraintID, SketchID, Curve1ID, Curve2ID, PointID)` (match JSON type `11`).
+  - `ConstraintConcentricCirclesOrArcs`, `ConstraintEqualRadiusCirclesOrArcs`, `ConstraintSymmetryArcOrCircle`, `ConstraintSymmetryLineLine`, and `ConstraintSymmetryPointPoint` are retained as native sketch relations.
+  - `ConstraintParameters` stores cached solver parameter values (referenced by `SketchArcs.{RadiusID,StartAngleID,EndAngleID}`), and `ConstraintVisuals` stores display label offsets `(LabelOffsetX, LabelOffsetY)`.
+- Auxiliary sketch tables:
+  - `ConstraintVisualMementos(ConstraintID, SketchID, Data)` stores display label offsets (`offsetX`, `offsetY`, optional `offsetRelativeTo`).
+  - `HistorySketchConstraints` carries constraint descriptors (including parametric `expressionNodeID` links); `HistorySketchDescriptorOrder` stores descriptor order; `HistorySketchPointCoincidences` stores coincidence descriptors; `SketchPatternCurveTracking` tracks patterned curves against their constraint descriptor.
+  - `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`, `MaterializedCurveNameToCurveID`, `MaterializedPointNameToPointID`, `MissingReferenceNamesToCurves`, `BrokenCurveIDToSourceName`, and `SketchCurveSuccessors` store persistent-name, external-anchor, and curve-lineage references for parametric history.
+  - `SketchCurveProperties` and `ConstraintsToMissingReferencePoints` define optional extension tables.
 
 ### 3.4 Legacy construction geometry
 
@@ -197,3 +220,108 @@ In `Shapes`, `ShapeName`, `Hidden`, and `ShapeGroupID` are optional schema colum
 ### 4.7 Display units
 
 In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in metres). Newer workspaces leave `Settings.UISerialization` empty or absent.
+
+## 5. Modeling history (`HistoryTreeNodes`)
+
+`HistoryTreeNodes` stores `(HistoryTreeNodeID, HistoryTreeNodeType, Properties)`. Each workspace uses one encoding for `Properties`: UTF-8 JSON when the payload starts with `{`, or MessagePack otherwise.
+
+Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers.
+
+### 5.1 Node types
+
+| Type | Role | JSON `Properties` | MessagePack `Properties` |
+| ---: | --- | --- | --- |
+| `0` | Root list | `{"children":[ids]}` | `[[ids]]` or `["<root>",[ids]]` |
+| `1` | Nested node list | `{"children":[ids]}` | `[[ids]]` |
+| `2` | Step or expression op | `{"version":i,"stepName":s,"functionName":s,"parameters":[ids]}` | `[ver, stepName, opName, [ids]]` or `[ver1, ver2, stepName, opName, [ids]]` |
+| `3` | Literal value | `{"literalValue":"<base64>"}` | `[[[tag, payload]]]` or `[[[0]]]` |
+| `4` | Variable definition | — | `[name, kind, valueNodeId]` |
+| `5` | Variable reference | — | `[name]` |
+| `6` | Expression wrapper | — | `[kind, targetNodeId]` |
+
+Type-`0` children contain both modeling steps (`type 2`) and variable definitions (`type 4`). Type-`1` children hold type-`6` wrappers inside `MaterializeSketchPlane`.
+
+### 5.2 Literal value tags
+
+JSON literals decode from RFC 4648 base64 into a little-endian `u32` tag followed by its payload. Floating-point lengths are in metres and angles are in radians.
+
+| Tag | Meaning | Payload |
+| ---: | --- | --- |
+| `0` | List | `u64` count, then `count` nested literals |
+| `1` | Boolean | `u8` (`0` or `1`) |
+| `3` | Floating-point value | `f64` (metres, radians, or dimensionless by slot) |
+| `4` | Integer | `i32` |
+| `5` | Topology name reference | `u64` (`HistoryNames.NameID`) |
+| `6` | Unset | empty |
+| `7` | Sketch reference | `u64` (`SketchControllers.SketchID`) |
+| `8` | 3D vector or position | three `f64` values (metres) |
+| `9` | Imported body reference | `u64` (`HistoryImportedBodies.ImportedBodyID`) |
+| `10` | Map | `u64` count, then `count` pairs of (`u64` byte length, UTF-8 key, nested literal) |
+
+MessagePack literals wrap each value as `[[[tag, payload]]]` at node root and `[[tag, payload]]` inside list and map containers.
+
+| Tag | Meaning | Payload |
+| ---: | --- | --- |
+| `0` | Unset | none |
+| `1` | Boolean | `bool` |
+| `2` | Integer | signed integer |
+| `3` | Floating-point value | untyped `f64` (earlier schema revisions) |
+| `4` | Map | flat array `[key, [[val]], ...]` |
+| `5` | 3D vector or position | `[x, y, z]` (metres) |
+| `6` | Plane frame | `[origin, normal, u]` (metres) |
+| `7` | Topology name reference | `u64` (`HistoryNames.NameID`) |
+| `9` | List | array of wrapped literals `[[tag, ...]]` |
+| `10` | Sketch reference | `u64` (`SketchControllers.SketchID`) |
+| `11` | Imported body reference | `u64` (`HistoryImportedBodies.ImportedBodyID`) |
+| `12` | Quantity | `[[kind, power], f64]` where `(0, 0)` is dimensionless, `(1, 1)` is metres, and `(2, 1)` is radians |
+
+### 5.3 Core modeling operation layouts
+
+- **`MaterializeSketchPlane` (`3` or `4` parameters):** `p[0]` is `SketchID`; `p[1]` is the support plane (`Unset` or `NameID`); `p[2]` is a type-`1` node carrying constraint expression wrappers; optional `p[3]` lists projected or referenced topology names.
+- **`Extrude` (`8`, `10`, `14`, or `15` parameters):** `p[0]` is the profile name list (type-`3` profiles carry `fins` and optional `finsOfInnerLoops`); `p[1]` is signed distance (metres, variable reference, or expression node); `p[2]` is draft angle (radians); `p[3]` is an optional context body list; `p[4]` is an integer flag; `p[5]` is the operation mode (`0` new body, `1` union, `3` subtract); `p[6]` is the target body name list. The `10`-parameter and larger layouts add `p[8]` (`bool`) and `p[9]` (`i32` symmetric flag, where `1` applies `p[1]` on each side). The `14`- and `15`-parameter layouts add `p[10]` (origin/limit mode: `0` from profile plane, `1` start offset in `p[11]`, `2` to-face target in `p[12]`), `p[13]` (length), and optional `p[14]` (`Unset`).
+- **`MaterializeImportedBodies` (`1` parameter):** `p[0]` lists `ImportedBodyID` values.
+- **`Delete` (`1` parameter):** `p[0]` lists target `NameID` values (bodies, faces, or edges).
+- **`Transform` (`6` parameters):** `p[0]` lists bodies, `p[1]` lists faces, `p[2]` lists edges, `p[3]` is the start frame map, `p[4]` is the end frame map, and `p[5]` is the `copy` boolean.
+
+### 5.4 Expression operations
+
+Type-`2` expression nodes appear in parameter slots and inside type-`6` wrappers:
+
+- `ArithmeticBinaryOperation`: `p[0]` operator code (`0` add, `1` subtract, `2` multiply, `3` divide), `p[1]` left operand, `p[2]` right operand.
+- `ArithmeticNegate`: `p[0]` operand.
+- `ApplyUnit`: `p[0]` dimensionless operand, `p[1]` unit code (`0` millimetres).
+
+### 5.5 Topology name resolution (`HistoryNames` and cached calls)
+
+`HistoryNames` stores `(NameID, Type, Data)` (with optional `Version`). Duplicate `(Type, Data)` rows canonicalize to the lowest `NameID`. Call records in `PersistedCalls` (three-, five-, and six-slot layouts) and `ModelerEffects` pair parallel `tags` and `name_ids` arrays with `PartitionID` entries and record partition lineage (`UsedUp` or `mark == -1` to `Changed` or `mark >= 0`).
+
+- Type `19` (`wrappedName`) and type `18` (`nameToAnchor`) unwrap in a loop before lookup.
+- Parasolid `FACE`, `EDGE`, `LOOP`, `VERTEX`, and `POINT` records carry a 32-bit big-endian `node_id` at byte offset `4`. That `node_id` matches `HistoryNames` type `11` (`{bodyID, identifier}`) and cached call tags directly. Self-tags `0` (five- and six-slot `PersistedCalls`) and `2147483647` (`ModelerEffects` and three-slot `PersistedCalls`) refer to the partition body itself.
+- Type `0` (`qualifier == 4`) and type `1` (`callKeyPrefix`, `qualifier == 4`) identify step-created bodies. Type `5`, `6`, and `13` group `originals` for bodies, faces, and vertices.
+- Type `7` (`neighborFaceOriginals0`, `neighborFaceOriginals1`, `originals`) identifies an edge by the unique edge shared across the two adjacent faces through `Loop` and `Fin` incidence on common active partitions.
+- Type `16` encodes built-in principal planes (`3` XY with normal `(0, 0, 1)`, `4` XZ with normal `(0, 1, 0)`, `5` YZ with normal `(1, 0, 0)`) and principal axes (`0`, `1`, `2`).
+- Weak names (types `8`, `9`, `10`, and `20`) carry centroid fallback data and are never matched by position or size; unresolved or ambiguous targets stay native picks with `Unresolved` resolution and `shapr3d:history.reference-unresolved`.
+
+### 5.6 Face, edge, body, boolean, pattern, and datum operation layouts
+
+Lengths are in metres and angles are in radians; MessagePack tag `3` encodes untyped floats in earlier revisions and tag `12` encodes unit-tagged quantities in newer revisions.
+
+- **`OffsetFace` (`2` or `5` parameters):** `p[0]` face name list; `p[1]` signed distance (metres). Five-parameter MessagePack steps add `p[2]` mode (`0` direct offset, non-zero modes retained in `native_options`), `p[3]` integer flag, and `p[4]` reference face name list.
+- **`Fillet` (`8` or `9` parameters):** `p[0]` edge or face/body boundary name list; `p[1]` and `p[2]` integer flags; `p[3]` radius (metres); `p[4]` unset or option; `p[5]` integer flag; `p[6]` and `p[7]` booleans; optional `p[8]` integer flag. Non-edge targets stay in the edge fillet set with `shapr3d:history.option-partial`.
+- **`Chamfer` (`6` or `7` parameters):** `p[0]` edge name list; `p[1]` and `p[2]` reference face names; `p[3]` first distance (metres); `p[4]` unset or second distance (metres); `p[5]` equal-distance boolean; optional `p[6]` integer flag.
+- **`Shell` (`2` parameters):** `p[0]` open face name list; `p[1]` signed wall thickness (metres). Positive thickness maps to `Outside` and negative to `Inside` with `shapr3d:history.option-partial`.
+- **`CreateCGPlaneWithFaceOffset` (`3` parameters):** `p[0]` reference face or principal plane; `p[1]` offset (metres); `p[2]` display size (metres).
+- **`CreateCGPlaneWithMidPlane` (`3` parameters):** `p[0]` and `p[1]` reference faces or planes; `p[2]` display size (metres).
+- **`Align` (`5` parameters):** `p[0]` body name list; `p[1]` source frame map; `p[2]` target frame map; `p[3]` and `p[4]` optional options or fallback frame maps.
+- **`Rotate` (`6` or `7` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` edges; `p[3]` axis name; `p[4]` angle (radians); `p[5]` copy flag; optional `p[6]` extra name list.
+- **`Loft` (`8` parameters):** `p[0]` profile name list; `p[1]` closed flag; `p[2]` guide list; `p[3]` seam/vertex alignment map; `p[4..7]` start and end mode integers and weights.
+- **`Boolean` (`7` parameters):** `p[0]` target bodies; `p[1]` tool bodies; `p[2]` operation code (`0` join/union with `p[3..6] = [false, false, false, true]`; other codes retained as `BooleanOp::Native` with `shapr3d:history.option-partial`); `p[3..6]` boolean flags.
+- **`Union` (`8` parameters):** `p[0]` targets; `p[1]` tools; `p[2..5]` boolean flags; `p[6]` combined operand list used when `p[0]` and `p[1]` are empty; `p[7]` boolean flag.
+- **`Subtract` (`6` parameters):** `p[0]` targets; `p[1]` tools; `p[2..5]` boolean flags.
+- **`Split` (`3` parameters):** `p[0]` target bodies; `p[1]` tool bodies, planes, or faces; `p[2]` keep-tools flag.
+- **`Revolve` (`4` parameters):** `p[0]` profile list; `p[1]` axis name; `p[2]` angle (radians); `p[3]` offset (metres).
+- **`Scale` (`9` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` edges; `p[3]` center frame map; `p[4..6]` axis scale factors; `p[7]` uniform flag; `p[8]` copy flag.
+- **`LinearPattern` (`15` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` center map; three axis runs of four slots starting at `p[3]` (`direction`, `mode`, `count`, `spacing` in metres).
+- **`Sweep` (`2` parameters):** `p[0]` profile list; `p[1]` path list.
+- **`Mirror` (`5` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` mirror plane name; `p[3]` keep-original flag; `p[4]` extra name list.
+- **`ProjectEdge` (`2` parameters):** `p[0]` source edge list; `p[1]` target sketch or plane list.

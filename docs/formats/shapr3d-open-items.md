@@ -10,21 +10,71 @@
 
 **Need.** Produce a large partition that spans multiple `ChunkIndex` rows in `BodyRevisionBlocks` and `BodyRevisionDeltas` and verify chunk concatenation order.
 
-### SH-02. MessagePack schemas for `HistoryTreeNodes` and `PersistedCalls`
+### SH-02. Cached call records and remaining history operations
 
-**Question.** What MessagePack record types and field positions encode feature operations, operands, parameters, suppression state, and persistent topology names in `HistoryTreeNodes`, `PersistedCalls`, and `HistoryNames`?
+**Question.** What are the complete operand layouts of remaining modeling operations, `HistoryTreeNodeType` `7`, and cached call record slots in `PersistedCalls` and `ModelerEffects`?
 
-**Known.** `HistoryTreeNodes` rows carry `(NodeID, Type, Data)` where `Data` is a MessagePack array. The root node carries `<root>` followed by child node identifiers, and operation nodes carry display labels and operation names such as `MaterializeSketchPlane`. `Settings` stores `HistorySuppressedNodes` as JSON (`{"nodes":[...]}`).
+**Known.** `HistoryTreeNodes(HistoryTreeNodeID, HistoryTreeNodeType, Properties)` uses JSON or MessagePack payloads, DFS pre-order traversal from the type-`0` root, typed literal tags, `Settings.HistorySuppressedNodes`, and core operation layouts documented in `docs/formats/shapr3d.md` §5.
 
-**Need.** Build a part with one sketch and one extrude, save, then vary one dimension and add a fillet, saving after each edit. Compare the MessagePack arrays in `HistoryTreeNodes` and `PersistedCalls` across edits to establish node type tags and operand layouts.
+**Need.** Build a part using history groups, construction planes and axes, circular patterns, holes, ribs, and threads, saving after each step, and inspect `HistoryTreeNodes`, `HistoryNames`, and `PersistedCalls`.
 
-### SH-03. Unsettled sketch constraint types, auxiliary sketch tables, and legacy constraint tables
+## Temporary slice open items
 
-**Question.** What exact operand rules, sign conventions, and semantics govern JSON constraint types `0`, `1`, `4`, `9`, `10`, `11`, `13`, `18`, `19`, `22`, `30`, and any other type numbers, non-aligned `distanceType` values (`0`, `1`) on type `3`, periodic type-`3` NURBS unrolling, driven-dimension or expression fields, `HistorySketch*` / `HistoryManagedSketch*` / `ConstraintVisualMementos` / `SketchCurveSuccessors` / `SketchCurveProperties` payloads, and legacy schema typed `Constraint*` tables?
+### SH-history-1. Extrude mode `3`, start-offset sign, and `p[3]`/`p[4]`
 
-**Known.** `SketchControllers` plane frames, JSON curve types `0`–`5`, legacy typed curve tables, `ConstraintPointProperties` coincidence groups and `locked` point IDs, `StandaloneConstraintPoints` origin entries, `Symbols.Data.center` points, and JSON constraint types `2`, `3` (`distanceType = 2`), `5`, `6`, `7`, `8`, `12`, `16`, `17`, and `21` are recorded in `shapr3d.md` §3. Type `10` holds `(arc1, arc2, circle1, circle2)` matching equal radius rather than concentricity. Type `13` holds `(line1, line2, axis)` matching line-line symmetry. Type `18` and `19` hold `(ellipse, radius)` matching ellipse `majorRadius` and `minorRadius`. Type `22` holds `(elements, xAmount, xMeasureType, yAmount, yMeasureType)`. Type `30` holds `(offsetPairing, offsetDistance, signFlipFlags, helpPoints)`.
+**Question.** Is `Extrude` mode `p[5] == 3` always subtract or an automatic union/subtract mode, and what exact meanings do `p[3]`/`p[4]`/`p[13]`/`p[14]` carry?
 
-**Need.** Build sketches exercising each remaining constraint type (angle with reversed endpoints, point-to-line distance, equal lines/radii, tangent with shared points, symmetric points/lines, ellipse radii, rectangular/circular patterns, offsets, horizontal/vertical point-to-point distances, periodic splines, and driven or expression-bound dimensions), save after each edit, and compare `Constraints`, `ConstraintPointProperties`, and `HistorySketch*` tables.
+**Known.** Mode `0` creates a new body even when `p[6]` is non-empty, mode `1` joins onto `p[6]`, and mode `3` subtracts in inspected geometry. In `14`-parameter extrudes, `p[9] == 1` applies `p[1]` symmetrically on each side, `p[10] == 1` carries a signed start offset in `p[11]` from the sketch plane, and `p[10] == 2` carries a target face name in `p[12]`.
+
+**Need.** Save a part containing one explicit union extrude, one explicit subtract extrude, one automatic extrude pushed both outward and inward, one intersect extrude, one symmetric extrude, one offset-start extrude, and one to-face extrude, then compare `HistoryTreeNodes` parameter slots and resulting body volumes.
+
+### SH-history-2. Expression AST operators and variable kinds
+
+**Question.** Which additional expression operators, unit codes in `ApplyUnit`, and `kind` values on type-`4` variable definitions exist beyond `ArithmeticBinaryOperation` (`0..3`), `ArithmeticNegate`, `ApplyUnit` (`0` = mm), and variable kinds `1` and `2`?
+
+**Known.** Root type-`4` nodes hold `[name, kind, valueNodeId]`. Type-`5` nodes hold `[name]`. Type-`6` nodes hold `[kind, targetNodeId]`.
+
+**Need.** Save a part with variables in length, angle, and dimensionless units using trigonometric, power, and unit-conversion expressions, then inspect the resulting type-`2` and type-`4` nodes.
+
+### SH-history-3. Transform frame centers derived from topology
+
+**Question.** How does `Transform` encode `center.type == 12` (`topologiesArray`) and non-axis `referenceDirection` entries into a concrete transformation matrix?
+
+**Known.** `Transform` stores start and end frame maps in `p[3]` and `p[4]` and a `copy` boolean in `p[5]`. Literal frames carry `center.position`, `axis.coordinates`, and `referenceDirection.coordinates` in metres.
+
+**Need.** Save a part that translates and rotates a body using the default pivot centroid and an explicit edge pivot, then compare `p[3]`, `p[4]`, and the body placement before and after the step.
+
+### SH-refs-1. `Boolean` modes `1` and `2`
+
+**Question.** What exact boolean operations correspond to `Boolean` `p[2] == 1` and `p[2] == 2` and the trailing flag tuple `p[3..6]`?
+
+**Known.** `Boolean` `p[2] == 0` with `p[3..6] = [false, false, false, true]` merges target and tool bodies with summed volume (`BooleanOp::Join`, `ToolDisposition::Consumed`). Mode `1` with `[false, true, true, true]` was observed producing three disjoint output regions approximating `A \ B`, `A ∩ B`, and `B \ A`. Mode `2` lacks full input-volume verification.
+
+**Need.** Save a part containing explicit subtract, intersect, keep-tools, and partition-style boolean steps, then compare `p[2..6]` against input and output body volumes.
+
+### SH-refs-2. `OffsetFace` modes and `Shell` wall-side sign
+
+**Question.** What exact behaviors do non-zero `(p[2], p[3])` combinations in five-parameter `OffsetFace` steps select, and which sign of `Shell` thickness adds material outside versus inside the selected body?
+
+**Known.** Five-parameter `OffsetFace` steps carry integer mode and flag values in `p[2]` and `p[3]` and an optional reference face list in `p[4]`; non-zero combinations occur beyond direct offset (`0, 0`) and reference-face distance (`1, 3`). `Shell` stores a signed thickness in metres in `p[1]`; positive values currently map to `Outside` and negative values to `Inside` with `shapr3d:history.option-partial`.
+
+**Need.** Save one cube with outward and inward face offsets, reference-distance offsets, and inward and outward shells, then compare `HistoryTreeNodes` parameters and resulting face positions and wall volumes.
+
+### SH-refs-3. Low-sample history operations and principal axis codes
+
+**Question.** Do `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, `CreateCGPlaneWithMidPlane`, `ProjectEdge`, and `HistoryNames` type-`16` axis codes `0`, `1`, and `2` keep stable layouts across schema versions?
+
+**Known.** Each operation has a consistent decoded layout in observed workspaces and maps to a typed CADIR feature carrying `shapr3d:history.option-partial` until observed across at least three design groups.
+
+**Need.** Save parts using each operation across multiple schema revisions and verify every parameter slot, option flag, and principal axis orientation against resulting geometry.
+
+### SH-03. Unsettled sketch constraint types and auxiliary sketch tables
+
+**Question.** What exact operand rules, sign conventions, and semantics govern JSON constraint types `10`, `13`, `15`, `18`, `19`, `22`, `30`, and any other type numbers, non-aligned `distanceType` values (`0`, `1`) on type `3`, legacy `ConstraintConcentricCirclesOrArcs` / `ConstraintEqualRadiusCirclesOrArcs` / `ConstraintSymmetry*` tables, periodic type-`3` NURBS unrolling, parametric `expressionNodeID` bindings inside `HistorySketchConstraints`, and `HistorySketch*` / `HistoryManagedSketch*` / `SketchCurveSuccessors` / `SketchCurveProperties` payloads?
+
+**Known.** `SketchControllers` plane frames, JSON curve types `0`–`5`, legacy typed curve tables, `ConstraintPointProperties` coincidence groups and `locked` point IDs, `StandaloneConstraintPoints` origin entries, `Symbols.Data.center` points, JSON constraint types `0`, `1`, `2`, `3` (`distanceType = 2`), `4`, `5`, `6`, `7`, `8`, `9`, `11`, `12`, `16`, `17`, and `21`, and the corresponding legacy typed constraint tables are recorded in `shapr3d.md` §3. Type `10` holds `(arc1, arc2, circle1, circle2)` matching equal radius rather than concentricity. Type `13` holds `(line1, line2, axis)` matching line-line symmetry. Type `15` holds `(point1, point2, axis)` matching point-point symmetry across `axis`. Type `18` and `19` hold `(ellipse, radius)` matching ellipse `majorRadius` and `minorRadius`. Type `22` uses two schemas: `(seedCurves, seedCurvelessPoints, seedToCopyPairs, xAmount, xMeasureType, xNeighborDistance, xAxisDirection, yAmount, yMeasureType, yNeighborDistance, yAxisDirection)` and `(elements, xAmount, xMeasureType, yAmount, yMeasureType)` where `elements[]` optionally carries `transform.translation`. Type `30` holds `(offsetPairing, offsetDistance, signFlipFlags, helpPoints)`. `ConstraintVisualMementos` and legacy `ConstraintVisuals` hold dimension label offsets; `ConstraintParameters` holds cached solver parameters. `HistorySketchConstraints` carries `expressionNodeID` references linking parametric constraints to history expression nodes.
+
+**Need.** Build sketches exercising each remaining constraint type (horizontal/vertical point-to-point distances, concentricity, equal radii, point/line/circle symmetry, ellipse radii, rectangular/circular patterns covering both `MeasureType` modes, offsets with sign flips, periodic splines, and expression-bound dimensions), save after each edit, and compare `Constraints`, `ConstraintPointProperties`, and `HistorySketch*` tables.
 
 ### SH-04. Units, materials, colour space, and drawings
 
@@ -43,6 +93,14 @@
 **Known.** `CreateCGPlaneWithFaceOffset` stores three parameters: a face name identifier, an offset real literal in meters (`[12, [[1, 1], offset_m]]`), and a display size real literal in meters. `CreateCGPlaneWithMidPlane` stores two face name identifiers and a display size real literal in meters.
 
 **Need.** Build offset, mid-plane, angled, and three-point construction planes and axes, save after each addition, and compare `HistoryTreeNodes`, `HistoryNames`, `HistoryNameAnchoringPoints`, and `Metadata` records.
+
+### SH-old-1. Legacy `PlaceholderSketchCurves` and `ConstraintPoints.Type`
+
+**Question.** What semantics do `PlaceholderSketchCurves(CurveID, SketchID)` and non-zero `ConstraintPoints.Type` values (`1`, `2`) encode in legacy typed-table workspaces?
+
+**Known.** Rows in `PlaceholderSketchCurves` reference valid curve rows already stored in `SketchCurves`. `ConstraintPoints.Type` takes values `0`, `1`, and `2`, where `Type = 2` occurs on arc points, circle centers, and spline points and `Type = 1` occurs on a subset of line and circle endpoints.
+
+**Need.** Build a sketch in a legacy typed-table workspace with fixed points, projected references, arcs, and splines, and inspect `PlaceholderSketchCurves` and `ConstraintPoints.Type` across edits.
 
 ### SH-items-1. Split-body disambiguation and copy instantiation
 

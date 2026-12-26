@@ -55,6 +55,7 @@ use rmp::Marker;
 use crate::dialect;
 use crate::items::BodySourceRef;
 use crate::loss::Shapr3dLossCode;
+use crate::names::{CallKind, CallTable, TouchState};
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const METRES_TO_MM: f64 = 1000.0;
@@ -89,12 +90,13 @@ struct DecodeSink {
 pub(crate) fn decode_bodies(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
+    calls: Option<&CallTable>,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
     losses: &mut Vec<LossNote>,
 ) -> Result<BodyDecodeOutcome, CodecError> {
     let mut scan_capped = false;
-    let sources = collect_body_sources(ctx, db, losses, &mut scan_capped)?;
+    let sources = collect_body_sources(ctx, db, calls, losses, &mut scan_capped)?;
 
     let mut sink = DecodeSink {
         unknowns: Vec::new(),
@@ -133,14 +135,15 @@ pub(crate) fn decode_bodies(
 fn collect_body_sources(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
+    calls: Option<&CallTable>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
 ) -> Result<Vec<BodySource>, CodecError> {
     if db.table_has_rows("BodyRevisionBlocks")? {
-        return collect_chunked_revisions(ctx, db, losses, scan_capped);
+        return collect_chunked_revisions(ctx, db, calls, losses, scan_capped);
     }
     if db.table_has_rows("BodyRevisionPartitions")? {
-        return collect_single_partitions(ctx, db, losses, scan_capped);
+        return collect_single_partitions(ctx, db, calls, losses, scan_capped);
     }
     if db.table_has_rows("Shapes")? {
         return collect_shapes(db, losses, scan_capped);
@@ -154,6 +157,7 @@ fn collect_body_sources(
 fn collect_chunked_revisions(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
+    calls: Option<&CallTable>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
 ) -> Result<Vec<BodySource>, CodecError> {
@@ -230,7 +234,7 @@ fn collect_chunked_revisions(
         *scan_capped |= outcome == ScanOutcome::Capped;
     }
 
-    let removed = removed_partitions_from_calls(db)?;
+    let removed = removed_partitions(calls);
     let mut sources = Vec::new();
     for (pid, chunks) in stable_chunks {
         if removed.contains(&pid) {
@@ -317,6 +321,7 @@ fn assemble_chunks(
 fn collect_single_partitions(
     _ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
+    calls: Option<&CallTable>,
     losses: &mut Vec<LossNote>,
     scan_capped: &mut bool,
 ) -> Result<Vec<BodySource>, CodecError> {
@@ -370,7 +375,7 @@ fn collect_single_partitions(
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
 
-    let removed = removed_partitions_from_calls(db)?;
+    let removed = removed_partitions(calls);
     let mut sources = Vec::new();
     for (pid, entry) in rows {
         if removed.contains(&pid) {
@@ -1142,439 +1147,53 @@ fn apply_source_overrides(body: &mut Body, source: &BodySource) {
     }
 }
 
-type CallEntry = (i64, Vec<(i64, i64)>);
-
-fn removed_partitions_from_calls(db: &SqliteDb<'_>) -> Result<BTreeSet<i64>, CodecError> {
-    let (call_table, data_col, is_effects) = if db.table_has_rows("PersistedCalls")? {
-        ("PersistedCalls", "CallData", false)
-    } else if db.table_has_rows("ModelerEffects")? {
-        ("ModelerEffects", "Effects", true)
-    } else {
-        return Ok(BTreeSet::new());
+fn removed_partitions(calls: Option<&CallTable>) -> BTreeSet<i64> {
+    let Some(calls) = calls else {
+        return BTreeSet::new();
     };
-
-    let order = read_history_root_children(db)?;
-    if order.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-
-    let mut calls: BTreeMap<i64, Vec<CallEntry>> = BTreeMap::new();
-    db.scan_table(call_table, |row| {
-        let Some(key_bytes) = row.get_bytes("CallKey") else {
-            return Ok(());
-        };
-        let Some(data_bytes) = row.get_bytes(data_col) else {
-            return Ok(());
-        };
-        let Some((node_id, sub_index)) = decode_call_key(key_bytes) else {
-            return Ok(());
-        };
-        let outputs = decode_call_outputs(data_bytes, is_effects);
-        if !outputs.is_empty() {
-            calls.entry(node_id).or_default().push((sub_index, outputs));
-        }
-        Ok(())
-    })?;
-
     let mut removed = BTreeSet::new();
-    for node_id in order {
-        let Some(entries) = calls.get_mut(&node_id) else {
-            continue;
-        };
-        entries.sort_by_key(|(sub, _)| *sub);
-        for (_, outputs) in entries {
-            for &(pid, mark) in outputs.iter() {
-                if mark == -1 {
-                    removed.insert(pid);
-                } else {
-                    removed.remove(&pid);
-                }
-            }
-        }
-    }
-    Ok(removed)
-}
-
-fn read_history_root_children(db: &SqliteDb<'_>) -> Result<Vec<i64>, CodecError> {
-    let mut order = Vec::new();
-    if !db.table_has_rows("HistoryTreeNodes")? {
-        return Ok(order);
-    }
-    db.scan_table("HistoryTreeNodes", |row| {
-        if !order.is_empty() {
-            return Ok(());
-        }
-        if row.get_i64("HistoryTreeNodeType") != Some(0) {
-            return Ok(());
-        }
-        let Some(bytes) = row.get_bytes("Properties") else {
-            return Ok(());
-        };
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            if text.trim_start().starts_with('{') {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
-                    if let Some(arr) = val.get("children").and_then(serde_json::Value::as_array) {
-                        order.extend(arr.iter().filter_map(serde_json::Value::as_i64));
-                        return Ok(());
+    for rec in &calls.records {
+        match rec.kind {
+            CallKind::ModelerEffects => {
+                for &(pid, mark) in &rec.partitions {
+                    if mark == -1 {
+                        removed.insert(pid);
+                    } else {
+                        removed.remove(&pid);
                     }
                 }
             }
-        }
-        if let Some(MpValue::Array(items)) = decode_msgpack_value(bytes) {
-            if let Some(MpValue::Array(children)) = items.first() {
-                order.extend(children.iter().filter_map(MpValue::as_i64));
-            } else if let Some(MpValue::Array(children)) = items.get(1) {
-                order.extend(children.iter().filter_map(MpValue::as_i64));
-            } else {
-                order.extend(items.iter().filter_map(MpValue::as_i64));
-            }
-        }
-        Ok(())
-    })?;
-    Ok(order)
-}
-
-fn decode_call_key(bytes: &[u8]) -> Option<(i64, i64)> {
-    let MpValue::Array(items) = decode_msgpack_value(bytes)? else {
-        return None;
-    };
-    let node_id = items.first()?.as_i64()?;
-    let sub = match items.get(1) {
-        Some(MpValue::Array(sub_arr)) => sub_arr.first().and_then(MpValue::as_i64).unwrap_or(0),
-        Some(v) => v.as_i64().unwrap_or(0),
-        None => 0,
-    };
-    Some((node_id, sub))
-}
-
-fn decode_call_outputs(bytes: &[u8], is_effects: bool) -> Vec<(i64, i64)> {
-    let Some(MpValue::Array(items)) = decode_msgpack_value(bytes) else {
-        return Vec::new();
-    };
-    if is_effects {
-        let Some(MpValue::Array(outs)) = items.first() else {
-            return Vec::new();
-        };
-        return decode_partition_marks(outs);
-    }
-    if items.len() == 3 {
-        let Some(MpValue::Array(slot)) = items.get(2) else {
-            return Vec::new();
-        };
-        if !matches!(slot.first(), Some(MpValue::Bool(true))) {
-            return Vec::new();
-        }
-        let Some(MpValue::Array(inner)) = slot.get(1) else {
-            return Vec::new();
-        };
-        let Some(MpValue::Array(outs)) = inner.first() else {
-            return Vec::new();
-        };
-        let mut pairs = decode_partition_marks(outs);
-        if let Some(MpValue::Array(records)) = inner.get(2) {
-            for rec in records {
-                let MpValue::Array(fields) = rec else {
-                    continue;
-                };
-                let Some(idx) = fields
-                    .first()
-                    .and_then(MpValue::as_i64)
-                    .and_then(|v| usize::try_from(v).ok())
-                else {
-                    continue;
-                };
-                let Some(MpValue::Array(after)) = fields.get(2) else {
-                    continue;
-                };
-                if matches!(after.first(), Some(MpValue::Bool(false))) {
-                    if let Some(pair) = pairs.get_mut(idx) {
-                        pair.1 = -1;
+            CallKind::PersistedCalls3 => {
+                for &(pid, mark) in &rec.partitions {
+                    if mark == -1 {
+                        removed.insert(pid);
+                    } else {
+                        removed.remove(&pid);
+                    }
+                }
+                for entry in &rec.record_entries {
+                    if entry.consumed {
+                        removed.insert(entry.partition_id);
                     }
                 }
             }
-        }
-        return pairs;
-    }
-    if items.len() == 5 || items.len() == 6 {
-        let Some(MpValue::Array(slot)) = items.get(2) else {
-            return Vec::new();
-        };
-        if !matches!(slot.first(), Some(MpValue::Bool(true))) {
-            return Vec::new();
-        }
-        let Some(MpValue::Array(inner)) = slot.get(1) else {
-            return Vec::new();
-        };
-        let Some(MpValue::Array(entries)) = inner.get(1) else {
-            return Vec::new();
-        };
-        let mut pairs = Vec::new();
-        for entry in entries {
-            let MpValue::Array(pair) = entry else {
-                continue;
-            };
-            let Some(pid) = pair.first().and_then(MpValue::as_i64) else {
-                continue;
-            };
-            let Some(MpValue::Array(opt)) = pair.get(1) else {
-                continue;
-            };
-            if !matches!(opt.first(), Some(MpValue::Bool(true))) {
-                continue;
+            CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
+                for &(pid, state) in &rec.partition_states {
+                    match state {
+                        TouchState::UsedUp => {
+                            removed.insert(pid);
+                        }
+                        TouchState::Changed => {
+                            removed.remove(&pid);
+                        }
+                        TouchState::Kept => {}
+                    }
+                }
             }
-            let Some(MpValue::Array(state)) = opt.get(1) else {
-                continue;
-            };
-            let Some(MpValue::Array(after)) = state.get(1) else {
-                continue;
-            };
-            match after.first() {
-                Some(MpValue::Bool(false)) => pairs.push((pid, -1)),
-                Some(MpValue::Bool(true)) => pairs.push((pid, 0)),
-                _ => {}
-            }
-        }
-        return pairs;
-    }
-    Vec::new()
-}
-
-fn decode_partition_marks(outs: &[MpValue]) -> Vec<(i64, i64)> {
-    let mut pairs = Vec::new();
-    for entry in outs {
-        if let MpValue::Array(pair) = entry {
-            if let (Some(pid), Some(mark)) = (
-                pair.first().and_then(MpValue::as_i64),
-                pair.get(1).and_then(MpValue::as_i64),
-            ) {
-                pairs.push((pid, mark));
-            }
+            CallKind::None | CallKind::Other => {}
         }
     }
-    pairs
-}
-
-enum MpValue {
-    Bool(bool),
-    Int(i64),
-    Array(Vec<MpValue>),
-    Other,
-}
-
-impl MpValue {
-    fn as_i64(&self) -> Option<i64> {
-        match self {
-            Self::Int(v) => Some(*v),
-            _ => None,
-        }
-    }
-}
-
-// resource-cap: MAX_MSGPACK_DEPTH = 1
-const MAX_MSGPACK_DEPTH: usize = 64;
-
-fn decode_msgpack_value(bytes: &[u8]) -> Option<MpValue> {
-    let mut cursor = Cursor::new(bytes);
-    read_mp_item(&mut cursor, 0)
-}
-
-fn advance_mp<'a>(cur: &mut Cursor<&'a [u8]>, n: usize) -> Option<&'a [u8]> {
-    let pos = usize::try_from(cur.position()).ok()?;
-    let end = pos.checked_add(n)?;
-    let slice = cur.get_ref().get(pos..end)?;
-    cur.set_position(u64_from_index(end));
-    Some(slice)
-}
-
-fn read_mp_item(cursor: &mut Cursor<&[u8]>, depth: usize) -> Option<MpValue> {
-    if depth >= MAX_MSGPACK_DEPTH {
-        return None;
-    }
-    let marker = decode::read_marker(cursor).ok()?;
-    match marker {
-        Marker::Null => Some(MpValue::Other),
-        Marker::True => Some(MpValue::Bool(true)),
-        Marker::False => Some(MpValue::Bool(false)),
-        Marker::FixPos(v) => Some(MpValue::Int(i64::from(v))),
-        Marker::FixNeg(v) => Some(MpValue::Int(i64::from(v))),
-        Marker::U8 => {
-            let b = advance_mp(cursor, 1)?[0];
-            Some(MpValue::Int(i64::from(b)))
-        }
-        Marker::U16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            Some(MpValue::Int(i64::from(v.u16_be()?)))
-        }
-        Marker::U32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            Some(MpValue::Int(i64::from(v.u32_be()?)))
-        }
-        Marker::U64 => {
-            let mut v = View::over_retained(advance_mp(cursor, 8)?);
-            let hi = u64::from(v.u32_be()?);
-            let lo = u64::from(v.u32_be()?);
-            i64::try_from((hi << 32) | lo).ok().map(MpValue::Int)
-        }
-        Marker::I8 => {
-            let b = advance_mp(cursor, 1)?[0];
-            let s = if b < 128 {
-                i64::from(b)
-            } else {
-                i64::from(b) - 256
-            };
-            Some(MpValue::Int(s))
-        }
-        Marker::I16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            Some(MpValue::Int(i64::from(v.i16_be()?)))
-        }
-        Marker::I32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let raw = v.u32_be()?;
-            let s = if let Ok(p) = i32::try_from(raw) {
-                i64::from(p)
-            } else {
-                i64::from(raw) - 4_294_967_296
-            };
-            Some(MpValue::Int(s))
-        }
-        Marker::I64 => {
-            let mut v = View::over_retained(advance_mp(cursor, 8)?);
-            let hi = i64::from(v.i16_be()?);
-            let b0 = u64::from(v.u16_be()?);
-            let b1 = u64::from(v.u32_be()?);
-            let lo = i64::try_from((b0 << 32) | b1).ok()?;
-            Some(MpValue::Int((hi << 48) | lo))
-        }
-        Marker::F32 => {
-            advance_mp(cursor, 4)?;
-            Some(MpValue::Other)
-        }
-        Marker::F64 => {
-            advance_mp(cursor, 8)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixStr(n) => {
-            advance_mp(cursor, usize::from(n))?;
-            Some(MpValue::Other)
-        }
-        Marker::Str8 => {
-            let n = usize::from(advance_mp(cursor, 1)?[0]);
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::Str16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            let n = usize::from(v.u16_be()?);
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::Str32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let n = usize::try_from(v.u32_be()?).ok()?;
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::Bin8 => {
-            let n = usize::from(advance_mp(cursor, 1)?[0]);
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::Bin16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            let n = usize::from(v.u16_be()?);
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::Bin32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let n = usize::try_from(v.u32_be()?).ok()?;
-            advance_mp(cursor, n)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixArray(n) => read_mp_array(cursor, usize::from(n), depth + 1),
-        Marker::Array16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            let n = usize::from(v.u16_be()?);
-            read_mp_array(cursor, n, depth + 1)
-        }
-        Marker::Array32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let n = usize::try_from(v.u32_be()?).ok()?;
-            read_mp_array(cursor, n, depth + 1)
-        }
-        Marker::FixMap(n) => skip_mp_map(cursor, usize::from(n), depth + 1),
-        Marker::Map16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            let n = usize::from(v.u16_be()?);
-            skip_mp_map(cursor, n, depth + 1)
-        }
-        Marker::Map32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let n = usize::try_from(v.u32_be()?).ok()?;
-            skip_mp_map(cursor, n, depth + 1)
-        }
-        Marker::FixExt1 => {
-            advance_mp(cursor, 2)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixExt2 => {
-            advance_mp(cursor, 3)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixExt4 => {
-            advance_mp(cursor, 5)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixExt8 => {
-            advance_mp(cursor, 9)?;
-            Some(MpValue::Other)
-        }
-        Marker::FixExt16 => {
-            advance_mp(cursor, 17)?;
-            Some(MpValue::Other)
-        }
-        Marker::Ext8 => {
-            let n = usize::from(advance_mp(cursor, 1)?[0]);
-            advance_mp(cursor, n.checked_add(1)?)?;
-            Some(MpValue::Other)
-        }
-        Marker::Ext16 => {
-            let mut v = View::over_retained(advance_mp(cursor, 2)?);
-            let n = usize::from(v.u16_be()?);
-            advance_mp(cursor, n.checked_add(1)?)?;
-            Some(MpValue::Other)
-        }
-        Marker::Ext32 => {
-            let mut v = View::over_retained(advance_mp(cursor, 4)?);
-            let n = usize::try_from(v.u32_be()?).ok()?;
-            advance_mp(cursor, n.checked_add(1)?)?;
-            Some(MpValue::Other)
-        }
-        Marker::Reserved => None,
-    }
-}
-
-fn read_mp_array(cursor: &mut Cursor<&[u8]>, count: usize, depth: usize) -> Option<MpValue> {
-    if count > cursor.get_ref().len() {
-        return None;
-    }
-    let mut items = Vec::new();
-    for _ in 0..count {
-        items.push(read_mp_item(cursor, depth)?);
-    }
-    Some(MpValue::Array(items))
-}
-
-fn skip_mp_map(cursor: &mut Cursor<&[u8]>, count: usize, depth: usize) -> Option<MpValue> {
-    if count > cursor.get_ref().len() {
-        return None;
-    }
-    for _ in 0..count {
-        read_mp_item(cursor, depth)?;
-        read_mp_item(cursor, depth)?;
-    }
-    Some(MpValue::Other)
+    removed
 }
 
 fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
