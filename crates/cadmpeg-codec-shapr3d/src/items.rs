@@ -664,6 +664,23 @@ pub(crate) fn apply_to_ir(
     let mut applied_unbaked_moves = 0_usize;
     let mut unresolved_placements = 0_usize;
 
+    let unique_import_items: HashMap<i64, &BodyItem> = {
+        let mut counts: HashMap<i64, usize> = HashMap::new();
+        for item in items.body_items_by_partition.values() {
+            if let Some(imp_id) = item.import_body_id {
+                *counts.entry(imp_id).or_insert(0) += 1;
+            }
+        }
+        items
+            .body_items_by_partition
+            .values()
+            .filter_map(|item| {
+                let imp_id = item.import_body_id?;
+                (counts.get(&imp_id) == Some(&1)).then_some((imp_id, item))
+            })
+            .collect()
+    };
+
     for source in sources {
         let Some(&b_idx) = body_pos.get(source.body_id.as_str()) else {
             continue;
@@ -676,6 +693,11 @@ pub(crate) fn apply_to_ir(
                     .shape_id
                     .as_deref()
                     .and_then(|sid| items.body_items_by_shape.get(sid))
+            })
+            .or_else(|| {
+                source
+                    .import_body_id
+                    .and_then(|imp_id| unique_import_items.get(&imp_id).copied())
             });
 
         if let Some(item) = resolved {
@@ -686,7 +708,7 @@ pub(crate) fn apply_to_ir(
                 if item.visible.is_some() {
                     body.visible = item.visible;
                 }
-                if !is_identity_mat4(&item.unbaked_transform) {
+                if source.partition_id.is_some() && !is_identity_mat4(&item.unbaked_transform) {
                     if let Some(xf) = mat4_meters_to_transform(&item.unbaked_transform) {
                         body.transform = Some(xf);
                         checked_inc(&mut applied_unbaked_moves)?;
@@ -1231,6 +1253,70 @@ mod tests {
             );
         }
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn binds_body_items_to_fallback_imported_body_without_overwriting_transform() {
+        use super::{mat4_meters_to_transform, BodyItem, FolderRecord, WorkspaceItems};
+        use crate::material::MaterialColor;
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body_id = ir.geometry.bodies[0].id.clone();
+        ir.geometry.bodies[0].name = None;
+        ir.geometry.bodies[0].transform = mat4_meters_to_transform(&[
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.05, 0.0, 0.0, 1.0,
+        ]);
+        let mut ws = WorkspaceItems::default();
+        ws.folders.push(FolderRecord {
+            id: "f1".to_owned(),
+            name: "Imported".to_owned(),
+            parent_id: None,
+            hidden: false,
+            order: 0,
+        });
+        ws.body_items_by_partition.insert(
+            200,
+            BodyItem {
+                name: Some("Imported Block".to_owned()),
+                visible: Some(false),
+                folder_id: Some("f1".to_owned()),
+                color: Some(MaterialColor::Rgba {
+                    r: 0xff,
+                    g: 0x00,
+                    b: 0xff,
+                    a: 0xff,
+                }),
+                material_instance_id: Some(10),
+                unbaked_transform: [
+                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.99, 0.0, 0.0, 1.0,
+                ],
+                import_body_id: Some(5),
+            },
+        );
+        let sources = vec![BodySourceRef {
+            body_id,
+            partition_id: None,
+            shape_id: None,
+            import_body_id: Some(5),
+            faces: Vec::new(),
+        }];
+        let mut losses = Vec::new();
+        apply_to_ir(&ws, &sources, &mut ir, &mut losses).unwrap();
+        assert_eq!(
+            ir.geometry.bodies[0].name.as_deref(),
+            Some("Imported Block")
+        );
+        assert_eq!(ir.geometry.bodies[0].visible, Some(false));
+        assert_eq!(
+            ir.geometry.bodies[0].color,
+            Some(Color::from_rgba8(0xff, 0x00, 0xff, 0xff))
+        );
+        assert_eq!(ir.model.presentation_layers[0].items.len(), 1);
+        let xf = ir.geometry.bodies[0].transform.unwrap();
+        assert!((xf.rows()[0][3] - 50.0).abs() < 1e-9);
+        assert!(losses
+            .iter()
+            .all(|note| !Shapr3dLossCode::ItemPlacementAssumed.matches(note)));
     }
 
     #[test]
