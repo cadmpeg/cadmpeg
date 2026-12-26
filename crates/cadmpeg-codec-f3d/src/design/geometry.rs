@@ -148,6 +148,13 @@ pub(crate) struct ProfileGeometryWork {
 
 pub(crate) type AssumedFlags = [bool; 14];
 
+/// The assumptions of a reading that no selection holds yet.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadingAssumptions {
+    flags: AssumedFlags,
+    inferred: (usize, usize),
+}
+
 type PaidBuilds = FastMap<(ArrangementMode, ArrangementKey), usize>;
 
 struct ArrangementReuse {
@@ -1134,6 +1141,35 @@ impl ProfileGeometryWork {
         self.coincident_circle_piece_assumed.set(flags[11]);
         self.later_curve_boundary_assumed.set(flags[12]);
         self.shortest_loop_assumed.set(flags[13]);
+    }
+
+    /// The result of `read` and its assumptions, which the open selection does
+    /// not hold until [`Self::assume`] adds them.
+    pub(crate) fn reading<T>(&self, read: impl FnOnce() -> T) -> (T, ReadingAssumptions) {
+        let outer = (self.assumed_flags(), self.inferred_counts());
+        self.set_assumed_flags(AssumedFlags::default());
+        self.set_inferred_counts((0, 0));
+        let result = read();
+        let assumptions = ReadingAssumptions {
+            flags: self.assumed_flags(),
+            inferred: self.inferred_counts(),
+        };
+        self.set_assumed_flags(outer.0);
+        self.set_inferred_counts(outer.1);
+        (result, assumptions)
+    }
+
+    /// Add the assumptions of a reading to the open selection.
+    pub(crate) fn assume(&self, assumptions: ReadingAssumptions) {
+        let flags = self.assumed_flags();
+        self.set_assumed_flags(std::array::from_fn(|flag| {
+            flags[flag] || assumptions.flags[flag]
+        }));
+        let (hole, region) = self.inferred_counts();
+        self.set_inferred_counts((
+            hole + assumptions.inferred.0,
+            region + assumptions.inferred.1,
+        ));
     }
 
     pub(crate) fn coincident_selections(&self) -> [usize; 2] {
