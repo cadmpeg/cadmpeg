@@ -25,12 +25,13 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::families::e5::early_form::{self, EarlyRecords};
-use crate::families::standard::point_run::PointRunSolid;
+use crate::families::standard::point_run::{parse_count, PointRunSolid};
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
@@ -40,38 +41,29 @@ use crate::wire::records::SourceExtent;
 
 mod declared_contents;
 pub(crate) mod nested_store;
+pub(crate) mod property_sets;
 
-/// The outer and inner container magic.
 pub(crate) const OUTER_MAGIC: &[u8; 8] = &outer_hdr::MAGIC_VALUE;
-/// The nested-container stream-directory magic.
 pub(crate) const DIR_MAGIC: &[u8; 16] = b"CATIA_V5 CB0001\0";
-/// Marker opening a FINJPL named outer-body segment.
 const FINJPL_MARKER: &[u8; 8] = &crate::layout::token::NAMED_STREAM_BLOCK;
 
 /// Semantic family of a FINJPL segment's big-endian type word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinjplKind {
-    /// `CATStorageProperty` carrier.
     Storage,
-    /// `CATProjectFlags` or `CATSummaryInformation` carrier.
     ProjectFlags,
-    /// Manufacturer, OSMX, preview, or other named block.
     Other,
 }
 
-/// One FINJPL segment bounded by the next marker or the supplied body end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FinjplSegment {
-    /// Complete byte range beginning at the marker.
     pub(crate) range: Range<usize>,
     /// Big-endian type word immediately following the marker.
     pub(crate) type_word: u32,
-    /// Primary length-prefixed ASCII block name, when present.
     pub(crate) name: Option<String>,
 }
 
 impl FinjplSegment {
-    /// Classified type family.
     pub(crate) fn kind(&self) -> FinjplKind {
         match self.type_word {
             0x0000_0080 | 0x0000_0082 | 0x0000_0084 | 0x0000_0086 | 0x0000_008e | 0x0000_0090
@@ -82,40 +74,21 @@ impl FinjplSegment {
     }
 }
 
-/// One complete JPEG preview embedded in a summary-information segment.
+/// One complete JPEG preview extracted from the outer `CATPreview` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewImage {
-    /// Exact file range from JPEG SOI through EOI.
-    pub(crate) range: Range<usize>,
-    /// Pixel width from the JPEG start-of-frame segment.
+    /// File offset of JPEG SOI when stored contiguously.
+    pub(crate) file_offset: Option<u64>,
     pub(crate) width: u16,
-    /// Pixel height from the JPEG start-of-frame segment.
     pub(crate) height: u16,
-    /// Component count from the JPEG start-of-frame segment.
     pub(crate) components: u8,
+    /// Exact encoded JPEG bytes from SOI through EOI.
+    pub(crate) data: Vec<u8>,
 }
 
-/// CATIA application version stored by the summary-information record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LastSaveVersion {
-    /// CATIA generation number.
-    pub(crate) version: u16,
-    /// CATIA release number.
-    pub(crate) release: u16,
-    /// Installed service-pack number.
-    pub(crate) service_pack: u16,
-    /// Installed hot-fix number.
-    pub(crate) hot_fix: u16,
-    /// Source build-date string.
-    pub(crate) build_date: String,
-}
-
-/// One external CATIA document named by a storage-property record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExternalReference {
-    /// File offset of the length-prefixed target string.
     pub(crate) offset: usize,
-    /// Referenced CATIA document name or path.
     pub(crate) target: String,
 }
 
@@ -126,27 +99,15 @@ struct OuterContainerInventory {
     resolved: Vec<OuterContainerDeclaration>,
 }
 
-/// One model-container declaration from the outer `Data` logical stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OuterContainerDeclaration {
-    /// Byte offset within the reconstructed `Data` stream.
     pub(crate) data_offset: usize,
-    /// Source ordinal stored by the declaration.
     pub(crate) ordinal: u32,
-    /// Concrete container class.
     pub(crate) class_name: String,
-    /// Declared base container class.
     pub(crate) base_class: String,
-    /// UUID-derived outer stream name selected by the declaration.
     pub(crate) stream_name: String,
 }
 
-/// A body extent proved to lie inside the container image it indexes.
-///
-/// The outer directory declares where the body ends. A declared end past the
-/// end of the image is an inconsistency in bytes that are present, and no
-/// constructor of this type admits one: the type cannot state an overrun, so a
-/// scan over it never reads a silently shortened region.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BodyExtent<'a> {
     image: &'a [u8],
@@ -154,7 +115,6 @@ pub(crate) struct BodyExtent<'a> {
 }
 
 impl<'a> BodyExtent<'a> {
-    /// The complete image.
     #[must_use]
     pub(crate) fn whole(image: &'a [u8]) -> Self {
         Self {
@@ -163,14 +123,10 @@ impl<'a> BodyExtent<'a> {
         }
     }
 
-    /// The body between a declared outer-directory length and offset.
-    ///
-    /// A length above the offset declares no outer body.
     fn before_directory(image: &'a [u8], directory: &Range<usize>) -> Option<Self> {
         Self::bounded(image, directory.len(), directory.start)
     }
 
-    /// The image from `start` through its end.
     fn tail_from(image: &'a [u8], start: usize) -> Option<Self> {
         (start <= image.len()).then_some(Self {
             image,
@@ -178,7 +134,6 @@ impl<'a> BodyExtent<'a> {
         })
     }
 
-    /// `[start, end)` when that range lies inside the image.
     fn bounded(image: &'a [u8], start: usize, end: usize) -> Option<Self> {
         (start <= end && end <= image.len()).then_some(Self {
             image,
@@ -186,20 +141,17 @@ impl<'a> BodyExtent<'a> {
         })
     }
 
-    /// The proved byte range within the image.
     #[must_use]
     fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 
-    /// The bytes of the extent.
     #[must_use]
     fn bytes(&self) -> &'a [u8] {
         &self.image[self.range.start..self.range.end]
     }
 }
 
-/// Split FINJPL segments within a bounded outer-body extent.
 pub(crate) fn finjpl_segments(body: &BodyExtent<'_>) -> Vec<FinjplSegment> {
     let data = body.image;
     let body_start = body.range.start;
@@ -242,75 +194,57 @@ fn finjpl_primary_name(data: &[u8], pos: usize, end: usize) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Extract length-closed JPEG previews from `CATSummaryInformation` FINJPL
-/// segments. JPEG marker framing supplies both dimensions and the exact image
-/// boundary; incidental JPEG signatures outside this segment family are ignored.
-pub(crate) fn preview_images(data: &[u8]) -> Vec<PreviewImage> {
-    let segments = finjpl_segments(&BodyExtent::whole(data));
-    preview_images_in_segments(data, &segments)
-}
-
-fn preview_images_in_segments(data: &[u8], segments: &[FinjplSegment]) -> Vec<PreviewImage> {
-    let mut previews = Vec::new();
-    for segment in segments
-        .iter()
-        .filter(|segment| segment.type_word == 0x0101_0003)
-    {
-        let bytes = &data[segment.range.clone()];
-
-        let mut walk = JpegCandidateWalk::new(bytes);
-        let mut selected = None;
-        let mut ambiguous = false;
-        for (start, signature) in bytes.windows(3).enumerate() {
-            if signature != [0xff, 0xd8, 0xff] {
-                continue;
-            }
-            if let Some((end, width, height, components)) = walk.extent(start) {
-                if selected.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                selected = Some(PreviewImage {
-                    range: segment.range.start + start..segment.range.start + end,
-                    width,
-                    height,
-                    components,
-                });
-            }
-        }
-        if !ambiguous {
-            if let Some(preview) = selected {
-                previews.push(preview);
-            }
-        }
-    }
-    previews
-}
-
-/// Decode the unique `LastSaveVersion` tuple from summary-information segments.
-/// Repeated identical copies collapse to one value; conflicting copies reject
-/// the version instead of selecting by position.
-#[cfg(test)]
-fn last_save_version(data: &[u8]) -> Option<LastSaveVersion> {
-    let segments = finjpl_segments(&BodyExtent::whole(data));
-    last_save_version_in_segments(data, &segments)
-}
-
-fn last_save_version_in_segments(
+/// Extract the length-closed JPEG preview from the outer directory's
+/// `CATPreview` stream, if present and valid. A four-byte zero prefix before
+/// the JPEG stream is stripped; a stream without a valid JPEG yields no preview.
+pub(crate) fn preview_image_in_outer(
     data: &[u8],
-    segments: &[FinjplSegment],
-) -> Option<LastSaveVersion> {
-    let mut versions = Vec::new();
-    for segment in segments
+    outer: Option<&InnerDir>,
+) -> Option<PreviewImage> {
+    let outer = outer?;
+    let descriptor =
+        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))?;
+    let (bytes, base_offset) = descriptor_bytes(data, descriptor, outer.inner)?;
+    let prefix = crate::layout::preview_stream_prefix::RESERVED_VALUE;
+    let (skip, body) = match bytes.strip_prefix(&prefix) {
+        Some(rest) => (prefix.len(), rest),
+        None => (0, bytes.as_ref()),
+    };
+    let (end, frame) = jpeg_extent(body)?;
+    let file_offset = base_offset.and_then(|base| base.checked_add(u64_from_index(skip)));
+    Some(PreviewImage {
+        file_offset,
+        width: frame.width,
+        height: frame.height,
+        components: frame.components,
+        data: body[..end].to_vec(),
+    })
+}
+
+/// Decode the unique document-level summary information from the outer
+/// directory's `CATPropertySets` streams. Repeated identical summaries collapse
+/// to one value; conflicting summaries yield `None`.
+pub(crate) fn summary_information(
+    data: &[u8],
+    outer: Option<&InnerDir>,
+) -> Option<property_sets::SummaryInformation> {
+    let outer = outer?;
+    let mut summaries = Vec::new();
+    for descriptor in outer
+        .descriptors
         .iter()
-        .filter(|segment| segment.type_word == 0x0101_0003)
+        .filter(|descriptor| descriptor.name == "CATPropertySets")
     {
-        if let Some(version) = parse_last_save_version(&data[segment.range.clone()]) {
-            versions.push(version);
+        let Some((bytes, _)) = descriptor_bytes(data, descriptor, outer.inner) else {
+            continue;
+        };
+        if let Some(summary) = property_sets::parse_summary(&bytes) {
+            if !summaries.contains(&summary) {
+                summaries.push(summary);
+            }
         }
     }
-    versions.dedup();
-    (versions.len() == 1).then(|| versions.remove(0))
+    (summaries.len() == 1).then(|| summaries.remove(0))
 }
 
 struct StorageProperties {
@@ -323,12 +257,10 @@ enum StorageProperty {
     Identity { name: String },
 }
 
-/// Enumerate external-document references. The file's own zero-identifier name is omitted.
 pub(crate) fn external_references(data: &[u8]) -> Vec<ExternalReference> {
     storage_properties(data).external_references
 }
 
-/// Save-time document name when the file stores exactly one zero-identifier block.
 #[cfg(test)]
 pub(crate) fn document_name(data: &[u8]) -> Option<String> {
     storage_properties(data).document_name
@@ -424,7 +356,6 @@ fn null_pointer_atom(data: &[u8], at: usize) -> bool {
     length_prefixed_ascii(data, &mut cursor) == Some("__NULL_POINTER")
 }
 
-/// Tag byte plus one-byte length that precede a length-prefixed ASCII string.
 const LENGTH_PREFIXED_ASCII_HEADER: Option<NonZeroU32> = NonZeroU32::new(2);
 
 fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> {
@@ -449,181 +380,59 @@ fn is_catia_document_name(value: &str) -> bool {
         })
 }
 
-fn parse_last_save_version(data: &[u8]) -> Option<LastSaveVersion> {
-    let parsed = (|| {
-        Some((
-            tagged_ascii(data, b"<Version>", b"/<Version>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<Release>", b"/<Release>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<ServicePack>", b"/<ServicePack>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<HotFix>", b"/<HotFix>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<BuildDate>", b"/<BuildDate>")?,
-        ))
-    })();
-    let (version, release, service_pack, hot_fix, build_date) = parsed?;
-    let build_date = build_date.to_owned();
-    Some(LastSaveVersion {
-        version,
-        release,
-        service_pack,
-        hot_fix,
-        build_date,
-    })
-}
-
-fn tagged_ascii<'a>(data: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a str> {
-    let start = find(data, open)? + open.len();
-    let relative_end = find(&data[start..], close)?;
-    let value = data.get(start..start + relative_end)?;
-    value
-        .is_ascii()
-        .then(|| std::str::from_utf8(value).ok())
-        .flatten()
-}
-
-/// Marker walks over every JPEG candidate of one segment in linear total work.
-///
-/// A walk's outcome depends only on its position, its phase (at a marker
-/// prefix or inside a fill-byte run), whether it is in entropy-coded data and
-/// whether it has seen a frame header. Positions strictly increase, so every
-/// state a failed walk passed through is recorded and later walks stop on
-/// reaching one. Successful walks record nothing; the caller stops at the
-/// second.
-struct JpegCandidateWalk<'a> {
-    data: &'a [u8],
-    failed: Vec<u8>,
-    trail: Vec<(usize, u8)>,
-    #[cfg(test)]
-    steps: usize,
-}
-
-impl<'a> JpegCandidateWalk<'a> {
-    const MARKER_PREFIX: u8 = 0;
-    const FILL_RUN: u8 = 4;
-
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            failed: Vec::new(),
-            trail: Vec::new(),
-            #[cfg(test)]
-            steps: 0,
-        }
+/// Validate a single JPEG stream starting at offset 0 and return its exact
+/// length through `FF D9` EOI together with its start-of-frame header.
+pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
+    if data.get(..2) != Some(&[0xff, 0xd8]) {
+        return None;
     }
-
-    fn extent(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
-        self.trail.clear();
-        let extent = self.walk(start);
-        if extent.is_none() && !self.trail.is_empty() {
-            if self.failed.is_empty() {
-                self.failed = vec![0; self.data.len()];
-            }
-            for &(at, state) in &self.trail {
-                self.failed[at] |= state;
-            }
-        }
-        extent
-    }
-
-    fn visit(&mut self, at: usize, phase: u8, in_entropy: bool, has_frame: bool) -> Option<()> {
-        #[cfg(test)]
-        {
-            self.steps += 1;
-        }
-        let state = 1u8 << (phase + u8::from(in_entropy) + 2 * u8::from(has_frame));
-        if self
-            .failed
-            .get(at)
-            .is_some_and(|failed| failed & state != 0)
-        {
-            return None;
-        }
-        self.trail.push((at, state));
-        Some(())
-    }
-
-    fn walk(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
-        let data = self.data;
-        if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
-            return None;
-        }
-        let mut at = start + 2;
-        let mut frame = None;
-        let mut in_entropy = false;
-        while at + 1 < data.len() {
-            self.visit(at, Self::MARKER_PREFIX, in_entropy, frame.is_some())?;
-            if data[at] != 0xff {
-                if in_entropy {
-                    at += 1;
-                    continue;
-                }
-                return None;
-            }
-            at += 1;
-            while data.get(at) == Some(&0xff) {
-                self.visit(at, Self::FILL_RUN, in_entropy, frame.is_some())?;
+    let mut at = 2;
+    let mut frame = None;
+    let mut in_entropy = false;
+    while at + 1 < data.len() {
+        if data[at] != 0xff {
+            if in_entropy {
                 at += 1;
-            }
-            let marker = *data.get(at)?;
-            at += 1;
-            if in_entropy && marker == 0x00 {
                 continue;
             }
-            if marker == 0xd9 {
-                let (width, height, components) = frame?;
-                return Some((at, width, height, components));
-            }
-            if matches!(marker, 0x01 | 0xd0..=0xd8) {
-                continue;
-            }
-            let length = usize::from(View::u16_be_at(data, at)?);
-            if length < 2 {
-                return None;
-            }
-            let payload = at + 2;
-            let end = at.checked_add(length)?;
-            if end > data.len() {
-                return None;
-            }
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-                if length < 8 {
-                    return None;
-                }
-                let width = View::u16_be_at(data, payload + 3)?;
-                let height = View::u16_be_at(data, payload + 1)?;
-                let components = data[payload + 5];
-                let expected_length = 8usize.checked_add(3usize.checked_mul(components.into())?)?;
-                if width == 0
-                    || height == 0
-                    || components == 0
-                    || length != expected_length
-                    || frame.is_some()
-                {
-                    return None;
-                }
-                frame = Some((width, height, components));
-            }
-            in_entropy = marker == 0xda;
-            at = end;
+            return None;
         }
-        None
+        at += 1;
+        while data.get(at) == Some(&0xff) {
+            at += 1;
+        }
+        let marker = *data.get(at)?;
+        at += 1;
+        if in_entropy && marker == 0x00 {
+            continue;
+        }
+        if marker == 0xd9 {
+            return Some((at, frame?));
+        }
+        if matches!(marker, 0x01 | 0xd0..=0xd8) {
+            continue;
+        }
+        let length = usize::from(View::u16_be_at(data, at)?);
+        if length < 2 {
+            return None;
+        }
+        let payload = at + 2;
+        let end = at.checked_add(length)?;
+        if end > data.len() {
+            return None;
+        }
+        if JpegFrame::is_marker(marker) {
+            let read = JpegFrame::from_segment(&data[payload..end])?;
+            if frame.replace(read).is_some() {
+                return None;
+            }
+        }
+        in_entropy = marker == 0xda;
+        at = end;
     }
+    None
 }
 
-/// Locate the coherent E5 record stream in the outer-body preamble or a FINJPL segment.
-///
-/// The candidate range is the complete preamble or complete FINJPL segment. A
-/// candidate must contain at least ten stride-valid records. The preamble wins
-/// when coherent; otherwise the segment with the largest valid walk wins, with
-/// storage type `0x0000_008e` breaking ties. An unresolved tie rejects E5
-/// selection.
 #[cfg(test)]
 pub(crate) fn e5_record_stream(data: &[u8]) -> Option<Range<usize>> {
     let body = outer_body_range(data)?;
@@ -651,7 +460,6 @@ fn outer_directory_pair(data: &[u8]) -> Option<(usize, usize)> {
     Some((offset, length))
 }
 
-/// Eight-byte fill run stated for `fill_ff` and for `hdr_flags`.
 const HEADER_FILL_RUN: usize = 8;
 
 fn header_fill_ff(data: &[u8]) -> Option<&[u8]> {
@@ -770,9 +578,6 @@ fn select_e5_record_stream(
     let mut best: Option<(usize, bool, Range<usize>)> = None;
     let mut tied = false;
     for (range, type_word) in candidates {
-        // A segment that starts before the preamble belongs to the outer body
-        // but is not an E5 candidate. Letting it compete would replace, or
-        // tie away, the walk the declared preamble already selected.
         if range.start < preamble.start || range.end > body.end {
             continue;
         }
@@ -831,9 +636,7 @@ fn coherent_e5_record_count(data: &[u8]) -> usize {
     best
 }
 
-/// Frame kinds whose payload layout the record class alone selects.
 const E5_RECORD_KINDS: [u8; 4] = [0x03, 0x13, 0x43, 0x53];
-/// Frame kinds of a template record, which is not a record of the model.
 const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 
 /// Return every record frame in a bounded stream region.
@@ -845,9 +648,6 @@ pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usi
     all_e5_frame_spans(data).filter(|range| E5_RECORD_KINDS.contains(&data[range.start + 2]))
 }
 
-/// Return every record frame and every template frame in a bounded stream
-/// region. A template frame starts at the end of the previous frame; a template
-/// marker elsewhere is payload.
 pub(crate) fn all_e5_frame_spans(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut search = 0;
     std::iter::from_fn(move || loop {
@@ -888,7 +688,6 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
             if !vertex_row_at(data, position) {
                 break;
             }
-            // A complete row ends within the byte slice.
             position += 15;
         }
         if position == vertex_start {
@@ -929,36 +728,33 @@ fn vertex_row_at(data: &[u8], position: usize) -> bool {
         .is_some_and(|row| row[..3] == [0x05, 0x08, 0x01])
 }
 
-/// Standard-nested BREP-spine markers used for variant identification.
 const EDGE_DELIMITER: &[u8; 8] = &[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
 const VERTEX_MARKER: &[u8; 3] = &[0x05, 0x08, 0x01];
 pub(crate) const E5_MARKER: &[u8; 3] = &[0xe5, 0x0d, 0x03];
 
-/// One physical extent of a logical stream. `phys_off` is measured from the
-/// directory's physical storage base.
 #[derive(Debug, Clone)]
 struct Extent {
-    /// Physical byte offset from the storage base.
     phys_off: u32,
-    /// Physical byte length of this extent.
     phys_len: u32,
-    /// Raw ordinal/reserved word; stream reconstruction does not use it.
     trailing_word: u32,
 }
 
-/// One catalogued logical stream.
+impl Extent {
+    fn range(&self, base: usize) -> Option<Range<usize>> {
+        let start = base.checked_add(index_from_u32(self.phys_off))?;
+        Some(start..start.checked_add(index_from_u32(self.phys_len))?)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Descriptor {
     /// UTF-16LE ASCII name (`MainDataStream`, `SurfacicReps`, …).
     name: String,
-    /// Offset of the descriptor header within the directory region.
     desc_offset: usize,
-    /// Physical extents, in `log_off` order.
     extents: Vec<Extent>,
 }
 
 impl Descriptor {
-    /// Logical stream length from the physical extents.
     fn logical_length(&self) -> u64 {
         self.extents
             .iter()
@@ -967,25 +763,17 @@ impl Descriptor {
     }
 }
 
-/// A parsed stream directory. The storage base is zero for the outer directory
-/// and for a nested store that the outer stream holds in several extents. It is
-/// the nested `V5_CFV2` offset for a store in one extent.
 #[derive(Debug, Clone)]
 pub(crate) struct InnerDir {
-    /// Physical storage base of the extents.
     pub(crate) inner: usize,
     /// File offset of the `V5_CFV2` magic of this store.
     pub(crate) header_offset: usize,
-    /// Catalogued streams.
     pub(crate) descriptors: Vec<Descriptor>,
 }
 
-/// Census counts used for variant identification and reporting.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Census {
-    /// Contiguous stride-8 FBB runs in the BREP stream.
     pub(crate) fbb_runs: usize,
-    /// Stride-8 FBB face rows in the BREP stream.
     pub(crate) fbb_face_rows: usize,
     /// `10 24 04 ff ff 00 00 00` standard edge-table delimiters in the BREP stream.
     pub(crate) edge_delimiters: usize,
@@ -997,73 +785,49 @@ pub(crate) struct Census {
     e5_markers: usize,
 }
 
-/// Everything read from a `.CATPart`, shared by `inspect` and `decode`.
 pub(crate) struct ContainerScan<'a> {
-    /// The whole file image.
     pub(crate) data: Cow<'a, [u8]>,
     /// Outer directory offset (big-endian, from `+8`).
     pub(crate) outer_dir_offset: u32,
     /// Outer directory length (big-endian, from `+12`).
     outer_dir_length: u32,
-    /// Parsed outer stream directory. Its descriptor physical offsets are
-    /// absolute because `inner == 0`.
     pub(crate) outer: Option<InnerDir>,
-    /// Parsed inner directory, when the file is nested and cataloguable.
     pub(crate) inner: Option<InnerDir>,
-    /// Reconstructed BREP stream (largest `MainDataStream` + `SurfacicReps`).
     pub(crate) brep: Option<Vec<u8>>,
-    /// Reconstructed canonical `MainDataStream`, which owns the standard FBB spine.
     main_data_stream: Option<MainDataStream>,
-    /// Exact JPEG previews extracted from summary-information framing.
-    pub(crate) previews: Vec<PreviewImage>,
-    /// Unique saved-by application version from summary information.
-    pub(crate) last_save_version: Option<LastSaveVersion>,
-    /// External CATIA documents named by storage properties.
+    /// Exact JPEG preview extracted from the outer `CATPreview` stream.
+    pub(crate) preview: Option<PreviewImage>,
+    /// Unique document summary information from outer `CATPropertySets`.
+    pub(crate) summary: Option<property_sets::SummaryInformation>,
     pub(crate) external_references: Vec<ExternalReference>,
-    /// Save-time name from the single zero-identifier document block.
     pub(crate) document_name: Option<String>,
-    /// Every bounded outer FINJPL block in source order.
     pub(crate) finjpl_segments: Vec<FinjplSegment>,
-    /// Declarations whose identifiers select a unique outer stream.
     pub(crate) outer_container_declarations: Vec<OuterContainerDeclaration>,
-    /// A framed primary-table declaration, or a framed declaration of another
-    /// admitted table whose identifier selects one logical stream.
     pub(crate) has_outer_container_declarations: bool,
-    /// Record-family census.
     pub(crate) census: Census,
-    /// Identified storage variant.
     pub(crate) variant: Variant,
-    /// Classified V5 container document kind.
     pub(crate) document_kind: V5DocumentKind,
-    /// Selected coherent E5 stream.
     pub(crate) e5_records: Option<E5RecordStream>,
-    /// Edge-block resolution shared by the decode route and the native records.
     pub(crate) edge_blocks: crate::families::consolidated::records::EdgeBlockCache,
     visualization_tables: std::sync::OnceLock<crate::visualization_table::VisualizationTables>,
-    /// The point-run solid, shared by the identification and the route.
     pub(crate) point_run: PointRunSolid,
 }
 
-/// The E5 record stream in logical order.
 #[derive(Debug)]
 pub(crate) struct E5RecordStream {
-    /// File ranges of the stream, in logical order.
     extents: Vec<Range<usize>>,
     content: E5Content,
 }
 
 #[derive(Debug)]
 enum E5Content {
-    /// The file stores the stream in one range.
     InFile,
-    /// The concatenated extents.
     Assembled(Vec<u8>),
     /// The records of an early stream form, in the `e5 0d` form.
     Early(EarlyRecords),
 }
 
 impl E5RecordStream {
-    /// The stream bytes. `file` is the image the stream was selected from.
     pub(crate) fn bytes<'s>(&'s self, file: &'s [u8]) -> &'s [u8] {
         match (&self.content, self.extents.as_slice()) {
             (E5Content::Assembled(bytes), _) => bytes,
@@ -1073,8 +837,6 @@ impl E5RecordStream {
         }
     }
 
-    /// File offset of a stream position. In an early stream form, it is the
-    /// offset of the record that holds the position.
     pub(crate) fn file_offset(&self, position: usize) -> Option<usize> {
         let mut rest = match &self.content {
             E5Content::Early(records) => records.source_offset(position)?,
@@ -1089,7 +851,6 @@ impl E5RecordStream {
         None
     }
 
-    /// Records of an early stream form that have no known field layout.
     pub(crate) fn unread_early_records(&self) -> usize {
         match &self.content {
             E5Content::Early(records) => records.unread,
@@ -1097,8 +858,6 @@ impl E5RecordStream {
         }
     }
 
-    /// Bytes of an early stream form after its last readable record that are
-    /// not the stream trailer.
     pub(crate) fn unread_early_tail(&self) -> usize {
         match &self.content {
             E5Content::Early(records) => records.unread_tail,
@@ -1106,8 +865,6 @@ impl E5RecordStream {
         }
     }
 
-    /// Whether no record is a body or a face of a boundary representation. A
-    /// datum plane also stores a face record.
     fn stores_no_face_record(&self, file: &[u8]) -> bool {
         self.unread_early_records() == 0
             && self.unread_early_tail() == 0
@@ -1115,13 +872,6 @@ impl E5RecordStream {
     }
 }
 
-/// Select the E5 stream of a file.
-///
-/// The physical selection fixes the stream. The outer directory can store that
-/// stream in extents that are not contiguous; the records then follow the
-/// logical order, and the assembled stream replaces the physical range when its
-/// coherent walk is not shorter. A file without a coherent walk can store the
-/// records in an early form in one outer stream.
 fn select_e5_records(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -1152,12 +902,7 @@ fn select_e5_records(
         let extents: Vec<Range<usize>> = descriptor
             .extents
             .iter()
-            .filter_map(|extent| {
-                let start = directory
-                    .inner
-                    .checked_add(index_from_u32(extent.phys_off))?;
-                Some(start..start.checked_add(index_from_u32(extent.phys_len))?)
-            })
+            .filter_map(|extent| extent.range(directory.inner))
             .collect();
         if !extents
             .iter()
@@ -1191,8 +936,6 @@ fn select_e5_records(
     }))
 }
 
-/// The file ranges of each outer stream that starts with the header of an
-/// early geometry stream. Descriptors with equal extents give one stream.
 fn early_geometry_streams<'a>(
     data: &'a [u8],
     outer: Option<&'a InnerDir>,
@@ -1269,8 +1012,6 @@ impl ContainerScan<'_> {
         }
     }
 
-    /// The E5 records in logical order, and the file offset of a position in
-    /// them. A file without a selected stream answers its own bytes.
     pub(crate) fn e5_stream(&self) -> (&[u8], impl Fn(usize) -> usize + '_) {
         let records = self.e5_records.as_ref();
         let bytes = records.map_or(self.data.as_ref(), |records| records.bytes(&self.data));
@@ -1282,7 +1023,6 @@ impl ContainerScan<'_> {
         (bytes, file_offset)
     }
 
-    /// The `MainDataStream` of every nested store of the file.
     pub(crate) fn main_data_streams(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1297,7 +1037,6 @@ impl ContainerScan<'_> {
         Ok(streams)
     }
 
-    /// The visualization-point tables of the part, decoded once.
     pub(crate) fn visualization_tables(&self) -> &crate::visualization_table::VisualizationTables {
         self.visualization_tables.get_or_init(|| {
             crate::visualization_table::VisualizationTables::select(
@@ -1308,48 +1047,37 @@ impl ContainerScan<'_> {
     }
 }
 
-/// Return the logical record sources that can carry consolidated A/B records.
-///
-/// Each catalogued descriptor is one source. Its physical extents remain in
-/// logical-offset order. When a
-/// file has no outer directory, the bytes after the outer header and before a
-/// nested container (or the outer directory) are the unnamed outer-preamble
-/// source. The nested directory itself and all directory headers stay outside
-/// the inventory. Records can establish ordered relationships across extents
-/// of one descriptor, but never across descriptors.
+fn record_descriptors<'scan>(
+    scan: &'scan ContainerScan<'_>,
+) -> impl Iterator<Item = (&'scan InnerDir, &'scan Descriptor)> {
+    let nested = scan
+        .inner
+        .as_ref()
+        .filter(|nested| !nested.descriptors.is_empty());
+    let entries = |directory: &'scan InnerDir| {
+        directory
+            .descriptors
+            .iter()
+            .map(move |descriptor| (directory, descriptor))
+    };
+    let outer = scan.outer.iter().flat_map(entries);
+    outer
+        .filter(move |(outer, descriptor)| {
+            nested.is_none_or(|nested| {
+                !descriptor
+                    .extents
+                    .iter()
+                    .filter_map(|extent| extent.range(outer.inner))
+                    .any(|range| range.contains(&nested.header_offset))
+            })
+        })
+        .chain(scan.inner.iter().flat_map(entries))
+}
+
 pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<SourceExtent>> {
     let mut sources = Vec::new();
-    // Each distinct source is kept once, at its first position.
     let mut distinct = HashSet::new();
-    let add_directory = |sources: &mut Vec<Vec<SourceExtent>>,
-                         distinct: &mut HashSet<Vec<SourceExtent>>,
-                         directory: &InnerDir| {
-        for descriptor in &directory.descriptors {
-            let mut source = Vec::new();
-            for extent in &descriptor.extents {
-                let Some(start) = directory.inner.checked_add(index_from_u32(extent.phys_off))
-                else {
-                    continue;
-                };
-                let Some(end) = start.checked_add(index_from_u32(extent.phys_len)) else {
-                    continue;
-                };
-                // A descriptor extent the image does not hold states no record
-                // source. The scanner reads every byte of an extent it accepts,
-                // so it never receives a shortened one.
-                if let Some(extent) = SourceExtent::within(&scan.data, start, end) {
-                    source.push(extent);
-                }
-            }
-            if !source.is_empty() && distinct.insert(source.clone()) {
-                sources.push(source);
-            }
-        }
-    };
-
-    if let Some(outer) = scan.outer.as_ref() {
-        add_directory(&mut sources, &mut distinct, outer);
-    } else {
+    if scan.outer.is_none() {
         let outer_end = match scan.inner.as_ref() {
             Some(directory) => directory.header_offset,
             None => outer_stream_directory_range(&scan.data)
@@ -1364,8 +1092,16 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
             sources.push(source);
         }
     }
-    if let Some(inner) = scan.inner.as_ref() {
-        add_directory(&mut sources, &mut distinct, inner);
+    for (directory, descriptor) in record_descriptors(scan) {
+        let source = descriptor
+            .extents
+            .iter()
+            .filter_map(|extent| extent.range(directory.inner))
+            .filter_map(|range| SourceExtent::within(&scan.data, range.start, range.end))
+            .collect::<Vec<_>>();
+        if !source.is_empty() && distinct.insert(source.clone()) {
+            sources.push(source);
+        }
     }
 
     let whole = (sources.is_empty() && scan.data.len() > outer_hdr::FILL_FF)
@@ -1378,8 +1114,6 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
     sources
 }
 
-/// Flatten the descriptor-scoped source inventory without changing logical
-/// source or extent order.
 #[cfg(test)]
 pub(crate) fn consolidated_record_ranges(scan: &ContainerScan<'_>) -> Vec<Range<usize>> {
     consolidated_record_sources(scan)
@@ -1389,98 +1123,49 @@ pub(crate) fn consolidated_record_ranges(scan: &ContainerScan<'_>) -> Vec<Range<
         .collect()
 }
 
-/// Reconstruct each catalogued logical stream as an independent record source.
-///
-/// Records cannot establish adjacency or one object-id namespace across two
-/// descriptors. A container without a parsed directory has one unnamed source:
-/// its bounded outer preamble.
 pub(crate) fn logical_record_streams<'scan>(
     ctx: &DecodeContext<'_>,
     scan: &'scan ContainerScan<'_>,
 ) -> Result<Vec<Cow<'scan, [u8]>>, CodecError> {
     let mut streams = Vec::new();
-    let unpacked_inner_start = scan
-        .inner
-        .as_ref()
-        .filter(|inner| !inner.descriptors.is_empty())
-        .map(|inner| inner.header_offset);
-    for directory in [scan.outer.as_ref(), scan.inner.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        let shared_directory = scan
-            .inner
-            .as_ref()
-            .is_some_and(|inner| std::ptr::eq(inner, directory));
-        let main = unique_largest_descriptor(
-            directory
+    let canonical = |name| {
+        let nested = scan.inner.as_ref()?;
+        unique_largest_descriptor(
+            nested
                 .descriptors
                 .iter()
-                .filter(|descriptor| descriptor.name == "MainDataStream"),
-        );
-        let surface = unique_largest_descriptor(
-            directory
-                .descriptors
-                .iter()
-                .filter(|descriptor| descriptor.name == "SurfacicReps"),
-        );
-        for descriptor in &directory.descriptors {
-            if !shared_directory {
-                if let Some(inner_start) = unpacked_inner_start {
-                    let encloses_inner = descriptor.extents.iter().any(|extent| {
-                        directory
-                            .inner
-                            .checked_add(index_from_u32(extent.phys_off))
-                            .and_then(|start| {
-                                start
-                                    .checked_add(index_from_u32(extent.phys_len))
-                                    .map(|end| start <= inner_start && inner_start < end)
-                            })
-                            .unwrap_or(false)
-                    });
-                    if encloses_inner {
-                        continue;
-                    }
-                }
-            }
-            let shared =
-                if shared_directory && main.is_some_and(|main| std::ptr::eq(main, descriptor)) {
-                    scan.main_data_stream()
-                } else if shared_directory
-                    && surface.is_some_and(|surface| std::ptr::eq(surface, descriptor))
-                {
-                    scan.brep
-                        .as_deref()
-                        .zip(scan.main_data_stream())
-                        .and_then(|(brep, main)| brep.get(main.len()..))
-                } else {
-                    None
-                };
-            let stream = if let Some(bytes) = shared {
-                Cow::Borrowed(bytes)
-            } else if let [extent] = descriptor.extents.as_slice() {
-                let bytes = directory
-                    .inner
-                    .checked_add(index_from_u32(extent.phys_off))
-                    .and_then(|start| {
-                        start
-                            .checked_add(index_from_u32(extent.phys_len))
-                            .and_then(|end| scan.data.get(start..end))
-                    })
-                    .unwrap_or_default();
-                Cow::Borrowed(bytes)
-            } else if let Some(range) =
-                contiguous_descriptor_range(descriptor, directory.inner, scan.data.len())
-            {
-                Cow::Borrowed(&scan.data[range])
-            } else {
-                let bytes = reconstruct_logical_stream(&scan.data, descriptor, directory.inner);
-                ctx.retain_bytes(u64_from_index(bytes.len()), "catia_logical_stream_bytes")?;
-                Cow::Owned(bytes)
-            };
-            if !stream.is_empty() {
-                streams.push(stream);
-            }
+                .filter(|descriptor| descriptor.name == name),
+        )
+    };
+    let main = canonical("MainDataStream");
+    let surface = canonical("SurfacicReps");
+    for (directory, descriptor) in record_descriptors(scan) {
+        let is = |canonical: Option<&Descriptor>| {
+            canonical.is_some_and(|canonical| std::ptr::eq(canonical, descriptor))
+        };
+        let shared = if is(main) {
+            scan.main_data_stream()
+        } else if is(surface) {
+            scan.brep
+                .as_deref()
+                .zip(scan.main_data_stream())
+                .and_then(|(brep, main)| brep.get(main.len()..))
+        } else {
+            None
+        };
+        let stream = if let Some(bytes) = shared {
+            Cow::Borrowed(bytes)
+        } else if let Some(range) =
+            contiguous_descriptor_range(descriptor, directory.inner, scan.data.len())
+        {
+            Cow::Borrowed(&scan.data[range])
+        } else {
+            let bytes = reconstruct_logical_stream(&scan.data, descriptor, directory.inner);
+            ctx.retain_bytes(u64_from_index(bytes.len()), "catia_logical_stream_bytes")?;
+            Cow::Owned(bytes)
+        };
+        if !stream.is_empty() {
+            streams.push(stream);
         }
     }
     if streams.is_empty() {
@@ -1497,51 +1182,38 @@ fn contiguous_descriptor_range(
     inner: usize,
     file_len: usize,
 ) -> Option<Range<usize>> {
-    let first = descriptor.extents.first()?;
-    let start = inner.checked_add(index_from_u32(first.phys_off))?;
-    let mut end = start;
-    for extent in &descriptor.extents {
-        let physical = inner.checked_add(index_from_u32(extent.phys_off))?;
-        if physical != end {
+    let Range { start, mut end } = descriptor.extents.first()?.range(inner)?;
+    for extent in &descriptor.extents[1..] {
+        let next = extent.range(inner)?;
+        if next.start != end {
             return None;
         }
-        let next = end.checked_add(index_from_u32(extent.phys_len))?;
-        end = next;
-        if end > file_len {
-            return None;
-        }
+        end = next.end;
     }
-    Some(start..end)
+    (end <= file_len).then_some(start..end)
 }
 
-/// The stream offset and the file range of each extent of `descriptor`.
 fn logical_extents(descriptor: &Descriptor, inner: usize) -> Option<Vec<(usize, Range<usize>)>> {
     let mut logical = 0usize;
     descriptor
         .extents
         .iter()
         .map(|extent| {
-            let length = index_from_u32(extent.phys_len);
-            let start = inner.checked_add(index_from_u32(extent.phys_off))?;
+            let range = extent.range(inner)?;
             let before = logical;
-            logical = logical.checked_add(length)?;
-            Some((before, start..start.checked_add(length)?))
+            logical = logical.checked_add(range.len())?;
+            Some((before, range))
         })
         .collect()
 }
 
-/// A catalogued stream whose extents do not abut in the file.
 pub(crate) struct FragmentedStream {
     name: String,
     bytes: Vec<u8>,
-    /// The stream offset and the file range of each extent, in logical order.
     extents: Vec<(usize, Range<usize>)>,
 }
 
 impl FragmentedStream {
-    /// The fragmented streams of `directory` that hold a file byte at one of
-    /// `offsets`. The streams of one store are disjoint, so a stream with which
-    /// they are longer than the file is not one of them.
     pub(crate) fn holding(data: &[u8], directory: &InnerDir, offsets: &[usize]) -> Vec<Self> {
         let mut streams = Vec::<Self>::new();
         let mut room = data.len();
@@ -1580,7 +1252,6 @@ impl FragmentedStream {
         &self.bytes
     }
 
-    /// The file offset of the stream byte at `logical`.
     pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
         let index = self
             .extents
@@ -1591,7 +1262,6 @@ impl FragmentedStream {
         extent.contains(&offset).then_some(offset)
     }
 
-    /// The stream offset of the file byte at `physical`.
     pub(crate) fn logical(&self, physical: usize) -> Option<usize> {
         let (before, extent) = self
             .extents
@@ -1722,17 +1392,27 @@ impl<'a> V5OuterStreamView<'a> {
     }
 
     /// Decoded `LastSaveVersion` summary string (e.g. `V5R27 SP2 HF0`), when unique
-    /// inside the outer body.
+    /// in the outer `CATPropertySets` stream.
     #[must_use]
     pub fn last_save_version(&self) -> Option<String> {
-        let body = outer_body_range(self.data)?;
-        let segments = finjpl_segments(&body);
-        let version = last_save_version_in_segments(self.data, &segments)?;
-        Some(format!(
-            "V{}R{} SP{} HF{}",
-            version.version, version.release, version.service_pack, version.hot_fix
-        ))
+        let summary = summary_information(self.data, self.outer.as_ref())?;
+        Some(summary.last_save_version?.summary())
     }
+}
+
+fn descriptor_bytes<'a>(
+    data: &'a [u8],
+    descriptor: &Descriptor,
+    inner: usize,
+) -> Option<(Cow<'a, [u8]>, Option<u64>)> {
+    if let Some(range) = contiguous_descriptor_range(descriptor, inner, data.len()) {
+        return Some((
+            Cow::Borrowed(&data[range.clone()]),
+            Some(u64_from_index(range.start)),
+        ));
+    }
+    let bytes = reconstruct_logical_stream(data, descriptor, inner);
+    (!bytes.is_empty()).then_some((Cow::Owned(bytes), None))
 }
 
 fn stream_bytes_from_outer<'a>(
@@ -1742,11 +1422,7 @@ fn stream_bytes_from_outer<'a>(
 ) -> Option<Cow<'a, [u8]>> {
     let descriptor =
         unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == name))?;
-    if let Some(range) = contiguous_descriptor_range(descriptor, outer.inner, data.len()) {
-        return Some(Cow::Borrowed(&data[range]));
-    }
-    let bytes = reconstruct_logical_stream(data, descriptor, outer.inner);
-    (!bytes.is_empty()).then_some(Cow::Owned(bytes))
+    descriptor_bytes(data, descriptor, outer.inner).map(|(bytes, _)| bytes)
 }
 
 /// Library-facing classification of a byte slice or prefix into a [`V5DocumentKind`]
@@ -1768,7 +1444,6 @@ pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
     }
 }
 
-/// Whether a directory catalogs a stream of the boundary representation.
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
     directory
         .descriptors
@@ -1794,7 +1469,6 @@ fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) 
     false
 }
 
-/// `nested_part` tells whether the nested store catalogs a part stream.
 fn classify_v5_with_outer<S: AsRef<str>>(
     data: &[u8],
     outer: Option<&InnerDir>,
@@ -1804,8 +1478,6 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    // 1. Concrete container class. `CATPrtCont` is a part. A product container
-    //    wins over geometry or drawing classes declared beside it.
     let has_decl = |class: &str| declared_classes.iter().any(|c| c.as_ref() == class);
     if has_decl("CATPrtCont") {
         return V5DocumentKind::CatPart;
@@ -1823,20 +1495,15 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         return V5DocumentKind::CatDrawing;
     }
 
-    // 2. Authoritative parsed directory evidence before raw prefix scans.
     if outer.is_some_and(catalogs_part_stream) || nested_part() {
         return V5DocumentKind::CatPart;
     }
 
-    // 3. Outer directory structural signatures (standalone `.cgr` has
-    //    `SceneGraph` without `Data` or `MainDataStream`).
     if let Some(dir) = outer {
         let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
         if has_stream("SceneGraph") && !has_stream("Data") && !has_stream("MainDataStream") {
             return V5DocumentKind::Cgr;
         }
-        // 4. Unframed class markers scoped strictly to the outer `Data` stream
-        //    so external storage-property references never drive classification.
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
             if find(ds, b"CATPrtCont").is_some()
@@ -1867,7 +1534,6 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         return V5DocumentKind::UnknownV5;
     }
 
-    // 5. Prefix-only fallback when no outer directory is present in the slice.
     if find(data, b"MainDataStream").is_some()
         || find(data, b"SurfacicReps").is_some()
         || find(data, UTF16_MAIN_DATA).is_some()
@@ -1884,7 +1550,6 @@ pub(crate) fn looks_like_catia(prefix: &[u8]) -> bool {
     prefix.starts_with(OUTER_MAGIC)
 }
 
-/// Return maximal contiguous stride-8 FBB groups in source order.
 pub(crate) fn fbb_run_ranges(body: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut position = 0;
@@ -1915,17 +1580,6 @@ const VERTEX_TABLE_HEADER: [u8; 2] = [0x01, 0x06];
 const VERTEX_RECORD_BYTES: usize = 15;
 const UTF16_MAIN_DATA_STREAM: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
 
-fn compact_count_at(data: &[u8], position: &mut usize) -> Option<usize> {
-    let first = *data.get(*position)?;
-    *position += 1;
-    if first != 0xff {
-        return Some(usize::from(first));
-    }
-    let value = View::u32_le_at(data, *position)?;
-    *position += 4;
-    usize::try_from(value).ok()
-}
-
 fn has_fbb_face_run(data: &[u8]) -> bool {
     fbb_run_ranges(data)
         .iter()
@@ -1940,7 +1594,7 @@ fn has_counted_vertex_table(data: &[u8]) -> bool {
         };
         let header = search + relative;
         let mut position = header + VERTEX_TABLE_HEADER.len();
-        if compact_count_at(data, &mut position).is_some_and(|count| {
+        if parse_count(data, &mut position).is_some_and(|count| {
             count >= 1
                 && data
                     .get(position..position + 3)
@@ -1986,7 +1640,7 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
         let header = search + relative;
         search = header + 1;
         let mut position = header + VERTEX_TABLE_HEADER.len();
-        let Some(rows) = compact_count_at(data, &mut position)
+        let Some(rows) = parse_count(data, &mut position)
             .filter(|count| *count > 0)
             .and_then(|count| {
                 let end = count
@@ -2038,11 +1692,6 @@ pub(crate) fn stores_no_boundary_representation(scan: &ContainerScan<'_>) -> boo
     }
 }
 
-/// The file has no nested stream store, no reconstructed `MainDataStream`, no
-/// recognized `a9 03` family, and none of the stored B-rep markers: an FBB
-/// face run, a counted `05 08 01` vertex table, an `e5 0d 03` marker, a
-/// framed `00 33` analytic marker, or a visualization-table token. No outer
-/// stream starts with the header of an early geometry stream.
 fn unknown_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
     scan.census.a9_records == 0
         && count_subslice(&scan.data, E5_MARKER) == 0
@@ -2050,16 +1699,10 @@ fn unknown_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
         && has_no_body_store(scan)
 }
 
-/// A product stores the carriers of its connectors and no body. The marker of
-/// a record family in a product without a body store is such a carrier or an
-/// accidental byte sequence.
 fn product_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
     scan.document_kind == V5DocumentKind::CatProduct && has_no_body_store(scan)
 }
 
-/// The file has no nested stream store, no reconstructed `MainDataStream`, no
-/// face run, no vertex table, no visualization table, and no early geometry
-/// stream.
 fn has_no_body_store(scan: &ContainerScan<'_>) -> bool {
     scan.inner.is_none()
         && scan.brep.is_none()
@@ -2080,8 +1723,6 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
     memchr::memmem::find_iter(haystack, needle).count()
 }
 
-/// Parse the outer `CATIA_V5 CB0001` stream directory. Physical extent offsets
-/// in its descriptors are absolute file offsets.
 pub(crate) fn parse_outer_stream_directory(data: &[u8]) -> Option<InnerDir> {
     parse_outer_stream_directory_with_range(data).map(|(_, directory)| directory)
 }
@@ -2095,7 +1736,6 @@ fn outer_directory_extent(data: &[u8]) -> Option<Range<usize>> {
     (end == data.len() || directory.starts_with(DIR_MAGIC)).then_some(start..end)
 }
 
-/// Parse and return the exact outer stream-directory byte range.
 pub(crate) fn outer_stream_directory_range(data: &[u8]) -> Option<Range<usize>> {
     let range = outer_directory_extent(data)?;
     directory_descriptors(data.get(range.clone())?, 0, data.len())?
@@ -2103,7 +1743,6 @@ pub(crate) fn outer_stream_directory_range(data: &[u8]) -> Option<Range<usize>> 
         .map(|_| range)
 }
 
-/// Parse the outer stream directory and return its byte range with it.
 pub(crate) fn parse_outer_stream_directory_with_range(
     data: &[u8],
 ) -> Option<(Range<usize>, InnerDir)> {
@@ -2122,7 +1761,6 @@ fn parse_directory_region(
     parse_directory(data.get(dir_offset..dir_end)?, physical_base, data.len())
 }
 
-/// Parse the descriptors of a directory. `storage_len` bounds the extents.
 fn parse_directory(directory: &[u8], physical_base: usize, storage_len: usize) -> Option<InnerDir> {
     let descriptors: Vec<Descriptor> =
         directory_descriptors(directory, physical_base, storage_len)?.collect();
@@ -2157,9 +1795,6 @@ fn directory_descriptors(
     })
 }
 
-/// Read the extents of the descriptor at `desc_offset` in `log_off` order.
-///
-/// The extents tile the stored logical length from offset zero.
 fn parse_extents(
     directory: &[u8],
     desc_offset: usize,
@@ -2178,11 +1813,6 @@ fn parse_extents(
     tile_extents(extents, logical_length, physical_base, file_len)
 }
 
-/// Order `extents`, each with its logical length and offset, where they tile
-/// `logical_length`.
-///
-/// Every extent stores one nonzero length twice and lies inside the file.
-/// Reading stops at the first extent that passes the logical length.
 fn tile_extents(
     extents: impl Iterator<Item = (Extent, u32, u32)>,
     logical_length: usize,
@@ -2308,7 +1938,6 @@ fn descriptor_name(dirbuf: &[u8], ds: usize) -> String {
     Utf16Ascii(&header_name[..name_len]).to_string()
 }
 
-/// Concatenate a logical stream's physical extents in `log_off` order.
 fn reconstruct_logical_stream(data: &[u8], descriptor: &Descriptor, inner: usize) -> Vec<u8> {
     let mut out = Vec::new();
     if logical_stream_length(data.len(), descriptor, inner).is_none() {
@@ -2325,23 +1954,12 @@ fn reconstruct_logical_stream(data: &[u8], descriptor: &Descriptor, inner: usize
 fn logical_stream_length(file_len: usize, descriptor: &Descriptor, inner: usize) -> Option<usize> {
     let mut length = 0usize;
     for extent in &descriptor.extents {
-        let range = inner
-            .checked_add(index_from_u32(extent.phys_off))
-            .and_then(|start| {
-                start
-                    .checked_add(index_from_u32(extent.phys_len))
-                    .map(|end| start..end)
-            });
-        let range = range.filter(|range| range.end <= file_len)?;
-        let next = length.checked_add(range.len())?;
-        length = next;
+        let range = extent.range(inner).filter(|range| range.end <= file_len)?;
+        length = length.checked_add(range.len())?;
     }
-    // Disjoint extents of one stream span at most the file. A longer stream
-    // repeats physical bytes, which the container does not do.
     (length <= file_len).then_some(length)
 }
 
-/// Decode model-container declarations whose UUIDs select named outer streams.
 pub(crate) fn outer_container_declarations(
     data: &[u8],
     outer: &InnerDir,
@@ -2376,8 +1994,6 @@ fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInv
     })
 }
 
-/// Select the unique declared outer container whose physical extent contains
-/// the complete file range.
 #[must_use]
 pub(crate) fn outer_container_for_extent<'a>(
     outer: &InnerDir,
@@ -2417,9 +2033,7 @@ const DECLARATION_PREFIX: &[u8] = b"\x01\x00\x6c\x00\x02\x00\x00\x00";
 const CLASS_BLOCK: &[u8] = b"\x02\x00\x81\x20";
 const DECLARATION_TERMINAL: &[u8] = b"\x03\x00\xf7\x00\x03\x00\x00\x00";
 
-/// The code of a declaration block that holds the container's content.
 const INLINE_CONTENT: [u8; 2] = [0xfc, 0x3f];
-/// The first declaration block after the three that every declaration stores.
 const FIRST_CONTENT_BLOCK: u16 = 4;
 
 struct FramedDeclaration<'a> {
@@ -2529,9 +2143,6 @@ fn framed_declaration(data: &[u8], start: usize) -> Option<FramedDeclaration<'_>
     })
 }
 
-/// Whether a block from `at` on holds the content of the container that the
-/// declaration at `start` declares. The block lengths close at the length of
-/// the declaration.
 fn stores_inline_content(data: &[u8], start: usize, at: usize) -> Option<bool> {
     let units = |units: u32| usize::try_from(units).ok()?.checked_mul(8);
     let length = units(View::u32_le_at(data, start + 4)?)?;
@@ -2608,10 +2219,6 @@ fn brep_stream(
     Ok((Some(out), Some(MainDataStream::BrepPrefix(main_length))))
 }
 
-/// Reconstruct the unique canonical `MainDataStream`, which owns the FBB
-/// topology spine. The surface stream is deliberately excluded: its numeric
-/// payload may contain byte sequences that resemble FBB rows but cannot assign
-/// topology faces.
 fn main_data_stream(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -2624,7 +2231,6 @@ fn main_data_stream(
     Ok(Some(stream))
 }
 
-/// The logical stream of the unique largest `MainDataStream` descriptor.
 fn reconstruct_main_data_stream(data: &[u8], dir: &InnerDir) -> Option<Vec<u8>> {
     let main = unique_largest_descriptor(
         dir.descriptors
@@ -2679,9 +2285,6 @@ fn identify_variant(
     point_run: &PointRunSolid,
 ) -> Result<Variant, CodecError> {
     Ok(match (inner, brep) {
-        // A standard edge table establishes a complete nested FBB body. It
-        // takes precedence over an unrelated E5 stream in the same container,
-        // unless it is one compact table of the second kind.
         (Some(_), Some(brep)) if census.fbb_runs > 0 => {
             let main = main_data_stream.unwrap_or(brep);
             match identify_fbb_variant(ctx, main, census)? {
@@ -2699,9 +2302,7 @@ fn identify_variant(
                 None => Variant::FloatPackedInnerNoFbb,
             }
         }
-        // E5 is the geometry route when no complete nested FBB body is present.
         _ if coherent_e5 => Variant::E5Stream,
-        // No nested container at all.
         (None, _) => {
             if census.a9_records > 0 {
                 Variant::ZeroEntity
@@ -2709,15 +2310,11 @@ fn identify_variant(
                 Variant::Unknown
             }
         }
-        // Nested container, but its directory catalogues no BREP body.
         (Some(_), None) => Variant::InnerNoDirectory,
         (Some(_), Some(_)) => Variant::FloatPackedInnerNoFbb,
     })
 }
 
-/// The variant of the FBB grammar that `stream` admits.
-///
-/// Among several face runs, the complete populations decide first.
 fn admitted_fbb_variant(
     ctx: &DecodeContext<'_>,
     stream: &[u8],
@@ -2763,8 +2360,6 @@ fn identify_fbb_variant(
     Ok((census.edge_delimiters == 0 && census.vertex_markers > 0).then_some(Variant::FbbOnly))
 }
 
-/// Nested standard or FBB-only variant admitted by a complete walk of the
-/// governing `MainDataStream`.
 pub(crate) fn admitted_nested_spine_variant(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -2785,7 +2380,6 @@ pub(crate) fn admitted_nested_spine_variant(
     Ok(admitted.or_else(|| point_run.then_some(Variant::StandardNested)))
 }
 
-/// Identify a whole `.CATPart` byte image.
 pub(crate) fn scan_bytes<'a>(
     ctx: &DecodeContext<'_>,
     data: impl Into<Cow<'a, [u8]>>,
@@ -2821,8 +2415,8 @@ pub(crate) fn scan_bytes<'a>(
         Some(body) => finjpl_segments(body),
         None => Vec::new(),
     };
-    let previews = preview_images_in_segments(&data, &finjpl_segments);
-    let last_save_version = last_save_version_in_segments(&data, &finjpl_segments);
+    let preview = preview_image_in_outer(&data, outer.as_ref());
+    let summary = summary_information(&data, outer.as_ref());
     let outer_container_inventory = match outer.as_ref() {
         Some(directory) => outer_container_inventory(&data, directory),
         None => OuterContainerInventory::default(),
@@ -2884,8 +2478,8 @@ pub(crate) fn scan_bytes<'a>(
         inner,
         brep,
         main_data_stream,
-        previews,
-        last_save_version,
+        preview,
+        summary,
         external_references: storage.external_references,
         document_name: storage.document_name,
         finjpl_segments,
@@ -2913,8 +2507,6 @@ pub(crate) fn scan_bytes<'a>(
     Ok(scan)
 }
 
-/// Build a [`ContainerSummary`] enumerating the outer and inner directories'
-/// streams and the identified variant.
 pub(crate) fn summarize(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2982,19 +2574,20 @@ pub(crate) fn summarize(
             });
         }
     }
-    for (index, preview) in scan.previews.iter().enumerate() {
+    if let Some(preview) = &scan.preview {
         let mut attributes = BTreeMap::new();
-        attributes.insert("file_offset".to_owned(), format!("{}", preview.range.start));
+        if let Some(offset) = preview.file_offset {
+            attributes.insert("file_offset".to_owned(), format!("{offset}"));
+        }
         attributes.insert("width".to_owned(), format!("{}", preview.width));
         attributes.insert("height".to_owned(), format!("{}", preview.height));
         attributes.insert("components".to_owned(), format!("{}", preview.components));
-        let name = format!("CATPreview#{index}");
         entries.push(ContainerEntry {
-            name,
+            name: "CATPreview#0".to_owned(),
             role: ContainerRole::Preview,
             storage: EntryStorage::Compressed {
                 method: CompressionMethod::Jpeg,
-                stored: Some(u64_from_index(preview.range.end - preview.range.start)),
+                stored: Some(u64_from_index(preview.data.len())),
                 expanded: None,
             },
             attributes,
@@ -3073,7 +2666,6 @@ pub(crate) fn summarize(
     ))
 }
 
-/// Build the diagnostic notes shared by inspection and decode reports.
 pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     let mut notes = Vec::new();
     let outer = format!(
@@ -3129,15 +2721,17 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
         );
         notes.push(note);
     }
-    if let Some(version) = &scan.last_save_version {
-        let note = format!(
-            "last saved by CATIA V{}R{} SP{} HF{} ({})",
-            version.version,
-            version.release,
-            version.service_pack,
-            version.hot_fix,
-            version.build_date
-        );
+    if let Some(version) = scan
+        .summary
+        .as_ref()
+        .and_then(|summary| summary.last_save_version.as_ref())
+    {
+        let note = match version {
+            property_sets::SaveVersion::Tagged { build_date, .. } if !build_date.is_empty() => {
+                format!("last saved by CATIA {} ({build_date})", version.summary())
+            }
+            _ => format!("last saved by CATIA {}", version.summary()),
+        };
         notes.push(note);
     }
     let note = "container-level enumeration; `decode` applies the identified storage family's \

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::test_support::empty_sketch;
 use crate::design::test_support::sketch_with_loops;
 
@@ -136,8 +137,6 @@ fn line_entity(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)
     )
 }
 
-/// Four counterclockwise lines named `{name}-0` to `{name}-3` around the
-/// rectangle from `low` to `high`.
 fn rectangle(
     sketch: &SketchId,
     name: &str,
@@ -157,7 +156,6 @@ fn rectangle(
         .collect()
 }
 
-/// The member ring that names every curve of `entities` in one direction.
 fn ring(entities: &[SketchEntity], reversed: bool) -> Vec<(&SketchEntity, bool)> {
     entities.iter().map(|entity| (entity, reversed)).collect()
 }
@@ -170,7 +168,6 @@ fn member_regions(
     member_selection(sketch, entities, rings).map(|selected| selected.regions)
 }
 
-/// Whether the rings that `rings` select have an edge of coincident curves.
 fn selects_coincident_edge(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -179,7 +176,7 @@ fn selects_coincident_edge(
     member_selection(sketch, entities, rings)
         .expect("selected rings")
         .assumptions
-        .coincident
+        .holds(RingAssumptions::COINCIDENT)
 }
 
 fn member_selection(
@@ -190,7 +187,6 @@ fn member_selection(
     member_selection_without(sketch, entities, rings, &[])
 }
 
-/// The selection of `rings` when no member list names a curve of `unnamed`.
 fn member_selection_without(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -226,7 +222,6 @@ fn member_selection_without(
     .unwrap()
 }
 
-/// The exterior and hole rings of the one region that `rings` select.
 fn single_region(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -297,8 +292,6 @@ fn counted_member_directions_select_one_of_two_half_disks_with_the_same_curves()
 
 #[test]
 fn counted_members_select_a_t_junction_region_with_a_curve_outside_the_profile_loops() {
-    // A 40 x 30 rectangle with one profile loop, and a diagonal from its
-    // lower-left corner that ends on the top side at (20, 30).
     let id = SketchId::mint("synthetic:test:id#t-junction").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -352,8 +345,6 @@ fn counted_members_select_a_t_junction_region_with_a_curve_outside_the_profile_l
 
 #[test]
 fn a_counted_hole_ring_names_the_island_of_the_selected_face() {
-    // An 80 x 60 rectangle, a 20 x 20 island, and a bridge line from the
-    // outer corner (0, 0) to the island corner (30, 20).
     let id = SketchId::mint("synthetic:test:id#bridge").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (80.0, 60.0));
     let island = rectangle(&id, "island", (30.0, 20.0), (50.0, 40.0));
@@ -509,8 +500,6 @@ fn a_counted_hole_ring_names_only_an_island_that_no_smaller_face_holds() {
 
 #[test]
 fn counted_duplicate_members_select_the_region_around_a_circle_island() {
-    // A 40 x 30 rectangle drawn twice and a circle inside it. The exterior
-    // ring names both copies of each side.
     let id = SketchId::mint("synthetic:test:id#covered").unwrap();
     let first = rectangle(&id, "first", (0.0, 0.0), (40.0, 30.0));
     let second = rectangle(&id, "second", (0.0, 0.0), (40.0, 30.0));
@@ -555,9 +544,6 @@ fn counted_duplicate_members_select_the_region_around_a_circle_island() {
 
 #[test]
 fn a_coincident_edge_matches_when_one_of_its_curves_has_its_direction() {
-    // A 10 x 5 rectangle drawn against its counterclockwise walk, whose
-    // bottom side also lies on an earlier, longer line drawn the other way.
-    // The longer line supplies the bottom edge.
     let id = SketchId::mint("synthetic:test:id#coincident-bottom").unwrap();
     let entities = vec![
         line_entity(&id, "top", (0.0, 5.0), (10.0, 5.0)),
@@ -600,7 +586,6 @@ fn a_coincident_edge_matches_when_one_of_its_curves_has_its_direction() {
 
 #[test]
 fn a_hole_ring_of_coincident_circles_states_a_coincident_edge() {
-    // A 40 x 30 rectangle around a circle island drawn twice.
     let id = SketchId::mint("synthetic:test:id#twin-island").unwrap();
     let sides = rectangle(&id, "sides", (0.0, 0.0), (40.0, 30.0));
     let circle = |name: &str| {
@@ -627,8 +612,6 @@ fn a_hole_ring_of_coincident_circles_states_a_coincident_edge() {
 
 #[test]
 fn internally_tangent_circles_leave_their_node_in_curvature_order() {
-    // A radius-10 circle inside a radius-1000 circle, tangent at (0, 0):
-    // both leave the node along x, and the smaller one turns faster.
     let id = SketchId::mint("synthetic:test:id#tangent-disks").unwrap();
     let circle = |name: &str, center: (f64, f64), radius: f64| {
         SketchEntity::new(
@@ -714,8 +697,6 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
         Some(vec![2, 0, 1]),
         "one tangent on both sides of the angle seam"
     );
-    // Tangents 1e-8 apart: the radius-0.1 arc turns past the line within
-    // the node's ball, so it orders after it.
     assert_eq!(
         ordered(&[
             departure(0.0, DepartureCurvature::Exact(10.0)),
@@ -728,8 +709,6 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
 
 #[test]
 fn a_circle_resting_on_a_line_leaves_the_tangent_node_in_order() {
-    // A unit circle on the bottom side of a 10 x 4 rectangle: at (0, 0) the
-    // circle's clockwise tangent points along -x, as the westward side does.
     let id = SketchId::mint("synthetic:test:id#resting-disk").unwrap();
     let mut entities = rectangle(&id, "box", (-5.0, 0.0), (5.0, 4.0));
     let disk = SketchEntity::new(
@@ -836,29 +815,6 @@ fn a_clamped_nurbs_end_leaves_along_its_first_control_leg() {
 }
 
 #[test]
-fn a_coincident_curve_merges_once_in_its_own_direction() {
-    let use_ = |name: &str, reversed: bool| SketchEntityUse {
-        entity: SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
-        reversed,
-    };
-    let mut coincident = vec![use_("held", false)];
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("held", false)
-    ));
-    assert_eq!(coincident.len(), 1);
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("added", true)
-    ));
-    assert_eq!(coincident.len(), 2);
-    assert!(!super::super::merge_coincident(
-        &mut coincident,
-        use_("held", true)
-    ));
-}
-
-#[test]
 fn an_exhausted_member_ring_budget_selects_nothing_and_marks_the_cap() {
     let (sketch, entities) = divided_circle(false);
     let [circle, line] = [&entities[0], &entities[1]];
@@ -933,9 +889,6 @@ fn counted_hole_rings_follow_list_order_and_name_each_island_once() {
 
 #[test]
 fn a_counted_ring_that_two_walks_match_selects_nothing() {
-    // A triangle drawn twice in opposite directions inside a rectangle. With
-    // every member forward, the triangle face and the outer walk of the
-    // island each traverse one curve of every edge forward.
     let id = SketchId::mint("synthetic:test:id#doubled-triangle").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let corners = [(10.0, 10.0), (30.0, 10.0), (20.0, 20.0)];
@@ -993,8 +946,6 @@ fn a_counted_ring_that_two_walks_match_selects_nothing() {
 
 #[test]
 fn each_counted_member_states_the_direction_of_one_fragment() {
-    // A line that ends on the bottom side at (5, 0) cuts it, so the walk of
-    // the rectangle runs along two forward fragments of the bottom side.
     let id = SketchId::mint("synthetic:test:id#cut-bottom").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (10.0, 5.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -1030,9 +981,6 @@ fn each_counted_member_states_the_direction_of_one_fragment() {
 
 #[test]
 fn coincident_fragments_take_distinct_members_in_any_member_order() {
-    // The bottom line runs under two shorter lines drawn the other way, so
-    // each of its two fragments can take the bottom member or the member of
-    // its own shorter line.
     let id = SketchId::mint("synthetic:test:id#two-shared-fragments").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (20.0, 0.0)),
@@ -1088,8 +1036,6 @@ fn coincident_fragments_take_distinct_members_in_any_member_order() {
 
 #[test]
 fn a_curve_program_resolves_in_the_arrangement_of_the_profile_loops() {
-    // The diagonal ends on the top side and lies in no profile loop, so the
-    // profile-loop arrangement has one face: the whole rectangle.
     let id = SketchId::mint("synthetic:test:id#t-junction-program").unwrap();
     let mut entities = rectangle(&id, "side", (0.0, 0.0), (40.0, 30.0));
     let sketch = sketch_with_loops(id.clone(), &[&entities]);
@@ -1126,8 +1072,6 @@ fn a_curve_program_resolves_in_the_arrangement_of_the_profile_loops() {
 
 #[test]
 fn a_single_curve_fragment_keeps_the_member_that_only_it_can_take() {
-    // The bottom line has a single-curve fragment from (0, 0) to (5, 0) and a
-    // fragment that a shorter line drawn the other way also covers.
     let id = SketchId::mint("synthetic:test:id#forced-fragment").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -1203,8 +1147,6 @@ fn crossing_split(
 #[test]
 fn self_crossing_loop_splits_into_the_four_triangles_of_an_x_braced_window() {
     let (sketch, entities) = x_braced_window();
-    // One walk over the four triangles: each side once, each brace piece
-    // once per adjoining triangle.
     let program = curve_ids(
         &entities,
         &[
@@ -1277,10 +1219,6 @@ fn self_crossing_loop_selects_only_the_triangles_its_curves_count_out() {
 
 #[test]
 fn self_crossing_loop_skips_an_island_face_and_keeps_the_candidates_it_weighed() {
-    // A 2 by 2 grid. The loop lists the curves of the lower-left and
-    // upper-right quarters; the upper-left quarter uses the same curves but
-    // encloses an island square, so it is no candidate. Without the island
-    // the upper-left and lower-right quarters would tie with the selection.
     let id = SketchId::mint("synthetic:test:id#grid-island").unwrap();
     let entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -1358,8 +1296,6 @@ fn self_crossing_loop_refuses_counts_no_set_of_regions_reaches() {
 
 #[test]
 fn self_crossing_loop_refuses_two_sets_with_the_same_counts() {
-    // A disk of two semicircles cut by a horizontal and a vertical chord: the
-    // upper-right and upper-left quarters use the same curves.
     let id = SketchId::mint("synthetic:test:id#quartered").unwrap();
     let arc = |name: &str, start: f64, end: f64| {
         SketchEntity::new(
@@ -1401,7 +1337,6 @@ fn self_crossing_loop_refuses_a_carrier_that_is_not_a_line_or_arc() {
 
 #[test]
 fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
-    // A rectangle cut by 16 verticals has 17 atomic regions, all in the loop.
     let id = SketchId::mint("synthetic:test:id#comb").unwrap();
     let mut entities = vec![
         line_entity(&id, "bottom", (0.0, 0.0), (17.0, 0.0)),
@@ -1449,8 +1384,6 @@ fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
     assert!(loss.message.contains("MAX_CROSSING_LOOP_CANDIDATES (16)"));
 }
 
-/// A 10 x 5 rectangle whose bottom side lies on a longer line and on a
-/// duplicate of itself.
 fn bottom_shared_rectangle() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#unnamed-bottom").unwrap();
     let entities = vec![
@@ -1525,7 +1458,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
             .collect::<Vec<_>>()
     };
     let selected = member_selection(&sketch, &entities, &[ring()]).unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1554,7 +1487,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
         ]],
     )
     .unwrap();
-    assert!(!exact.crossing_runs_assumed());
+    assert!(!exact.assumptions.holds(RingAssumptions::CROSSING_RUNS));
     let mut reversed = ring();
     reversed[0].1 = true;
     assert!(member_selection(&sketch, &entities, &[reversed]).is_none());
@@ -1608,7 +1541,7 @@ fn counted_rings_can_mix_exact_fragments_and_pruned_crossing_runs() {
         ],
     )
     .unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
     assert_eq!(selected.regions.len(), 2);
     for region in selected.regions {
         let SketchProfileRegion::Trimmed {
@@ -1641,7 +1574,7 @@ fn a_pruned_crossing_run_can_span_the_start_of_the_boundary_cycle() {
         ]],
     )
     .unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1721,7 +1654,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
         )
         .unwrap()
         .unwrap();
-        assert!(selected.crossing_runs_assumed());
+        assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
         assert_eq!(selected.regions.len(), 2);
         assert_eq!(
             crossing.arrangement.consumed(),
@@ -1780,7 +1713,7 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         )
         .unwrap()
         .unwrap();
-        assert!(!selected.crossing_runs_assumed());
+        assert!(!selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
         assert!(!work.arrangement.exhausted());
     });
 }
@@ -1821,8 +1754,6 @@ fn nurbs_grazing_tangent_coincident_nurbs_and_tangent_line_arc_sliver_resolve() 
     );
     let right = cubic("right", [(0.0, 14.0), (4.0, 14.0), (8.0, 12.0), (8.0, 6.0)]);
     let chord = line_entity(&id, "chord", (-8.0, 6.0), (8.0, 6.0));
-    // Tangent line whose foot sits 1e-10 inside the radius creates a sub-millimetre
-    // chord sliver sharing both nodes with the circle; arrangement must admit it.
     let tangent_line = line_entity(
         &id,
         "tangent-top",

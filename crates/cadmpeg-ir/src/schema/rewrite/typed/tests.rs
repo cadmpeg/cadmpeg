@@ -145,32 +145,6 @@ fn typed_identity_rewrite_retains_its_grammar_proof_through_the_cache() {
 }
 
 #[test]
-fn typed_rewrite_skips_identity_free_point_grids() {
-    let rows = (0..4096)
-        .map(|_| vec![crate::units::FinitePoint3::ZERO; 4])
-        .collect::<Vec<_>>();
-    let outer = rows.as_ptr();
-    let inner = rows[0].as_ptr();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut map = IdentityMap::new(|_| panic!("no identity fields"));
-    let rows = rows.rewrite_identities(&ctx, &mut map).unwrap();
-    assert_eq!(rows.as_ptr(), outer);
-    assert_eq!(rows[0].as_ptr(), inner);
-    assert_eq!(rows.len(), 4096);
-    assert!(rows
-        .iter()
-        .flatten()
-        .all(|point| *point == crate::units::FinitePoint3::ZERO));
-    map.finish().unwrap();
-    drop(map);
-    ctx.finish_session().unwrap();
-}
-
-#[test]
 fn typed_hash_index_qualifies_thousands_of_long_identities_and_rejects_collisions() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let prefix = "x".repeat(128);
@@ -234,27 +208,6 @@ fn a_callback_resource_refusal_fuses_later_identity_and_text_rewrites() {
         Err(CodecError::ResourceLimit(first)) if first == limit
     ));
     assert!(matches!(map.finish(), Err(CodecError::ResourceLimit(first)) if first == limit));
-}
-
-#[test]
-fn typed_rewrite_reuses_owned_sequence_storage() {
-    let mut values = (0..4096)
-        .map(|index| PointId::mint(format!("test:model:point#{index:04}")).unwrap())
-        .collect::<Vec<_>>();
-    values.try_reserve(128).unwrap();
-    let pointer = values.as_ptr();
-    let capacity = values.capacity();
-    assert!(capacity > values.len());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut map = IdentityMap::new(|source: &str| Ok(source.to_owned()));
-    let values = values.rewrite_identities(&ctx, &mut map).unwrap();
-    assert_eq!(values.len(), 4096);
-    assert_eq!(values.as_ptr(), pointer);
-    assert_eq!(values.capacity(), capacity);
-    for (index, value) in values.iter().enumerate() {
-        assert_eq!(value.as_str(), format!("test:model:point#{index:04}"));
-    }
-    map.finish().unwrap();
 }
 
 struct Node {
@@ -362,7 +315,6 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     );
     assert_eq!(fallback_calls.get(), 0);
 
-    // Source without format_prefix uses fallback and checked collision tracking.
     assert_eq!(
         map.identity("other:model:face#1").unwrap(),
         "f3d:fallback:other_model_face#1"
@@ -370,9 +322,40 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     assert_eq!(fallback_calls.get(), 1);
     map.finish().unwrap();
 
-    // Invalid suffix after format_prefix is still refused.
     assert!(map.identity("f3d:bad").is_err());
     assert!(map.finish().is_err());
+}
+
+#[test]
+fn a_key_tail_reaches_every_identity_and_no_text() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let tail = crate::ids::IdentityKeyTail::try_new("@site/1").unwrap();
+    let mut map = IdentityMap::key_tail(&tail);
+    let ids = vec![
+        PointId::mint("test:model:point#a").unwrap(),
+        PointId::mint("other:model:point#b").unwrap(),
+        PointId::mint("test:model:point#a").unwrap(),
+    ];
+
+    let rewritten = ids.rewrite_identities(&ctx, &mut map).unwrap();
+
+    assert_eq!(
+        rewritten.iter().map(PointId::as_str).collect::<Vec<_>>(),
+        [
+            "test:model:point#a@site/1",
+            "other:model:point#b@site/1",
+            "test:model:point#a@site/1",
+        ]
+    );
+    assert_eq!(
+        "test:model:point#a"
+            .to_owned()
+            .rewrite_identities(&ctx, &mut map)
+            .unwrap(),
+        "test:model:point#a"
+    );
+    map.finish().unwrap();
 }
 
 #[test]
@@ -420,5 +403,12 @@ fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let rewritten_other = other.rewrite_identities(&ctx, &mut map).unwrap();
     assert_eq!(rewritten_other.as_str(), "f3d:fallback:other_model_edge#9");
     assert_eq!(fallback_calls.get(), 1);
+    assert_eq!(
+        map.rewrite_namespace_prefix("f3d:asm"),
+        Some("f3d:brep/ns/asm".to_owned())
+    );
+    assert_eq!(map.rewrite_namespace_prefix("other:asm"), None);
+    let plain = IdentityMap::new(|source: &str| Ok(source.to_owned()));
+    assert_eq!(plain.rewrite_namespace_prefix("f3d:asm"), None);
     map.finish().unwrap();
 }

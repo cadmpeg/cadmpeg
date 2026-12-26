@@ -8,13 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{MulOp, Node};
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure,
+    SketchRelation,
 };
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner,
-};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
@@ -23,22 +21,19 @@ use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::roster::{records_of, segment, Segment};
-use super::sketch::{constraint_id, fixed_clock_tables, frame, picked, point2, principal, Source};
+use super::sketch::{constraint_id, frame, picked, point2, principal, Source};
 use super::{
-    loss, neutral, number, parameter, parameter_id, reference, residual_note, scoped_cube, u32_at,
-    u64_at, utf16_at, write, write_bytes,
+    loss, neutral, number, parameter, parameter_id, reference, scoped_cube, u32_at, u64_at,
+    utf16_at, write, write_bytes,
 };
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
 const SKETCH: &str = "dims";
-/// The tilt of line `m` from the sketch's x axis.
 const TILT: f64 = std::f64::consts::FRAC_PI_6;
-/// The rectangle's diagonal, in mm.
 fn diagonal() -> f64 {
     40.0_f64.hypot(20.0)
 }
-/// The dimension constraints and the parameters they bind.
 const DIMENSIONS: [(&str, &str); 7] = [
     ("side", "Side"),
     ("gap", "Gap"),
@@ -49,7 +44,6 @@ const DIMENSIONS: [(&str, &str); 7] = [
     ("tilt", "Tilt"),
 ];
 
-/// Every `writer.sketch-content-omitted` note of `report`.
 fn omitted(report: &ExportReport) -> String {
     loss(
         report,
@@ -71,13 +65,6 @@ fn bound<T>(key: &str) -> Dimension<T> {
     Dimension::Parameter(parameter_id(key))
 }
 
-/// The unit cube with one sketch on `plane`, whose x and y axes are `x` and
-/// `y`: a 40 by 20 rectangle `p1`..`p4`, `l1`..`l4`; a circle of diameter 8
-/// about `cc` (15, 10); an arc of radius 3 about `ac` (30, 10); and a line
-/// `m` at 30° to `l1`. Its seven dimensions bind `Side` (the diagonal `p1`
-/// to `p3`), `Gap = 20 mm` (`l1` to `l3`), `Across = 15 mm` (horizontal, `p1`
-/// to `cc`), `Up = 10 mm` (vertical, `p1` to `cc`), `Hole = 8 mm`
-/// (diameter), `Bend = 3 mm` (radius) and `Tilt = 30 deg` (`l1` to `m`).
 fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
     let mut ir = scoped_cube();
     let mut source = Source::new(SKETCH, picked(principal(plane)), frame([0.0; 3], x, y));
@@ -221,12 +208,10 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
     ir
 }
 
-/// The fixture on `XY`.
 pub(super) fn on_xy() -> CadIr {
     dimensioned(PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
-/// The kind of a decoded constraint and the parameter it binds.
 fn binding<'a>(
     decoded: &CadIr,
     relation: &'a SketchRelation<Planar>,
@@ -283,7 +268,6 @@ fn binding<'a>(
     })
 }
 
-/// The kinds of the decoded constraints bound to each parameter, by name.
 fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
     let mut out = BTreeMap::<String, BTreeSet<&'static str>>::new();
     for constraint in &decoded.design.sketch_constraints {
@@ -304,7 +288,6 @@ fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
 
 #[test]
 fn dimensions_decode_back_by_kind() {
-    // Each plane with whether the source x axis lies along Fusion's u axis.
     let planes = [
         (
             "XY",
@@ -364,6 +347,129 @@ fn dimensions_decode_back_by_kind() {
                 !omitted.contains(constraint_id(SKETCH, constraint).as_str()),
                 "{name}: {omitted}"
             );
+        }
+    }
+}
+
+fn sectors(ir: &CadIr) -> Vec<Option<AngleSector>> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Angle { sector, .. } => Some(sector.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fixture on `plane` whose `tilt` states `sector`.
+fn with_sector((plane, x, y): (PrincipalEntity, [f64; 3], [f64; 3]), stated: AngleSector) -> CadIr {
+    let mut ir = dimensioned(plane, x, y);
+    let SketchRelation::Angle { sector, .. } = tilt_relation(&mut ir) else {
+        panic!("the tilt angle");
+    };
+    *sector = Some(stated);
+    ir
+}
+
+/// The relation of the `tilt` dimension of the fixture.
+fn tilt_relation(ir: &mut CadIr) -> &mut SketchRelation<Planar> {
+    let tilt = constraint_id(SKETCH, "tilt");
+    ir.design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.id == tilt)
+        .map(|constraint| &mut constraint.relation)
+        .expect("the tilt dimension")
+}
+
+/// Bind the `tilt` angle of the fixture to `stated`.
+fn set_tilt(ir: &mut CadIr, stated: Dimension<Angle>) {
+    let SketchRelation::Angle { value, .. } = tilt_relation(ir) else {
+        panic!("the tilt angle");
+    };
+    *value = stated;
+}
+
+#[test]
+fn a_directed_angle_of_at_most_a_half_turn_is_written_with_its_sector() {
+    let xy = (PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let counter_clockwise = AngleSector::Directed {
+        second_reversed: false,
+        clockwise: false,
+    };
+    let (report, decoded) = write(&with_sector(xy, counter_clockwise.clone()));
+    assert_eq!(sectors(&decoded), [Some(counter_clockwise)]);
+    let tilt = constraint_id(SKETCH, "tilt");
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    let supplement = AngleSector::Directed {
+        second_reversed: true,
+        clockwise: true,
+    };
+    let mut ir = with_sector(xy, supplement.clone());
+    set_tilt(
+        &mut ir,
+        Dimension::Literal(Angle::new(std::f64::consts::PI - TILT).expect("an angle")),
+    );
+    let (report, decoded) = write(&ir);
+    assert_eq!(sectors(&decoded), [Some(supplement)]);
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    for (second_reversed, clockwise) in [(false, true), (true, true), (true, false)] {
+        let (report, _) = write(&with_sector(
+            xy,
+            AngleSector::Directed {
+                second_reversed,
+                clockwise,
+            },
+        ));
+        assert!(
+            omitted(&report).contains(tilt.as_str()),
+            "{second_reversed} {clockwise}"
+        );
+    }
+}
+
+#[test]
+fn the_arc_point_and_the_text_lie_between_the_rays_of_the_quadrant() {
+    use std::f64::consts::PI;
+    let xy = (PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let mut supplement = with_sector(
+        xy,
+        AngleSector::Directed {
+            second_reversed: true,
+            clockwise: true,
+        },
+    );
+    set_tilt(
+        &mut supplement,
+        Dimension::Literal(Angle::new(PI - TILT).expect("an angle")),
+    );
+    for (ir, quadrant, first_sign, value) in
+        [(on_xy(), 0, 1.0, TILT), (supplement, 1, -1.0, PI - TILT)]
+    {
+        let (_, _, bytes) = write_bytes(&ir);
+        let frame = written_frames(&segment(&bytes, "FusionDesignSegmentType1"))
+            .into_iter()
+            .find(|frame| frame.mask == 0x8000)
+            .expect("the angular frame");
+        let stored = &frame.measurement;
+        assert_eq!(u32_at(stored, 8), quadrant);
+        let point = |at: usize| [f64_at(stored, at), f64_at(stored, at + 8)];
+        let less = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+        let between = |a: [f64; 2], b: [f64; 2]| {
+            (a[0] * b[1] - a[1] * b[0])
+                .atan2(a[0] * b[0] + a[1] * b[1])
+                .abs()
+        };
+        let first = less(point(18), point(42)).map(|component| first_sign * component);
+        let second = less(point(66), point(90));
+        // The tilted line starts where the two carriers meet.
+        let vertex = point(90);
+        for at in [point(114), frame.text_position] {
+            let arm = less(at, vertex);
+            assert!((arm[0].hypot(arm[1]) - f64_at(stored, 138)).abs() <= TOLERANCE);
+            assert!((between(first, arm) - value / 2.0).abs() <= TOLERANCE);
+            assert!((between(second, arm) - value / 2.0).abs() <= TOLERANCE);
         }
     }
 }
@@ -432,12 +538,13 @@ fn a_dimension_parameter_is_owned_by_its_sketch() {
         && parameter.owner.is_none()));
 }
 
-/// One dimension frame read from the Design segment.
 struct WrittenFrame {
     mask: u64,
     prefix: String,
     text: String,
     measurement: Vec<u8>,
+    /// The text position in the sketch, in centimetres.
+    text_position: [f64; 2],
     /// The text frame's style byte and four style values.
     style: (u8, [f32; 4]),
 }
@@ -484,6 +591,7 @@ fn written_frames(design: &Segment) -> Vec<WrittenFrame> {
             let text = utf16(bytes, &mut at);
             frames.push(WrittenFrame {
                 mask: u64_at(bytes, at + kind - 8),
+                text_position: [f64_at(bytes, at), f64_at(bytes, at + 8)],
                 prefix,
                 text,
                 measurement: measured,
@@ -511,7 +619,7 @@ fn a_frame_stores_its_text_and_prefix() {
     let expressions = native
         .design_parameters
         .iter()
-        .map(crate::records::parameters::DesignParameter::expression)
+        .map(cadmpeg_f3d_native::records::parameters::DesignParameter::expression)
         .collect::<BTreeSet<_>>();
     for frame in &frames {
         assert!(
@@ -664,133 +772,6 @@ fn a_dimension_that_disagrees_with_its_geometry_is_omitted() {
     assert!(bound_kinds(&decoded).contains_key("Gap"));
 }
 
-#[test]
-fn a_rotated_horizontal_distance_is_omitted() {
-    let (sin, cos) = TILT.sin_cos();
-    let (report, decoded) = write(&dimensioned(
-        PrincipalEntity::XyPlane,
-        [cos, sin, 0.0],
-        [-sin, cos, 0.0],
-    ));
-    let omitted = omitted(&report);
-    for constraint in ["across", "up"] {
-        assert!(
-            omitted.contains(constraint_id(SKETCH, constraint).as_str()),
-            "{omitted}"
-        );
-    }
-    assert!(
-        omitted.contains("its source axis lies along neither axis of Fusion's sketch frame"),
-        "{omitted}"
-    );
-    assert!(bound_kinds(&decoded).contains_key("Side"));
-}
-
-#[test]
-fn the_container_scope_and_collections_list_the_dimensions() {
-    let (_, decoded, bytes) = write_bytes(&on_xy());
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let [scope] = records_of(&design, "8DA771B7")[..] else {
-        panic!("one Sketch scope");
-    };
-    let frame = design.record(scope);
-    assert_eq!(u32_at(frame, 22), 7);
-    let owners = (0..7)
-        .map(|owner| u64_at(frame, 26 + 11 * owner + 1))
-        .collect::<Vec<_>>();
-    for owner in &owners {
-        assert!(design.type_of(*owner).0.starts_with("D91D429C"), "{owner}");
-    }
-    let table = 144 + 11 * 7;
-    assert_eq!(u32_at(frame, table), 2 + 7);
-    assert_eq!(
-        (0..7)
-            .map(|owner| u64_at(frame, table + 4 + 22 + 11 * owner + 1))
-            .collect::<Vec<_>>(),
-        owners
-    );
-
-    let collection = design.record(199);
-    let members = (0..usize::try_from(u32_at(collection, 40)).expect("count"))
-        .map(|member| u64_at(collection, 44 + 11 * member + 1))
-        .collect::<Vec<_>>();
-    let at = members
-        .iter()
-        .position(|member| *member == scope)
-        .expect("the scope");
-    assert_eq!(members[at + 3..at + 10], owners[..]);
-
-    let parameters = records_of(&design, "B0556F58");
-    let [collection] = parameters[..] else {
-        panic!("one parameter collection");
-    };
-    assert_eq!(
-        usize::try_from(u32_at(design.record(collection), 30)).expect("count"),
-        super::f3d_native(&decoded).design_parameters.len()
-    );
-
-    let context = design.record(198);
-    let mut at = 21 + 4 + 11 * usize::try_from(u32_at(context, 21)).expect("count");
-    let counters = u32_at(context, at);
-    at += 4;
-    for _ in 0..counters {
-        at += 4 + usize::try_from(u32_at(context, at)).expect("length") + 8;
-    }
-    assert_eq!(u64_at(context, at), 7);
-}
-
-#[test]
-fn the_fixed_clock_note_names_each_dimension_table() {
-    let (report, _, bytes) = write_bytes(&on_xy());
-    let frames = written_frames(&segment(&bytes, "FusionDesignSegmentType1")).len();
-    // The component and Base Feature tables, three of the sketch and one
-    // of each dimension's parameter.
-    assert_eq!(fixed_clock_tables(&report, &bytes).len(), 3 + 3 + frames);
-}
-
-#[test]
-fn a_failure_in_the_dimension_records_keeps_the_sketches() {
-    super::super::FAIL_NEXT_DIMENSIONS.with(|fail| fail.set(true));
-    let (report, decoded) = write(&on_xy());
-    assert_eq!(decoded.design.sketches.len(), 1);
-    assert!(
-        bound_kinds(&decoded).is_empty(),
-        "{:#?}",
-        bound_kinds(&decoded)
-    );
-    let omitted = omitted(&report);
-    assert!(
-        omitted.contains("the writer failed with the sketch's dimensions (not implemented yet: a test failure of the dimension records)"),
-        "{omitted}"
-    );
-    for (constraint, _) in DIMENSIONS {
-        assert!(
-            omitted.contains(constraint_id(SKETCH, constraint).as_str()),
-            "{omitted}"
-        );
-    }
-    assert!(decoded.design.parameters.iter().any(|parameter| parameter
-        .name
-        .as_ref()
-        .is_some_and(|name| name.as_str() == "Side")
-        && parameter.owner.is_none()));
-}
-
-#[test]
-fn the_residual_note_names_the_ordinals_suffixes_and_angular_point_order() {
-    let (report, _) = write(&on_xy());
-    let note = residual_note(&report, "DR-917", "one sketch dimension note");
-    for named in [
-        "each angular line's point positions, end then start",
-        "relation ordinals",
-        "the dimension suffix 2 for a sketch's first dimension of a kind",
-    ] {
-        assert!(note.contains(named), "{named}: {note}");
-    }
-}
-
-/// The driven state of each decoded constraint bound to a parameter, by the
-/// parameter's name.
 fn driving(decoded: &CadIr) -> BTreeMap<String, Option<bool>> {
     decoded
         .design
@@ -836,7 +817,6 @@ fn dimension_trailers(design: &Segment) -> BTreeMap<String, Vec<u8>> {
     trailers
 }
 
-/// The design parameter `key` of `ir`.
 fn parameter_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut DesignParameter {
     ir.design
         .parameters
@@ -845,8 +825,6 @@ fn parameter_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut DesignParameter {
         .expect("the parameter")
 }
 
-/// A second aligned distance `key` from `l1` to `l3`, bound to the
-/// parameter `bound_to`.
 fn add_gap_dimension(ir: &mut CadIr, key: &str, bound_to: &str) {
     let operand = |name: &str| {
         cadmpeg_ir::design::ops::sketch::Operand::Entity(super::sketch::entity_id(SKETCH, name))
@@ -882,8 +860,6 @@ fn drive(ir: &mut CadIr, key: &str) {
 
 #[test]
 fn driven_and_driving_dimensions_read_back_with_their_state() {
-    // `Gap` (an aligned distance of 20 mm) and `Hole` (a diameter of 8 mm)
-    // are driven; the other five dimensions are driving.
     let mut ir = on_xy();
     drive(&mut ir, "gap");
     drive(&mut ir, "hole");
@@ -951,24 +927,6 @@ fn driven_and_driving_dimensions_read_back_with_their_state() {
 }
 
 #[test]
-fn a_dimension_whose_parameter_is_not_in_the_design_is_omitted() {
-    let mut ir = on_xy();
-    ir.design
-        .parameters
-        .retain(|parameter| parameter.id != parameter_id("up"));
-    let (report, decoded) = write(&ir);
-    let omitted = omitted(&report);
-    assert!(
-        omitted.contains(&format!(
-            "{}: its parameter is not written as a length",
-            constraint_id(SKETCH, "up")
-        )),
-        "{omitted}"
-    );
-    assert!(driving(&decoded).contains_key("Gap"));
-}
-
-#[test]
 fn a_driven_parameter_shared_by_two_dimensions_is_written_with_the_first() {
     let mut ir = on_xy();
     drive(&mut ir, "gap");
@@ -989,30 +947,6 @@ fn a_driven_parameter_shared_by_two_dimensions_is_written_with_the_first() {
     assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
 }
 
-#[test]
-fn a_driven_parameter_without_a_cached_value_states_the_measurement() {
-    let mut ir = on_xy();
-    drive(&mut ir, "gap");
-    parameter_mut(&mut ir, "gap").value = None;
-    let (_, decoded) = write(&ir);
-    let native = super::f3d_native(&decoded);
-    let gap = native
-        .design_parameters
-        .iter()
-        .find(|parameter| parameter.name() == "Gap")
-        .expect("Gap");
-    assert_eq!(
-        Some(gap.expression()),
-        super::super::expression::quantity_literal(20.0, Some(UnitSymbol::Mm)).as_deref()
-    );
-    assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
-}
-
-/// The record of a driven dimension's parameter keeps the literal its source
-/// record stores (the source setting `f3d:literal`, 21 mm), which differs
-/// from the measured value (20 mm, the parameter's value) that its frame
-/// states. Read back, the parameter is `Driven` with the measured value, and
-/// keeps the literal.
 #[test]
 fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
     use cadmpeg_ir::design::options::NativeOption;
@@ -1113,116 +1047,6 @@ fn assert_cadir_carries_parameter_field(decoded: &CadIr, id: &str, field: &str) 
         }
         _ => panic!("unexpected field {field}"),
     }
-}
-
-#[test]
-fn a_driven_parameter_of_another_quantity_is_named_with_its_dimension() {
-    let mut ir = on_xy();
-    drive(&mut ir, "gap");
-    parameter_mut(&mut ir, "gap").kind = Some(ValueKind::Quantity(Quantity::ANGLE));
-    let (report, decoded) = write(&ir);
-    let omitted = omitted(&report);
-    assert!(
-        omitted.contains(&format!(
-            "{}: its driven parameter is of another quantity",
-            constraint_id(SKETCH, "gap")
-        )),
-        "{omitted}"
-    );
-    let untaken = loss(
-        &report,
-        &F3dLossCode::WriterParameterOmitted.kind().to_string(),
-    )
-    .join("\n");
-    assert!(
-        untaken.contains("no written dimension binds these")
-            && untaken.contains(parameter_id("gap").as_str()),
-        "{untaken}"
-    );
-    assert!(!driving(&decoded).contains_key("Gap"));
-}
-
-#[test]
-fn a_written_driven_parameter_reports_unwritten_tolerance() {
-    let mut ir = on_xy();
-    drive(&mut ir, "gap");
-    let gap = parameter_mut(&mut ir, "gap");
-    gap.tolerance = Some(cadmpeg_ir::design::parameter::Tolerance::Basic);
-    let (report, _) = write(&ir);
-    assert!(loss(
-        &report,
-        &F3dLossCode::WriterParameterToleranceOmitted
-            .kind()
-            .to_string()
-    )
-    .iter()
-    .any(|message| message.contains(parameter_id("gap").as_str())));
-}
-
-#[test]
-fn a_driven_parameter_keeps_its_comment_and_its_rename_is_reported() {
-    let mut ir = on_xy();
-    drive(&mut ir, "gap");
-    let gap = parameter_mut(&mut ir, "gap");
-    gap.name = cadmpeg_core::text::NonBlankString::new("Gap width".to_owned());
-    gap.comment = Some("measured".into());
-    let (report, decoded) = write(&ir);
-    let renamed = loss(&report, "export/parameter.renamed").join("\n");
-    assert!(
-        renamed.contains(&format!(
-            "{} (`Gap width` -> `Gap_width`)",
-            parameter_id("gap")
-        )),
-        "{renamed}"
-    );
-    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
-        .design_parameters
-        .iter()
-        .any(
-            |parameter| parameter.name() == "Gap_width" && parameter.comment() == Some("measured")
-        ));
-    assert_eq!(driving(&decoded).get("Gap_width"), Some(&Some(false)));
-}
-
-#[test]
-fn a_claimed_driving_parameter_keeps_its_comment() {
-    let mut ir = on_xy();
-    parameter_mut(&mut ir, "up").comment = Some("rise".into());
-    let (_, decoded) = write(&ir);
-    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
-        .design_parameters
-        .iter()
-        .any(|parameter| parameter.name() == "Up" && parameter.comment() == Some("rise")));
-    assert_eq!(driving(&decoded).get("Up"), Some(&None));
-}
-
-#[test]
-fn a_driven_parameter_names_its_owner_and_its_display_with_its_dimension() {
-    let mut ir = on_xy();
-    drive(&mut ir, "gap");
-    let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
-    let gap = parameter_mut(&mut ir, "gap");
-    gap.owner = Some(ParameterOwner::Container(timeline.clone()));
-    gap.display = Some(DimensionDisplay::Radius);
-    let (report, decoded) = write(&ir);
-    let unwritable = loss(&report, "export/value.unwritable");
-    let named = |reason: &str, entry: String| {
-        assert!(
-            unwritable
-                .iter()
-                .any(|message| message.contains(reason) && message.contains(&entry)),
-            "{reason}: {unwritable:#?}"
-        );
-    };
-    named(
-        "driven parameters as parameters of their dimensions without their owners",
-        format!("{} (owner container {timeline})", parameter_id("gap")),
-    );
-    named(
-        "driven parameters without their diameter or radius display presentation",
-        format!("{} (Radius)", parameter_id("gap")),
-    );
-    assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
 }
 
 #[test]

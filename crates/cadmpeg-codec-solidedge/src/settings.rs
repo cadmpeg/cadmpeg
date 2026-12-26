@@ -5,46 +5,54 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
 
 use crate::layout::property_set_header as header;
 use crate::loss::SolidEdgeLossCode;
 
-/// The stream that holds the document property sets.
 pub(crate) const CLUSTER_STREAM: &str = "PSMcluster0";
 
-/// The smallest record: name count, a four-byte name, three words and a
-/// four-byte value.
 const MIN_RECORD_LEN: usize = 24;
-/// The largest name field a record stores, in bytes.
 // resource-cap: MAX_NAME_BYTES = 1
 const MAX_NAME_BYTES: usize = 512;
+// resource-cap: MAX_STRING_BYTES = 1
+const MAX_STRING_BYTES: usize = 4096;
 
-/// The record naming the document length unit.
 const LENGTH_PROPERTY: &str = "DefaultDistancePrimary";
-/// The record naming the document angle unit.
 const ANGLE_PROPERTY: &str = "DefaultAnglePrimary";
-/// The index of the property set that stores the document unit settings.
+/// The settings that add a smaller unit to a compound display.
+const COMPOUND_UNIT_PROPERTIES: [&str; 4] = [
+    "DefaultDistanceSecondary",
+    "DefaultDistanceTertiary",
+    "DefaultAngleSecondary",
+    "DefaultAngleTertiary",
+];
+const PRECISION_PROPERTIES: [&str; 2] = ["DefaultDistancePrecision", "DefaultAnglePrecision"];
+/// The unit code that selects no unit.
+const NO_UNIT_CODE: u32 = 345;
 const UNITS_SET_INDEX: u32 = 2;
 
-/// One property value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// Types 1, 2 and 6: a little-endian `u32`.
     Word(u32),
     /// Type 4: a little-endian IEEE 754 binary64.
     Real(f64),
+    /// Type 5: a length-prefixed, NUL-padded UTF-16LE string.
+    Text(String),
 }
 
-/// One named property record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Property {
     pub(crate) name: String,
     pub(crate) value: Value,
 }
 
-/// One property set: its index and records in stored order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PropertySet {
     pub(crate) index: u32,
@@ -58,15 +66,11 @@ impl PropertySet {
             .find(|property| property.name == name)
             .and_then(|property| match property.value {
                 Value::Word(word) => Some(word),
-                Value::Real(_) => None,
+                Value::Real(_) | Value::Text(_) => None,
             })
     }
 }
 
-/// Every property set in `bytes` that walks to its declared record count.
-///
-/// A tag match that does not walk is not a property set: the stream holds
-/// other object data, and the tag bytes can occur in it.
 pub(crate) fn property_sets(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Vec<PropertySet> {
     let mut sets = Vec::new();
     let mut at = 0;
@@ -82,8 +86,6 @@ pub(crate) fn property_sets(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Vec<Proper
     sets
 }
 
-/// The next header start at or after `from`: a zero `u32` and the `u16`
-/// set tag. The `u16` set form that follows does not change the grammar.
 fn find(bytes: &[u8], from: usize) -> Option<usize> {
     let [low, high] = header::TAG_VALUE.to_le_bytes();
     let opening = [0, 0, 0, 0, low, high];
@@ -110,58 +112,121 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
     Some((PropertySet { index, properties }, at))
 }
 
-/// One record: `u32` name byte count `n`, `n` bytes of UTF-16LE name
-/// filled with NUL, `u32` identifier, `u32` flag, `u32` type, and the value.
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
         return None;
     }
     let start = at.checked_add(4)?;
-    let raw = bytes.get(start..start.checked_add(length)?)?;
-    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
-    if raw[units * 2..].iter().any(|byte| *byte != 0) {
-        return None;
-    }
-    let name = ctx
-        .utf16le_text(raw, units, false, "Solid Edge property name")
-        .ok()?;
-    if name.is_empty() || name.chars().any(char::is_control) {
-        return None;
-    }
+    let name = nul_padded_utf16(ctx, bytes, start, length, false, "Solid Edge property name")?;
     let fields = start + length;
     let kind = View::u32_le_at(bytes, fields + 8)?;
     let value_at = fields + 12;
     let (value, width) = match kind {
         1 | 2 | 6 => (Value::Word(View::u32_le_at(bytes, value_at)?), 4),
         4 => (Value::Real(View::f64_le_at(bytes, value_at)?), 8),
+        5 => {
+            let text_bytes = usize::try_from(View::u32_le_at(bytes, value_at)?).ok()?;
+            let text_at = value_at.checked_add(4)?;
+            let (text, width) = if text_bytes == 0 {
+                (String::new(), 4)
+            } else {
+                if text_bytes > MAX_STRING_BYTES || text_bytes % 2 != 0 {
+                    return None;
+                }
+                let text = nul_padded_utf16(
+                    ctx,
+                    bytes,
+                    text_at,
+                    text_bytes,
+                    true,
+                    "Solid Edge property string value",
+                )?;
+                (text, 4_usize.checked_add(text_bytes)?)
+            };
+            (Value::Text(text), width)
+        }
         _ => return None,
     };
     Some((Property { name, value }, value_at + width))
 }
 
-/// The document unit system the property sets select, with a loss for each
-/// unit the bytes do not settle.
-pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
-    for set in sets.iter().filter(|set| set.index == UNITS_SET_INDEX) {
-        let omitted: Vec<_> = [
-            "DefaultDistanceSecondary",
-            "DefaultDistanceTertiary",
-            "DefaultDistancePrecision",
-            "DefaultAngleSecondary",
-            "DefaultAngleTertiary",
-            "DefaultAnglePrecision",
-        ]
-        .into_iter()
-        .filter(|name| set.properties.iter().any(|property| property.name == *name))
-        .collect();
-        if !omitted.is_empty() {
-            losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
-                "unit settings are not transferred: {}",
-                omitted.join(", ")
-            )));
-        }
+fn nul_padded_utf16(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    length: usize,
+    allow_empty: bool,
+    label: &'static str,
+) -> Option<String> {
+    let raw = bytes.get(start..start.checked_add(length)?)?;
+    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
+    if raw[units * 2..].iter().any(|byte| *byte != 0) {
+        return None;
     }
+    let text = ctx.utf16le_text(raw, units, false, label).ok()?;
+    if (!allow_empty && text.is_empty()) || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text)
+}
+
+/// States the display precisions of the unit settings as attributes of
+/// `definition`. Charges a compound display unit that is selected, and a
+/// setting that does not read or that two sets state differently.
+pub(crate) fn project_display(
+    ctx: &DecodeContext<'_>,
+    sets: &[PropertySet],
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let stated = |name: &str| {
+        let mut values = sets
+            .iter()
+            .filter(|set| set.index == UNITS_SET_INDEX)
+            .flat_map(|set| &set.properties)
+            .filter(|property| property.name == name)
+            .map(|property| &property.value);
+        let first = values.next()?;
+        Some(match first {
+            Value::Word(word) if values.all(|value| value == first) => Some(*word),
+            _ => None,
+        })
+    };
+    let mut omitted: Vec<_> = COMPOUND_UNIT_PROPERTIES
+        .into_iter()
+        .filter(|name| stated(name).is_some_and(|code| code != Some(NO_UNIT_CODE)))
+        .collect();
+    for (rank, name) in (0_u32..).zip(PRECISION_PROPERTIES) {
+        let Some(value) = stated(name) else {
+            continue;
+        };
+        let Some(value) = value else {
+            omitted.push(name);
+            continue;
+        };
+        ctx.charge_entities(1, "state a Solid Edge display precision")?;
+        ir.model.attributes.push(SourceAttribute {
+            id: AttributeId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "model", "display-precision"),
+                rank,
+            ),
+            target: AttributeTarget::ProductDefinition(definition.clone()).into(),
+            name: name.to_owned(),
+            values: vec![Some(AttributeValue::Integer(value.into()))],
+        });
+    }
+    if !omitted.is_empty() {
+        losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
+            "unit settings are not transferred: {}",
+            omitted.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
     let Some(set) = sets
         .iter()
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())
@@ -192,7 +257,6 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
     })
 }
 
-/// What `sets` lack where the units set stores no length unit code.
 fn absent_length_unit(sets: &[PropertySet]) -> String {
     if sets.iter().any(|set| set.index == UNITS_SET_INDEX) {
         return format!(
@@ -240,17 +304,12 @@ fn resolve(
     }
 }
 
-/// A unit code read from a unit record.
 #[derive(Clone, Copy)]
 enum Code {
-    /// A unit with a neutral symbol.
     Unit(UnitSymbol),
-    /// A settled unit option that has no neutral symbol.
     NotNeutral(&'static str),
 }
 
-/// `DefaultDistancePrimary` codes. The abbreviated and full display forms
-/// of one unit have distinct codes.
 fn length_code(code: u32) -> Option<Code> {
     Some(match code {
         59 => Code::Unit(UnitSymbol::M),
@@ -273,7 +332,6 @@ fn length_code(code: u32) -> Option<Code> {
     })
 }
 
-/// `DefaultAnglePrimary` codes.
 fn angle_code(code: u32) -> Option<Code> {
     Some(match code {
         77 => Code::Unit(UnitSymbol::Rad),

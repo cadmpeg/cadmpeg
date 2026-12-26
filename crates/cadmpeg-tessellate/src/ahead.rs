@@ -4,10 +4,9 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use cadmpeg_core::decode::Forked;
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
@@ -16,11 +15,8 @@ use crate::boundary::{EdgeSamples, Sampled};
 use crate::face::{FaceMesh, Refusal};
 use crate::Options;
 
-/// A result computed ahead, before the session admits its evaluations.
 pub(crate) enum Pending<R> {
-    /// Computed with no write session.
     Free(R),
-    /// Computed on a fork of the write session.
     Forked(Forked<R>),
 }
 
@@ -32,7 +28,6 @@ impl<R> Pending<R> {
         }
     }
 
-    /// The result, where `admission` admits its evaluations now.
     fn commit(self, admission: EvaluationAdmission<'_, '_>) -> Option<R> {
         match (self, admission) {
             (Self::Free(value), _) => Some(value),
@@ -44,8 +39,6 @@ impl<R> Pending<R> {
     }
 }
 
-/// What the mesh of one face reads besides the model: its options and the
-/// samples of its boundary edges, in [`crate::face::boundary_edges`] order.
 pub(crate) struct FaceInputs {
     pub(crate) options: Options,
     pub(crate) edges: Vec<Arc<EdgeSamples>>,
@@ -64,8 +57,6 @@ impl PartialEq for FaceInputs {
 }
 
 impl FaceInputs {
-    /// The inputs of `face` under `options`, with each boundary edge's
-    /// samples from `sampled`. `None` where an edge has no samples.
     pub(crate) fn read<'s>(
         index: &ModelIndex<'_>,
         options: Options,
@@ -80,27 +71,18 @@ impl FaceInputs {
     }
 }
 
-/// The edge samples and face meshes of one
-/// [`crate::Tessellator::mesh_ahead`] call that no later call has taken.
 #[derive(Default)]
 pub(crate) struct Ahead {
-    /// Samples by edge identity, with the chord and angle limits they meet.
     pub(crate) edges: HashMap<String, ([f64; 2], Pending<Sampled>)>,
-    /// Meshes by face identity, with the inputs they read.
     pub(crate) faces: HashMap<String, (FaceInputs, Pending<Result<FaceMesh, Refusal>>)>,
 }
 
 impl Ahead {
-    /// The samples of edge `id`, whatever their limits.
     pub(crate) fn edge(&self, id: &str) -> Option<&Sampled> {
         self.edges.get(id).map(|(_, sampled)| sampled.value())
     }
 }
 
-/// `run` of each of `items` before the calls that ask for them, on the
-/// worker threads of `schedule`: on forks of a write session, or under
-/// standard admission. The results of the longest prefix of `items` that
-/// ran; none under any other admission.
 pub(crate) fn run<T: Sync, R: Send>(
     schedule: Schedule,
     admission: EvaluationAdmission<'_, '_>,
@@ -115,26 +97,14 @@ pub(crate) fn run<T: Sync, R: Send>(
             .into_iter()
             .map(Pending::Forked)
             .collect(),
-        EvaluationAdmission::Standard => {
-            let standard = |at: usize| run(EvaluationAdmission::Standard, &items[at]);
-            let Ordered {
-                mut serial,
-                parallel,
-            } = Schedule {
-                serial_span: Duration::ZERO,
-                ..schedule
-            }
-            .ordered(items.len(), standard, || Some(()), |(), at| standard(at));
-            serial.extend(parallel);
-            serial.into_iter().map(Pending::Free).collect()
-        }
+        EvaluationAdmission::Standard => Schedule::at_once(schedule.workers)
+            .map(items.len(), |at| {
+                Pending::Free(run(EvaluationAdmission::Standard, &items[at]))
+            }),
         _ => Vec::new(),
     }
 }
 
-/// `run` of each of `items`, in order, as [`crate::ordered::map`] gives
-/// them, taking the result of an item from `early` where it holds one that
-/// `admission` admits at that item's turn.
 pub(crate) fn take_or_run<T: Sync, R: Send>(
     schedule: Schedule,
     admission: EvaluationAdmission<'_, '_>,

@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
@@ -24,34 +25,24 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::Configurations;
 use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
-use crate::records::{FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::loss::SldprtLossCode;
+use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
-/// What the feature tree states of a feature record.
 struct Record {
-    /// The object identifier of the feature's feature-input objects.
     object: Option<u32>,
-    /// Whether the feature tree states the feature suppressed.
     suppressed: bool,
 }
 
-/// The suppression flags of each configuration's lane and the features they
-/// do not give.
 pub(in crate::design_v11) struct Suppression {
     lanes: BTreeMap<ConfigurationId, BTreeMap<u32, Flag>>,
     records: HashMap<String, Record>,
-    /// Features in a configuration whose flag is not read.
     unread: NamedCount,
-    /// Configurations with no lane read.
     laneless: Vec<ConfigurationId>,
-    /// Features in a configuration whose lane states built what the feature
-    /// tree states suppressed.
     disagreeing: NamedCount,
 }
 
 impl Suppression {
-    /// The flags of the lane of each of `configurations`.
     pub(in crate::design_v11) fn read(
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
@@ -75,7 +66,7 @@ impl Suppression {
                 (
                     feature.id.clone(),
                     Record {
-                        object: feature.source_id.and_then(FeatureSource::value),
+                        object: feature.source_value(),
                         suppressed: feature.suppressed,
                     },
                 )
@@ -90,9 +81,6 @@ impl Suppression {
         }
     }
 
-    /// States in `features` the base suppression: the flag of the active
-    /// configuration of `configurations`, where the feature tree does not
-    /// state the feature suppressed.
     pub(in crate::design_v11) fn base(
         &mut self,
         configurations: &Configurations,
@@ -111,9 +99,6 @@ impl Suppression {
         }
     }
 
-    /// States in each configuration of `configurations` that is not active
-    /// its own suppression of each of `features` where it differs from the
-    /// base.
     pub(in crate::design_v11) fn project(
         &mut self,
         configurations: &mut Configurations,
@@ -146,11 +131,6 @@ impl Suppression {
         }
     }
 
-    /// The suppression of `feature` that the lane of `configuration` states,
-    /// or `None` where the lane does not give it or the feature tree states
-    /// the feature suppressed. Records in the losses each feature whose flag
-    /// is not read and each lane that states built a feature the feature tree
-    /// states suppressed.
     fn state(&mut self, configuration: &ConfigurationId, feature: &Feature) -> Option<bool> {
         let named = || format!("{} in {}", feature.id.as_str(), configuration.as_str());
         let Some(lane) = self.lanes.get(configuration) else {
@@ -170,11 +150,11 @@ impl Suppression {
         let tree = record.is_some_and(|record| record.suppressed);
         match (flag, tree) {
             (Flag::Unread, _) => {
-                self.unread.push(&named());
+                self.unread.push(named());
                 None
             }
             (Flag::Built, true) => {
-                self.disagreeing.push(&named());
+                self.disagreeing.push(named());
                 None
             }
             (Flag::Suppressed, true) => None,
@@ -183,8 +163,6 @@ impl Suppression {
         }
     }
 
-    /// The notes of the features whose suppression a lane does not give, and
-    /// of the lanes that build a feature the feature tree suppresses.
     pub(in crate::design_v11) fn notes(self) -> Vec<LossNote> {
         let mut laneless = NamedCount::default();
         for configuration in &self.laneless {

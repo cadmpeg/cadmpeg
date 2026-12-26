@@ -7,11 +7,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
-/// The IR as JSON and the loss codes of a corpus file, after checking that
-/// the neutral model validates.
 fn decoded(bytes: &[u8]) -> (serde_json::Value, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -27,7 +25,6 @@ fn decoded(bytes: &[u8]) -> (serde_json::Value, Vec<String>) {
     (wire(result.ir()), codes)
 }
 
-/// Every `code` string in a serialized loss list.
 fn loss_codes(value: &serde_json::Value, codes: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -47,7 +44,6 @@ fn loss_codes(value: &serde_json::Value, codes: &mut Vec<String>) {
     }
 }
 
-/// The symmetric byte of every circular-pattern payload.
 fn payload_symmetry(ir: &serde_json::Value) -> Vec<bool> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -85,15 +81,12 @@ fn every_compute_option_of_a_circular_pattern_reads_its_payload() {
     }
 }
 
-/// The circular pattern of the feature named `C-Pattern1`.
 fn circular_pattern(ir: &serde_json::Value) -> &serde_json::Value {
     let pattern = operation(feature(ir, "C-Pattern1"), "pattern");
     assert_eq!(pattern["layout"]["kind"], "circular", "{pattern}");
     pattern
 }
 
-/// The count, the total angle and the symmetric state of the angular run of a
-/// circular pattern.
 fn angular(ir: &serde_json::Value, pattern: &serde_json::Value) -> (f64, f64, bool) {
     let run = &pattern["layout"]["value"]["angular"];
     let spacing = &run["spacing"];
@@ -112,8 +105,6 @@ fn angular(ir: &serde_json::Value, pattern: &serde_json::Value) -> (f64, f64, bo
 
 #[test]
 fn a_one_sided_circular_pattern_leaves_out_its_suppressed_instances() {
-    // The instances at 180 and 300 degrees of six over a full turn are
-    // suppressed.
     let (ir, _) = decoded(include_bytes!(
         "../../../../corpus/f3d/circular_suppressed.f3d"
     ));
@@ -141,7 +132,7 @@ fn a_one_sided_circular_pattern_leaves_out_its_suppressed_instances() {
 }
 
 #[test]
-fn a_symmetric_circular_pattern_keeps_and_charges_its_suppressed_instances() {
+fn a_symmetric_circular_pattern_leaves_out_its_suppressed_instances() {
     let (ir, codes) = decoded(include_bytes!(
         "../../../../corpus/f3d/circular_suppressed_symmetric.f3d"
     ));
@@ -158,15 +149,154 @@ fn a_symmetric_circular_pattern_keeps_and_charges_its_suppressed_instances() {
     let pattern = circular_pattern(&ir);
     let (count, _, symmetric) = angular(&ir, pattern);
     assert_eq!((count, symmetric), (5.0, true), "{pattern}");
+    let skipped = rows(&pattern["instances"]["value"])
+        .iter()
+        .map(|instance| instance["index"].clone())
+        .collect::<Vec<_>>();
     assert_eq!(
-        pattern["instances"],
-        cadmpeg_core::json!({"kind": "implicit", "value": []})
+        cadmpeg_core::json!(skipped),
+        cadmpeg_core::json!([[-1], [2]])
     );
-    assert_eq!(feature(&ir, "C-Pattern1")["unstated"], "members");
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
     assert!(
         codes
             .iter()
-            .any(|code| code == "feature.design-operand-omitted"),
+            .any(|code| code == "feature.circular-pattern-controls-assumed"),
         "{codes:?}"
     );
+}
+
+fn axis(pattern: &serde_json::Value) -> [[f64; 3]; 2] {
+    let axis = &pattern["layout"]["value"]["axis"]["resolved"];
+    ["direction", "origin"]
+        .map(|part| ["x", "y", "z"].map(|lane| axis[part][lane].as_f64().expect("coordinate")))
+}
+
+fn assert_near(actual: [[f64; 3]; 2], expected: [[f64; 3]; 2]) {
+    for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((actual - expected).abs() < 1e-9, "{actual} {expected}");
+    }
+}
+
+#[test]
+fn a_circular_pattern_about_a_circular_edge_states_its_axis() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_edge.f3d"
+    ));
+    let pattern = circular_pattern(&ir);
+    assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 9.0]]);
+    assert_names_an_axis_of_an_entity(pattern);
+    assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
+#[test]
+fn a_circular_pattern_about_a_cylindrical_face_states_its_axis() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_face.f3d"
+    ));
+    let pattern = circular_pattern(&ir);
+    assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 5.0]]);
+    assert_names_an_axis_of_an_entity(pattern);
+    assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
+fn sole_axis_pick(pattern: &serde_json::Value) -> &serde_json::Value {
+    let inputs = rows(&pattern["layout"]["value"]["axis"]["inputs"]);
+    let [input] = inputs else {
+        panic!("one axis input: {inputs:?}")
+    };
+    let [pick] = picks(&input["reference"]["value"]) else {
+        panic!("one axis pick: {input}")
+    };
+    pick
+}
+
+fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
+    let input = &pattern["layout"]["value"]["axis"]["inputs"][0];
+    assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
+    let pick = sole_axis_pick(pattern);
+    assert!(
+        pick["target"]["kind"] == "entity"
+            || pick["resolved"].is_array()
+            || pick["witness"].is_object(),
+        "{pick}"
+    );
+}
+
+#[test]
+fn a_positive_angle_turns_about_the_normal_of_the_sketch_of_a_circle() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_sketch_circle_down.f3d"
+    ));
+    let pattern = operation(feature(&ir, "CPattern"), "pattern");
+    assert_near(axis(pattern), [[0.0, 0.0, -1.0], [0.0, 0.0, 0.0]]);
+    assert_eq!(
+        angular(&ir, pattern),
+        (3.0, std::f64::consts::FRAC_PI_2, false)
+    );
+    let input = &pattern["layout"]["value"]["axis"]["inputs"][0];
+    assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
+    assert_eq!(input["reversed"], false, "{input}");
+    assert!(feature(&ir, "CPattern")["unstated"].is_null());
+}
+
+#[test]
+fn the_axis_of_a_reversed_cylindrical_face_is_that_of_its_surface() {
+    let (ir, codes) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_hole_wall.f3d"
+    ));
+    let pattern = operation(feature(&ir, "CPattern"), "pattern");
+    assert_near(axis(pattern), [[0.0, 0.0, -1.0], [0.0, 0.0, 5.0]]);
+    assert_eq!(
+        angular(&ir, pattern),
+        (3.0, std::f64::consts::FRAC_PI_2, false)
+    );
+    assert_names_an_axis_of_an_entity(pattern);
+    let input = &pattern["layout"]["value"]["axis"]["inputs"][0];
+    assert_eq!(input["reversed"], false, "{input}");
+    assert!(
+        codes
+            .iter()
+            .all(|code| code != "feature.circular-pattern-controls-assumed"),
+        "{codes:?}"
+    );
+    assert!(feature(&ir, "CPattern")["unstated"].is_null());
+}
+
+#[test]
+fn a_circular_pattern_about_a_sketch_arc_states_its_axis() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_sketch_arc.f3d"
+    ));
+    let pattern = circular_pattern(&ir);
+    assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 5.0]]);
+    assert_eq!(sole_axis_pick(pattern)["target"]["kind"], "sketch_entity");
+    assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
+#[test]
+fn a_circular_pattern_over_a_negative_angle_turns_about_the_reversed_axis() {
+    let (ir, codes) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_negative_angle.f3d"
+    ));
+    assert!(
+        codes
+            .iter()
+            .all(|code| code != "feature.circular-pattern-controls-assumed"),
+        "{codes:?}"
+    );
+    let pattern = circular_pattern(&ir);
+    assert_eq!(sole_axis_pick(pattern)["target"]["kind"], "datum");
+    let [direction, origin] = axis(pattern);
+    assert_near(
+        [direction, [origin[0], origin[1], 0.0]],
+        [[0.0, 0.0, -1.0], [40.0, 40.0, 0.0]],
+    );
+    let (count, span, symmetric) = angular(&ir, pattern);
+    assert_eq!((count, symmetric), (3.0, false));
+    assert!((span - std::f64::consts::FRAC_PI_2).abs() < 1e-12, "{span}");
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }

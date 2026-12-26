@@ -2,10 +2,12 @@
 //! The first solid feature of each `PartDesign` body.
 
 use super::{
-    body_membership_property, is_body, is_boolean, is_dress_up, is_pattern, is_primitive,
-    is_stored_geometry_feature, nonempty_link, property,
+    body_membership_property, bool_property, is_body, is_boolean, is_dress_up, is_pattern,
+    is_primitive, is_stored_geometry_feature, nonempty_link, property,
 };
-use crate::native::{ObjectRecord, PropertyRecord};
+use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
 fn is_solid_feature(kind: &str) -> bool {
@@ -26,21 +28,22 @@ fn is_solid_feature(kind: &str) -> bool {
         )
 }
 
-fn link_is_empty(properties: &[&PropertyRecord], name: &str) -> bool {
-    property(properties, name).is_none_or(|property| {
+fn base_is_empty(properties: &[&PropertyRecord], empty: impl Fn(&LinkTarget) -> bool) -> bool {
+    property(properties, "BaseFeature").is_none_or(|property| {
         property.type_name == "App::PropertyLink"
             && property
                 .links()
                 .iter()
-                .all(|link| !nonempty_link(link.as_ref()))
+                .flatten()
+                .all(|link| !nonempty_link(Some(link)) || empty(link))
     })
 }
 
-/// Whether each solid member is the first solid of an empty body.
 pub(super) fn starting_members<'a>(
+    ctx: &DecodeContext<'_>,
     objects: &'a [ObjectRecord],
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
-) -> HashMap<&'a str, bool> {
+) -> Result<HashMap<&'a str, bool>, CodecError> {
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -53,23 +56,25 @@ pub(super) fn starting_members<'a>(
         let Some(group) = body_membership_property(owned) else {
             continue;
         };
-        for (index, member) in group
+        let mut empty = base_is_empty(owned, |_| false);
+        let mut before = None;
+        for member in group
             .links()
             .iter()
             .filter_map(|link| link.as_ref()?.object())
             .filter(|member| kinds.get(member).is_some_and(|kind| is_solid_feature(kind)))
-            .enumerate()
         {
             let own = properties_by_owner
                 .get(member)
                 .map_or(&[][..], Vec::as_slice);
-            starts_body.insert(
-                member,
-                index == 0
-                    && link_is_empty(owned, "BaseFeature")
-                    && link_is_empty(own, "BaseFeature"),
-            );
+            let starts = empty
+                && base_is_empty(own, |base| {
+                    base.document().is_none() && base.object() == before
+                });
+            starts_body.insert(member, starts);
+            empty = starts && bool_property(ctx, own, "Suppressed")? == Some(true);
+            before = Some(member);
         }
     }
-    starts_body
+    Ok(starts_body)
 }

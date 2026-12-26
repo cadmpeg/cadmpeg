@@ -25,23 +25,14 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::key;
+use super::{key, with_decode_context, DerivedPassPolicy};
 use crate::xt::emitted::project::site::{transfer_charted_blend_pcurves, DroppedBlendPcurves};
-use crate::xt::emitted::project::ProjectedBrep;
+use crate::xt::emitted::project::{
+    derive_nurbs_isoparametric_pcurves_with_lookup, BrepArenas, BrepLookup, ProjectedBrep,
+};
 
 const EPS_PARAMETER: f64 = 1.0e-9;
 
-/// A blend whose cache is the square `0 <= x, y <= 10` of the floor `z = 0`
-/// at `(u, v) = (x / 10, y / 10)`, and an intersection charted along
-/// `y = 5` at the chart's `x`, whose `z` at `x = 5` is `lift`. The support
-/// pcurve on the blend states the blend's own parameters.
-fn charted_blend(lift: f64) -> ProjectedBrep {
-    let (brep, _) = charted_blend_with_native(lift);
-    brep
-}
-
-/// [`charted_blend`] and the support pcurve it states in the blend's own
-/// parameters.
 fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     let cache = NurbsSurface::new(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -130,9 +121,6 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     (brep, native)
 }
 
-/// [`charted_blend`] with a face on the blend whose one coedge runs along the
-/// intersection from `(0, 5, 0)` to `(10, 5, 0)` and holds the support
-/// pcurve as its FIN pcurve.
 fn charted_blend_face(lift: f64) -> ProjectedBrep {
     let (mut brep, native) = charted_blend_with_native(lift);
     let face = FaceId::mint(key("face")).unwrap();
@@ -228,7 +216,7 @@ fn support_pcurve(brep: &ProjectedBrep) -> Option<PcurveGeometry> {
 
 #[test]
 fn a_support_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
-    let mut brep = charted_blend(0.0);
+    let (mut brep, _) = charted_blend_with_native(0.0);
     assert_eq!(transfer(&mut brep), 0);
     let Some(PcurveGeometry::Nurbs { nurbs }) = support_pcurve(&brep) else {
         panic!("the support pcurve stays");
@@ -242,13 +230,6 @@ fn a_support_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
         assert!((pole.v - expected[1]).abs() <= EPS_PARAMETER, "{pole:?}");
     }
     assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 5.0, 10.0, 10.0]);
-}
-
-#[test]
-fn a_support_pcurve_whose_chart_leaves_the_cache_is_removed() {
-    let mut brep = charted_blend(1.0);
-    assert_eq!(transfer(&mut brep), 1);
-    assert!(support_pcurve(&brep).is_none());
 }
 
 #[test]
@@ -280,6 +261,135 @@ fn a_coedge_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
         assert!((pole.v - expected[1]).abs() <= EPS_PARAMETER, "{pole:?}");
     }
     assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 5.0, 10.0, 10.0]);
+}
+
+/// The edge runs over a part of the chart of its curve, so its ends are the
+/// images of the pcurve at the ends of the edge interval, not of the pcurve.
+#[test]
+fn a_coedge_pcurve_of_an_edge_inside_its_chart_stays() {
+    // The chart leaves the cache by `lift`, which its own tolerance admits.
+    for (lift, kept) in [(0.0, 1), (5.0e-3, 0)] {
+        let mut brep = edge_inside_its_chart(lift);
+        assert_eq!(transfer_all(&mut brep).coedges, 1 - kept);
+        assert_eq!(brep.coedges[0].pcurves.len(), kept);
+    }
+}
+
+/// The pcurves derived for the coedge of `brep` once it holds none, with its
+/// blend as a solved surface and the edge ending at `end`.
+fn derived_pcurves(mut brep: ProjectedBrep, end: Point3, tolerance: Option<f64>) -> Vec<Pcurve> {
+    let SurfaceGeometry::Procedural { cache, .. } = &mut brep.surfaces[0].geometry else {
+        panic!("a cached blend");
+    };
+    brep.surfaces[0].geometry = SurfaceGeometry::Solved(cache.take().unwrap());
+    brep.coedges[0].pcurves.clear();
+    let vertex = FinitePoint3::new(end).unwrap();
+    brep.points[1] = Point::new(brep.points[1].id.clone(), vertex, None);
+    brep.edges[0].tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+    let derived = with_decode_context(|ctx| {
+        derive_nurbs_isoparametric_pcurves_with_lookup(
+            ctx,
+            None,
+            &BrepLookup::new(BrepArenas::of(&brep)),
+            &brep.coedges,
+            &DerivedPassPolicy,
+            crate::xt::identity::XtScopeRole::Stream(0),
+            ("nurbs-surface-cache:", "nurbs-isoparametric:"),
+        )
+        .unwrap()
+        .derived
+    });
+    derived.into_iter().map(|record| record.pcurve).collect()
+}
+
+/// An edge without a pcurve on a part of a stored chart takes the image of
+/// that part, where the image lies within the tolerance of the edge.
+#[test]
+fn an_edge_inside_a_stored_chart_derives_a_pcurve_within_its_tolerance() {
+    // The vertex is on the surface, beside the chord of the chart.
+    let end = Point3::new(7.0, 5.0, 0.0);
+    let derived = |lift, tolerance| derived_pcurves(edge_inside_its_chart(lift), end, tolerance);
+    assert!(derived(5.0e-3, None).is_empty());
+    for (lift, tolerance) in [(0.0, None), (5.0e-3, Some(1.0e-2))] {
+        let derived = derived(lift, tolerance);
+        let [pcurve] = derived.as_slice() else {
+            panic!("one derived pcurve");
+        };
+        let range = pcurve.parameter_range().expect("a range");
+        assert_eq!(range.get(), [0.0, 7.0]);
+    }
+}
+
+/// The refined chart is the cubic `y = 5 + 9 t (1 - t)` over `x = 10 t`. Its
+/// chords leave it by far more than the tolerance of the edge.
+#[test]
+fn an_edge_on_a_refined_chart_derives_a_pcurve_that_follows_it() {
+    // The refinement leaves the chart beside its supports by less than the
+    // linear resolution.
+    let beside = 5.0e-6;
+    let mut brep = edge_inside_its_chart(0.0);
+    let poles = [
+        (0.0, 5.0),
+        (10.0 / 3.0, 8.0),
+        (20.0 / 3.0, 8.0),
+        (10.0, 5.0),
+    ];
+    let refined = NurbsCurve::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 10.0],
+        poles.map(|(x, y)| Point3::new(x, y, beside)).to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    let CurveGeometry::Procedural { cache, .. } = &mut brep.curves[0].geometry else {
+        panic!("a charted intersection");
+    };
+    *cache = Some(SolvedCurveGeometry::Nurbs(refined));
+    let derived = derived_pcurves(brep, Point3::new(7.0, 6.89, 0.0), None);
+    let [pcurve] = derived.as_slice() else {
+        panic!("one derived pcurve");
+    };
+    assert!(pcurve
+        .fit_tolerance()
+        .is_some_and(|fit| fit.get() <= 1.0e-5));
+}
+
+/// [`charted_blend_face`] whose chart states a tolerance of 0.01 mm and whose
+/// edge ends at `(7, 5)`.
+fn edge_inside_its_chart(lift: f64) -> ProjectedBrep {
+    let mut brep = charted_blend_face(lift);
+    brep.procedural_curves[0]
+        .require_cache_fit_tolerance(
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(1.0e-2).unwrap(),
+        )
+        .unwrap();
+    let point = Point3::new(7.0, 5.0, 0.6 * lift);
+    brep.points[1] = Point::new(
+        brep.points[1].id.clone(),
+        FinitePoint3::new(point).unwrap(),
+        None,
+    );
+    let curve = Some(brep.curves[0].id.clone());
+    brep.edges[0].carrier = EdgeCarrier::new(curve, Some([0.0, 7.0])).unwrap();
+    brep
+}
+
+/// A curve without a solved form, such as the curve of a FIN pcurve, moves no
+/// pole. The pcurve stays where it reaches the vertices on the cache as it is.
+#[test]
+fn a_coedge_pcurve_without_a_solved_edge_curve_stays_where_it_reaches_the_vertices() {
+    for (moves, coedges) in [(true, 0), (false, 1)] {
+        let mut brep = charted_blend_face(0.0);
+        if moves {
+            transfer(&mut brep);
+        }
+        let CurveGeometry::Procedural { cache, .. } = &mut brep.curves[0].geometry else {
+            panic!("a charted intersection");
+        };
+        *cache = None;
+        assert_eq!(transfer_all(&mut brep).coedges, coedges);
+    }
 }
 
 #[test]

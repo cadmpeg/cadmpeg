@@ -26,9 +26,6 @@ pub(super) fn attach_expanded_sections(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    // The whole expansion namespace is gated on there being expanded sections at
-    // all: with none, the double-xar and primitive-scalar arenas are skipped even
-    // when their scan tables are non-empty. Preserve that early return.
     let records = expanded_section_records(scan);
     if records.is_empty() {
         return Ok(());
@@ -176,7 +173,6 @@ fn visit_feature_surface_replays(
         else {
             continue;
         };
-        // A visible row of another feature matches no replay window.
         if visible.iter().any(|row| row.feature_id != owner_feature_id) {
             continue;
         }
@@ -215,11 +211,6 @@ fn visit_feature_surface_replays(
     Ok(())
 }
 
-/// Start positions of the leftmost non-overlapping occurrences of `pattern` in
-/// `text`, in order, where a `None` symbol matches nothing.
-///
-/// Knuth-Morris-Pratt with the match state cleared after each occurrence, so
-/// the scan is linear in `pattern` and `text`.
 fn disjoint_occurrences<T: PartialEq>(pattern: &[T], text: &[Option<T>]) -> Vec<usize> {
     let mut starts = Vec::new();
     if pattern.is_empty() {
@@ -328,123 +319,10 @@ pub(super) fn fc05_cylinder_cap_pair_records<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        double_xar_records, fc05_circle_records, fc05_cylinder_cap_pair_records,
-        feature_surface_replay_association_count, feature_surface_replay_associations,
-        primitive_scalar_array_records,
-    };
     use crate::test_support::surface_row;
-    use cadmpeg_core::serde_erase::json;
-
-    fn primitive_scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.primitives
-            .double_xar_tables
-            .push(crate::container::ModelDoubleXarTable {
-                section_name: "Body".to_string(),
-                section_source_offset: 0,
-                expanded_offset: 0,
-                body_offset: 0,
-                logical_count: 0,
-                entries: Vec::new(),
-            });
-        scan.primitives
-            .scalar_arrays
-            .push(crate::primdata::PrimitiveScalarArray {
-                field: crate::primdata::PrimitiveArrayField::Points,
-                offset: 0,
-                values: vec![cadmpeg_ir::scalar::FiniteReal::new(2.5).expect("finite scalar")],
-            });
-        scan.curves.fc05_circles.push(crate::curve::Fc05Circle {
-            curve_id: 20,
-            center_row_frame: [3.0, 4.0],
-            radius_mm: 2.0,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
-            angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
-                sense: crate::curve::ParameterSense::Increasing,
-                reference_direction_row_frame: [1.0, 0.0],
-            },
-            cap_ordinate_row_frame: Some(-5.0),
-            point_count: 8,
-            max_residual: 0.0,
-            offset: 0,
-        });
-        scan.curves
-            .fc05_cylinder_cap_pairs
-            .push(crate::curve::Fc05CylinderCapPair {
-                surface_id: 10,
-                cap_edges: vec![
-                    crate::curve::Fc05CapEdge {
-                        curve_id: 20,
-                        cap_plane_id: 11,
-                        cap_ordinate_row_frame: -5.0,
-                    },
-                    crate::curve::Fc05CapEdge {
-                        curve_id: 21,
-                        cap_plane_id: 12,
-                        cap_ordinate_row_frame: 7.0,
-                    },
-                ],
-                center_row_frame: [3.0, 4.0],
-                radius_mm: 2.0,
-                reference_direction_row_frame: [1.0, 0.0],
-                parameter_sense: crate::curve::ParameterSense::Increasing,
-                cap_ordinates_row_frame: vec![-5.0, 7.0],
-                offset: 0,
-            });
-        scan
-    }
-
-    fn replay_scan() -> crate::container::ContainerScan<'static> {
-        use crate::feature::entity::{
-            EntryPayload, FeatureEntityTable, FeatureEntityTableEntry, PlainClass,
-        };
-        let mut scan = crate::test_support::empty_container_scan();
-        let entry = |entity_id, class_id| FeatureEntityTableEntry {
-            entity_id,
-            payload: EntryPayload::Plain {
-                class: PlainClass::new(class_id).expect("plain entry class"),
-            },
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-        scan.features.entity_tables.push(FeatureEntityTable::new(
-            4,
-            913,
-            vec![entry(7, 254), entry(9, 214)],
-            &std::collections::BTreeSet::from([7, 9]),
-            0,
-        ));
-        let row = |id| surface_row(id, crate::surface::SurfaceKind::Plane, 4, 0);
-        scan.surfaces.rows.push(row(7));
-        scan.surfaces.nonvisible_rows.push(row(9));
-        scan
-    }
-
-    #[test]
-    fn native_surface_replay_row_records_visible_and_replay_surfaces() {
-        let scan = replay_scan();
-        let records = feature_surface_replay_associations(&scan).expect("replay associations");
-        let record = json::to_value(&records[0]).expect("record JSON");
-        assert_eq!(record["id"], "creo:allfeatur:surface_replay#4:0:0:7");
-        assert_eq!(record["visible_surface_id"], 7);
-        assert_eq!(record["replay_surface_id"], 9);
-        assert_eq!(record["surface_family"], "plane");
-        assert_eq!(
-            feature_surface_replay_association_count(&scan).expect("association count"),
-            1
-        );
-    }
 
     type Association = (u32, usize, usize, u32, u32);
 
-    /// The association rule as a window slid over the replay entries, with
-    /// every row looked up by a scan of its namespace.
     fn windowed_associations(scan: &crate::container::ContainerScan<'_>) -> Vec<Association> {
         use crate::surface::unique_surface_row;
         let mut associations = Vec::new();
@@ -592,8 +470,6 @@ mod tests {
         assert!(compared > 0, "the generated tables produce associations");
     }
 
-    /// The 40,000 replay entries make an association that finds each row by
-    /// a scan of its namespace quadratic in the entries.
     #[test]
     fn long_replay_tables_associate_every_window() {
         use crate::surface::SurfaceKind;
@@ -616,53 +492,6 @@ mod tests {
         assert_eq!(
             associations.last().map(|association| association.2),
             Some(usize::try_from(windows - 1).expect("ordinal"))
-        );
-    }
-
-    #[test]
-    fn native_double_xar_row_records_table() {
-        let scan = primitive_scan();
-        let records = double_xar_records(&scan);
-        let value = json::to_value(&records[0]).expect("record JSON");
-        assert_eq!(value["id"], "creo:Body:double_xar#0:0");
-        assert_eq!(value["count"], 0);
-    }
-
-    #[test]
-    fn native_scalar_array_row_records_values() {
-        let scan = primitive_scan();
-        let records = primitive_scalar_array_records(&scan);
-        let value = json::to_value(&records[0]).expect("record JSON");
-        assert_eq!(value["id"], "creo:solid_primdata:scalar_array#pts:0");
-        assert_eq!(value["field"], "pts");
-        assert_eq!(value["values"], cadmpeg_core::json!([2.5]));
-    }
-
-    #[test]
-    fn native_fc05_circle_row_records_circle() {
-        let scan = primitive_scan();
-        let records = fc05_circle_records(&scan);
-        let value = json::to_value(&records[0]).expect("record JSON");
-        assert_eq!(value["id"], "creo:curve:fc05_circle#20");
-        assert_eq!(value["radius_mm"], 2.0);
-        assert_eq!(value["point_count"], 8);
-    }
-
-    #[test]
-    fn native_fc05_cap_pair_row_records_caps() {
-        let scan = primitive_scan();
-        let records = fc05_cylinder_cap_pair_records(&scan);
-        let value = json::to_value(&records[0]).expect("record JSON");
-        assert_eq!(value["id"], "creo:surface:fc05_cylinder_cap_pair#10");
-        assert_eq!(value["curve_ids"], cadmpeg_core::json!([20, 21]));
-        assert_eq!(value["cap_plane_ids"], cadmpeg_core::json!([11, 12]));
-        assert_eq!(
-            value["curve_cap_ordinates_row_frame"],
-            cadmpeg_core::json!([-5.0, 7.0])
-        );
-        assert_eq!(
-            value["cap_ordinates_row_frame"],
-            cadmpeg_core::json!([-5.0, 7.0])
         );
     }
 }

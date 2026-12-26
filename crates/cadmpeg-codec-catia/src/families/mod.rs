@@ -20,17 +20,19 @@ pub(crate) mod e5;
 pub(crate) mod freeform;
 mod knot_lane;
 pub(crate) mod named_carrier;
+pub(crate) mod object_frames;
+mod offset_record;
+mod reference_chain;
+mod spline_record;
 pub(crate) mod standard;
 pub(crate) mod stored_elements;
 pub(crate) mod zero_entity;
 
-/// Model layers a family route emits for one decoded storage stream.
 pub(crate) struct FamilyOutput {
     pub(crate) ir: CadIr,
     pub(crate) report: DecodeBody,
     pub(crate) annotations: Annotations,
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// Parts the route gave up, committed with the retained unknowns.
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     pub(crate) admitted_model_entities: u64,
     pub(crate) face_families: crate::face_family::FaceFamilies,
@@ -69,15 +71,7 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
     }
 }
 
-/// One entry in the ordered decode route table.
-///
-/// `applicable` gates the route on the identified container [`Variant`].
-/// `decode` returns `Ok(None)` when the stream does not yield a transferable model;
-/// any carrier refusal it read is already in the caller's lane-refusal sink, so
-/// the fall-through to the next route does not lose it. A resource refusal
-/// returns `Err` and stops routing.
 pub(crate) struct Route {
-    /// Name the decode report states when this route falls through.
     pub(crate) name: &'static str,
     pub(crate) applicable: fn(Variant) -> bool,
     pub(crate) decode: fn(
@@ -85,15 +79,9 @@ pub(crate) struct Route {
         &ContainerScan,
         &mut crate::nurbs::LaneRefusals,
     ) -> Result<Option<FamilyOutput>, CodecError>,
-    /// The route emits the standard FBB face population.
     pub(crate) standard_face_population: bool,
 }
 
-/// Ordered decode routes.
-///
-/// INVARIANT: slice order is the fallback order. Try each applicable route;
-/// finish on the first `Some`. Only [`Variant::FbbOnly`] matches more than one
-/// route (standard, then freeform). Every other variant matches exactly one.
 pub(crate) const ROUTES: &[Route] = &[
     Route {
         name: "the standard route",

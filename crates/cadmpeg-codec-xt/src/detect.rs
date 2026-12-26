@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detection and container inspection of standalone transmit files.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -9,12 +10,12 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
-use cadmpeg_parasolid::xt::file::{self, PreambleError, TransmitFile};
+use cadmpeg_parasolid::xt::file::{self, TransmitFile};
 
-use crate::dialect::{self, StreamForm};
+use crate::dialect::StreamForm;
 use crate::loss::XtLossCode;
+use crate::open::open;
 
-/// The detection confidence of a byte prefix.
 pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     if file::has_banner(prefix) {
         Confidence::High
@@ -23,21 +24,10 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// The framed preamble of `bytes`, or the refusal that names why none frames.
-pub(crate) fn preamble(bytes: &[u8]) -> Result<TransmitFile<'_>, CodecError> {
-    file::read(bytes).map_err(|error| match error {
-        PreambleError::BannerMismatch => CodecError::WrongFormat(
-            "not a Parasolid transmit file: the banner lines are absent".to_owned(),
-        ),
-        PreambleError::EndOfHeaderMissing => CodecError::malformed(
-            "Parasolid transmit file: no end-of-header line follows the banner lines",
-        ),
-    })
-}
-
-/// The losses of the preamble lines outside the entry grammar.
-pub(crate) fn preamble_losses(preamble: &TransmitFile<'_>) -> Vec<LossNote> {
-    preamble
+pub(crate) fn preamble_metadata(
+    preamble: &TransmitFile<'_>,
+) -> (BTreeMap<String, String>, Vec<LossNote>) {
+    let mut losses = preamble
         .noncanonical_lines
         .iter()
         .map(|offset| {
@@ -46,16 +36,7 @@ pub(crate) fn preamble_losses(preamble: &TransmitFile<'_>) -> Vec<LossNote> {
                  `KEY=value;` line; the line is not transferred"
             ))
         })
-        .collect()
-}
-
-/// The preamble entries as source attributes, keyed
-/// `preamble.<part>.<KEY>` by the number of their `**PART<n>;` section.
-///
-/// A key that repeats in one section keeps each value: the `k`-th entry with
-/// that key, from the second on, takes the first free key
-/// `preamble.<part>.<KEY>#<k>`.
-pub(crate) fn preamble_attributes(preamble: &TransmitFile<'_>) -> BTreeMap<String, String> {
+        .collect();
     let mut attributes = BTreeMap::new();
     for entry in &preamble.entries {
         let key = format!(
@@ -69,28 +50,41 @@ pub(crate) fn preamble_attributes(preamble: &TransmitFile<'_>) -> BTreeMap<Strin
             ordinal += 1;
             name = format!("{key}#{ordinal}");
         }
-        attributes.insert(name, String::from_utf8_lossy(entry.value).into_owned());
+        insert_text(&mut attributes, &name, entry.value, &mut losses);
     }
-    attributes
+    (attributes, losses)
 }
 
-/// Inspect one transmit file.
+pub(crate) fn insert_text(
+    attributes: &mut BTreeMap<String, String>,
+    name: &str,
+    stored: &[u8],
+    losses: &mut Vec<LossNote>,
+) {
+    let text = String::from_utf8_lossy(stored);
+    if matches!(text, Cow::Owned(_)) {
+        losses.push(XtLossCode::HeaderMetadataNoncanonical.note(format!(
+            "the text of source attribute `{name}` is not UTF-8; U+FFFD stands for each \
+             byte sequence that does not decode"
+        )));
+    }
+    if cadmpeg_core::text::insert_attribute_text(attributes, name.to_owned(), &text) {
+        losses.push(XtLossCode::HeaderMetadataNoncanonical.note(format!(
+            "the control characters in the text of source attribute `{name}` are not \
+             transferred"
+        )));
+    }
+}
+
 pub(crate) fn inspect(
     _ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let preamble = preamble(root.window())?;
-    let stream = dialect::stream_view(root, preamble.stream_start).unread();
-    let form = dialect::stream_form(&preamble, stream);
-    let text_header;
-    let binary_header = if form == StreamForm::Text {
-        text_header = dialect::text_binary_header(root, preamble.stream_start);
-        &text_header[..]
-    } else {
-        stream
-    };
-    let (layers, mut losses) = dialect::layers(form, binary_header);
-    losses.splice(0..0, preamble_losses(&preamble));
+    let opened = open(root)?;
+    let preamble = &opened.preamble;
+    let (preamble_attributes, mut losses) = preamble_metadata(preamble);
+    let (layers, layer_losses) = opened.layers();
+    losses.extend(layer_losses);
     let preamble_entry = ContainerEntry {
         name: "preamble".to_owned(),
         role: ContainerRole::Metadata,
@@ -98,20 +92,23 @@ pub(crate) fn inspect(
             VerbatimLabel::Stored,
             u64_from_index(preamble.stream_start),
         ),
-        attributes: preamble_attributes(&preamble),
+        attributes: preamble_attributes,
     };
     let mut stream_attributes = BTreeMap::new();
-    if let Some(schema) = dialect::stream_schema(binary_header) {
-        stream_attributes.insert("parasolid_schema".to_owned(), schema.to_string());
+    if let Some(schema) = opened.schema() {
+        stream_attributes.insert("parasolid_schema".to_owned(), schema);
     }
     stream_attributes.insert("offset".to_owned(), preamble.stream_start.to_string());
     let stream_entry = ContainerEntry {
         name: "stream".to_owned(),
-        role: match form {
+        role: match opened.form {
             StreamForm::Text => ContainerRole::BrepText,
             StreamForm::Binary { .. } | StreamForm::Unknown => ContainerRole::ParasolidStream,
         },
-        storage: EntryStorage::verbatim(VerbatimLabel::Stored, u64_from_index(stream.len())),
+        storage: EntryStorage::verbatim(
+            VerbatimLabel::Stored,
+            u64_from_index(opened.stored.remaining()),
+        ),
         attributes: stream_attributes,
     };
     Ok(ContainerSummary::classified(

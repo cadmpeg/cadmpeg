@@ -4,13 +4,13 @@
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 /// Native scope of the Design stream that holds the carriers.
 pub(crate) const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-pub(crate) fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
+pub(crate) fn guid(text: &str) -> cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText {
     text.to_owned().try_into().expect("GUID")
 }
 

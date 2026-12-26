@@ -12,12 +12,14 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use crate::records::scene::{
+use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
 };
 
@@ -63,7 +65,9 @@ impl std::fmt::Display for RowError {
     }
 }
 
-fn text<'a>(view: &mut View<'a>) -> Result<crate::bytes::utf16::Utf16View<'a>, RowError> {
+fn text<'a>(
+    view: &mut View<'a>,
+) -> Result<cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>, RowError> {
     let count = view.req_u32_le()?;
     if count > MAX_STRING_UNITS {
         return Err(RowError::Grammar(
@@ -79,7 +83,8 @@ fn text<'a>(view: &mut View<'a>) -> Result<crate::bytes::utf16::Utf16View<'a>, R
             .checked_mul(2)
             .ok_or(RowError::Grammar("UTF-16 length overflow"))?,
     )?;
-    crate::bytes::utf16::Utf16View::new(raw).ok_or(RowError::Grammar("invalid UTF-16 text"))
+    cadmpeg_f3d_native::bytes::utf16::Utf16View::new(raw)
+        .ok_or(RowError::Grammar("invalid UTF-16 text"))
 }
 
 fn row(
@@ -151,7 +156,7 @@ fn row(
         *index = (u64::from(middle) << 32) | u64::from(low);
     }
     Ok(DisplayPose {
-        id: crate::ids::native_scoped_id(stream, "display-pose", offset),
+        id: cadmpeg_f3d_native::ids::native_scoped_id(stream, "display-pose", offset),
         stream: stream.to_owned(),
         byte_offset: offset,
         path: ScenePath(path),
@@ -239,7 +244,7 @@ pub(crate) fn sources(
     let Some(native) = ir.native.own(token) else {
         return Ok(Sources::new());
     };
-    let spaces = native.arena_as_for_decode(ctx, "design_component_naming_spaces")?;
+    let spaces = cadmpeg_f3d_native::native::load_design_component_naming_spaces(ctx, native)?;
     let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
     let mut owners = BTreeMap::<&str, BTreeMap<u64, Option<u64>>>::new();
     for (stream, components) in &components {
@@ -253,15 +258,15 @@ pub(crate) fn sources(
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
     let mut out = Sources::new();
-    for carrier in native.arena_iter_as_for_decode::<crate::records::feature::assembly_features::DesignComponentOccurrence>(ctx, "design_component_occurrences") {
+    for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, native) {
         let carrier = carrier?;
-        if let Some(definition) = crate::ids::native_stream(&carrier.id).and_then(|stream| owner(stream, carrier.owner_entity)) {
+        if let Some(definition) = cadmpeg_f3d_native::ids::native_stream(&carrier.id)
+            .and_then(|stream| owner(stream, carrier.owner_entity))
+        {
             out.insert(carrier.id, [definition, u64::from(carrier.record_index)]);
         }
     }
-    for reference in native
-        .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(ctx, "xref_references")
-    {
+    for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, native) {
         let reference = reference?;
         if let Some(source) = &reference.placement_source {
             if let Some(definition) = source
@@ -287,13 +292,10 @@ pub(crate) fn bind(
     let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
-    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut rows: Vec<DisplayPose> = cadmpeg_f3d_native::native::load_display_poses(ctx, native)?;
     if rows.is_empty() {
         return Ok(());
     }
-    // Expand shared definitions so that each insertion has its own path,
-    // and bind each path to the occurrence the definition owns.
-    // A refused expansion binds on the unexpanded tree, as before expansion.
     let expanded = match crate::tree::expand(
         &ctx.policy().limits,
         &ir.model.product_definitions,
@@ -320,12 +322,18 @@ pub(crate) fn bind(
         .map(|record| (record.id.as_str(), record))
         .collect::<BTreeMap<_, _>>();
     let parents = &expanded.parents;
+    let unread_definitions = expanded
+        .definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::External(_)))
+        .map(|definition| definition.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut unread_paths = BTreeSet::<Vec<u64>>::new();
     let mut paths = BTreeMap::<Vec<u64>, Option<OccurrenceId>>::new();
     for occurrence in &expanded.occurrences {
         let Some(target) = expanded.occurrence_of.get(&occurrence.id) else {
             continue;
         };
-        // The final path pair is the occurrence's own carrier.
         if !occurrence
             .native_ref
             .as_ref()
@@ -363,17 +371,21 @@ pub(crate) fn bind(
         }
         if valid && !chain.is_empty() {
             let path = chain.into_iter().rev().flatten().collect::<Vec<_>>();
+            if unread_definitions.contains(occurrence.prototype.as_str()) {
+                unread_paths.insert(path.clone());
+            }
             paths
                 .entry(path)
                 .and_modify(|id| *id = None)
                 .or_insert_with(|| Some(target.clone()));
         }
     }
-    let mut unbound = 0;
-    let mut ambiguous = 0;
+    let mut unbound = NamedRecords::default();
+    let mut unread = NamedRecords::default();
+    let mut ambiguous = NamedRecords::default();
     for record in &mut rows {
         if record.tagged_from.is_some_and(|first| first != 0) {
-            unbound += 1;
+            unbound.push(&record.id);
             record.binding = SceneBinding::Unbound {};
             continue;
         }
@@ -382,25 +394,52 @@ pub(crate) fn bind(
                 occurrence: occurrence.clone(),
             },
             Some(None) => {
-                ambiguous += 1;
+                ambiguous.push(&record.id);
                 SceneBinding::Ambiguous {}
             }
             None => {
-                unbound += 1;
+                if continues_unread(&record.path.0, &paths, &unread_paths) {
+                    unread.push(&record.id);
+                } else {
+                    unbound.push(&record.id);
+                }
                 SceneBinding::Unbound {}
             }
         };
     }
-    if unbound > 0 {
-        losses.push(F3dLossCode::SceneOverrideUnbound.note(format!("{unbound} display override row(s) have no neutral occurrence at their alternating record-index path")));
+    if !unbound.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideUnbound.note_records(
+            &unbound,
+            "display override row(s) have no neutral occurrence at their alternating record-index path.",
+        ));
     }
-    if ambiguous > 0 {
-        losses.push(F3dLossCode::SceneOverrideAmbiguous.note(format!("{ambiguous} display override row(s) share their alternating record-index path with multiple neutral occurrences")));
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note_records(
+            &unread,
+            "display override row(s) belong to an external document that was not read.",
+        ));
+    }
+    if !ambiguous.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideAmbiguous.note_records(
+            &ambiguous,
+            "display override row(s) share their alternating record-index path with multiple neutral occurrences.",
+        ));
     }
     ir.native
         .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;
     Ok(())
+}
+
+fn continues_unread(
+    path: &[u64],
+    paths: &BTreeMap<Vec<u64>, Option<OccurrenceId>>,
+    unread_paths: &BTreeSet<Vec<u64>>,
+) -> bool {
+    (1..path.len() / 2)
+        .rev()
+        .find_map(|pairs| paths.get_key_value(&path[..pairs * 2]))
+        .is_some_and(|(prefix, occurrence)| occurrence.is_some() && unread_paths.contains(prefix))
 }
 
 pub(crate) fn validate(

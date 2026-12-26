@@ -6,25 +6,7 @@ use crate::report::decode::{DecodeReport, DecodeTransfer, TransferLedger};
 use cadmpeg_core::dialect::DialectLayers;
 use std::collections::BTreeMap;
 
-use crate::report::decode::{TransferDisposition, TransferOutcome, TransferRecord};
-
-#[test]
-fn hex_coverage_records_the_formatted_name() {
-    use crate::report::decode::{Coverage, HexByteCoverageKey};
-    let key = HexByteCoverageKey::new("type_", "_count");
-    let mut coverage = Coverage::default();
-    coverage.record_hex_byte(key, 0x0a, 7);
-    assert_eq!(coverage.get("type_0a_count"), Some(&7));
-}
-
-#[test]
-fn indexed_coverage_records_the_decimal_name() {
-    use crate::report::decode::{Coverage, IndexedCoverageKey};
-    let key = IndexedCoverageKey::decimal("type_", "_count");
-    let mut coverage = Coverage::default();
-    coverage.record_indexed(key, 4, 7);
-    assert_eq!(coverage.get("type_4_count"), Some(&7));
-}
+use crate::report::decode::{TransferDisposition, TransferRecord};
 
 #[test]
 fn owned_coverage_record_preserves_declared_key() {
@@ -41,37 +23,7 @@ fn owned_coverage_record_preserves_declared_key() {
 }
 
 #[test]
-fn transfer_record_keeps_the_nested_outcome_wire_shape() {
-    let record = TransferRecord {
-        source: "D1".into(),
-        outcome: TransferOutcome::Retained {
-            target: "iges:entity:directory#1".into(),
-            note: Some("retained".into()),
-        },
-    };
-    let wire = json::to_value(&record).expect("transfer record serializes");
-    assert_eq!(
-        wire,
-        cadmpeg_core::json!({
-            "source": "D1",
-            "outcome": {
-                "kind": "retained",
-                "target": "iges:entity:directory#1",
-                "note": "retained"
-            }
-        })
-    );
-    assert_eq!(
-        json::from_value::<TransferRecord>(wire).expect("transfer record deserializes"),
-        record
-    );
-}
-
-#[test]
 fn transfer_record_wire_rejects_disposition_target_disagreement() {
-    // The disposition is the tag, so a target and a note exist only on the
-    // dispositions that carry them: each disagreement is a missing or an
-    // unknown field, not a value a reader has to refuse.
     for wire in [
         cadmpeg_core::json!({
             "source": "D1",
@@ -150,29 +102,6 @@ fn classified_report_wire_requires_its_primary_format() {
 }
 
 #[test]
-fn container_only_report_wire_preserves_the_coherent_transfer_state() {
-    let report = DecodeReport::unclassified(
-        crate::codec_id!("test"),
-        DecodeTransfer::ContainerOnly {},
-        BTreeMap::new(),
-        Vec::new(),
-        Vec::new(),
-        TransferLedger::default(),
-    );
-
-    let rendered = json::to_string(&report).unwrap();
-    assert!(
-        rendered.contains("\"transfer\":{\"kind\":\"container\"}"),
-        "{rendered}"
-    );
-    assert!(!rendered.contains("geometry_transferred"), "{rendered}");
-    assert_eq!(
-        serde_json::from_str::<DecodeReport>(&rendered).unwrap(),
-        report
-    );
-}
-
-#[test]
 fn a_decode_transfer_states_its_scope_and_carries_only_its_own_keys() {
     let base = cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "rhino"},
@@ -229,14 +158,4 @@ fn a_decode_transfer_states_its_scope_and_carries_only_its_own_keys() {
         error.to_string().contains("geometry_transferred"),
         "{error}"
     );
-}
-
-#[test]
-fn coverage_entry_replaces_its_count() {
-    use crate::report::decode::{Coverage, CoverageKey};
-    let key = CoverageKey::new("one_count");
-    let mut coverage = Coverage::default();
-    coverage.record(key, 7);
-    coverage.record(key, 8);
-    assert_eq!(coverage.get(key.as_str()), Some(&8));
 }

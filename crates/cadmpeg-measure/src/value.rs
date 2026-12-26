@@ -43,7 +43,6 @@ impl<T> Quantity<T> {
         }
     }
 
-    /// An unavailable quantity with the reason's own category.
     pub(crate) fn missing(
         reason: UnavailableReason,
         entity: Option<&str>,
@@ -52,7 +51,6 @@ impl<T> Quantity<T> {
         Self::Unavailable(Unavailable::new(reason, entity, message))
     }
 
-    /// The category this quantity counts under, when it is unavailable.
     pub(crate) fn unavailable_category(&self) -> Option<Category> {
         self.unavailable().map(Unavailable::category)
     }
@@ -131,7 +129,6 @@ impl<T> Measured<T> {
         self
     }
 
-    /// The value as a candidate under `reading`.
     pub(crate) fn into_candidate(self, reading: Reading) -> Candidate<T> {
         Candidate {
             reading,
@@ -143,8 +140,6 @@ impl<T> Measured<T> {
         }
     }
 
-    /// The value measured under `reading`, with the other readings as
-    /// candidates.
     pub(crate) fn under_reading(mut self, reading: Reading, candidates: Vec<Candidate<T>>) -> Self {
         self.reading = Some(reading);
         self.candidates = candidates;
@@ -196,9 +191,6 @@ impl<T> Unavailable<T> {
         &self.candidates
     }
 
-    /// An unavailable value with the reason's own category. An aggregate
-    /// reason has no category of its own and is built with
-    /// [`Self::aggregate`]; given here, it counts as `input`.
     pub(crate) fn new(
         reason: UnavailableReason,
         entity: Option<&str>,
@@ -213,13 +205,11 @@ impl<T> Unavailable<T> {
         }
     }
 
-    /// The value with the readings that remain available.
     pub(crate) fn with_candidates(mut self, candidates: Vec<Candidate<T>>) -> Self {
         self.candidates = candidates;
         self
     }
 
-    /// An aggregate that cites an unavailable member of `category`.
     pub(crate) fn aggregate(category: Category, entity: &str, message: impl Into<String>) -> Self {
         Self {
             reason: UnavailableReason::AggregateMemberUnavailable,
@@ -230,7 +220,6 @@ impl<T> Unavailable<T> {
         }
     }
 
-    /// The same reason with a value of another shape.
     pub(crate) fn recast<U>(&self) -> Unavailable<U> {
         Unavailable {
             reason: self.reason,
@@ -495,7 +484,6 @@ pub enum SourceExactness {
     NotRecorded,
 }
 
-/// The two error terms of a value, before admission.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Errors {
     pub(crate) numeric: f64,
@@ -527,8 +515,6 @@ impl Errors {
     }
 }
 
-/// A measured quantity, or `evaluation.non-finite` when the value or an
-/// error term is not finite.
 pub(crate) fn measured<T>(
     value: Option<T>,
     unit: Unit,
@@ -556,14 +542,12 @@ pub(crate) fn measured<T>(
 }
 
 impl Scalar {
-    /// A finite scalar, absent otherwise.
     pub(crate) fn new(value: f64) -> Option<Self> {
         FiniteReal::new(value).map(|value| Self { value })
     }
 }
 
 impl Range {
-    /// A finite range, absent otherwise.
     pub(crate) fn new(min: f64, max: f64) -> Option<Self> {
         Some(Self {
             min: FiniteReal::new(min)?,
@@ -573,7 +557,6 @@ impl Range {
 }
 
 impl Sweep {
-    /// A finite sweep, absent otherwise.
     pub(crate) fn new(value: f64, full: bool, intervals: &[[f64; 2]]) -> Option<Self> {
         let mut finite = Vec::with_capacity(intervals.len());
         for [start, end] in intervals {
@@ -588,15 +571,12 @@ impl Sweep {
 }
 
 impl Point {
-    /// A finite point, absent otherwise.
     pub(crate) fn new(value: Point3) -> Option<Self> {
         FinitePoint3::new(value).map(|value| Self { value })
     }
 }
 
 impl Tensor {
-    /// A finite tensor from its entries `xx yy zz xy yz zx`, absent
-    /// otherwise.
     pub(crate) fn new([xx, yy, zz, xy, yz, zx]: [f64; 6]) -> Option<Self> {
         Some(Self {
             value: TensorEntries {

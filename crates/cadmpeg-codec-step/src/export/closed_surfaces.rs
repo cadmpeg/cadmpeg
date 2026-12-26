@@ -7,33 +7,24 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::nurbs_surface_point;
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_isoline, IsolineDirection};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::nurbs::sides::NaturalBoundary;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
 
+use super::natural_bound::{emit_natural_bound, NaturalBound, PatchSides};
 use super::Builder;
 use crate::geometry;
-use crate::writer::{push_ref, push_refs, Ref, StepEmit};
+use crate::writer::{push_ref, Ref, StepEmit};
 
 #[derive(Clone)]
 pub(super) enum ClosedBound {
     Poles(Vec<Point3>),
-    Seams(Box<Seams>),
+    Seams(Box<NaturalBound>),
     Stated,
     Spindle(Box<spindle::Spindle>),
-}
-
-#[derive(Clone)]
-pub(super) struct Seams {
-    point: Point3,
-    curves: [SolvedCurveGeometry; 2],
-    domain: [[f64; 2]; 2],
-    forward: bool,
 }
 
 impl Builder<'_> {
@@ -53,11 +44,14 @@ impl Builder<'_> {
                 return Ok(None);
             }
         }
-        let Some(surface) = self
-            .surfaces
-            .get(face.surface.as_str())
-            .and_then(|s| s.geometry.solved())
-        else {
+        let revolved = super::sphere_frame::revolved_sphere(&self.tables, face)
+            .and_then(Result::ok)
+            .map(|sphere| SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        let Some(surface) = revolved.as_ref().or_else(|| {
+            self.surfaces
+                .get(face.surface.as_str())
+                .and_then(|s| s.geometry.solved())
+        }) else {
             return Ok(None);
         };
         let forward = face.sense == Sense::Forward;
@@ -87,28 +81,29 @@ impl Builder<'_> {
                 ) else {
                     return Ok(None);
                 };
-                ClosedBound::Seams(Box::new(Seams {
-                    point: center.translated(reference, major + minor),
-                    curves: [
-                        SolvedCurveGeometry::Circle(latitude),
-                        SolvedCurveGeometry::Circle(meridian),
-                    ],
+                let latitude = SolvedCurveGeometry::Circle(latitude);
+                let meridian = SolvedCurveGeometry::Circle(meridian);
+                ClosedBound::Seams(Box::new(NaturalBound {
+                    boundary: NaturalBoundary::new([false; 4], [true; 2], forward),
+                    corners: [center.translated(reference, major + minor); 4],
+                    sides: [latitude.clone(), meridian.clone(), latitude, meridian],
                     domain: [[0.0, TAU], [0.0, TAU]],
-                    forward,
                 }))
             }
             SolvedSurfaceGeometry::Torus(_) => return Ok(self.spindle_bound(face)),
             SolvedSurfaceGeometry::Nurbs(n) => {
-                let tolerance = if face_loops.is_empty() {
+                let tolerance = self.ir.tolerances.linear.get();
+                let pole_tolerance = if face_loops.is_empty() {
                     0.0
                 } else {
-                    self.ir.tolerances.linear.get()
+                    tolerance
                 };
                 let Some(bound) = nurbs_bound(
                     EvaluationAdmission::Write(self.context),
                     n,
                     forward,
                     tolerance,
+                    pole_tolerance,
                 )?
                 else {
                     return Ok(None);
@@ -151,139 +146,33 @@ pub(super) fn emit_closed_bound(
                 .collect(),
         ),
         ClosedBound::Seams(seams) => {
-            emit_closed_seams(e, seams, surface, flag).map(|bound| vec![bound])
+            emit_natural_bound(e, seams, surface, flag).map(|bound| vec![bound])
         }
     }
-}
-
-fn emit_closed_seams(
-    e: &mut impl StepEmit,
-    seams: &Seams,
-    surface: Ref,
-    flag: &str,
-) -> Option<Ref> {
-    let point = geometry::point(e, seams.point);
-    let vertex = e.vertex_point(point);
-    let [[u0, u1], [v0, v1]] = seams.domain;
-    let traces = [
-        [
-            (Point2::new(0.0, v0), Point2::new(1.0, 0.0)),
-            (Point2::new(0.0, v1), Point2::new(1.0, 0.0)),
-        ],
-        [
-            (Point2::new(u1, 0.0), Point2::new(0.0, 1.0)),
-            (Point2::new(u0, 0.0), Point2::new(0.0, 1.0)),
-        ],
-    ];
-    let context = e.pcurve_context();
-    let mut edges = Vec::new();
-    for (curve, traces) in seams.curves.iter().zip(traces) {
-        let curve = geometry::curve(e, curve)?;
-        let mut pcurves = Vec::new();
-        for (origin, direction) in traces {
-            let trace = LinePcurve::try_new(origin, direction).ok()?;
-            let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
-            pcurves.push(e.pcurve(surface, trace, context));
-        }
-        let seam = e.emit_entity("SEAM_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, curve);
-            out.push(',');
-            push_refs(out, &pcurves);
-            out.push_str(",.CURVE_3D.");
-        });
-        let edge = e.edge_curve(vertex, vertex, seam);
-        edges.push((edge, pcurves));
-    }
-    let order = if seams.forward {
-        [(0, 0, true), (1, 0, true), (0, 1, false), (1, 1, false)]
-    } else {
-        [(1, 1, true), (0, 1, true), (1, 0, false), (0, 0, false)]
-    };
-    let uses = order
-        .into_iter()
-        .map(|(edge, trace, forward)| {
-            let sense = if forward { ".T." } else { ".F." };
-            let edge_ref = edges[edge].0;
-            let pcurve_ref = edges[edge].1[trace];
-            e.emit_entity("SEAM_EDGE", |out| {
-                out.push_str("'',*,*,");
-                push_ref(out, edge_ref);
-                out.push(',');
-                out.push_str(sense);
-                out.push(',');
-                push_ref(out, pcurve_ref);
-            })
-        })
-        .collect::<Vec<_>>();
-    let lp = e.edge_loop(&uses);
-    Some(e.face_bound("FACE_OUTER_BOUND", lp, flag))
-}
-
-fn same_curve(a: &NurbsCurve, b: &NurbsCurve) -> bool {
-    a.degree() == b.degree()
-        && a.knots() == b.knots()
-        && a.control_points() == b.control_points()
-        && a.weights() == b.weights()
-}
-
-fn pole(curve: &NurbsCurve, tolerance: f64) -> Option<Point3> {
-    let points = curve.control_points();
-    let first = points.first()?.get();
-    points
-        .iter()
-        .all(|p| p.get().distance(first) <= tolerance)
-        .then_some(first)
 }
 
 fn nurbs_bound(
     admission: EvaluationAdmission<'_, '_>,
     n: &NurbsSurface,
     forward: bool,
-    tolerance: f64,
+    seam_tolerance: f64,
+    pole_tolerance: f64,
 ) -> Result<Option<ClosedBound>, ResourceLimit> {
-    let (Some([u0, u1]), Some([v0, v1])) = (
-        geometry::knot_domain(n.u_degree(), n.u_knots(), n.u_count()),
-        geometry::knot_domain(n.v_degree(), n.v_knots(), n.v_count()),
-    ) else {
+    let Ok(sides) = PatchSides::of(admission, n, seam_tolerance)? else {
         return Ok(None);
     };
-    let mut sides = Vec::new();
-    for (direction, at) in [
-        (IsolineDirection::ConstantV, v0),
-        (IsolineDirection::ConstantU, u1),
-        (IsolineDirection::ConstantV, v1),
-        (IsolineDirection::ConstantU, u0),
-    ] {
-        let Some(curve) = nurbs_surface_isoline(admission, n, direction, at)? else {
-            return Ok(None);
-        };
-        sides.push(curve);
-    }
-    let u_seam = n.u_periodic() || same_curve(&sides[1], &sides[3]);
-    let v_seam = n.v_periodic() || same_curve(&sides[0], &sides[2]);
-    if u_seam && v_seam {
-        let Some(point) = finite_or_refusal(nurbs_surface_point(admission, n, u0, v0))? else {
-            return Ok(None);
-        };
-        Ok(Some(ClosedBound::Seams(Box::new(Seams {
-            point: point.get(),
-            curves: [
-                SolvedCurveGeometry::Nurbs(sides[0].clone()),
-                SolvedCurveGeometry::Nurbs(sides[1].clone()),
-            ],
-            domain: [[u0, u1], [v0, v1]],
-            forward: forward != n.normal_reversed(),
-        }))))
-    } else if u_seam {
-        Ok(pole(&sides[0], tolerance)
-            .zip(pole(&sides[2], tolerance))
-            .map(|(a, b)| ClosedBound::Poles(vec![a, b])))
-    } else if v_seam {
-        Ok(pole(&sides[1], tolerance)
-            .zip(pole(&sides[3], tolerance))
-            .map(|(a, b)| ClosedBound::Poles(vec![a, b])))
-    } else {
-        Ok(None)
-    }
+    let poles = |first: usize| {
+        let pole = |side| sides.pole(side, pole_tolerance);
+        let poles = [pole(first)?, pole(first + 2)?];
+        Some(ClosedBound::Poles(poles.to_vec()))
+    };
+    Ok(match sides.same() {
+        [true, true] => sides
+            .bound(admission, n, forward != n.normal_reversed(), pole_tolerance)?
+            .ok()
+            .map(|bound| ClosedBound::Seams(Box::new(bound))),
+        [false, true] => poles(0),
+        [true, false] => poles(1),
+        [false, false] => None,
+    })
 }

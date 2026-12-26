@@ -2,6 +2,7 @@
 //! Validation of body recipe references, component instances, and assembly operands.
 
 use super::{design_stream, push_constant_finding, Ctx};
+use crate::design;
 use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
     assembly_class_363_264_frame_363_carrier as class_363_carrier,
@@ -10,9 +11,10 @@ use crate::layout::{
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::{design, native, records};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::{native, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -33,7 +35,7 @@ pub(super) fn body_recipe_reference_table_is_admitted(
             operand.owner,
             records::topology::body_recipe::DesignOperandOwner::ScopeReference { .. }
         ) && scope.is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Combine
                 && scope.combine_operation().is_some_and(|operation| {
                     operation
                         .tools
@@ -44,15 +46,13 @@ pub(super) fn body_recipe_reference_table_is_admitted(
         || boundary_fill_path_member_is_admitted(scope, group, operand)
 }
 
-/// The sole member of a `BoundaryFill` role-`0x5` group whose two optional
-/// references are present can store an empty table.
 fn boundary_fill_path_member_is_admitted(
     scope: Option<&DesignParameterScope>,
     group: Option<&records::topology::construction::DesignConstructionOperandGroup>,
     operand: &records::topology::body_recipe::DesignBodyRecipeOperand,
 ) -> bool {
     scope.is_some_and(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::BoundaryFill
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BoundaryFill
     }) && group.is_some_and(|group| {
         group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
             && matches!(group.members(), [member] if member.value == operand.record_index())
@@ -60,9 +60,28 @@ fn boundary_fill_path_member_is_admitted(
     })
 }
 
-/// An operand-list `Combine` stores its operation after the presence byte, or
-/// after an empty property block, and its keep-tools Boolean after the
-/// companion list. A `Combine` with a companion consumes its tools.
+/// Whether the frame of a `Combine` scope can store the prologue `form`. The
+/// operand-list prologue has no frame length of its own.
+pub(super) fn combine_form_frame_holds(
+    scope: &DesignParameterScope,
+    form: DesignCombineForm,
+) -> bool {
+    let unnamed = scope.combine_named_tail().is_none();
+    let compact = unnamed
+        && design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
+            == Some(314);
+    let extended_reference = unnamed
+        && scope.class_tag.as_str() == "329"
+        && scope.paired_class_tag.as_str() == "261"
+        && scope.canonical_name_frame_length() == Some(363);
+    match form {
+        DesignCombineForm::Standard => !compact && !extended_reference,
+        DesignCombineForm::Compact => compact,
+        DesignCombineForm::ExtendedReference => extended_reference,
+        DesignCombineForm::OperandLists => true,
+    }
+}
+
 pub(super) fn operand_list_combine_offsets_hold(
     scope_offset: u64,
     operation: &records::feature::combine::DesignCombineOperation,
@@ -92,8 +111,6 @@ pub(super) fn operand_list_combine_offsets_hold(
         })
 }
 
-/// A rigid `As-built` alignment has no parameter owners, so its angle and
-/// offset are zero.
 pub(super) fn rigid_alignment_scalars_hold(
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
     rigid_as_built: bool,
@@ -105,25 +122,20 @@ pub(super) fn rigid_alignment_scalars_hold(
 
 pub(super) fn valid_component_insert_role(role: &str) -> bool {
     role.encode_utf16().count() <= 256
-        && (crate::bytes::is_guid_relaxed(role)
+        && (cadmpeg_f3d_native::bytes::is_guid_relaxed(role)
             || role.starts_with("urn:")
-            || (crate::bytes::is_guid_prefix(role)
+            || (cadmpeg_f3d_native::bytes::is_guid_prefix(role)
                 && role.as_bytes().get(36) == Some(&b'_')
                 && role
                     .get(37..)
                     .is_some_and(|suffix| suffix.starts_with("urn:"))))
 }
 
-/// A rigid group whose operands were read keeps one member after its first
-/// two for each locator its frame stores, each taking the locator reference
-/// that follows the previous one, with the frame its locator carries. A
-/// group whose operands were not read, and every other scope, has no further
-/// members.
 pub(super) fn rigid_group_members_link(
     scope: &records::feature::scope::DesignParameterScope,
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
     rigid_as_built: bool,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     if rigid_as_built && alignment.form.is_some() {
         let Some(layout) = records::feature::scope_layout::RigidGroupLayout::for_scope(scope)
@@ -152,7 +164,7 @@ pub(super) fn as_built_operand_frame_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     use crate::layout::assembly_wide_operand_path_locator as wide_locator;
     let locator = path.link().locator_byte_offset;
@@ -216,12 +228,10 @@ pub(super) fn as_built_operand_frame_link(
 pub(super) fn as_built_locator_layout(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<design::assembly::RigidGroupLocatorLayout> {
     let link = path.link();
-    let registered = stream_types
-        .get(&u64::from(link.locator_record_index))
-        .copied();
+    let registered = stream_types.get(u64::from(link.locator_record_index));
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
     if design::assembly::wide_as_built_scope(scope)
         || design::decode::scopes::assembly_v3::registered(scope, stream_types)
@@ -238,7 +248,7 @@ pub(super) fn valid_assembly_operand_path_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     locator_marker_offset: usize,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let link = &path.link();
     let Ok(locator_marker_offset) = u64::try_from(locator_marker_offset) else {
@@ -333,8 +343,6 @@ pub(super) fn valid_assembly_operand_path_link(
     };
     link.locator_reference_offset == locator_reference_offset
         && link.locator_record_index.checked_add(1) == Some(path.record_index)
-        // A variable-reference or wide locator's path can continue over
-        // further records before its wrapper.
         && if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
             typed_path_record_count(path, stream_types)
                 .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
@@ -355,13 +363,9 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.path_reference_offset == path_reference_offset
 }
 
-/// The number of typed path records that `path` joins after its locator:
-/// each stores four identity GUIDs. A path that stores at most four identity
-/// GUIDs counts as one record. Every record of a path over more than one
-/// record is a version-4 typed path record.
 fn typed_path_record_count(
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<u32> {
     let identities = path.identity_guids().len();
     if identities <= 4 {
@@ -373,9 +377,9 @@ fn typed_path_record_count(
             path.link()
                 .locator_record_index
                 .checked_add(ordinal)
-                .and_then(|index| stream_types.get(&u64::from(index)))
+                .and_then(|index| stream_types.get(u64::from(index)))
                 .is_some_and(|(guid, version)| {
-                    *version == 4
+                    version == 4
                         && guid.eq_ignore_ascii_case(
                             records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
                         )
@@ -447,7 +451,7 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
             .filter(|target_scope| {
                 design_stream(&target_scope.id) == stream
                     && target_scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                     && target_scope.record_index == *scope_record_index
                     && target_scope.class_tag == *class_tag
                     && target_scope.byte_offset() == *byte_offset
@@ -641,7 +645,7 @@ pub(super) fn valid_axial_assembly_targets(
                     .filter(|target_scope| {
                         design_stream(&target_scope.id) == stream
                             && target_scope.kind()
-                                == crate::records::feature::scope::DesignFeatureKind::ComponentInsert
+                                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ComponentInsert
                             && target_scope.record_index == *component_insert_scope_record_index
                             && target_scope.component_insert_construction().is_some_and(
                                 |construction| {
@@ -707,7 +711,7 @@ pub(super) fn valid_axial_assembly_targets(
                         .filter(|target_scope| {
                             design_stream(&target_scope.id) == stream
                                 && target_scope.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
                                 && target_scope.joint_origin_transform() == Some(frame.transform)
                         })
@@ -735,10 +739,6 @@ pub(super) fn validate_component_occurrences(ctx: &Ctx<'_, '_>, findings: &mut V
         let unique_identity = identities.insert((stream, key));
         let unique_record = record_indices.insert((stream, occurrence.record_index));
         let placement_admitted = !occurrence.is_class_256_first_matrix();
-        // The duplicated references must agree within one carrier, which
-        // the decoder checks. The component-record reference names the
-        // definition; carriers of one definition can store different
-        // carrier GUIDs.
         for (holds, message) in [
             (
                 unique_identity,
@@ -793,7 +793,7 @@ pub(super) fn valid_component_pattern_occurrences(
                     .eq_ignore_ascii_case(seed.occurrence_guid.as_str())
                 && matches!(
                     occurrence.placement(),
-                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
                 )
         })
         && generated.iter().enumerate().all(|(ordinal, row)| {
@@ -816,18 +816,24 @@ pub(super) fn valid_component_pattern_occurrences(
         })
 }
 
-/// A joint motion's activation bytes sit where its layout places them: the
-/// lock byte before the first freedom code, and the suppression and light-bulb
-/// bytes after the last entry. A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    use crate::layout::{assembly_freedom_entry as entry, assembly_motion_suffix as suffix};
+    use crate::layout::{
+        assembly_freedom_entry as entry, assembly_motion_suffix as suffix,
+        assembly_motion_v2_state as v2_state,
+    };
     let Some(activation) = motion.activation else {
         return true;
     };
     let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
-    let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
+    let [suppressed, light_bulb] = [activation.suppressed.offset, activation.light_bulb.offset];
+    let after_slots = suppressed
+        .checked_add(u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED))
+        == Some(light_bulb);
+    let before_slots = light_bulb
+        .checked_add(u64_from_index(v2_state::SUPPRESSED - v2_state::LIGHT_BULB))
+        == Some(suppressed);
     let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
     let entries_hold = match (
         activation.locked,
@@ -835,32 +841,26 @@ pub(super) fn joint_activation_offsets_hold(
         motion.freedoms.last(),
     ) {
         (None, None, None) => true,
-        // The expression of a driven entry stands between the lock byte and
-        // the code.
         (Some(locked), Some(first), Some(last)) => {
             locked
                 .offset
                 .checked_add(lock_to_code)
                 .is_some_and(|code| code <= first.offset)
-                && last
-                    .offset
-                    .checked_add(code_to_entry_end)
-                    .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+                && if after_slots {
+                    last.offset
+                        .checked_add(code_to_entry_end)
+                        .is_some_and(|entries_end| entries_end <= suppressed)
+                } else {
+                    light_bulb
+                        .checked_add(u64_from_index(v2_state::LEN))
+                        .is_some_and(|slots| slots < locked.offset)
+                }
         }
         _ => false,
     };
-    entries_hold
-        && motion.freedoms.len() <= 3
-        && activation
-            .suppressed
-            .offset
-            .checked_add(suppressed_to_light_bulb)
-            == Some(activation.light_bulb.offset)
+    entries_hold && motion.freedoms.len() <= 3 && (after_slots || before_slots)
 }
 
-/// A joint motion holds one entry word, and one lane, for each freedom, or
-/// none. Each further instance is another motion record, holds its entry words
-/// by the same rule, and differs in them from the motion.
 pub(super) fn joint_freedom_columns_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -875,8 +875,6 @@ pub(super) fn joint_freedom_columns_hold(
         })
 }
 
-/// Validate the freedom columns and the activation offsets of each joint
-/// motion.
 pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     for motion in &ctx.native.design_joint_motions {
         if !joint_activation_offsets_hold(motion) {

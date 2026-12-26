@@ -15,17 +15,13 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{code_of, millimetres, option_key};
 use crate::extents::{double_slot, measure_slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The function of a close corner.
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
 
-/// Add the stored close-corner fields to the native options of each close
-/// corner. A field that does not read is left out and adds
-/// `sheet-metal.corner-field-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -33,6 +29,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let code = |after: usize, what: &str| {
@@ -84,7 +81,10 @@ pub(crate) fn project(
             }
         }
         let id = feature_id(entry);
-        let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) else {
+        let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        else {
             continue;
         };
         if losses.len() != loss_start {

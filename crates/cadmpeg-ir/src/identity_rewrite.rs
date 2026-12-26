@@ -42,13 +42,6 @@ macro_rules! rewrite_scalar {
     ($type:ty) => {
         impl crate::schema::rewrite::typed::RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
-            fn rewrite_native_value(
-                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                _value: &mut serde_json::Value,
-                _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<(), cadmpeg_core::CodecError> {
-                Ok(())
-            }
             fn visit_identity_references(
                 &self,
                 _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -67,8 +60,6 @@ macro_rules! rewrite_scalar {
     };
 }
 
-// Full-fidelity references use string wire fields, but their owner declares
-// identity semantics. Ordinary display/source text remains ordinary text.
 macro_rules! rewrite_record_field {
     (literal, $value:expr, $ctx:expr, $map:expr) => {
         Ok::<_, cadmpeg_core::CodecError>($value)
@@ -104,43 +95,9 @@ macro_rules! visit_record_field {
     };
 }
 
-macro_rules! rewrite_native_record_field {
-    (native_ref, $ctx:expr, $value:expr, $map:expr, $owner:ty) => {
-        crate::schema::rewrite::typed::native_fields::rewrite_reference($value, "native_ref", $map)
-    };
-    (geometry_ref, $ctx:expr, $value:expr, $map:expr, $owner:ty) => {
-        crate::schema::rewrite::typed::native_fields::rewrite_reference(
-            $value,
-            "geometry_ref",
-            $map,
-        )
-    };
-    (endpoint_refs, $ctx:expr, $value:expr, $map:expr, $owner:ty) => {
-        crate::schema::rewrite::typed::native_fields::rewrite_reference(
-            $value,
-            "endpoint_refs",
-            $map,
-        )
-    };
-    ($field:ident, $ctx:expr, $value:expr, $map:expr, $owner:ty) => {
-        crate::schema::rewrite::typed::native_fields::rewrite_field(
-            $ctx,
-            $value,
-            stringify!($field),
-            $map,
-            |owner: &$owner| Some(&owner.$field),
-        )
-    };
-}
-
 macro_rules! rewrite_record_identity {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
-            fn rewrite_native_value(ctx: &cadmpeg_core::decode::DecodeContext<'_>, value: &mut serde_json::Value, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk identity fields")?;
-                $(rewrite_native_record_field!($field, ctx, value, map, Self)?;)*
-                Ok(())
-            }
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("visit identity fields")?;
                 $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*
@@ -155,11 +112,6 @@ macro_rules! rewrite_record_identity {
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
-            fn rewrite_native_value(ctx: &cadmpeg_core::decode::DecodeContext<'_>, value: &mut serde_json::Value, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed fields")?;
-                $(rewrite_native_record_field!($field, ctx, value, map, Self)?;)*
-                Ok(())
-            }
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
                 $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*

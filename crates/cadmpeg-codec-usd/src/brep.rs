@@ -10,7 +10,9 @@ pub(crate) mod primitive;
 mod scale;
 pub(crate) mod solid;
 
-/// The catalog that a two-part reference selects.
+use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
+use cadmpeg_ir::math::Point3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Catalog {
     Analytic,
@@ -26,10 +28,8 @@ impl Catalog {
     }
 }
 
-/// A two-part reference into a catalog.
 pub(crate) type Reference = (Catalog, usize);
 
-/// One edge of `brep:edge:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeRecord {
     pub(crate) vertices: [usize; 2],
@@ -39,7 +39,6 @@ pub(crate) struct EdgeRecord {
     pub(crate) tolerance: Option<f64>,
 }
 
-/// One oriented edge of `brep:orientedEdge:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OrientedEdgeRecord {
     pub(crate) edge: usize,
@@ -47,28 +46,20 @@ pub(crate) struct OrientedEdgeRecord {
     pub(crate) pcurve: Option<Reference>,
 }
 
-/// One loop of `brep:loop:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopRecord {
     pub(crate) oriented_edges: Vec<usize>,
-    /// The vertex of a vertex loop.
     pub(crate) vertex: Option<usize>,
-    /// The pole vertices that the loop passes through.
     pub(crate) poles: Vec<PoleRecord>,
 }
 
-/// A pole of a loop: a side of the surface domain that collapses to one
-/// vertex.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PoleRecord {
-    /// The position in the loop of the oriented edge that precedes the pole.
     pub(crate) after: usize,
     pub(crate) vertex: usize,
-    /// The collapsed side in the parameter space of the face surface.
     pub(crate) pcurve: Option<Reference>,
 }
 
-/// One face of `brep:face:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaceRecord {
     pub(crate) loops: Vec<usize>,
@@ -77,21 +68,18 @@ pub(crate) struct FaceRecord {
     pub(crate) id: i64,
 }
 
-/// One shell of `brep:shell:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShellRecord {
     pub(crate) faces: Vec<usize>,
     pub(crate) closed: bool,
 }
 
-/// One solid of `brep:solid:`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SolidRecord {
     pub(crate) outer: usize,
     pub(crate) voids: Vec<usize>,
 }
 
-/// The analytic surface types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceKind {
     Plane,
@@ -117,7 +105,6 @@ impl SurfaceKind {
     }
 }
 
-/// The analytic curve types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CurveKind {
     Line,
@@ -139,14 +126,12 @@ impl CurveKind {
     }
 }
 
-/// The parameter-space analytic curve types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcurveKind {
     Circle,
     Ellipse,
 }
 
-/// The closure assertion of a NURBS parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Form {
     #[default]
@@ -155,7 +140,6 @@ pub(crate) enum Form {
     Periodic,
 }
 
-/// A frame-positioned analytic record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Frame {
     pub(crate) position: [f64; 3],
@@ -184,12 +168,9 @@ pub(crate) struct AnalyticPcurve {
     pub(crate) position: [f64; 2],
     pub(crate) ref_direction: [f64; 2],
     pub(crate) params: Vec<f64>,
-    /// The directed range `(t0, t1)`.
     pub(crate) range: [f64; 2],
 }
 
-/// A NURBS surface; `points[i * v_count + j]` is the control point at U
-/// index `i` and V index `j`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NurbsSurfaceRecord {
     pub(crate) u_order: usize,
@@ -204,7 +185,6 @@ pub(crate) struct NurbsSurfaceRecord {
     pub(crate) v_knots: Vec<f64>,
 }
 
-/// A NURBS curve of `N` coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NurbsCurveRecord<const N: usize> {
     pub(crate) order: usize,
@@ -214,7 +194,23 @@ pub(crate) struct NurbsCurveRecord<const N: usize> {
     pub(crate) form: Form,
 }
 
-/// The records of one B-rep.
+impl NurbsCurveRecord<3> {
+    pub(crate) fn collapsed(&self, tolerance: f64) -> bool {
+        side_extent(self.points.iter().copied().map(Point3::from))
+            .is_some_and(|extent| extent <= tolerance)
+    }
+
+    pub(crate) fn same_side(&self, other: &Self, tolerance: f64) -> bool {
+        side_gap(self.weighted_points(), other.weighted_points())
+            .is_some_and(|gap| gap <= tolerance)
+    }
+
+    fn weighted_points(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let points = self.points.iter().copied().map(Point3::from);
+        points.zip(self.weights.iter().copied())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Brep {
     pub(crate) vertices: Vec<[f64; 3]>,
@@ -231,10 +227,8 @@ pub(crate) struct Brep {
     pub(crate) analytic_pcurves: Vec<AnalyticPcurve>,
     pub(crate) nurbs_pcurves: Vec<NurbsCurveRecord<2>>,
     pub(crate) tolerance: f64,
-    /// Radians per unit of an angular parameter.
     pub(crate) angle_scale: f64,
     pub(crate) valid: bool,
 }
 
-/// `brep:tolerance` when it is not authored.
 pub(crate) const DEFAULT_TOLERANCE: f64 = 1e-6;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+use cadmpeg_ir::geometry::surface_payloads::{
+    OffsetSurfaceConstruction, ParallelOffsetSurfaceConstruction,
+};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -17,6 +19,19 @@ use crate::select::Selection;
 use crate::test_support::builders::{assert_measured, cuboid, measure, Builder};
 
 fn make_offset(ir: &mut CadIr, surface: &SurfaceId, distance: f64) {
+    make_construction(ir, surface, |support| {
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            support,
+            FiniteReal::new(distance).unwrap(),
+        ))
+    });
+}
+
+fn make_construction(
+    ir: &mut CadIr,
+    surface: &SurfaceId,
+    definition: impl FnOnce(SurfaceId) -> ProceduralSurfaceDefinition,
+) {
     let index = ir
         .geometry
         .surfaces
@@ -41,10 +56,7 @@ fn make_offset(ir: &mut CadIr, surface: &SurfaceId, distance: f64) {
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
-        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
-            support,
-            FiniteReal::new(distance).unwrap(),
-        )),
+        definition(support),
         None,
     ));
     ir.geometry.surfaces[index].geometry = SurfaceGeometry::Procedural {
@@ -86,6 +98,66 @@ fn cacheless_nurbs_offsets_measure_curved_area_with_both_distance_signs() {
         assert_measured(
             face.measures().area(),
             (radius + distance) * height * std::f64::consts::FRAC_PI_2,
+            radius * height,
+        );
+    }
+}
+
+#[test]
+fn offsets_of_a_reversed_net_measure_on_its_oriented_side() {
+    type Definition = fn(SurfaceId) -> ProceduralSurfaceDefinition;
+    let definitions: [Definition; 2] = [
+        |support| {
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                support,
+                FiniteReal::new(2.5).unwrap(),
+            ))
+        },
+        |support| {
+            ProceduralSurfaceDefinition::ParallelOffset(
+                ParallelOffsetSurfaceConstruction::try_new(support, 2.5, None).unwrap(),
+            )
+        },
+    ];
+    let (radius, height) = (7.25, 4.0);
+    for definition in definitions {
+        let mut builder = Builder::new();
+        let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        builder.face(&surface, Sense::Forward, &[], false);
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let column = |x, y| vec![Point3::new(x, y, 0.0), Point3::new(x, y, height)];
+        let weight = std::f64::consts::FRAC_1_SQRT_2;
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        column(radius, 0.0),
+                        column(radius, radius),
+                        column(0.0, radius),
+                    ],
+                    Some(vec![vec![1.0; 2], vec![weight; 2], vec![1.0; 2]]),
+                ),
+                true,
+            )
+            .unwrap(),
+        ));
+        make_construction(&mut ir, &surface, definition);
+        ir.finalize();
+        let report = measure(
+            &ir,
+            &Selection {
+                all_faces: true,
+                ..Selection::default()
+            },
+        );
+        let [face] = report.faces().as_slice() else {
+            panic!("one face")
+        };
+        assert_measured(
+            face.measures().area(),
+            (radius - 2.5) * height * std::f64::consts::FRAC_PI_2,
             radius * height,
         );
     }

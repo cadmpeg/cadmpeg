@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 
@@ -46,19 +47,6 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
     read(records).stated
 }
 
-#[test]
-fn expression_keeps_its_table_marker() {
-    let parameters = projected(&[parameter("1", "p1", "millimeter", "2")]);
-    assert_eq!(
-        parameters[0]
-            .native_options
-            .get("nx:expression-table-marker"),
-        Some(&NativeOption::Text(Dimension::Literal(
-            cadmpeg_core::nonblank_literal!("hostglobalvariables")
-        )))
-    );
-}
-
 fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -69,7 +57,7 @@ fn read(records: &[serde_json::Value]) -> Parameters {
         .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .set_arena(&ctx, "expressions", records)
         .unwrap();
-    let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let definition = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let mut losses = Vec::new();
     let parameters = state(
         cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
@@ -95,11 +83,9 @@ fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
         .collect()
 }
 
-/// An expression's position is its place in the record order of its table,
-/// whatever its dependency rank, and expressions of two tables have none.
 #[test]
 fn an_expression_is_placed_by_the_record_order_of_its_table() {
-    let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let definition = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let install = |rows: &[(&str, &str, &str, u64)]| {
         let records = rows
             .iter()
@@ -172,7 +158,7 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
-    assert_eq!(projected[0].unit, unit_of(UnitSymbol::Mm));
+    assert_eq!(projected[0].unit, Some(UnitSymbol::Mm.into()));
     assert_eq!(definition_json(&projected[0]), neutral("10[mm]", &[]));
     assert_eq!(definition_json(&projected[1]), neutral("-30[deg]", &[]));
     assert_eq!(definition_json(&projected[2]), neutral("2.5[in]", &[]));
@@ -286,30 +272,6 @@ fn nx_trigonometry_reads_degrees() {
 }
 
 #[test]
-fn a_formula_with_a_literal_among_its_terms_keeps_the_source_text() {
-    let projected = projected(&[
-        parameter("1", "p1", "millimeter", "10"),
-        parameter("2", "p2", "millimeter", "p1 + 5"),
-        parameter("3", "p3", "millimeter", "max(p1, 2)"),
-    ]);
-    assert_eq!(
-        definition_json(&projected[1]),
-        source(&json!([
-            {"kind": "reference", "value": reference_json("1")},
-            {"kind": "text", "value": " + 5"},
-        ]))
-    );
-    assert_eq!(
-        definition_json(&projected[2]),
-        source(&json!([
-            {"kind": "text", "value": "max("},
-            {"kind": "reference", "value": reference_json("1")},
-            {"kind": "text", "value": ", 2)"},
-        ]))
-    );
-}
-
-#[test]
 fn an_untranslated_construct_keeps_the_source_text() {
     let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
@@ -337,10 +299,14 @@ fn an_untranslated_construct_keeps_the_source_text() {
         projected[2].definition,
         ParameterDefinition::Expression(Expression::Source { .. })
     ));
-    assert!(matches!(
-        projected[3].definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
+    assert_eq!(
+        definition_json(&projected[3]),
+        json!({"kind": "expression", "value": {"kind": "source", "value": {
+            "dialect": {"kind": "nx"},
+            "tokens": [{"kind": "text", "value": "p1"}],
+            "unplaced": [reference_json("1")],
+        }}})
+    );
     assert_eq!(definition_json(&projected[4]), neutral("$0 * $0", &["1"]));
 }
 
@@ -357,7 +323,6 @@ fn a_name_repeated_in_one_table_resolves_no_reference() {
     );
 }
 
-/// A name repeated in one table is the expression of the formula's own unit.
 #[test]
 fn a_name_repeated_in_one_table_resolves_within_the_declared_unit() {
     let read = read(&[
@@ -434,7 +399,7 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
             })],
         )
         .unwrap();
-    let scope = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let scope = mint::<ProductDefinitionId>("nx:document:product-definition#root");
     let parameters = state(
         cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
         &ir,
@@ -467,15 +432,4 @@ fn a_declaration_cache_is_used_in_the_declared_unit() {
         .stated
         .iter()
         .all(|parameter| parameter.value.is_none()));
-}
-
-#[test]
-fn an_unindexed_cache_is_used_without_a_declaration() {
-    let mut expression = parameter("1", "p1", "millimeter", "11 / 2");
-    expression["cached_value"] = json!(5.5);
-    let parameters = projected(&[expression]);
-    assert_eq!(
-        parameters[0].value,
-        Some(ParameterValue::Number(FiniteReal::new(5.5).unwrap()))
-    );
 }

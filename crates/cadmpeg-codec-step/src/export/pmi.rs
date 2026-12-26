@@ -23,6 +23,7 @@ use crate::writer::{refs, string, Emitter, Ref};
 mod aspects;
 mod dimensions;
 mod measures;
+mod notes;
 mod presentations;
 mod tolerances;
 
@@ -32,7 +33,6 @@ pub(super) use presentations::{literal, occurrence, Drawn};
 const SHAPE_ASPECT: &str = "SHAPE_ASPECT";
 const DATUM_FEATURE: &str = "DATUM_FEATURE";
 
-/// The annotations that the writer drops or reduces, by what is lost.
 #[derive(Default)]
 struct Charges<'a> {
     not_written: BTreeMap<&'static str, BTreeSet<&'a str>>,
@@ -58,48 +58,34 @@ impl<'a> Charges<'a> {
     }
 }
 
-/// Names each of `ids`.
 pub(super) fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
     ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-/// The value format that a dimension is written with.
 enum ValueFormat<'a> {
-    /// The text that the source states.
     Text(&'a str),
-    /// The format of the one presentation that depicts the dimension.
     Number { decimals: u8, trimmed: bool },
 }
 
-/// The annotations of a document as they are written.
 struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
     context: Ref,
     contexts: PmiContexts<'a>,
     aspects: Aspects,
     charges: Charges<'a>,
-    /// The record of each written annotation.
     records: HashMap<&'a str, Ref>,
-    /// The shape that each written annotation is of.
     shapes: HashMap<&'a str, Ref>,
-    /// The native options that are written.
     options: HashSet<(&'a str, &'static str)>,
-    /// The value format of each dimension, and the text that is written.
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
-    /// The faces of each surface.
     surfaces: HashMap<&'a str, Vec<FaceId>>,
-    /// The annotations whose definition is assumed.
     assumed: HashSet<&'a str>,
-    /// The names of the datum systems of each shape.
     systems: HashSet<(Ref, String)>,
-    /// The presentations that are items of a sheet or a view.
+    text_property: Option<Ref>,
     drawn: Vec<DrawingPlacement<'a>>,
 }
 
 impl<'a> Builder<'a> {
-    /// Writes the annotations, and returns the presentations that are items
-    /// of a sheet or a view of `drawings`.
     pub(super) fn emit_pmi(
         &mut self,
         context: Ref,
@@ -113,13 +99,28 @@ impl<'a> Builder<'a> {
         let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
             let schema = self.schema.file_schema();
-            self.loss(
-                StepLossCode::PmiAnnotationNotWritten,
-                format!(
-                    "{count} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
-                    listed(all())
-                ),
-            );
+            let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
+                matches!(annotation.definition, PmiDefinition::Note { .. })
+            });
+            if !others.is_empty() {
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "{} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
+                        others.len(),
+                        listed(others.iter().map(|annotation| annotation.id.as_str()))
+                    ),
+                );
+            }
+            for note in notes {
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "the note {} was not written to STEP; {schema} does not carry semantic text, which requires an AP242 edition target",
+                        note.id
+                    ),
+                );
+            }
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
@@ -166,6 +167,7 @@ impl<'a> Builder<'a> {
             surfaces,
             assumed: HashSet::new(),
             systems: HashSet::new(),
+            text_property: None,
             drawn: Vec::new(),
         };
         writer.annotations(ir, drawings);
@@ -271,6 +273,11 @@ impl<'a> Writer<'_, 'a> {
         for annotation in all {
             self.composite(annotation);
         }
+        for annotation in all {
+            if let PmiDefinition::Note { text } = &annotation.definition {
+                self.semantic_text(annotation, text);
+            }
+        }
         self.presentations(all, drawings);
         for annotation in all {
             let id = annotation.id.as_str();
@@ -311,8 +318,6 @@ impl<'a> Writer<'_, 'a> {
         self.shapes.insert(annotation.id.as_str(), shape);
     }
 
-    /// The aspect of `side`, which is charged where it does not identify all
-    /// the targets of `annotation`.
     fn target_aspect(&mut self, annotation: &'a PmiAnnotation, side: &Side) -> Ref {
         self.charge_side(annotation, side);
         self.semantic_aspect(side)
@@ -339,8 +344,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// Writes a datum. A datum whose own targets name no definition is of
-    /// the one that the datum targets in `established` are of.
     fn datum(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -514,7 +517,6 @@ impl<'a> Writer<'_, 'a> {
         items
     }
 
-    /// A named `AXIS2_PLACEMENT_3D`. A transform that is not rigid has none.
     fn placement(&mut self, name: &str, transform: &Transform) -> Option<Ref> {
         let frame = transform.proper_rigid_frame()?;
         let rows = transform.rows();
@@ -649,7 +651,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// The sizes of a form that a `placed_datum_target_feature` has.
 fn form_sizes(form: &DatumTargetForm) -> Option<Vec<(&'static str, Option<PmiValue>)>> {
     let size = |size: &Option<PositiveLength>| {
         size.and_then(|size| PmiValue::new(size.get(), PmiQuantity::Length))
@@ -668,7 +669,6 @@ fn form_sizes(form: &DatumTargetForm) -> Option<Vec<(&'static str, Option<PmiVal
     })
 }
 
-/// The description that states `form`, where STEP has one.
 fn form_text(form: &DatumTargetForm) -> Option<&str> {
     match form {
         DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),

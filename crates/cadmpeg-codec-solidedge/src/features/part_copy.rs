@@ -6,63 +6,97 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, function_span, Kind, Listed};
+use super::{feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed};
+use crate::assembly::{site_definition, site_document, SITE_CLASSES};
+use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    snapshot: &crate::container::DocStreams<'_, '_>,
+fn source_document<'a>(
+    ctx: &DecodeContext<'a>,
+    streams: &DocStreams<'_, 'a>,
+    site: u32,
+    known: &mut BTreeMap<ProductDefinitionId, bool>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<DefinitionRef>, CodecError> {
+    let definition = site_definition(site);
+    let read = match known.get(&definition) {
+        Some(read) => *read,
+        None => {
+            let document = site_document(ctx, streams, site, losses)?;
+            let read = document.unstated.is_none();
+            if read {
+                ir.model.product_definitions.push(document);
+            }
+            known.insert(definition.clone(), read);
+            read
+        }
+    };
+    Ok(read.then_some(DefinitionRef {
+        definition,
+        configuration: None,
+    }))
+}
+
+pub(super) fn project<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = ir
-        .design
-        .features
+    let feature_indices = feature_indices(&ir.design.features);
+    let mut known: BTreeMap<_, _> = ir
+        .model
+        .product_definitions
         .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .map(|definition| (definition.id.clone(), definition.unstated.is_none()))
+        .collect();
+    let mut native_fallbacks = 0_usize;
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
         }
-        let Some(object) = cluster.object(entry.object) else {
+        let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
             continue;
         };
-        let Some((_, end)) = function_span(&object) else {
+        let source_and_object = cluster.object(entry.object).and_then(|object| {
+            let (_, end) = function_span(&object)?;
+            let source_id = View::u32_le_at(
+                object.bytes,
+                end.checked_add(crate::layout::part_copy::SOURCE)?,
+            )?;
+            let source = cluster.object(source_id)?;
+            (types.class_name(source.form, source.flags) == Some("CLSID_JMPartReference"))
+                .then_some((object, end, source))
+        });
+        let Some((object, end, source)) = source_and_object else {
+            let feature = &mut ir.design.features[index];
+            if matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. }
+            ) {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                native_fallbacks += 1;
+            }
             continue;
         };
         let reference = |offset: usize| {
             let id = View::u32_le_at(object.bytes, end.checked_add(offset)?)?;
             cluster.object(id)
-        };
-        let Some(source) = reference(crate::layout::part_copy::SOURCE) else {
-            continue;
-        };
-        if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
-            continue;
-        }
-        let Some(feature) = feature_indices
-            .get(&feature_id(entry.object))
-            .and_then(|&i| ir.design.features.get_mut(i))
-        else {
-            continue;
         };
         let mut native_options = BTreeMap::new();
         let mut scales = Vec::new();
@@ -71,35 +105,11 @@ pub(super) fn project(
             .filter(|o| {
                 types
                     .class_name(o.form, o.flags)
-                    .is_some_and(|name| crate::assembly::SITE_CLASSES.contains(&name))
+                    .is_some_and(|name| SITE_CLASSES.contains(&name))
             });
-        let path = site
-            .and_then(|o| snapshot.stream(&crate::assembly::site_stream(o.id)))
-            .and_then(|entry| snapshot.open(ctx, entry).ok())
-            .and_then(|view| crate::assembly::link_path(view.window()));
-        let document = if let (Some(site), Some(path)) = (site, path) {
-            let definition = crate::assembly::site_definition(site.id);
-            if !ir
-                .model
-                .product_definitions
-                .iter()
-                .any(|d| d.id == definition)
-            {
-                ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                ir.model.product_definitions.push(ProductDefinition::new(
-                    definition.clone(),
-                    Storage::External(ExternalDocument {
-                        path: Some(path),
-                        ..ExternalDocument::default()
-                    }),
-                ));
-            }
-            Some(DefinitionRef {
-                definition,
-                configuration: None,
-            })
-        } else {
-            None
+        let document = match site {
+            Some(site) => source_document(ctx, snapshot, site.id, &mut known, ir, losses)?,
+            None => None,
         };
         let mut unread = vec![
             "source selection",
@@ -139,6 +149,7 @@ pub(super) fn project(
         } else {
             None
         };
+        let feature = &mut ir.design.features[index];
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
@@ -161,25 +172,12 @@ pub(super) fn project(
                 .note(format!("part-copy operands unread: {}", unread.join(", "))),
         );
     }
-    for entry in listed {
-        if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
-            continue;
-        }
-        if let Some(feature) = feature_indices
-            .get(&feature_id(entry.object))
-            .and_then(|&i| ir.design.features.get_mut(i))
-            .filter(|f| matches!(f.definition.operation, FeatureOperation::Native { .. }))
-        {
-            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-            losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
-        }
+    for _ in 0..native_fallbacks {
+        losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
     }
     Ok(())
 }
 
-/// State the result body of an unsuppressed part copy that is the only feature
-/// that can change a body, when the document has one design body and the
-/// timeline is built to its end.
 pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let root = ir
         .model
@@ -190,22 +188,7 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         Some([body]) if designed.contains(body) => Some(body.clone()),
         _ => None,
     };
-    let built = ir.design.containers.iter().all(|container| {
-        !matches!(container, Container::Ordered { rollback, .. } if *rollback != Some(Rollback::End))
-    });
-    let mut changing = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| {
-            feature.suppressed != Some(Dimension::Literal(true))
-                && !feature.definition.operation.cannot_change_state()
-        });
-    let sole_feature = match (changing.next(), changing.next()) {
-        (Some((position, _)), None) => Some(position),
-        _ => None,
-    };
+    let sole_feature = sole_changing_feature(ir);
     for (position, feature) in ir.design.features.iter_mut().enumerate() {
         let active = feature.suppressed == Some(Dimension::Literal(false));
         if let FeatureOperation::Stored {
@@ -216,7 +199,7 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         {
             *bodies = sole_body
                 .clone()
-                .filter(|_| built && active && sole_feature == Some(position))
+                .filter(|_| active && sole_feature == Some(position))
                 .map(|body| vec![body]);
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(

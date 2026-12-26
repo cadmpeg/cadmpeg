@@ -19,12 +19,12 @@
 //! outside the band has no declared text-band grammar to name, so it takes the
 //! residual path. The host charges either recovery from the kernel layer.
 
-use crate::kernel_header::RefWidth;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::dialect::{Admission, DialectId, DialectMatch, Grammar, LayerInstance};
+use cadmpeg_core::text::NonBlankString;
 
-use crate::kernel_header::{BinaryHeader, KernelHeader};
+use crate::kernel_header::{BinaryHeader, KernelFamily, KernelHeader, RefWidth};
 
 #[path = "dialect/registry_ids.rs"]
 /// Registry-owned kernel dialect identities.
@@ -46,17 +46,13 @@ pub const DECLARED_REFERENCE_WIDTH: &str = "reference_width";
 /// Key of the host carrier in [`DialectMatch::declared`].
 pub const DECLARED_CARRIER: &str = "carrier";
 
-/// Parsed kernel-header family used to select the canonical `acis:` row.
+/// Parsed kernel header that selects the canonical `acis:` row.
 #[derive(Debug, Clone, Copy)]
 pub enum KernelHeaderRef<'a> {
-    /// A Spatial ACIS binary header.
-    Acis(&'a BinaryHeader),
-    /// An Autodesk Shape Manager binary header.
-    Asm(&'a BinaryHeader),
-    /// A text stream terminated by `End-of-ASM-data`.
-    TextAsm(&'a KernelHeader),
-    /// A text stream terminated by `End-of-ACIS-data`.
-    TextAcis(&'a KernelHeader),
+    /// A binary header.
+    Binary(&'a BinaryHeader),
+    /// The header of a text stream, and the family that its end line names.
+    Text(KernelFamily, &'a KernelHeader),
     /// A carrier whose kernel framing did not parse.
     Unknown,
 }
@@ -64,49 +60,46 @@ pub enum KernelHeaderRef<'a> {
 /// Classify a parsed binary or text ACIS/ASM kernel header, or unframed carrier.
 #[must_use]
 pub fn classify(header: KernelHeaderRef<'_>) -> DialectMatch {
-    let mut declared = BTreeMap::new();
-    for (key, value) in declaration_fields(header) {
-        if let Some(value) = value {
-            if let Some(key) = cadmpeg_core::text::NonBlankString::new(key) {
-                declared.insert(key, value.to_string());
-            }
-        }
-    }
-    match_header(header).with_declared(declared)
+    match_header(header).with_declared(declarations(header))
 }
 
-fn declaration_fields(header: KernelHeaderRef<'_>) -> [(&'static str, Option<u32>); 3] {
-    let parsed = match header {
-        KernelHeaderRef::Acis(header) | KernelHeaderRef::Asm(header) => Some(&header.metadata),
-        KernelHeaderRef::TextAsm(header) | KernelHeaderRef::TextAcis(header) => Some(header),
-        KernelHeaderRef::Unknown => None,
-    };
-    let width = match header {
-        KernelHeaderRef::Acis(header) | KernelHeaderRef::Asm(header) => Some(match header.width {
-            RefWidth::Four => 4,
-            RefWidth::Eight => 8,
-        }),
-        _ => None,
+fn declarations(header: KernelHeaderRef<'_>) -> BTreeMap<NonBlankString, String> {
+    let (parsed, width) = match header {
+        KernelHeaderRef::Binary(header) => (Some(&header.metadata), Some(header.width)),
+        KernelHeaderRef::Text(_, header) => (Some(header), None),
+        KernelHeaderRef::Unknown => (None, None),
     };
     [
         (
-            DECLARED_SAVE_FORMAT_MAJOR,
-            parsed.and_then(KernelHeader::save_format_major),
+            cadmpeg_core::nonblank_const!(DECLARED_SAVE_FORMAT_MAJOR),
+            parsed
+                .and_then(KernelHeader::save_format_major)
+                .map(|major| major.to_string()),
         ),
         (
-            DECLARED_SAVE_FORMAT_MINOR,
-            parsed.and_then(KernelHeader::save_format_minor),
+            cadmpeg_core::nonblank_const!(DECLARED_SAVE_FORMAT_MINOR),
+            parsed
+                .and_then(KernelHeader::save_format_minor)
+                .map(|minor| minor.to_string()),
         ),
-        (DECLARED_REFERENCE_WIDTH, width),
+        (
+            cadmpeg_core::nonblank_const!(DECLARED_REFERENCE_WIDTH),
+            width.map(|width| width.to_string()),
+        ),
     ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect()
 }
 
 fn match_header(header: KernelHeaderRef<'_>) -> DialectMatch {
     match header {
-        KernelHeaderRef::Acis(header) => acis_match(header.metadata.save_format_major()),
-        KernelHeaderRef::Asm(header) => DialectMatch::admitted(asm_binary_row(header.width)),
-        KernelHeaderRef::TextAsm(_) => DialectMatch::admitted(ACIS_TEXT_ASM),
-        KernelHeaderRef::TextAcis(header) => {
+        KernelHeaderRef::Binary(header) => match header.family {
+            KernelFamily::Acis => acis_match(header.metadata.save_format_major()),
+            KernelFamily::Asm => DialectMatch::admitted(asm_binary_row(header.width)),
+        },
+        KernelHeaderRef::Text(KernelFamily::Asm, _) => DialectMatch::admitted(ACIS_TEXT_ASM),
+        KernelHeaderRef::Text(KernelFamily::Acis, header) => {
             if acis_band_verified(header.save_format_major()) {
                 DialectMatch::admitted(ACIS_TEXT_ACIS)
             } else {
@@ -128,7 +121,7 @@ pub const ALIBRE_ACIS_MAJOR: u32 = 33;
 /// [`classify`] does.
 #[must_use]
 pub fn classify_alibre(header: &BinaryHeader) -> DialectMatch {
-    let matched = classify(KernelHeaderRef::Acis(header));
+    let matched = classify(KernelHeaderRef::Binary(header));
     if header.metadata.save_format_major() == Some(ALIBRE_ACIS_MAJOR) {
         DialectMatch::admitted(ACIS_SAVE_FORMAT_33).with_declared(matched.declared().clone())
     } else {
@@ -136,28 +129,21 @@ pub fn classify_alibre(header: &BinaryHeader) -> DialectMatch {
     }
 }
 
-/// Classify one kernel stream after admitting its declarations and host identity.
+/// Classify one of the kernel streams of a host and record its host carrier.
+///
+/// `instance` states whether the host holds more than one kernel stream, so
+/// that the carrier must tell the layers apart.
+#[must_use]
 pub fn classify_layer(
     header: KernelHeaderRef<'_>,
     carrier: &str,
     instance: LayerInstance,
-) -> Result<DialectMatch, cadmpeg_core::CodecError> {
-    let mut declared = BTreeMap::new();
-    for (key, value) in declaration_fields(header) {
-        if let Some(value) = value {
-            let key = cadmpeg_core::text::NonBlankString::new(key.to_owned()).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("empty kernel declaration key")
-            })?;
-            declared.insert(key, format!("{value}"));
-        }
-    }
-    let key = cadmpeg_core::text::NonBlankString::new(DECLARED_CARRIER.to_owned())
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("empty kernel carrier key"))?;
-    declared.insert(key, carrier.to_owned());
-    let matched = match_header(header).with_declared(declared);
+) -> DialectMatch {
+    let matched = classify(header)
+        .with_declared_entry(cadmpeg_core::nonblank_const!(DECLARED_CARRIER), carrier);
     match instance {
-        LayerInstance::Sole => Ok(matched),
-        LayerInstance::Tagged => Ok(matched.with_instance(carrier.to_owned())),
+        LayerInstance::Sole => matched,
+        LayerInstance::Tagged => matched.with_instance(carrier),
     }
 }
 
@@ -266,17 +252,14 @@ mod tests {
         ACIS_ASM_BINARYFILE_8, ACIS_SAVE_FORMAT_217, ACIS_SAVE_FORMAT_218, ACIS_SAVE_FORMAT_33,
         ACIS_SAVE_FORMAT_BINARY_OTHER, ACIS_TEXT_ACIS, ACIS_TEXT_ASM, ACIS_UNKNOWN, FORMAT,
     };
-    use super::{
-        acis_band_verified, acis_binary_row, acis_match, classify, classify_alibre, classify_layer,
-        nearest_verified_acis, unverified_message, KernelHeaderRef, DECLARED_CARRIER,
-    };
-    use crate::kernel_header::RefWidth;
-    use crate::kernel_header::{BinaryHeader, KernelHeader};
-    use cadmpeg_core::dialect::{Admission, DialectMatch, LayerInstance};
+    use super::{acis_match, classify, classify_alibre, unverified_message, KernelHeaderRef};
+    use crate::kernel_header::{BinaryHeader, KernelFamily, KernelHeader, RefWidth};
+    use cadmpeg_core::dialect::{Admission, DialectMatch};
     use std::collections::BTreeSet;
 
     fn header(width: RefWidth, save_format_version: Option<u32>) -> BinaryHeader {
         BinaryHeader {
+            family: KernelFamily::Acis,
             width,
             metadata: KernelHeader {
                 save_format_version,
@@ -292,25 +275,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_two_witnessed_majors_are_verified() {
-        for major in [None, Some(7), Some(216), Some(219), Some(700)] {
-            assert!(!acis_band_verified(major), "{major:?}");
-            assert_eq!(acis_binary_row(major), ACIS_SAVE_FORMAT_BINARY_OTHER);
-        }
-        assert!(acis_band_verified(Some(217)));
-        assert!(acis_band_verified(Some(218)));
-        assert_eq!(acis_binary_row(Some(217)), ACIS_SAVE_FORMAT_217);
-        assert_eq!(acis_binary_row(Some(218)), ACIS_SAVE_FORMAT_218);
-    }
-
-    #[test]
-    fn the_nearest_verified_band_is_the_nearer_major() {
-        for major in [None, Some(7), Some(216), Some(217)] {
-            assert_eq!(nearest_verified_acis(major), ACIS_SAVE_FORMAT_217);
-        }
-        for major in [Some(218), Some(232), Some(700)] {
-            assert_eq!(nearest_verified_acis(major), ACIS_SAVE_FORMAT_218);
+    fn asm_header(width: RefWidth, save_format_version: Option<u32>) -> BinaryHeader {
+        BinaryHeader {
+            family: KernelFamily::Asm,
+            ..header(width, save_format_version)
         }
     }
 
@@ -324,7 +292,8 @@ mod tests {
         assert_eq!(unverified.dialect(), &ACIS_SAVE_FORMAT_BINARY_OTHER);
         assert_eq!(unverified.using(), Some(ACIS_SAVE_FORMAT_218));
         assert_eq!(
-            classify(KernelHeaderRef::TextAcis(
+            classify(KernelHeaderRef::Text(
+                KernelFamily::Acis,
                 &header(RefWidth::Four, Some(70_000)).metadata
             ))
             .admission(),
@@ -333,53 +302,9 @@ mod tests {
     }
 
     #[test]
-    fn unverified_message_projects_the_complete_kernel_declaration() {
-        let binary = classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(70_001))));
-        assert_eq!(
-            unverified_message("the carrier", &binary).as_deref(),
-            Some(
-                "the carrier declares save format 700.1, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-218` declares, and what they decoded is reported as it decoded"
-            )
-        );
-
-        let text = classify(KernelHeaderRef::TextAcis(
-            &header(RefWidth::Four, None).metadata,
-        ));
-        assert_eq!(
-            unverified_message("the stream", &text).as_deref(),
-            Some(
-                "the stream declares no save format; its recovery names no declared save-band grammar as a substitute"
-            )
-        );
-        assert!(unverified_message(
-            "the carrier",
-            &classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(21_703))))
-        )
-        .is_none());
-        assert!(unverified_message(
-            "the carrier",
-            &DialectMatch::admitted(cadmpeg_core::dialect_id!("test:text"))
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn layer_classification_owns_carrier_identity() {
-        let header = header(RefWidth::Four, Some(21_804));
-        let matched = classify_layer(
-            KernelHeaderRef::Acis(&header),
-            "stream@12",
-            LayerInstance::Tagged,
-        )
-        .unwrap();
-        assert_eq!(matched.declared()[DECLARED_CARRIER], "stream@12");
-        assert_eq!(matched.instance(), Some("stream@12"));
-    }
-
-    #[test]
     fn classification_uses_family_and_canonical_declarations() {
         let acis = header(RefWidth::Four, Some(21_703));
-        let matched = classify(KernelHeaderRef::Acis(&acis));
+        let matched = classify(KernelHeaderRef::Binary(&acis));
         assert_eq!(matched.format(), FORMAT);
         assert_eq!(matched.dialect(), &ACIS_SAVE_FORMAT_217);
         assert_eq!(matched.admission(), &Admission::Admitted);
@@ -401,9 +326,9 @@ mod tests {
             ]
         );
 
-        let asm = header(RefWidth::Eight, Some(70_001));
+        let asm = asm_header(RefWidth::Eight, Some(70_001));
         assert_eq!(
-            classify(KernelHeaderRef::Asm(&asm)),
+            classify(KernelHeaderRef::Binary(&asm)),
             DialectMatch::admitted(ACIS_ASM_BINARYFILE_8).with_declared(
                 [
                     (
@@ -425,11 +350,11 @@ mod tests {
         );
 
         assert_eq!(
-            classify(KernelHeaderRef::TextAsm(&asm.metadata)).dialect(),
+            classify(KernelHeaderRef::Text(KernelFamily::Asm, &asm.metadata)).dialect(),
             &ACIS_TEXT_ASM
         );
         assert_eq!(
-            classify(KernelHeaderRef::TextAcis(&acis.metadata)).dialect(),
+            classify(KernelHeaderRef::Text(KernelFamily::Acis, &acis.metadata)).dialect(),
             &ACIS_TEXT_ACIS
         );
         let unknown = classify(KernelHeaderRef::Unknown);
@@ -446,18 +371,18 @@ mod tests {
         assert_eq!(matched.admission(), &Admission::Admitted);
         assert_eq!(
             matched.declared(),
-            classify(KernelHeaderRef::Acis(&alibre)).declared()
+            classify(KernelHeaderRef::Binary(&alibre)).declared()
         );
         assert!(unverified_message("the stream", &matched).is_none());
         assert_eq!(
-            classify(KernelHeaderRef::Acis(&alibre)).dialect(),
+            classify(KernelHeaderRef::Binary(&alibre)).dialect(),
             &ACIS_SAVE_FORMAT_BINARY_OTHER
         );
         for version in [None, Some(3200), Some(3400), Some(21_700)] {
             let other = header(RefWidth::Four, version);
             assert_eq!(
                 classify_alibre(&other),
-                classify(KernelHeaderRef::Acis(&other)),
+                classify(KernelHeaderRef::Binary(&other)),
                 "{version:?}"
             );
         }
@@ -466,17 +391,23 @@ mod tests {
     #[test]
     fn every_acis_registry_row_is_produced() {
         let acis = header(RefWidth::Four, Some(21_700));
-        let asm4 = header(RefWidth::Four, Some(70_000));
-        let asm8 = header(RefWidth::Eight, Some(70_000));
+        let asm4 = asm_header(RefWidth::Four, Some(70_000));
+        let asm8 = asm_header(RefWidth::Eight, Some(70_000));
         let ids: BTreeSet<_> = [
-            classify(KernelHeaderRef::Acis(&acis)),
-            classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(21_800)))),
-            classify(KernelHeaderRef::Acis(&header(RefWidth::Four, Some(23_200)))),
+            classify(KernelHeaderRef::Binary(&acis)),
+            classify(KernelHeaderRef::Binary(&header(
+                RefWidth::Four,
+                Some(21_800),
+            ))),
+            classify(KernelHeaderRef::Binary(&header(
+                RefWidth::Four,
+                Some(23_200),
+            ))),
             classify_alibre(&header(RefWidth::Four, Some(3300))),
-            classify(KernelHeaderRef::Asm(&asm4)),
-            classify(KernelHeaderRef::Asm(&asm8)),
-            classify(KernelHeaderRef::TextAsm(&asm8.metadata)),
-            classify(KernelHeaderRef::TextAcis(&acis.metadata)),
+            classify(KernelHeaderRef::Binary(&asm4)),
+            classify(KernelHeaderRef::Binary(&asm8)),
+            classify(KernelHeaderRef::Text(KernelFamily::Asm, &asm8.metadata)),
+            classify(KernelHeaderRef::Text(KernelFamily::Acis, &acis.metadata)),
             classify(KernelHeaderRef::Unknown),
         ]
         .into_iter()

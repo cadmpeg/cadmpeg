@@ -166,9 +166,6 @@ pub(crate) fn native_losses(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
-
 pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
@@ -212,15 +209,7 @@ pub(super) fn project(
         PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
         _ => None,
     };
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::PartOperation,
-        type_value: 5,
-        value,
-    } = property(0)?.kind
-    else {
-        return None;
-    };
-    let op = output_operation(value)?;
+    let op = super::operation::BodyBoolean::from_code(property(0)?.part_operation()?)?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::Auxiliary,
         type_value: 3,
@@ -332,17 +321,6 @@ fn shape(
                 turns: Some(turns?),
             }),
         },
-        _ => return None,
-    })
-}
-
-fn output_operation(value: u16) -> Option<super::operation::BodyBoolean> {
-    use super::operation::BodyBoolean;
-    Some(match value {
-        1 => BodyBoolean::NewBody,
-        2 => BodyBoolean::Cut,
-        3 => BodyBoolean::Join,
-        4 => BodyBoolean::Intersect,
         _ => return None,
     })
 }

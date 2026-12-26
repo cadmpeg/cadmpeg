@@ -20,29 +20,20 @@ use crate::loss::SldprtLossCode;
 use cadmpeg_parasolid::deltas::replay::Written;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
-/// The records of one stored state.
 pub(crate) struct DecodedState {
     pub(crate) geometry: Topology,
     pub(crate) bodies: Vec<BodyId>,
     pub(crate) faces: Vec<NativeIdentity<FaceId>>,
     pub(crate) body_identities: Vec<NativeIdentity<BodyId>>,
-    /// The exactness of the records. A replayed transmit is no file
-    /// location, so the records have no provenance.
     pub(crate) annotations: Annotations,
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Result of decoding one written state transmit.
 pub(crate) enum WrittenState {
-    /// Written transmit reframed cleanly.
     State(Result<Box<DecodedState>, String>),
-    /// Written transmit failed reframing.
     Reframe,
 }
 
-/// Decode a written state transmit, dropping `written` as soon as the XT
-/// driver finishes parsing it so the raw transmit bytes do not stay resident
-/// during boundary completion.
 pub(crate) fn decode_written_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,

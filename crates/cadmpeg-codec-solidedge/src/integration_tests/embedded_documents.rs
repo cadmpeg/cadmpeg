@@ -19,7 +19,6 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// An occurrence turned by 90 degrees about z and moved by (1, 2, 3) m.
 fn occurrence() -> OccurrenceSpec {
     OccurrenceSpec {
         rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -87,7 +86,6 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
             configuration: None,
         }])
     );
-    // The part point (10, 0, 0) mm is at (0, 10, 0) R + t in the assembly.
     let point = body
         .transform
         .unwrap()
@@ -154,24 +152,28 @@ fn an_embedded_body_without_a_mutual_link_belongs_to_an_unplaced_definition() {
 }
 
 #[test]
-fn an_assembly_with_an_occurrence_reports_no_missing_body() {
-    let without_body =
-        test_support::assembly_with_embedded_document(&occurrence(), EMBEDDED_SITE, &copy(), None);
-    let without_document = test_support::assembly_document(
-        &[10],
-        &[occurrence()],
-        &[test_support::SiteSpec {
-            id: 50,
-            links: Some(["C:\\A\\PART.PAR", "PART.PAR"]),
-            long: [None, None],
-        }],
-    );
-    for bytes in [without_body, without_document] {
-        let result = decode(bytes);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert_eq!(root(&result).occurrences.len(), 1);
-        assert!(!charged(&result, SolidEdgeLossCode::BodiesPending));
-        assert_valid(&result);
+fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
+    let transmit = plain_transmit(&copied_body());
+    for partition_first in [true, false] {
+        let mut files =
+            test_support::assembly_with_embedded_files(&occurrence(), EMBEDDED_SITE, &copy(), None);
+        let pb = (
+            format!("JSite{EMBEDDED_SITE}/PARASOLID/STREAM0.P_B"),
+            copied_body(),
+        );
+        let xb = (
+            format!("JSite{EMBEDDED_SITE}/PARASOLID/STREAM0.X_B"),
+            transmit.clone(),
+        );
+        if partition_first {
+            files.push(pb);
+            files.push(xb);
+        } else {
+            files.push(xb);
+            files.push(pb);
+        }
+        let result = decode(test_support::document_of(&files));
+        super::assert_partition_admitted_over_transmit(&result, Some("embedded kernel"));
     }
 }
 

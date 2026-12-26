@@ -3,11 +3,12 @@
 
 use super::options::{self, BooleanAt};
 use super::{error, picks, warning, Site};
+use cadmpeg_core::matching;
 use std::collections::BTreeSet;
 
 use super::super::frames;
 use super::super::records::DesignRecords;
-use crate::design::construction::{kinds, Construction, FrameValue, InputReference, Relation};
+use crate::design::construction::{kinds, Construction, InputReference, Relation};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{GenerationRole, HoleFaceRole, TopoName};
@@ -24,10 +25,10 @@ use crate::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, Spa
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
-use crate::math::{Point3, Vector3};
+use crate::math::point_grid::PointGrid;
+use crate::math::Point3;
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut Vec<Finding>) {
     if fillet.sets.is_empty() {
@@ -58,7 +59,6 @@ pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut V
     }
 }
 
-/// The radius a set's section states.
 fn set_radius(set: &FilletSet) -> Option<&Dimension<PositiveLength>> {
     let (FilletSet::Edges { section, .. } | FilletSet::Faces { section, .. }) = set else {
         return None;
@@ -253,7 +253,6 @@ fn check_stations<Q>(site: Site<'_, '_>, stations: &Stations<Q>, findings: &mut 
     }
 }
 
-/// The controls shared by fillet and chamfer: corners, transitions.
 fn check_controls(
     site: Site<'_, '_>,
     controls: &BlendControls,
@@ -304,7 +303,6 @@ fn check_controls(
     }
 }
 
-/// A transition's members by its kind, and its kind's own counts.
 fn check_transition(
     site: Site<'_, '_>,
     at: usize,
@@ -708,7 +706,12 @@ fn check_hole_points_placed_agreement(
             .zip(&placed_points)
             .all(|(selected, placed)| selected.distance(*placed) <= tol)
     } else {
-        points_match_bijection(&selected_points, &placed_points, tol)
+        let placed = PointGrid::<_, 3>::of(tol, placed_points);
+        matching::complete(selected_points.len(), |selected| {
+            let near = placed.nearby(selected_points[selected]);
+            near.map(|(placed, _)| placed)
+        })
+        .is_some()
     };
     if !agrees {
         error(
@@ -720,13 +723,6 @@ fn check_hole_points_placed_agreement(
             ),
         );
     }
-}
-
-fn sketch_point_to_3d(frame: &FrameValue, point: FinitePoint2) -> Point3 {
-    let p = point.get();
-    let d = Vector3::from(frame.x_axis).scale(p.u) + Vector3::from(frame.y_axis).scale(p.v);
-    let o = frame.origin.get();
-    Point3::new(o.x + d.x, o.y + d.y, o.z + d.z)
 }
 
 fn resolve_pick_points(
@@ -754,7 +750,7 @@ fn resolve_pick_points(
                         return None;
                     };
                     let frame = plane.resolved.as_ref()?;
-                    let pt3 = frames::point(owner_frame, sketch_point_to_3d(frame, *pt2))?;
+                    let pt3 = frames::point(owner_frame, frame.model_point(pt2.get()))?;
                     Some(vec![pt3])
                 }
                 PlanarCurve::Spatial(SpatialCurve::Point(pt3)) => {
@@ -803,19 +799,13 @@ fn resolve_pick_points(
                 };
                 match curve {
                     PlanarCurve::Point(pt) if want_points => {
-                        out.push(frames::point(owner_frame, sketch_point_to_3d(frame, *pt))?);
+                        out.push(frames::point(owner_frame, frame.model_point(pt.get()))?);
                     }
                     PlanarCurve::Circle { center, .. } if want_circles => {
-                        out.push(frames::point(
-                            owner_frame,
-                            sketch_point_to_3d(frame, *center),
-                        )?);
+                        out.push(frames::point(owner_frame, frame.model_point(center.get()))?);
                     }
                     PlanarCurve::Arc { center, .. } if want_arcs => {
-                        out.push(frames::point(
-                            owner_frame,
-                            sketch_point_to_3d(frame, *center),
-                        )?);
+                        out.push(frames::point(owner_frame, frame.model_point(center.get()))?);
                     }
                     PlanarCurve::Spatial(SpatialCurve::Point(pt3)) if want_points => {
                         out.push(frames::point(owner_frame, pt3.get())?);
@@ -862,41 +852,6 @@ fn resolve_pick_points(
     }
 }
 
-fn points_match_bijection(selected: &[Point3], placed: &[Point3], tol: f64) -> bool {
-    fn augment(
-        u: usize,
-        selected: &[Point3],
-        placed: &[Point3],
-        tol: f64,
-        visited: &mut [bool],
-        matched: &mut [Option<usize>],
-    ) -> bool {
-        for (v, p) in placed.iter().enumerate() {
-            if visited[v] || selected[u].distance(*p) > tol {
-                continue;
-            }
-            visited[v] = true;
-            if matched[v].is_none_or(|prev| augment(prev, selected, placed, tol, visited, matched))
-            {
-                matched[v] = Some(u);
-                return true;
-            }
-        }
-        false
-    }
-    let mut matched = vec![None; placed.len()];
-    for u in 0..selected.len() {
-        let mut visited = vec![false; placed.len()];
-        if !augment(u, selected, placed, tol, &mut visited, &mut matched) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether a pick targets a datum, or a part of one, that its feature's
-/// stated element makes no point. A datum feature whose operation is not
-/// stated is not refused.
 fn picks_no_datum_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     let PickTarget::Datum { feature, part } = target else {
         return false;

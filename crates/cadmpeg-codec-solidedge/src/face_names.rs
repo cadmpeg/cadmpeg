@@ -1,0 +1,1078 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Persistent Parasolid moniker and producer attributes (`MONIKER/*`,
+//! `SolidEdge/MNKR_ATTR_CID`), projected into `Design.names` and used to
+//! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
+//! §7.6 and §12.1).
+
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::{stored_guid_text, NonBlankString};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{
+    InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+};
+use cadmpeg_ir::design::refs::{EntityRef, Member};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
+};
+use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
+use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
+use cadmpeg_parasolid::records::node_type as kind;
+use cadmpeg_parasolid::records::primary::Node;
+
+use crate::brep;
+use crate::features::feature_id;
+use crate::geometry::Nodes;
+use crate::loss::SolidEdgeLossCode;
+use crate::proxy::monikers::{
+    parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
+};
+
+const GUID_TABLE_DEF: &[u8] = b"MONIKER/GUID_TABLE_ATTRIB";
+const MONIKER_DATA_DEF: &[u8] = b"MONIKER/MONIKER_DATA_ATTRIB";
+const PRODUCER_CID_DEF: &[u8] = b"SolidEdge/MNKR_ATTR_CID";
+const GUID_TAG_SE: &[u8] = b"SE";
+
+/// One resolved persistent moniker pair `(guid, index)`.
+type MonikerPair = ([u8; GUID_BYTES], u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AttrKind {
+    GuidTable,
+    MonikerData,
+    ProducerCid,
+}
+
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<K> = HashSet<K, FastBuildHasher>;
+
+#[derive(Debug, Default)]
+struct FaceAttrs {
+    monikers: BTreeSet<MonikerPair>,
+    producers: BTreeSet<u32>,
+    link_features: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct BodyNames {
+    faces: BTreeMap<FaceId, FaceAttrs>,
+    edges: BTreeMap<EdgeId, BTreeSet<MonikerPair>>,
+    vertices: BTreeMap<VertexId, BTreeSet<MonikerPair>>,
+    by_moniker: BTreeMap<MonikerPair, Vec<FaceId>>,
+}
+
+impl BodyNames {
+    pub(crate) fn extend(&mut self, part: Self) {
+        self.faces.extend(part.faces);
+        self.edges.extend(part.edges);
+        self.vertices.extend(part.vertices);
+        for (pair, faces) in part.by_moniker {
+            self.by_moniker.entry(pair).or_default().extend(faces);
+        }
+    }
+}
+
+fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
+    node.pointer(field).filter(|index| *index > 1)
+}
+
+fn for_chain(
+    nodes: &Nodes<'_>,
+    seen: &mut FastSet<u32>,
+    start: Option<u32>,
+    link: &str,
+    mut visit: impl FnMut(u32, Node<'_>),
+) {
+    seen.clear();
+    let mut cur = start;
+    while let Some(index) = cur.filter(|index| seen.insert(*index)) {
+        let Some(node) = nodes.get(&index).copied() else {
+            break;
+        };
+        visit(index, node);
+        cur = ptr(node, link);
+    }
+}
+
+struct EntityBodyMaps {
+    face_body: FastMap<u32, u32>,
+    edge_bodies: FastMap<u32, BTreeSet<u32>>,
+    vertex_bodies: FastMap<u32, BTreeSet<u32>>,
+}
+
+fn entity_bodies(
+    nodes: &Nodes<'_>,
+    regions: &[Node<'_>],
+    bodies: &[Node<'_>],
+    need_edges_vertices: bool,
+) -> EntityBodyMaps {
+    let mut body_shells: Vec<(u32, Vec<u32>)> = Vec::new();
+    let mut seen = FastSet::default();
+    for &region in regions {
+        if let Some(body) = ptr(region, "body") {
+            let mut shells = Vec::new();
+            for_chain(nodes, &mut seen, ptr(region, "shell"), "next", |id, _| {
+                shells.push(id);
+            });
+            if !shells.is_empty() {
+                body_shells.push((body, shells));
+            }
+        }
+    }
+    for &body in bodies {
+        let mut shells = Vec::new();
+        for_chain(nodes, &mut seen, ptr(body, "shell"), "next", |id, _| {
+            shells.push(id);
+        });
+        if !shells.is_empty() {
+            body_shells.push((body.index(), shells));
+        }
+    }
+    let mut face_body = FastMap::default();
+    let mut edge_bodies: FastMap<u32, BTreeSet<u32>> = FastMap::default();
+    let mut vertex_bodies: FastMap<u32, BTreeSet<u32>> = FastMap::default();
+    let mut seen_edges = FastSet::default();
+    let mut seen_loops = FastSet::default();
+    let mut seen_fins = FastSet::default();
+    for (body, shells) in body_shells {
+        for shell in shells {
+            let Some(shell_node) = nodes.get(&shell).copied() else {
+                continue;
+            };
+            if need_edges_vertices {
+                for_chain(
+                    nodes,
+                    &mut seen_edges,
+                    ptr(shell_node, "edge"),
+                    "next",
+                    |edge, edge_node| {
+                        edge_bodies.entry(edge).or_default().insert(body);
+                        for_chain(
+                            nodes,
+                            &mut seen_fins,
+                            ptr(edge_node, "halfedge"),
+                            "other",
+                            |_, fin_node| {
+                                if let Some(vertex) = ptr(fin_node, "vertex") {
+                                    vertex_bodies.entry(vertex).or_default().insert(body);
+                                }
+                            },
+                        );
+                    },
+                );
+                for_chain(
+                    nodes,
+                    &mut seen_edges,
+                    ptr(shell_node, "vertex"),
+                    "next",
+                    |vertex, _| {
+                        vertex_bodies.entry(vertex).or_default().insert(body);
+                    },
+                );
+            }
+            for_chain(
+                nodes,
+                &mut seen,
+                ptr(shell_node, "face"),
+                "next",
+                |face, face_node| {
+                    face_body.entry(face).or_insert(body);
+                    if !need_edges_vertices {
+                        return;
+                    }
+                    for_chain(
+                        nodes,
+                        &mut seen_loops,
+                        ptr(face_node, "loop"),
+                        "next",
+                        |_, lp_node| {
+                            for_chain(
+                                nodes,
+                                &mut seen_fins,
+                                ptr(lp_node, "halfedge"),
+                                "forward",
+                                |_, fin_node| {
+                                    if let Some(edge) = ptr(fin_node, "edge") {
+                                        edge_bodies.entry(edge).or_default().insert(body);
+                                    }
+                                    if let Some(vertex) = ptr(fin_node, "vertex") {
+                                        vertex_bodies.entry(vertex).or_default().insert(body);
+                                    }
+                                },
+                            );
+                        },
+                    );
+                },
+            );
+        }
+    }
+    EntityBodyMaps {
+        face_body,
+        edge_bodies,
+        vertex_bodies,
+    }
+}
+
+fn single_int(nodes: &Nodes<'_>, field_id: u32) -> Option<u32> {
+    if field_id <= 1 {
+        return None;
+    }
+    let node = nodes.get(&field_id).copied()?;
+    if node.kind() != kind::INT_VALUES {
+        return None;
+    }
+    let values = node.integers("values")?;
+    (values.len() == 1).then_some(values[0])
+}
+
+fn classify_attr_def(name: &[u8]) -> Option<AttrKind> {
+    match name {
+        GUID_TABLE_DEF => Some(AttrKind::GuidTable),
+        MONIKER_DATA_DEF => Some(AttrKind::MonikerData),
+        PRODUCER_CID_DEF => Some(AttrKind::ProducerCid),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_partition(nodes: &Nodes<'_>, stream: u32, link_features: bool) -> BodyNames {
+    let mut def_nodes = Vec::new();
+    let mut attributes = Vec::new();
+    let mut bodies = Vec::new();
+    let mut regions = Vec::new();
+    for &node in nodes.values() {
+        match node.kind() {
+            kind::BODY => bodies.push(node),
+            kind::REGION => regions.push(node),
+            kind::ATTRIB_DEF => def_nodes.push(node),
+            kind::ATTRIBUTE => attributes.push(node),
+            _ => {}
+        }
+    }
+    if attributes.is_empty() || def_nodes.is_empty() {
+        return BodyNames::default();
+    }
+    let mut def_kinds: FastMap<u32, AttrKind> = FastMap::default();
+    for definition in def_nodes {
+        let Some(key) = ptr(definition, "identifier").and_then(|id| nodes.get(&id).copied()) else {
+            continue;
+        };
+        if key.kind() != kind::ATT_DEF_ID {
+            continue;
+        }
+        let Some(kind) = key
+            .chars("string")
+            .and_then(|name| classify_attr_def(&name))
+        else {
+            continue;
+        };
+        def_kinds.insert(definition.index(), kind);
+    }
+    if def_kinds.is_empty() {
+        return BodyNames::default();
+    }
+
+    let mut guid_tables: FastMap<u32, FastMap<u32, Option<[u8; GUID_BYTES]>>> = FastMap::default();
+    let mut raw_face_monikers: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut raw_edge_monikers: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut raw_vertex_monikers: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut raw_face_cids: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+
+    for attribute in attributes {
+        let Some(&attr_kind) = ptr(attribute, "definition").and_then(|id| def_kinds.get(&id))
+        else {
+            continue;
+        };
+        let Some(owner) = ptr(attribute, "owner") else {
+            continue;
+        };
+        let Some(owner_node) = nodes.get(&owner).copied() else {
+            continue;
+        };
+        let fields = attribute.pointer_list("fields").unwrap_or_default();
+        match attr_kind {
+            AttrKind::GuidTable if owner_node.kind() == kind::BODY && fields.len() >= 3 => {
+                let (Some(gnode), Some(tnode)) = (nodes.get(&fields[0]), nodes.get(&fields[1]))
+                else {
+                    continue;
+                };
+                if gnode.kind() != kind::CHAR_VALUES
+                    || tnode.kind() != kind::CHAR_VALUES
+                    || tnode.chars("values").as_deref() != Some(GUID_TAG_SE)
+                {
+                    continue;
+                }
+                let (Some(guid_raw), Some(index)) =
+                    (gnode.chars("values"), single_int(nodes, fields[2]))
+                else {
+                    continue;
+                };
+                let Some(guid) = parse_guid_ascii(&guid_raw) else {
+                    continue;
+                };
+                insert_consistent(guid_tables.entry(owner).or_default(), index, guid);
+            }
+            AttrKind::MonikerData if fields.len() >= 2 => {
+                if fields.get(2).is_some_and(|&third| third > 1) {
+                    continue;
+                }
+                let (Some(gi), Some(fi)) =
+                    (single_int(nodes, fields[0]), single_int(nodes, fields[1]))
+                else {
+                    continue;
+                };
+                match owner_node.kind() {
+                    kind::FACE => raw_face_monikers.entry(owner).or_default().push((gi, fi)),
+                    kind::EDGE => raw_edge_monikers.entry(owner).or_default().push((gi, fi)),
+                    kind::VERTEX => raw_vertex_monikers.entry(owner).or_default().push((gi, fi)),
+                    _ => {}
+                }
+            }
+            AttrKind::ProducerCid
+                if link_features && owner_node.kind() == kind::FACE && !fields.is_empty() =>
+            {
+                if let Some(cid) = single_int(nodes, fields[0]) {
+                    raw_face_cids.entry(owner).or_default().insert(cid);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let need_edges_vertices = !raw_edge_monikers.is_empty() || !raw_vertex_monikers.is_empty();
+    let maps = (!raw_face_monikers.is_empty() || need_edges_vertices)
+        .then(|| entity_bodies(nodes, &regions, &bodies, need_edges_vertices));
+
+    let lookup_body = |body: u32, gi: u32| -> Option<[u8; GUID_BYTES]> {
+        guid_tables.get(&body)?.get(&gi).copied().flatten()
+    };
+    let lookup_bodies = |bodies: &BTreeSet<u32>, gi: u32| -> Option<[u8; GUID_BYTES]> {
+        let mut found: Option<[u8; GUID_BYTES]> = None;
+        for &body in bodies {
+            let Some(guid) = lookup_body(body, gi) else {
+                continue;
+            };
+            if let Some(existing) = found {
+                if existing != guid {
+                    return None;
+                }
+            } else {
+                found = Some(guid);
+            }
+        }
+        found
+    };
+
+    let mut out = BodyNames::default();
+    if let Some(maps) = &maps {
+        for (face_node, pairs) in raw_face_monikers {
+            let Some(&body) = maps.face_body.get(&face_node) else {
+                continue;
+            };
+            let id = brep::face_id(stream, face_node);
+            let entry = out.faces.entry(id.clone()).or_insert_with(|| FaceAttrs {
+                monikers: BTreeSet::new(),
+                producers: BTreeSet::new(),
+                link_features,
+            });
+            for (gi, fi) in pairs {
+                if let Some(guid) = lookup_body(body, gi) {
+                    entry.monikers.insert((guid, fi));
+                    out.by_moniker
+                        .entry((guid, fi))
+                        .or_default()
+                        .push(id.clone());
+                }
+            }
+        }
+        for (edge_node, pairs) in raw_edge_monikers {
+            let Some(bodies) = maps.edge_bodies.get(&edge_node) else {
+                continue;
+            };
+            let mut resolved = BTreeSet::new();
+            for (gi, fi) in pairs {
+                if let Some(guid) = lookup_bodies(bodies, gi) {
+                    resolved.insert((guid, fi));
+                }
+            }
+            if !resolved.is_empty() {
+                out.edges.insert(brep::edge_id(stream, edge_node), resolved);
+            }
+        }
+        for (vertex_node, pairs) in raw_vertex_monikers {
+            let Some(bodies) = maps.vertex_bodies.get(&vertex_node) else {
+                continue;
+            };
+            let mut resolved = BTreeSet::new();
+            for (gi, fi) in pairs {
+                if let Some(guid) = lookup_bodies(bodies, gi) {
+                    resolved.insert((guid, fi));
+                }
+            }
+            if !resolved.is_empty() {
+                out.vertices
+                    .insert(brep::vertex_id(stream, vertex_node), resolved);
+            }
+        }
+    }
+    for (face_node, cids) in raw_face_cids {
+        let id = brep::face_id(stream, face_node);
+        let entry = out.faces.entry(id).or_insert_with(|| FaceAttrs {
+            monikers: BTreeSet::new(),
+            producers: BTreeSet::new(),
+            link_features,
+        });
+        entry.producers.extend(cids);
+    }
+    out
+}
+
+fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
+    if monikers.is_empty() {
+        return None;
+    }
+    let text = monikers
+        .iter()
+        .map(|(guid, index)| format!("{}:{index}", stored_guid_text(*guid)))
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("solidedge"),
+        NonBlankString::new(text)?,
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProducerLink {
+    GroupFeature {
+        group: FeatureId,
+    },
+    Instance {
+        group: FeatureId,
+        instance: InstanceIndex,
+        of: Box<TopoName>,
+    },
+}
+
+impl ProducerLink {
+    pub(crate) fn to_topo_name(&self, blend_features: &BTreeSet<FeatureId>) -> TopoName {
+        match self {
+            Self::GroupFeature { group } => {
+                face_topo_name(group.clone(), blend_features.contains(group))
+            }
+            Self::Instance {
+                group,
+                instance,
+                of,
+            } => TopoName::Instance {
+                feature: group.clone(),
+                instance: instance.clone(),
+                of: of.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ProducerLinks {
+    by_cid: BTreeMap<u32, ProducerLink>,
+    conflicts: BTreeSet<u32>,
+    face_sets: BTreeSet<u32>,
+}
+
+impl ProducerLinks {
+    pub(crate) fn insert(&mut self, cid: u32, link: ProducerLink) {
+        if self.conflicts.contains(&cid) {
+            return;
+        }
+        if let Some(existing) = self.by_cid.get(&cid) {
+            if existing != &link {
+                self.by_cid.remove(&cid);
+                self.conflicts.insert(cid);
+            }
+            return;
+        }
+        self.by_cid.insert(cid, link);
+    }
+
+    pub(crate) fn get(&self, cid: u32) -> Option<&ProducerLink> {
+        self.by_cid.get(&cid)
+    }
+
+    pub(crate) fn insert_face_set(&mut self, cid: u32) {
+        self.face_sets.insert(cid);
+    }
+
+    pub(crate) fn is_face_set(&self, cid: u32) -> bool {
+        self.face_sets.contains(&cid)
+    }
+}
+
+pub(crate) fn is_blend_operation(operation: &FeatureOperation) -> bool {
+    matches!(
+        operation,
+        FeatureOperation::Fillet(_)
+            | FeatureOperation::Chamfer(_)
+            | FeatureOperation::Unresolved {
+                family: OperationFamily::Fillet | OperationFamily::Chamfer,
+                ..
+            }
+    )
+}
+
+pub(crate) fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
+    if is_blend {
+        TopoName::Blend {
+            feature,
+            between: Vec::new(),
+            index: None,
+        }
+    } else {
+        TopoName::Generated {
+            kind: NameKind::Face,
+            feature,
+            role: None,
+            generator: None,
+            index: None,
+        }
+    }
+}
+
+fn all_features_before(
+    name: &TopoName,
+    feature_order: &BTreeMap<FeatureId, usize>,
+    cutoff: usize,
+) -> bool {
+    name.features()
+        .all(|feature| feature_order.get(feature).is_some_and(|&pos| pos < cutoff))
+}
+
+#[derive(Default)]
+struct AmbiguityIndex<'a> {
+    face_counts: BTreeMap<TopoName, usize>,
+    edge_pair_counts: BTreeMap<(BodyId, TopoName, TopoName), usize>,
+    face_body: FastMap<&'a FaceId, &'a BodyId>,
+}
+
+impl<'a> AmbiguityIndex<'a> {
+    fn build(geometry: &'a Topology, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
+        let mut face_counts = BTreeMap::new();
+        for name in face_topo.values() {
+            *face_counts.entry(name.clone()).or_default() += 1;
+        }
+        let face_body = geometry.body_owners().of_faces(&geometry.faces);
+        let loop_face: FastMap<&LoopId, &FaceId> =
+            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+        let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
+        for coedge in &geometry.coedges {
+            if let Some(&face) = loop_face.get(&coedge.owner_loop) {
+                edge_faces.entry(&coedge.edge).or_default().insert(face);
+            }
+        }
+        let mut edge_pair_counts = BTreeMap::new();
+        for faces in edge_faces.values() {
+            let list: Vec<&FaceId> = faces.iter().copied().collect();
+            for i in 0..list.len() {
+                let (Some(&body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
+                else {
+                    continue;
+                };
+                for &other in &list[i + 1..] {
+                    let Some(n1) = face_topo.get(other) else {
+                        continue;
+                    };
+                    let (lo, hi) = if n0 <= n1 { (n0, n1) } else { (n1, n0) };
+                    *edge_pair_counts
+                        .entry((body.clone(), lo.clone(), hi.clone()))
+                        .or_default() += 1;
+                }
+            }
+        }
+        Self {
+            face_counts,
+            edge_pair_counts,
+            face_body,
+        }
+    }
+
+    fn is_ambiguous_pair(
+        &self,
+        a: &TopoName,
+        b: &TopoName,
+        faces0: &BTreeSet<FaceId>,
+        faces1: &BTreeSet<FaceId>,
+    ) -> bool {
+        if self.face_counts.get(a).copied().unwrap_or(0) > 1
+            || self.face_counts.get(b).copied().unwrap_or(0) > 1
+        {
+            return true;
+        }
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        let bodies0: BTreeSet<&BodyId> = faces0
+            .iter()
+            .filter_map(|face| self.face_body.get(face).copied())
+            .collect();
+        let bodies1: BTreeSet<&BodyId> = faces1
+            .iter()
+            .filter_map(|face| self.face_body.get(face).copied())
+            .collect();
+        let mut common = bodies0.intersection(&bodies1);
+        let matching = match (common.next(), common.next()) {
+            (Some(&body), None) => self
+                .edge_pair_counts
+                .get(&(body.clone(), lo.clone(), hi.clone()))
+                .copied()
+                .unwrap_or(0),
+            _ => 0,
+        };
+        matching > 1
+    }
+}
+
+enum SideState {
+    Named(TopoName, BTreeSet<FaceId>),
+    Missing,
+    Unresolved,
+}
+
+#[derive(Default)]
+struct PickCounts {
+    missing: usize,
+    ambiguous: usize,
+    unresolved: usize,
+}
+
+/// Names the moniker picks of the operations it walks.
+struct PickResolver<'a> {
+    names: &'a BodyNames,
+    geometry: &'a Topology,
+    surviving_faces: &'a BTreeSet<FaceId>,
+    face_topo: &'a BTreeMap<FaceId, TopoName>,
+    feature_order: &'a BTreeMap<FeatureId, usize>,
+    ambiguity: OnceCell<AmbiguityIndex<'a>>,
+    /// The timeline position of the walked feature.
+    feature_pos: usize,
+    /// Whether the walked feature removes the faces it selects, which then do
+    /// not survive.
+    removes_faces: bool,
+    totals: PickCounts,
+}
+
+impl VisitMut for PickResolver<'_> {
+    fn selection<O: MemberOrder>(
+        &mut self,
+        selection: &mut Selection<O>,
+    ) -> Result<(), CodecError> {
+        if selection.at != Anchor::Input {
+            return Ok(());
+        }
+        match &mut selection.picks {
+            Picks::Named(members) => self.members(members),
+            Picks::Rule { terms, .. } => {
+                for term in terms {
+                    self.members(&mut term.seeds);
+                }
+            }
+            Picks::Unread => {}
+        }
+        Ok(())
+    }
+}
+
+impl PickResolver<'_> {
+    fn members<O: MemberOrder>(&mut self, members: &mut Members<Picked, O>) {
+        if !members
+            .as_slice()
+            .iter()
+            .any(|pick| moniker(pick).is_some())
+        {
+            return;
+        }
+        let mut picks = members.as_slice().to_vec();
+        let mut counts = PickCounts::default();
+        for pick in &mut picks {
+            if let Some(name) = moniker(pick).and_then(|raw| self.name(raw, &mut counts)) {
+                pick.target = PickTarget::Entity(name);
+            }
+        }
+        if let Ok(named) = Members::new(picks) {
+            *members = named;
+            self.totals.missing += counts.missing;
+            self.totals.ambiguous += counts.ambiguous;
+            self.totals.unresolved += counts.unresolved;
+        }
+    }
+
+    /// The structured name of the edge or face that the moniker `raw` states.
+    fn name(&self, raw: &[u8], counts: &mut PickCounts) -> Option<TopoName> {
+        if let Some(edge) = parse_edge_moniker(raw) {
+            let [side0, side1] = edge
+                .sides
+                .each_ref()
+                .map(|pairs| self.face_list(&edge.guids, pairs));
+            return self.edge_name(side0, side1, counts);
+        }
+        let face = parse_face_moniker(raw)?;
+        match self.face_list(&face.guids, &face.pairs) {
+            SideState::Named(name, _) => return Some(name),
+            SideState::Missing if self.removes_faces => {}
+            SideState::Missing => counts.missing += 1,
+            SideState::Unresolved => counts.unresolved += 1,
+        }
+        None
+    }
+
+    fn edge_name(
+        &self,
+        side0: SideState,
+        side1: SideState,
+        counts: &mut PickCounts,
+    ) -> Option<TopoName> {
+        match (side0, side1) {
+            (SideState::Named(a, f0), SideState::Named(b, f1)) if a != b => {
+                let ambiguity = self
+                    .ambiguity
+                    .get_or_init(|| AmbiguityIndex::build(self.geometry, self.face_topo));
+                if ambiguity.is_ambiguous_pair(&a, &b, &f0, &f1) {
+                    counts.ambiguous += 1;
+                }
+                return Some(TopoName::Bounded {
+                    faces: BTreeSet::from([a, b]),
+                    ends: BTreeSet::new(),
+                    index: None,
+                });
+            }
+            (SideState::Named(..), SideState::Named(..)) => counts.ambiguous += 1,
+            (SideState::Missing, _) | (_, SideState::Missing) => counts.missing += 1,
+            (SideState::Unresolved, _) | (_, SideState::Unresolved) => counts.unresolved += 1,
+        }
+        None
+    }
+
+    fn face_list(&self, guids: &[[u8; GUID_BYTES]], pairs: &[(u32, u32)]) -> SideState {
+        let mut matched = BTreeSet::new();
+        for &(gi, fi) in pairs {
+            let Some(guid) = usize::try_from(gi).ok().and_then(|i| guids.get(i)) else {
+                return SideState::Unresolved;
+            };
+            if let Some(faces) = self.names.by_moniker.get(&(*guid, fi)) {
+                for face in faces {
+                    if self.surviving_faces.contains(face) {
+                        matched.insert(face.clone());
+                    }
+                }
+            }
+        }
+        if matched.is_empty() {
+            return SideState::Missing;
+        }
+        let mut agreed: Option<&TopoName> = None;
+        for face in &matched {
+            let Some(name) = self.face_topo.get(face) else {
+                return SideState::Unresolved;
+            };
+            if !all_features_before(name, self.feature_order, self.feature_pos)
+                || agreed.is_some_and(|agreed| agreed != name)
+            {
+                return SideState::Unresolved;
+            }
+            agreed = Some(name);
+        }
+        match agreed.cloned() {
+            Some(name) => SideState::Named(name, matched),
+            None => SideState::Unresolved,
+        }
+    }
+}
+
+/// The moniker bytes of a pick that has no name yet and no owner.
+fn moniker(pick: &Picked) -> Option<&[u8]> {
+    match (&pick.target, &pick.native) {
+        (
+            PickTarget::Native { within: None },
+            Some(NativeName {
+                value: NativeNameValue::Bytes(raw),
+                ..
+            }),
+        ) => Some(&raw.0),
+        _ => None,
+    }
+}
+
+pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
+    let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        origin: StoredOrigin::Base {},
+        ..
+    } = &sole.definition.operation
+    else {
+        return None;
+    };
+    match bodies.as_slice() {
+        [body] => Some((body.clone(), sole.id.clone())),
+        _ => None,
+    }
+}
+
+fn producer_topo_name(
+    cid: u32,
+    links: &ProducerLinks,
+    feature_order: &BTreeMap<FeatureId, usize>,
+    blend_features: &BTreeSet<FeatureId>,
+    stored_owner: Option<&(BodyId, FeatureId)>,
+    face_body: Option<&BodyId>,
+    cutoff: usize,
+) -> Option<TopoName> {
+    let fid = feature_id(cid);
+    if let Some(&pos) = feature_order.get(&fid) {
+        return (pos < cutoff).then(|| face_topo_name(fid.clone(), blend_features.contains(&fid)));
+    }
+    let name = match links.get(cid) {
+        Some(link) => link.to_topo_name(blend_features),
+        None if links.is_face_set(cid) => {
+            let (owned_body, owner_fid) = stored_owner?;
+            (face_body == Some(owned_body)).then(|| face_topo_name(owner_fid.clone(), false))?
+        }
+        None => return None,
+    };
+    all_features_before(&name, feature_order, cutoff).then_some(name)
+}
+
+/// Resolves the edge and face picks of every operation to structured names (`TopoName`).
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    names: &BodyNames,
+    links: &ProducerLinks,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let (feature_order, rollback_cutoff) = timeline_positions(ir);
+    let blend_features: BTreeSet<FeatureId> = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| is_blend_operation(&feature.definition.operation))
+        .map(|feature| feature.id.clone())
+        .collect();
+    let stored_owner = sole_stored_body_owner(ir);
+    let face_body = stored_owner
+        .as_ref()
+        .map(|_| ir.geometry.body_owners().of_faces(&ir.geometry.faces));
+
+    let surviving_faces: BTreeSet<FaceId> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.clone())
+        .collect();
+    let surviving_edges: BTreeSet<EdgeId> = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| edge.id.clone())
+        .collect();
+    let surviving_vertices: BTreeSet<VertexId> = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.clone())
+        .collect();
+
+    let mut entries = std::mem::take(&mut ir.design.names).into_entries();
+    let mut face_topo = BTreeMap::new();
+    let mut unlinked_faces = 0_usize;
+    for face_id in &surviving_faces {
+        let Some(attrs) = names.faces.get(face_id) else {
+            unlinked_faces += 1;
+            continue;
+        };
+        let native = format_monikers(&attrs.monikers);
+        let name = rollback_cutoff.and_then(|cutoff| {
+            if !attrs.link_features || attrs.producers.is_empty() {
+                return None;
+            }
+            let mut parts = BTreeSet::new();
+            for &cid in &attrs.producers {
+                parts.insert(producer_topo_name(
+                    cid,
+                    links,
+                    &feature_order,
+                    &blend_features,
+                    stored_owner.as_ref(),
+                    face_body.as_ref().and_then(|map| map.get(face_id).copied()),
+                    cutoff,
+                )?);
+            }
+            match parts.len() {
+                0 => None,
+                1 => parts.into_iter().next(),
+                _ => Some(TopoName::Merged {
+                    feature: None,
+                    from: parts,
+                }),
+            }
+        });
+        if let Some(ref structured) = name {
+            face_topo.insert(face_id.clone(), structured.clone());
+        } else {
+            unlinked_faces += 1;
+        }
+        if name.is_some() || native.is_some() {
+            entries.insert(EntityRef::Face(face_id.clone()), NameEntry { name, native });
+        }
+    }
+    for edge_id in &surviving_edges {
+        if let Some(native) = names.edges.get(edge_id).and_then(format_monikers) {
+            entries.insert(
+                EntityRef::Edge(edge_id.clone()),
+                NameEntry {
+                    name: None,
+                    native: Some(native),
+                },
+            );
+        }
+    }
+    for vertex_id in &surviving_vertices {
+        if let Some(native) = names.vertices.get(vertex_id).and_then(format_monikers) {
+            entries.insert(
+                EntityRef::Vertex(vertex_id.clone()),
+                NameEntry {
+                    name: None,
+                    native: Some(native),
+                },
+            );
+        }
+    }
+    ir.design.names = entries.into();
+
+    let mut resolver = PickResolver {
+        names,
+        geometry: &ir.geometry,
+        surviving_faces: &surviving_faces,
+        face_topo: &face_topo,
+        feature_order: &feature_order,
+        ambiguity: OnceCell::new(),
+        feature_pos: 0,
+        removes_faces: false,
+        totals: PickCounts::default(),
+    };
+    for feature in &mut ir.design.features {
+        let Some(&position) = feature_order.get(&feature.id) else {
+            continue;
+        };
+        let operation = &mut feature.definition.operation;
+        resolver.feature_pos = position;
+        resolver.removes_faces = matches!(
+            operation,
+            FeatureOperation::Shell(_)
+                | FeatureOperation::DeleteFaces(_)
+                | FeatureOperation::ReplaceFaces(_)
+        );
+        operation.walk_mut(ctx, &mut resolver)?;
+    }
+    let totals = resolver.totals;
+    let pattern_features: BTreeSet<FeatureId> = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Pattern(_)
+                    | FeatureOperation::Unresolved {
+                        family: OperationFamily::Pattern,
+                        ..
+                    }
+            )
+        })
+        .map(|feature| feature.id.clone())
+        .collect();
+    let mut unstated_pattern_faces = 0_usize;
+    let mut unstated_pattern_features = BTreeSet::new();
+    for name in face_topo.values() {
+        let mut unstated = false;
+        for inner in name.nested() {
+            if let TopoName::Generated { feature, .. } = inner {
+                if pattern_features.contains(feature) {
+                    unstated = true;
+                    unstated_pattern_features.insert(feature.clone());
+                }
+            }
+        }
+        if unstated {
+            unstated_pattern_faces += 1;
+        }
+    }
+    if unlinked_faces > 0 {
+        losses.push(SolidEdgeLossCode::FaceProducerUnlinked.note(format!(
+            "{unlinked_faces} surviving face(s) carry no resolved producing feature in the \
+             ordered timeline before rollback"
+        )));
+    }
+    if unstated_pattern_faces > 0 {
+        losses.push(SolidEdgeLossCode::FacePatternCopyUnstated.note(format!(
+            "{unstated_pattern_faces} surviving face(s) across {} pattern or mirror feature(s) \
+             do not identify which copy or seed produced them; those names record only the \
+             feature, so faces of one feature can share the same name",
+            unstated_pattern_features.len()
+        )));
+    }
+    if totals.missing > 0 {
+        losses.push(SolidEdgeLossCode::FeaturePickFaceMissing.note(format!(
+            "{} pick(s) reference a face that does not survive in the final body; each stays \
+             native and keeps its native moniker bytes",
+            totals.missing
+        )));
+    }
+    if totals.ambiguous > 0 {
+        losses.push(SolidEdgeLossCode::FeaturePickNameAmbiguous.note(format!(
+            "{} edge pick(s) lack unique per-face discriminators; picks whose sides name the \
+             same feature stay native with moniker bytes, and ambiguous two-sided bounded picks \
+             keep their moniker bytes",
+            totals.ambiguous
+        )));
+    }
+    if totals.unresolved > 0 {
+        losses.push(SolidEdgeLossCode::FeaturePickUnresolved.note(format!(
+            "{} pick(s) reference a surviving face whose structured name is absent, ambiguous, \
+             or not strictly earlier than the selecting feature; each stays native and keeps its \
+             native moniker bytes",
+            totals.unresolved
+        )));
+    }
+    Ok(())
+}
+
+fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
+    let Some(timeline) = ir
+        .design
+        .containers
+        .iter()
+        .find(|container| matches!(container, Container::Ordered { .. }))
+    else {
+        return (BTreeMap::new(), None);
+    };
+    let positions = timeline
+        .members()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, member)| match member {
+            Member::Feature(feature) => Some((feature.clone(), at)),
+            Member::Container(_) => None,
+        })
+        .collect();
+    (positions, timeline.built().map(<[Member]>::len))
+}
+
+#[cfg(test)]
+mod tests;

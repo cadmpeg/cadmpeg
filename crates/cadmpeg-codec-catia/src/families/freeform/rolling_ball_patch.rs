@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
 
+use super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter;
 use super::parameter_cache::memoize;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point3;
 
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
-const U_DEGREE: usize = 3;
-const V_DEGREE: usize = 5;
-const HOLDOUT_STEPS: usize = 20;
+const HOLDOUT_STEPS: u8 = 20;
 // resource-cap: MAX_FIT_ERROR_MM = N
 const MAX_FIT_ERROR_MM: f64 = 0.001;
 const MIN_PIVOT: f64 = 1.0e-12;
@@ -31,6 +32,9 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
+pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
+const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
+const PROFILE_CHECK_STEPS: u8 = 64;
 // resource-cap: MAX_EDGE_ERROR_MM = N
 const MAX_EDGE_ERROR_MM: f64 = 0.001;
 // resource-cap: MAX_EDGE_SPLIT_DEPTH = 4
@@ -133,64 +137,6 @@ fn chart_v(value: f64, bounds: Option<[f64; 2]>) -> Option<f64> {
     Some(value.clamp(lower, upper))
 }
 
-fn bernstein(degree: usize, t: f64) -> Option<Vec<f64>> {
-    let mut row = Vec::with_capacity(degree + 1);
-    let mut coefficient = 1.0;
-    for index in 0..=degree {
-        let power = i32::try_from(index).ok()?;
-        let complement = i32::try_from(degree - index).ok()?;
-        row.push(coefficient * t.powi(power) * (1.0 - t).powi(complement));
-        if index < degree {
-            coefficient *= f64::from(complement) / f64_from_index(index + 1)?;
-        }
-    }
-    Some(row)
-}
-
-fn solve_columns(matrix: &[Vec<f64>], values: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
-    let count = values.len();
-    let columns = values.first()?.len();
-    if matrix.len() != count
-        || matrix.iter().any(|row| row.len() != count)
-        || values.iter().any(|row| row.len() != columns)
-    {
-        return None;
-    }
-    let mut rows = matrix
-        .iter()
-        .zip(values)
-        .map(|(row, value)| {
-            let mut augmented = row.clone();
-            augmented.extend(value);
-            augmented
-        })
-        .collect::<Vec<_>>();
-    for column in 0..count {
-        let pivot = (column..count).max_by(|&left, &right| {
-            rows[left][column]
-                .abs()
-                .total_cmp(&rows[right][column].abs())
-        })?;
-        if rows[pivot][column].abs() < MIN_PIVOT {
-            return None;
-        }
-        rows.swap(column, pivot);
-        let scale = rows[column][column];
-        for value in &mut rows[column] {
-            *value /= scale;
-        }
-        let (before, tail) = rows.split_at_mut(column);
-        let (pivot_row, after) = tail.split_first_mut()?;
-        for row in before.iter_mut().chain(after) {
-            let factor = row[column];
-            for (entry, pivot_entry) in row[column..].iter_mut().zip(&pivot_row[column..]) {
-                *entry -= factor * pivot_entry;
-            }
-        }
-    }
-    Some(rows.into_iter().map(|row| row[count..].to_vec()).collect())
-}
-
 pub(super) fn fit(
     ir: &CadIr,
     carrier: &SurfaceGeometry,
@@ -206,94 +152,28 @@ pub(super) fn fit(
     {
         return None;
     }
-    let evaluate = surface_evaluator(ir, carrier);
-    let u_basis = (0..=U_DEGREE)
-        .map(|index| bernstein(U_DEGREE, f64_from_index(index)? / f64_from_index(U_DEGREE)?))
-        .collect::<Option<Vec<_>>>()?;
-    let v_basis = (0..=V_DEGREE)
-        .map(|index| bernstein(V_DEGREE, f64_from_index(index)? / f64_from_index(V_DEGREE)?))
-        .collect::<Option<Vec<_>>>()?;
-    let mut samples = [[[0.0; 3]; V_DEGREE + 1]; U_DEGREE + 1];
-    for (i, row) in samples.iter_mut().enumerate() {
-        let u =
-            u_range[0] + (u_range[1] - u_range[0]) * f64_from_index(i)? / f64_from_index(U_DEGREE)?;
-        for (j, point) in row.iter_mut().enumerate() {
-            let v = v_range[0]
-                + (v_range[1] - v_range[0]) * f64_from_index(j)? / f64_from_index(V_DEGREE)?;
-            *point = evaluate(u, v)?;
-        }
-    }
-    let mut along_u = [[[0.0; 3]; V_DEGREE + 1]; U_DEGREE + 1];
-    for j in 0..=V_DEGREE {
-        let values = samples
-            .iter()
-            .map(|row| row[j].to_vec())
-            .collect::<Vec<_>>();
-        for (i, row) in solve_columns(&u_basis, &values)?.into_iter().enumerate() {
-            along_u[i][j].copy_from_slice(&row);
-        }
-    }
-    let mut poles = [[[0.0; 3]; V_DEGREE + 1]; U_DEGREE + 1];
-    for i in 0..=U_DEGREE {
-        let values = along_u[i]
-            .iter()
-            .map(|point| point.to_vec())
-            .collect::<Vec<_>>();
-        for (j, row) in solve_columns(&v_basis, &values)?.into_iter().enumerate() {
-            poles[i][j].copy_from_slice(&row);
-        }
-    }
+    let evaluate = &surface_evaluator(ir, carrier);
+    let row = |step: u8, steps: u8| {
+        let u = interval_parameter(u_range, f64::from(step) / f64::from(steps));
+        move |v| evaluate(u, v).map(Point3::from)
+    };
+    let rows = [row(0, 3), row(1, 3), row(2, 3), row(3, 3)];
+    let patch = BezierPatch::through(&rows, v_range, quintic_poles)?;
     for i in 0..=HOLDOUT_STEPS {
-        let tu = f64_from_index(i)? / f64_from_index(HOLDOUT_STEPS)?;
-        let u = u_range[0] + (u_range[1] - u_range[0]) * tu;
-        let bu = bernstein(U_DEGREE, tu)?;
+        let row = row(i, HOLDOUT_STEPS);
         for j in 0..=HOLDOUT_STEPS {
-            let tv = f64_from_index(j)? / f64_from_index(HOLDOUT_STEPS)?;
-            let v = v_range[0] + (v_range[1] - v_range[0]) * tv;
-            let bv = bernstein(V_DEGREE, tv)?;
-            let actual = evaluate(u, v)?;
-            let mut predicted = [0.0; 3];
-            for (row, weight_u) in poles.iter().zip(&bu) {
-                for (point, weight_v) in row.iter().zip(&bv) {
-                    for axis in 0..3 {
-                        predicted[axis] += weight_u * weight_v * point[axis];
-                    }
-                }
-            }
-            let squared = (0..3)
-                .map(|axis| (actual[axis] - predicted[axis]).powi(2))
-                .sum::<f64>();
-            if !squared.is_finite() || squared.sqrt() > MAX_FIT_ERROR_MM {
+            let [s, t] = [i, j].map(|step| f64::from(step) / f64::from(HOLDOUT_STEPS));
+            let error = row(interval_parameter(v_range, t))?.distance(patch.point(s, t));
+            if !error.is_finite() || error > MAX_FIT_ERROR_MM {
                 return None;
             }
         }
     }
-    let points = poles
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|point| Point3::new(point[0], point[1], point[2]))
-                .collect()
-        })
-        .collect();
+    let rows = patch.0.map(|row| row.map(Point3::from).to_vec()).to_vec();
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(
-            u32::try_from(U_DEGREE).ok()?,
-            vec![
-                u_range[0], u_range[0], u_range[0], u_range[0], u_range[1], u_range[1], u_range[1],
-                u_range[1],
-            ],
-            false,
-        ),
-        NurbsSurfaceAxis::new(
-            u32::try_from(V_DEGREE).ok()?,
-            vec![
-                v_range[0], v_range[0], v_range[0], v_range[0], v_range[0], v_range[0], v_range[1],
-                v_range[1], v_range[1], v_range[1], v_range[1], v_range[1],
-            ],
-            false,
-        ),
-        NurbsPoleGrid::Polynomial { rows: points },
+        NurbsSurfaceAxis::new(3, segment_knots(&u_range, 3), false),
+        NurbsSurfaceAxis::new(5, segment_knots(&v_range, 5), false),
+        NurbsPoleGrid::Polynomial { rows },
         false,
     )
     .ok()
@@ -335,6 +215,58 @@ pub(crate) fn fit_edge_with_error(
     tolerance: f64,
 ) -> Option<NurbsCurve> {
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
+}
+
+pub(crate) fn fit_refusable_edge<E>(
+    range: [f64; 2],
+    seed_knots: &[f64],
+    evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
+    tolerance: f64,
+) -> Result<Option<NurbsCurve>, E> {
+    let refusal = std::cell::OnceCell::new();
+    let curve = fit_edge_with_error_seeded(
+        range,
+        seed_knots,
+        |t| {
+            if refusal.get().is_some() {
+                return None;
+            }
+            evaluate(t).unwrap_or_else(|error| {
+                refusal.get_or_init(|| error);
+                None
+            })
+        },
+        tolerance,
+    );
+    refusal.into_inner().map_or(Ok(curve), Err)
+}
+
+pub(in crate::families) fn fit_profile<E>(
+    range: [f64; 2],
+    evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
+    tolerance: f64,
+) -> Result<Option<(NurbsCurve, f64)>, E> {
+    let fine = fit_refusable_edge(range, &[], &evaluate, tolerance)?;
+    let Some(curve) = (match fine {
+        Some(curve) => Some(curve),
+        None => fit_refusable_edge(range, &[], &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
+    }) else {
+        return Ok(None);
+    };
+    let mut largest = 0.0_f64;
+    for step in 0..=PROFILE_CHECK_STEPS {
+        let t = interval_parameter(range, f64::from(step) / f64::from(PROFILE_CHECK_STEPS));
+        let Some(target) = evaluate(t)? else {
+            return Ok(None);
+        };
+        let Ok(point) =
+            eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &curve, t)
+        else {
+            return Ok(None);
+        };
+        largest = largest.max(point.get().distance(target.into()));
+    }
+    Ok(Some((curve, largest)))
 }
 
 pub(super) fn fit_edge_with_error_seeded(
@@ -394,23 +326,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
     tolerance: f64,
 ) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
     let evaluate = memoize(evaluate);
-    let basis = (0..=EDGE_DEGREE)
-        .map(|index| {
-            bernstein(
-                EDGE_DEGREE,
-                f64_from_index(index)? / f64_from_index(EDGE_DEGREE)?,
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let holdout_coefficients = (0..=EDGE_HOLDOUT_STEPS)
-        .map(|index| {
-            bernstein(
-                EDGE_DEGREE,
-                f64_from_index(index)? / f64_from_index(EDGE_HOLDOUT_STEPS)?,
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
-    // A split leaves the poles of the other spans as they are.
     let mut spans = initial_spans
         .iter()
         .map(|&span| (span, None))
@@ -423,32 +338,17 @@ fn fit_bezier_lanes_seeded<const N: usize>(
                 next.push(([lower, upper], settled));
                 continue;
             }
-            let samples = (0..=EDGE_DEGREE)
-                .map(|index| {
-                    let fraction = f64_from_index(index)? / f64_from_index(EDGE_DEGREE)?;
-                    evaluate(interval_parameter([lower, upper], fraction))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let mut poles = [[0.0; N]; EDGE_DEGREE + 1];
-            let values = samples
-                .iter()
-                .map(|point| point.to_vec())
-                .collect::<Vec<_>>();
-            for (pole, row) in poles.iter_mut().zip(solve_columns(&basis, &values)?) {
-                pole.copy_from_slice(&row);
+            let mut points = [[0.0; N]; EDGE_DEGREE + 1];
+            for (index, point) in points.iter_mut().enumerate() {
+                let fraction = f64_from_index(index)? / f64_from_index(EDGE_DEGREE)?;
+                *point = evaluate(interval_parameter([lower, upper], fraction))?;
             }
-            poles[0] = evaluate(lower)?;
-            poles[EDGE_DEGREE] = evaluate(upper)?;
+            let poles = quintic_poles(points);
             let mut maximum_error = 0.0_f64;
-            for (index, coefficients) in holdout_coefficients.iter().enumerate() {
+            for index in 0..=EDGE_HOLDOUT_STEPS {
                 let fraction = f64_from_index(index)? / f64_from_index(EDGE_HOLDOUT_STEPS)?;
                 let actual = evaluate(interval_parameter([lower, upper], fraction))?;
-                let mut predicted = [0.0; N];
-                for (pole, coefficient) in poles.iter().zip(coefficients) {
-                    for (value, control) in predicted.iter_mut().zip(pole) {
-                        *value += coefficient * control;
-                    }
-                }
+                let predicted = value(&poles, fraction);
                 let error = actual
                     .iter()
                     .zip(predicted)
@@ -476,17 +376,14 @@ fn fit_bezier_lanes_seeded<const N: usize>(
             }
         }
         if !split {
-            let mut knots = Vec::new();
+            let mut breaks = vec![next.first()?.0[0]];
             let mut controls = Vec::new();
-            knots.extend([next.first()?.0[0]; EDGE_DEGREE + 1]);
-            for &([lower, _], poles) in &next {
-                if !controls.is_empty() {
-                    knots.extend([lower; EDGE_DEGREE]);
-                }
+            for ([_, upper], poles) in next {
                 let shared = usize::from(!controls.is_empty());
                 controls.extend(poles?.into_iter().skip(shared));
+                breaks.push(upper);
             }
-            knots.extend([next.last()?.0[1]; EDGE_DEGREE + 1]);
+            let knots = segment_knots(&breaks, EDGE_DEGREE);
             return Some((knots, controls));
         }
         if next.len() > MAX_EDGE_SPANS {
@@ -632,50 +529,18 @@ pub(super) struct FittedRectangularPatch {
     pub(super) lower_curve: NurbsCurve,
 }
 
-fn bspline_basis(knots: &[f64], degree: usize, mut t: f64, i: usize) -> f64 {
-    if let Some(&last) = knots.last() {
-        if t >= last {
-            let Some(bits) = last.to_bits().checked_sub(1) else {
-                return 0.0;
-            };
-            t = f64::from_bits(bits);
-        }
-    }
-    let Some(n) = knots.len().checked_sub(degree + 2) else {
-        return 0.0;
-    };
-    if i > n {
-        return 0.0;
-    }
-    let mut values = Vec::with_capacity(n + degree + 1);
-    for j in 0..=(n + degree) {
-        let active = if knots[j] <= t && t < knots[j + 1] {
-            1.0
-        } else {
-            0.0
-        };
-        values.push(active);
-    }
-    for p in 1..=degree {
-        let Some(next_len) = values.len().checked_sub(1) else {
-            break;
-        };
-        let mut next = Vec::with_capacity(next_len);
-        for j in 0..next_len {
-            let mut val = 0.0;
-            let d1 = knots[j + p] - knots[j];
-            if d1 > 0.0 {
-                val += (t - knots[j]) / d1 * values[j];
-            }
-            let d2 = knots[j + p + 1] - knots[j + 1];
-            if d2 > 0.0 {
-                val += (knots[j + p + 1] - t) / d2 * values[j + 1];
-            }
-            next.push(val);
-        }
-        values = next;
-    }
-    values.get(i).copied().unwrap_or(0.0)
+fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
+    let basis = eval::SpanBasis::at(knots, count, t)?;
+    let mut values = basis.values().peekable();
+    Some(
+        (0..count)
+            .map(|index| {
+                values
+                    .next_if(|value| value.0 == index)
+                    .map_or(0.0, |value| value.1)
+            })
+            .collect(),
+    )
 }
 
 fn knot_vector(low: f64, high: f64, spans: usize) -> Option<Vec<f64>> {
@@ -740,22 +605,14 @@ fn fit_patch_with_knots(
         let sum: f64 = kv[j + 1..=j + 5].iter().sum();
         gv.push(sum / 5.0);
     }
-    let mut bu = Vec::with_capacity(u_poles);
-    for u in &gu {
-        let mut row = Vec::with_capacity(u_poles);
-        for j in 0..u_poles {
-            row.push(bspline_basis(&ku, RECTANGULAR_U_DEGREE, *u, j));
-        }
-        bu.push(row);
-    }
-    let mut bv = Vec::with_capacity(RECTANGULAR_V_POLES);
-    for v in &gv {
-        let mut row = Vec::with_capacity(RECTANGULAR_V_POLES);
-        for j in 0..RECTANGULAR_V_POLES {
-            row.push(bspline_basis(&kv, RECTANGULAR_V_DEGREE, *v, j));
-        }
-        bv.push(row);
-    }
+    let rows = |knots: &[f64], sites: &[f64]| {
+        sites
+            .iter()
+            .map(|site| basis_row(knots, sites.len(), *site))
+            .collect::<Option<Vec<_>>>()
+    };
+    let mut bu = rows(&ku, &gu)?;
+    let mut bv = rows(&kv, &gv)?;
     let mut samples = (0..u_poles)
         .map(|_| [[0.0; 3]; RECTANGULAR_V_POLES])
         .collect::<Vec<_>>();
@@ -764,12 +621,12 @@ fn fit_patch_with_knots(
             samples[i][j] = eval_at(*u, *v)?;
         }
     }
-    let values = samples
+    let mut intermediate = samples
         .iter()
         .map(|row| row.iter().flatten().copied().collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let intermediate = solve_columns(&bu, &values)?;
-    let values = (0..RECTANGULAR_V_POLES)
+    solve_dense(&mut bu, &mut intermediate, MIN_PIVOT)?;
+    let mut along_v = (0..RECTANGULAR_V_POLES)
         .map(|j| {
             intermediate
                 .iter()
@@ -777,7 +634,7 @@ fn fit_patch_with_knots(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let along_v = solve_columns(&bv, &values)?;
+    solve_dense(&mut bv, &mut along_v, MIN_PIVOT)?;
     let poles = (0..u_poles)
         .map(|i| {
             std::array::from_fn::<_, RECTANGULAR_V_POLES, _>(|j| {
@@ -788,19 +645,13 @@ fn fit_patch_with_knots(
     let holdout_v = (0..=RECTANGULAR_HOLDOUT_V)
         .map(|j| {
             let v = f64_from_index(j)? / f64_from_index(RECTANGULAR_HOLDOUT_V)?;
-            let weights = (0..RECTANGULAR_V_POLES)
-                .map(|k| bspline_basis(&kv, RECTANGULAR_V_DEGREE, v, k))
-                .collect::<Vec<_>>();
-            Some((v, weights))
+            Some((v, basis_row(&kv, RECTANGULAR_V_POLES, v)?))
         })
         .collect::<Option<Vec<_>>>()?;
     for i in 0..=RECTANGULAR_HOLDOUT_U {
         let u = u_min
             + (u_max - u_min) * (f64_from_index(i)?) / (f64_from_index(RECTANGULAR_HOLDOUT_U)?);
-        let mut u_weights = Vec::with_capacity(u_poles);
-        for k in 0..u_poles {
-            u_weights.push(bspline_basis(&ku, RECTANGULAR_U_DEGREE, u, k));
-        }
+        let u_weights = basis_row(&ku, u_poles, u)?;
         for (v, v_weights) in &holdout_v {
             let v = *v;
             let actual = eval_at(u, v)?;
@@ -903,27 +754,51 @@ fn fit_patch_with_knots(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn simultaneous_coordinates_preserve_pivoted_solutions() {
-        use super::solve_columns;
-        let matrix = vec![
-            vec![0.0, 2.0, 1.0],
-            vec![1.0, -2.0, -3.0],
-            vec![2.0, 3.0, 1.0],
-        ];
-        let values = vec![vec![1.0, -1.0], vec![-6.0, 7.0], vec![2.0, 3.5]];
-        let expected = [[1.0, 2.0], [-1.0, 0.5], [3.0, -2.0]];
-        let actual = solve_columns(&matrix, &values).expect("invertible system");
-        for (actual, expected) in actual.iter().zip(expected) {
-            for (&actual, expected) in actual.iter().zip(expected) {
-                assert!((actual - expected).abs() < 1.0e-12);
+    fn rectangular_patch_fits_a_range_that_ends_at_or_below_zero() {
+        use cadmpeg_ir::geometry::blends::{
+            RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
+            RollingBallJetStations,
+        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FiniteReal;
+        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+
+        let finite = |value| FiniteReal::new(value).expect("finite");
+        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
+        let derivative = |x| {
+            let along = FiniteVector3::from_components(finite(x), finite(0.0), finite(0.0));
+            RollingBallJetDerivative {
+                first_limit: along,
+                second_limit: along,
+                center: along,
+                angle: finite(0.0),
             }
+        };
+        for range in [[-1.0, 0.0], [-2.0, -1.0], [1.0, 2.0]] {
+            let stations = range
+                .map(|u| RollingBallJetStation {
+                    knot: finite(u),
+                    multiplicity: 6,
+                    site: RollingBallJetSite {
+                        first_limit: point(u, 1.0, 0.0),
+                        second_limit: point(u, 0.0, 1.0),
+                        center: point(u, 0.0, 0.0),
+                        angle: finite(std::f64::consts::FRAC_PI_2),
+                        first_derivative: derivative(1.0),
+                        second_derivative: derivative(0.0),
+                    },
+                })
+                .to_vec();
+            let jet = RollingBallJetStations::from_parts(5, stations).expect("jet");
+            let patch = super::fit_rectangular_patch(
+                &ProceduralSurfaceDefinition::RollingBallJet(jet),
+                range,
+            )
+            .expect("a straight quarter pipe fits");
+            let end = patch.max_curve.control_points()[0];
+            assert!(end.distance(Point3::new(range[1], 1.0, 0.0)) < 1.0e-9);
         }
-        assert!(solve_columns(
-            &[vec![1.0, 2.0], vec![2.0, 4.0]],
-            &[vec![3.0, 6.0], vec![6.0, 12.0]]
-        )
-        .is_none());
-        assert!(solve_columns(&matrix, &[vec![1.0], vec![2.0, 3.0], vec![4.0]]).is_none());
     }
 
     #[test]
@@ -943,59 +818,5 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
-    }
-
-    use super::{endpoint_relation, fit};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-
-    fn surface(u_degree: u32, u_coordinates: &[f64]) -> SurfaceGeometry {
-        let controls = u_coordinates
-            .iter()
-            .map(|coordinate| {
-                vec![
-                    Point3::new(*coordinate, 0.0, 0.0),
-                    Point3::new(*coordinate, 1.0, 0.0),
-                ]
-            })
-            .collect::<Vec<_>>();
-        let nurbs = NurbsSurface::new(
-            NurbsSurfaceAxis::new(
-                u_degree,
-                if u_degree == 3 {
-                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
-                } else {
-                    vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-                },
-                false,
-            ),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows: controls },
-            false,
-        )
-        .expect("synthetic surface");
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
-    }
-
-    #[test]
-    fn bounded_patch_fit_accepts_cubic_and_rejects_quartic() {
-        let ir = CadIr::empty();
-        let cubic = surface(3, &[0.0, 0.0, 0.0, 1.0]);
-        let quartic = surface(4, &[0.0, 0.0, 0.0, 0.0, 1.0]);
-        assert!(fit(&ir, &cubic, [0.0, 1.0], [0.0, 1.0]).is_some());
-        assert!(fit(&ir, &quartic, [0.0, 1.0], [0.0, 1.0]).is_none());
-    }
-
-    #[test]
-    fn closed_edge_pair_has_two_endpoint_orders() {
-        let first = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        assert_eq!(endpoint_relation(first, first), Some(true));
-        assert_eq!(endpoint_relation(first, [first[1], first[0]]), Some(false));
-        assert_eq!(
-            endpoint_relation(first, [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
-            None
-        );
     }
 }

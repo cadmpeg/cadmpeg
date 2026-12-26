@@ -1,16 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curves, surfaces, pole layouts, and knot invariants.
 
+/// Quadratic circular, hyperbolic and parabolic arcs.
+pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
+mod border;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
 pub mod crossings;
+/// Exact cuts, degree elevation and joins on homogeneous poles.
+pub mod homogeneous;
+/// The test that two splines are one curve.
+pub mod sameness;
+#[doc(hidden)]
+pub mod sides;
+/// The splines of the other solved curves.
+pub mod solved;
+/// Surfaces swept by a profile curve.
+pub mod swept;
 
 pub(super) mod admitted;
 
-use crate::math::Point3;
+use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
@@ -18,6 +31,31 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// The knots of the spline of degree one that has its poles at `parameters`:
+/// the parameters with both ends doubled.
+#[must_use]
+pub fn linear_knots(parameters: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let parameters = parameters.into_iter();
+    let mut knots = Vec::with_capacity(parameters.size_hint().0 + 2);
+    for parameter in parameters {
+        if knots.is_empty() {
+            knots.push(parameter);
+        }
+        knots.push(parameter);
+    }
+    if let Some(&last) = knots.last() {
+        knots.push(last);
+    }
+    knots
+}
+
+/// The [`linear_knots`] of `count` poles at their indexes.
+#[must_use]
+pub fn index_knots(count: usize) -> Vec<f64> {
+    let next = |index: &f64| Some(index + 1.0);
+    linear_knots(std::iter::successors(Some(0.0), next).take(count))
+}
 
 #[inline]
 pub(super) fn is_negative_zero(value: f64) -> bool {
@@ -67,10 +105,6 @@ impl KnotVector {
         &self.0
     }
 
-    /// Reverse the order and negate every value, the knots of the reversed
-    /// parameterization. Negation turns a non-decreasing sequence into a
-    /// non-increasing one, and the reversal restores the order, so the
-    /// result stays admitted.
     pub(super) fn reverse_negated(&mut self) {
         self.0.reverse();
         for knot in &mut self.0 {
@@ -78,17 +112,12 @@ impl KnotVector {
         }
     }
 
-    /// Reverse the order and reflect every value between `start` and `end`,
-    /// the knots of the parameterization `start + end - t`. The knots stay
-    /// unchanged when a reflected value is not finite.
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
         let reflect = |knot: f64| {
             FiniteReal::new(knot)
                 .and_then(|knot| crate::math::reflect_parameter(knot, start, end))
                 .map(FiniteReal::get)
         };
-        // The reflection keeps the order of the values, so all of them are
-        // finite when the outer two are.
         for outer in [self.0.first(), self.0.last()].into_iter().flatten() {
             reflect(*outer)?;
         }
@@ -198,8 +227,6 @@ pub(super) fn admit_knots<K: KnotValue>(knots: K, prefix: &str) -> Result<KnotVe
 }
 
 /// One rational pole in model space: its position and its weight.
-// A source states a raw position; a NURBS store holds the admitted row, whose
-// position is a `FinitePoint3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -215,8 +242,6 @@ pub struct WeightedPole3<P = Point3> {
 /// A rational pole carries its weight in its own row, so a weight list that
 /// does not cover the poles has no spelling, and "the curve is polynomial" has
 /// exactly one spelling.
-// A source states raw positions; a `NurbsCurve` holds the admitted poles,
-// whose positions are `FinitePoint3` values.
 #[derive(
     Debug,
     Clone,
@@ -323,7 +348,6 @@ pub(super) fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
     }
 }
 
-/// Build one row for each pole and weight pair, in order.
 pub(super) fn pair_weights<P, W, T, E>(
     points: Vec<P>,
     weights: Vec<W>,
@@ -337,7 +361,6 @@ pub(super) fn pair_weights<P, W, T, E>(
         .collect()
 }
 
-/// Pair each pole with its weight.
 fn weighted_poles<P, W, E>(
     points: Vec<P>,
     weights: Vec<W>,
@@ -438,7 +461,6 @@ impl<P> NurbsPoles3<P> {
         }
     }
 
-    /// Map every pole position in parameter order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -503,8 +525,6 @@ impl<P: Copy> NurbsPoles3<P> {
 /// let mut grid = NurbsPoleGrid::Polynomial { rows: Vec::new() };
 /// grid.transpose();
 /// ```
-// A source states raw positions; a `NurbsSurface` holds the admitted grid,
-// whose positions are `FinitePoint3` values.
 #[derive(
     Debug,
     Clone,
@@ -654,7 +674,6 @@ impl<P> NurbsPoleGrid<P> {
         }
     }
 
-    /// Map every pole position in grid order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -887,8 +906,6 @@ impl BsplineSurface {
         Ok(())
     }
 }
-/// Admit one B-spline axis: more poles than its degree, the full knot count
-/// for them, and finite non-decreasing knots, refused in that order.
 fn bspline_axis_knots(
     axis: &str,
     knot_field: &str,
@@ -998,7 +1015,6 @@ fn checked_knot_count(field: &str, pole_count: usize, degree: u32) -> Result<usi
     }
 }
 
-/// Check every row width in source order through the caller's work policy.
 fn require_rectangular_grid<T>(field: &str, rows: &[Vec<T>]) -> Result<(), NurbsError> {
     let width = rows.first().map_or(0, Vec::len);
     for row in rows {
@@ -1022,7 +1038,6 @@ fn require_length(field: &str, actual: usize, expected: usize) -> Result<(), Nur
     }
 }
 
-/// A weight lane covers the pole lane it belongs to.
 pub(super) fn require_weight_lane(
     field: &str,
     poles: usize,
@@ -1039,7 +1054,6 @@ pub(super) fn require_weight_lane(
     }
 }
 
-/// Admit one weight a source states, naming its index within its lane.
 pub(crate) fn admit_weight(
     field: &str,
     index: usize,
@@ -1055,7 +1069,6 @@ pub(crate) fn admit_weight(
     })
 }
 
-/// Check the nonzero condition of a weight whose finiteness is already admitted.
 pub(super) fn admit_finite_weight(
     field: &str,
     index: usize,
@@ -1367,6 +1380,32 @@ impl NurbsSurface {
         }
     }
 
+    /// The abscissae of the pole nearest `point`: along each direction, the mean of
+    /// the knots inside the support of the pole. The surface stays close to its
+    /// poles, so they are a start for a nearest-point search.
+    #[must_use]
+    pub fn nearest_pole_parameters(&self, point: Point3) -> Option<Point2> {
+        let mut nearest: Option<(f64, [usize; 2])> = None;
+        for u in 0..self.u_count() {
+            for v in 0..self.v_count() {
+                let distance = self.pole(u, v)?.get().distance(point);
+                if nearest.is_none_or(|(least, _)| distance < least) {
+                    nearest = Some((distance, [u, v]));
+                }
+            }
+        }
+        let [u, v] = nearest?.1;
+        let abscissa = |knots: &[f64], degree: u32, pole: usize| {
+            let inner = knots.get(pole + 1..=pole + usize::try_from(degree).ok()?)?;
+            let mean = inner.iter().sum::<f64>() / f64::from(degree);
+            mean.is_finite().then_some(mean)
+        };
+        Some(Point2::new(
+            abscissa(self.u_knots(), self.u_degree(), u)?,
+            abscissa(self.v_knots(), self.v_degree(), v)?,
+        ))
+    }
+
     /// Rational weight at grid position `(u, v)`, absent when non-rational.
     pub fn weight(&self, u: usize, v: usize) -> Option<NonZeroReal> {
         match &self.inner.poles {
@@ -1444,8 +1483,6 @@ impl NurbsSurface {
     /// Exchange the u and v parameter axes and transpose pole storage.
     /// The natural normal changes sign; `normal_reversed` remains unchanged.
     pub fn transpose_parameter_axes(&mut self) {
-        // Surface admission and every grid mutation preserve nonempty,
-        // rectangular rows. Raw pole grids do not expose this operation.
         fn transpose<T: Copy>(rows: &[Vec<T>], width: usize) -> Vec<Vec<T>> {
             (0..width)
                 .map(|column| rows.iter().map(|row| row[column]).collect())
@@ -1736,6 +1773,16 @@ impl NurbsCurve {
     /// Number of poles.
     pub fn pole_count(&self) -> usize {
         self.inner.poles.count()
+    }
+
+    /// Each pole with its weight, one on a polynomial curve, in parameter
+    /// order.
+    pub fn weighted_poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let poles = self.pole_rows();
+        (0..poles.count()).filter_map(|index| {
+            let weight = poles.weight_at(index).unwrap_or(1.0);
+            Some((poles.point_at(index)?.get(), weight))
+        })
     }
 
     /// Map pole positions in order after every result passes admission.

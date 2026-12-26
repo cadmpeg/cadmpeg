@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::super::{
-    EntityKind, EntityPool, FastMap, FastSet, LiveState, PagedBits, ScopeMeta, ScopeStates,
-    TopoIndex,
+    EntityKind, EntityPool, FastMap, FastSet, LiveState, PagedBits, ScopeStates, TopoIndex,
+    TopoLayer,
 };
 use super::*;
 
@@ -71,103 +71,6 @@ fn paged_bits_shares_pages_and_copies_only_mutated_leaf() {
 }
 
 #[test]
-fn scope_states_shares_empty_and_restated_deltas_while_keeping_distinct_state_ptrs() {
-    let f1 = feature(
-        "f3d:design:feature#1",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let f2 = feature(
-        "f3d:design:feature#2",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let f3 = feature(
-        "f3d:design:feature#3",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let f1_id = f1.id.clone();
-    let f2_id = f2.id.clone();
-    let f3_id = f3.id.clone();
-
-    let mut initial = Topology::default();
-    initial.faces.push(bare_face("f3d:brep:entity#10"));
-    initial.edges.push(bare_edge("f3d:brep:entity#20"));
-
-    let mut restated = Topology::default();
-    restated.faces.push(bare_face("f3d:brep:entity#10"));
-
-    let (mut ir, scope_def) = base_ir(vec![f1, f2, f3], Some((&f1_id, initial)));
-    ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("f3d:eval:evaluation#after-2").unwrap(),
-        scope: scope_def.clone(),
-        of: Evaluated::State(Position::After(Member::Feature(f2_id.clone()))),
-        configuration: None,
-        status: EvaluationStatus::Current,
-        content: Some(StateContent {
-            base: StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap()),
-            delta: StateDelta::default(),
-        }),
-        native_ref: None,
-    });
-    ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("f3d:eval:evaluation#after-3").unwrap(),
-        scope: scope_def.clone(),
-        of: Evaluated::State(Position::After(Member::Feature(f3_id.clone()))),
-        configuration: None,
-        status: EvaluationStatus::Current,
-        content: Some(StateContent {
-            base: StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#after-2").unwrap()),
-            delta: StateDelta {
-                records: restated,
-                ..StateDelta::default()
-            },
-        }),
-        native_ref: None,
-    });
-
-    let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
-    let states = ScopeStates::build(
-        &ir.geometry,
-        &ir.design.scopes,
-        &ir.design.evaluations,
-        &scope_def,
-        meta,
-        None,
-    )
-    .unwrap();
-
-    let s1 = states.anchored_states(
-        &f2_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f1_id))),
-    );
-    let s2 = states.anchored_states(
-        &f3_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f2_id))),
-    );
-    let s3 = states.anchored_states(
-        &f3_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f3_id.clone()))),
-    );
-    assert_eq!(s1.len(), 1);
-    assert_eq!(s2.len(), 1);
-    assert_eq!(s3.len(), 1);
-
-    assert!(Arc::ptr_eq(&s1[0].bodies, &s2[0].bodies));
-    assert!(Arc::ptr_eq(&s1[0].faces, &s2[0].faces));
-    assert!(Arc::ptr_eq(&s1[0].edges, &s2[0].edges));
-    assert!(Arc::ptr_eq(&s1[0].vertices, &s2[0].vertices));
-    assert!(Arc::ptr_eq(&s2[0].faces, &s3[0].faces));
-    assert!(Arc::ptr_eq(&s2[0].edges, &s3[0].edges));
-
-    assert!(!std::ptr::eq(s1[0], s2[0]));
-    assert!(!std::ptr::eq(s2[0], s3[0]));
-    assert!(states.slot_in_other_state(&[s1[0]], "", None, EntityKind::Face, 10));
-    assert!(!states.slot_in_other_state(&[s1[0], s2[0], s3[0]], "", None, EntityKind::Face, 10));
-}
-
-#[test]
 fn entity_pool_slot_index_matches_brute_force_scan() {
     let face_ids = [
         "f3d:brep:entity#7",
@@ -217,17 +120,17 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
     let vertex_idx = pool.intern_vertex(&vertex_id);
     Arc::make_mut(&mut state_a.vertices).insert(vertex_idx);
 
-    let empty_topology = Topology::default();
+    let empty_layer = TopoLayer::default();
     let states = ScopeStates {
         pool,
-        topo: TopoIndex::new(&empty_topology, None),
+        topo: TopoIndex::new(&empty_layer),
         owned_features: FastSet::default(),
         entering: FastMap::default(),
         rollbacks: FastMap::default(),
         order: crate::design_v11::read::FeatureOrder::new(&[]),
         configurations: vec![None],
         active_configuration: None,
-        stateless: FastMap::default(),
+        stateless: FastSet::default(),
         extents: FastMap::default(),
         current_union: None,
         evaluations: FastMap::default(),

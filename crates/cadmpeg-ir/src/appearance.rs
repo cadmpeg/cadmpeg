@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
+use crate::ids::{AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::topology::Color;
@@ -83,6 +83,37 @@ pub struct Appearance {
     pub properties: BTreeMap<NonBlankString, FiniteReal>,
     /// Texture assets connected to shader input slots.
     pub textures: Vec<TextureRef>,
+}
+
+impl Appearance {
+    /// The appearance `id` that states nothing yet.
+    #[must_use]
+    pub fn new(id: AppearanceId) -> Self {
+        Self {
+            id,
+            name: None,
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: None,
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        }
+    }
+
+    /// The appearance `id` of a source that states a color alone, under the
+    /// name `schema` of the source's form of it.
+    #[must_use]
+    pub fn of_color(id: AppearanceId, schema: impl Into<String>, color: Color) -> Self {
+        Self {
+            schema: Some(schema.into()),
+            base_color: Some(color),
+            ..Self::new(id)
+        }
+    }
 }
 
 /// The source identity of one texture asset.
@@ -339,6 +370,31 @@ pub enum AppearanceTarget {
     Unresolved,
 }
 
+impl AppearanceTarget {
+    /// The id of the record the target names, or `None` where it is
+    /// unresolved.
+    #[must_use]
+    pub fn record_id(&self) -> Option<&str> {
+        match self {
+            Self::Body(id) => Some(id.as_str()),
+            Self::Occurrence(id) => Some(id.as_str()),
+            Self::Definition(id) => Some(id.as_str()),
+            Self::Face(id) => Some(id.as_str()),
+            Self::Edge(id) => Some(id.as_str()),
+            Self::Vertex(id) => Some(id.as_str()),
+            Self::Surface(id) => Some(id.as_str()),
+            Self::Curve(id) => Some(id.as_str()),
+            Self::Point(id) => Some(id.as_str()),
+            Self::Tessellation(id)
+            | Self::TriangleGroup {
+                tessellation: id, ..
+            } => Some(id.as_str()),
+            Self::Record { id, .. } => Some(id.as_str()),
+            Self::Unresolved => None,
+        }
+    }
+}
+
 /// How an appearance stated in one definition stands against what the
 /// definitions it places state for the entities under its target.
 #[derive(
@@ -369,7 +425,7 @@ pub enum AppearancePrecedence {
 #[serde(deny_unknown_fields)]
 pub struct AppearanceBinding {
     /// Globally unique deterministic assignment identity.
-    pub id: crate::ids::AppearanceBindingId,
+    pub id: AppearanceBindingId,
     /// The assigned entity, in the placed instance and the state that hold
     /// it.
     pub target: InstanceTarget<AppearanceTarget>,
@@ -411,10 +467,31 @@ pub struct AppearanceBinding {
     pub native_ref: Option<Identity>,
 }
 
+impl AppearanceBinding {
+    /// The assignment `id` of `appearance` to `target` that states nothing
+    /// else.
+    #[must_use]
+    pub fn new(
+        id: AppearanceBindingId,
+        target: impl Into<InstanceTarget<AppearanceTarget>>,
+        appearance: AppearanceId,
+    ) -> Self {
+        Self {
+            id,
+            target: target.into(),
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
 cadmpeg_core::named_optional_field!(deserialize_library_id, String, "library_id");

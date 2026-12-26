@@ -1,0 +1,1 @@
+A FreeCAD Draft object with a stored shape whose class the decoder does not read, such as a text outside a Body, is now a native feature with its scalar properties and the loss `feature.native-kind-retained`. Before, the design did not name it. An operation that links such an object now picks its result.

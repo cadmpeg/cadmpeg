@@ -7,7 +7,7 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::Vector3;
+use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
@@ -48,12 +48,17 @@ pub mod tsplines;
 pub mod variable_blends;
 
 pub mod analytic;
+pub mod isoline;
 pub mod nurbs;
 pub mod parallel;
 pub mod pcurve;
+#[doc(hidden)]
+pub mod periods;
 pub mod placement;
+pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
@@ -108,8 +113,6 @@ pub enum LegacyExtensionFlags {
 }
 
 /// Mutually exclusive pre-revision and revision-gated offset layouts.
-// A source states raw scalars; an `OffsetSurfaceConstruction` holds the
-// admitted extension, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -199,10 +202,10 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedSurface`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
+    pub(crate) fn is_stated(&self) -> bool {
+        !matches!(self.unplaced(), Self::Unknown { record: None })
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -491,10 +494,14 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedCurve`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
+    pub(crate) fn is_stated(&self) -> bool {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        !matches!(geometry, Self::Unknown { record: None })
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -533,6 +540,32 @@ impl SolvedCurveGeometry {
             | Self::Composite { .. }
             | Self::Polyline(_)
             | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// The [closed traversal](Self::closed_traversal_range) of a curve that
+    /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
+    /// placement.
+    #[must_use]
+    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+        match self {
+            Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
+            Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
+            Self::Transformed(placed) => placed.basis().period(),
+            _ => None,
+        }
+    }
+
+    /// The point of a degenerate curve, at any placement.
+    #[must_use]
+    pub fn single_point(&self) -> Option<Point3> {
+        match self {
+            Self::Degenerate(degenerate) => Some(degenerate.point().get()),
+            Self::Transformed(placed) => placed
+                .transform()
+                .apply_point(placed.basis().single_point()?)
+                .map(FinitePoint3::get),
+            _ => None,
         }
     }
 }
@@ -815,6 +848,11 @@ impl CurveGeometry {
         }
     }
 
+    pub(crate) fn read_cache(&self) -> Option<&SolvedCurveGeometry> {
+        self.solved_cache()
+            .filter(|cache| !matches!(cache, SolvedCurveGeometry::Unknown { .. }))
+    }
+
     /// Geometry that evaluates this carrier without following a construction.
     #[must_use]
     pub const fn solved(&self) -> Option<&SolvedCurveGeometry> {
@@ -1062,6 +1100,27 @@ impl ProceduralSurface {
         self.record_bounds
     }
 
+    /// The interval of the surface parameter `u` that maps affinely onto the
+    /// directrix interval of an extrusion or a revolution.
+    ///
+    /// `None` for a construction that states a cache contract: its `u` is the
+    /// directrix parameter, and its record bounds trim the surface.
+    #[must_use]
+    pub fn directrix_carrier_interval(&self) -> Option<[FiniteReal; 2]> {
+        let revision_form = match &self.definition {
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.revision_form(),
+            ProceduralSurfaceDefinition::Revolution(revolution) => revolution.revision_form(),
+            _ => return None,
+        };
+        if revision_form.is_some() || self.definition.legacy_cache().is_some() {
+            return None;
+        }
+        let [Some(start), Some(end), _, _] = self.record_bounds?.finite_values() else {
+            return None;
+        };
+        Some([start, end])
+    }
+
     /// Borrow the neutral construction definition.
     #[must_use]
     pub fn definition(&self) -> &ProceduralSurfaceDefinition {
@@ -1247,12 +1306,10 @@ pub(crate) struct ProceduralCurveRow {
 }
 
 impl ProceduralSurfaceRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(surface: SurfaceId, procedural: &ProceduralSurface) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1262,7 +1319,6 @@ impl ProceduralSurfaceRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (SurfaceId, ProceduralSurface) {
         (
             self.surface,
@@ -1272,12 +1328,10 @@ impl ProceduralSurfaceRow {
 }
 
 impl ProceduralCurveRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(curve: CurveId, procedural: &ProceduralCurve) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1286,7 +1340,6 @@ impl ProceduralCurveRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (CurveId, ProceduralCurve) {
         (
             self.curve,
@@ -1301,7 +1354,6 @@ impl ProceduralCurveRow {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
     crate::topology::IncreasingParameterInterval,

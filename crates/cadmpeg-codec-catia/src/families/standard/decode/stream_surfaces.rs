@@ -26,21 +26,18 @@ use crate::families::b5::graph::surface_copy::{
     surface_copies_from_frames, CopiedBase, SurfaceCopy,
 };
 use crate::families::b5::graph::{
-    closure, collect_object_stream_frames, targeted_geometry_graph_from_frames,
-    targeted_surfaces_from_frames, B5Graph, B5Surface, ObjectFrame,
+    closure, targeted_geometry_graph_from_frames, targeted_surfaces_from_frames, B5Graph, B5Surface,
 };
 use crate::families::b5::transfer::{
     resolved_surface_carrier, resolved_surface_carrier_in_graph, ResolvedExtrusionDirectrix,
     ResolvedExtrusionSupport, ResolvedExtrusionSurface, ResolvedOffsetSupport,
     ResolvedPcurveSurface,
 };
+use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::nurbs::LaneRefusals;
 
 type AdmittedStation = RollingBallJetStation<FiniteReal, FiniteVector3, FinitePoint3>;
 
-/// Add the evidence of the surfaces that `bindings` name in the frames of
-/// `stream`, and answer the geometry graph of those frames. A binding holds the
-/// tag of a face and the object id of its surface.
 pub(super) fn add_bound_surfaces(
     ctx: &DecodeContext<'_>,
     (store, copied): (&mut StandardEvidenceStore, &mut HashSet<u32>),
@@ -109,8 +106,6 @@ pub(super) fn add_bound_surfaces(
     Ok(graph)
 }
 
-/// Add the surfaces that `tags` name and that no one population resolves, from
-/// the records of every object run of `stream`.
 pub(super) fn add_cross_run_surfaces(
     ctx: &DecodeContext<'_>,
     (store, copied): (&mut StandardEvidenceStore, &mut HashSet<u32>),
@@ -129,7 +124,7 @@ pub(super) fn add_cross_run_surfaces(
     let Some(closure) = closure::surface_closure(stream, &open) else {
         return Ok(());
     };
-    let frames = collect_object_stream_frames(&closure.bytes);
+    let frames = object_stream_frames(&closure.bytes).collect::<Vec<_>>();
     add_bound_surfaces(
         ctx,
         (store, copied),
@@ -141,8 +136,6 @@ pub(super) fn add_cross_run_surfaces(
     Ok(())
 }
 
-/// The evidence of one surface object: its construction in the graph, or the
-/// carrier of the graph or of the resolved record.
 fn object_surface_evidence(
     ctx: &DecodeContext<'_>,
     graph: Option<&B5Graph>,
@@ -159,7 +152,8 @@ fn object_surface_evidence(
         return Ok(None);
     };
     let carrier = match graph {
-        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, surface_id, refusal)?,
+        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, surface_id, refusal)?
+            .map(|(carrier, _)| carrier),
         None => None,
     };
     let carrier = match carrier {
@@ -179,10 +173,6 @@ fn object_surface_evidence(
     }))
 }
 
-/// Map the evidence of a base surface to its copy, the surface object
-/// `surface_id`. The copy of an offset is the offset of the copied support by
-/// the scaled distance. Only a base with a solved carrier, a rolling-ball jet,
-/// an extrusion, or an offset of a NURBS surface or an extrusion has a copy.
 fn copied_evidence(
     ctx: &DecodeContext<'_>,
     base: StandardSurfaceEvidence,
@@ -260,9 +250,6 @@ fn copied_evidence(
     Ok(procedure.map(StandardSurfaceEvidence::Procedure))
 }
 
-/// Map an extrusion over a surface curve to its copy, the surface object
-/// `surface_id`. The directrix keeps its parameter, and the sweep distances
-/// scale. The parameter of a line is a length, so a scaled line has no copy.
 fn copied_extrusion(
     ctx: &DecodeContext<'_>,
     extrusion: ResolvedExtrusionSurface,
@@ -364,6 +351,7 @@ fn copied_station(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::plane;
     use std::collections::HashSet;
 
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -439,10 +427,7 @@ mod tests {
 
     #[test]
     fn the_copy_of_an_extrusion_keeps_its_directrix_parameter() {
-        use cadmpeg_ir::geometry::analytic::PlaneSurface;
-        use cadmpeg_ir::geometry::{
-            CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-        };
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::Vector3;
         use cadmpeg_ir::topology::IncreasingParameterInterval;
         use cadmpeg_ir::units::UnitVector3;
@@ -466,9 +451,7 @@ mod tests {
             directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
                 support: ResolvedExtrusionSupport {
                     surface_object_id: 9,
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x).expect("plane"),
-                    )),
+                    surface: plane(Point3::new(0.0, 0.0, 0.0), z, x),
                 },
                 curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)),
             },

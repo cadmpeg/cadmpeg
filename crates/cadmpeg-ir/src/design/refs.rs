@@ -156,6 +156,18 @@ pub enum Member {
     Container(ContainerId),
 }
 
+impl Member {
+    /// The last feature of `members`. A nested container has no state in the
+    /// container that holds it, so a state is named by the feature before it.
+    #[must_use]
+    pub fn last_feature(members: &[Self]) -> Option<&Self> {
+        members
+            .iter()
+            .rev()
+            .find(|member| matches!(member, Self::Feature(_)))
+    }
+}
+
 /// A position in a design container.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -172,6 +184,19 @@ pub enum Position {
     Start(ContainerId),
     /// The position after a member.
     After(Member),
+}
+
+impl Position {
+    /// The position after the first members `before` of the ordered container
+    /// `container`, in its one spelling (§5.3): after the last feature of
+    /// them, else the start of the container.
+    #[must_use]
+    pub fn after_members(container: &ContainerId, before: &[Member]) -> Self {
+        Member::last_feature(before).map_or_else(
+            || Self::Start(container.clone()),
+            |feature| Self::After(feature.clone()),
+        )
+    }
 }
 
 /// What an evaluation evaluates: the state at a position, or a tool body of
@@ -210,3 +235,12 @@ pub struct StateRef {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
+
+/// Where a state holds a record that left the current geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct InState<'s> {
+    /// The state.
+    pub state: &'s StateRef,
+    /// The id of the record there; `None` where it keeps its id.
+    pub id: Option<&'s str>,
+}

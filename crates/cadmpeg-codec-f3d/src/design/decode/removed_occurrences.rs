@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
@@ -15,27 +15,30 @@ use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath}
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
+use super::scopes::derived_instance::relation_carrier;
 use super::scopes::parameter_scope::family::PASTE_TYPE;
 use super::scopes::parameter_scope::{item_tail_flags, ItemForm};
-use crate::bytes::{
-    is_guid_hyphenated, lp_utf16_bounded, lp_utf16_bounded_view_no_control, take_reference,
-    TYPED_LOCAL_REFERENCE_LEN,
-};
 use crate::container::ContainerScan;
+use crate::design::features::tail_flag_assumption_notes;
 use crate::layout::derived_instance_reference::LEN as PLAIN_REFERENCE_LEN;
 use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run as run};
 use crate::loss::F3dLossCode;
 use crate::metastream::{
-    indexed_header_selects, primary_record_frames, serializer_magic, MetaStream,
-    PrimaryRecordFrame, MODERN_SERIALIZER_MAGIC,
+    serializer_magic, MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC,
 };
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::bytes::{
+    lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
+    TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransferSource, OWNER_TYPE};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
+    DesignOccurrenceTransferSource, OWNER_TYPE,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 /// Registered type of a `RemoveInstance` record.
 const REMOVE_INSTANCE_TYPE_GUID: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
@@ -191,6 +194,7 @@ pub(crate) struct Removals {
 
 /// Read each standalone Remove of the Design streams.
 pub(crate) fn decode_removals(
+    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -217,7 +221,7 @@ pub(crate) fn decode_removals(
     }
     let mut stated = StreamScopes::by_stream(scopes, timelines);
     for (entry, meta, magic, removals) in found {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let stream = StreamRemovals {
             bytes: scan.entry_bytes(&entry.name)?,
             meta: &meta,
@@ -226,7 +230,7 @@ pub(crate) fn decode_removals(
             scope: &scope,
             magic,
         };
-        stream.read(&removals, &mut out)?;
+        stream.read(ctx, &removals, &mut out)?;
     }
     Ok(out)
 }
@@ -284,7 +288,7 @@ impl StreamScopes {
     ) -> HashMap<&'a str, Self> {
         let mut out = HashMap::<_, Self>::new();
         for scope in scopes {
-            let Some(stream) = crate::ids::native_stream(&scope.id) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
                 continue;
             };
             let stated = out.entry(stream).or_default();
@@ -316,7 +320,7 @@ impl StreamScopes {
             }
         }
         for timeline in timelines {
-            let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(timeline.id()) else {
                 continue;
             };
             let stated = out.entry(stream).or_default();
@@ -421,16 +425,26 @@ struct RegisteredRecord<'a> {
     owner: u64,
 }
 
-impl StreamRemovals<'_> {
+impl<'a> StreamRemovals<'a> {
     /// Read the records `removals`, which [`remove_records`] gives.
-    fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
-        let frames = primary_record_frames(self.meta, self.bytes.len())?;
-        let starts = frames
+    fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        removals: &BTreeSet<u64>,
+        out: &mut Removals,
+    ) -> Result<(), CodecError> {
+        let index = match RecordIndex::new(self.bytes, self.meta) {
+            Ok(index) => Some(index),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => None,
+        };
+        let starts = index
             .iter()
+            .flat_map(RecordIndex::frames)
             .filter(|frame| removals.contains(&frame.entity_id))
             .map(|frame| (frame.entity_id, frame.start))
             .collect::<HashMap<_, _>>();
-        let records = self.records(&frames);
+        let records = index.map_or_else(HashMap::new, |index| self.records(&index));
         let form = ItemForm::of(self.meta);
         let timelines = self
             .meta
@@ -474,7 +488,7 @@ impl StreamRemovals<'_> {
                     other_prefix,
                 } => {
                     prefix_assumed = other_prefix;
-                    let Some(target) = carrier(&records, relation, form, stored.owner) else {
+                    let Some(target) = carrier(ctx, &records, relation, form, stored.owner)? else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
@@ -491,7 +505,7 @@ impl StreamRemovals<'_> {
                     continue;
                 }
             }
-            for note in state.assumption_notes(&record.to_string()) {
+            for note in tail_flag_assumption_notes(&state, &record.to_string(), false) {
                 out.assumed.push(record.placed(note), Reason::TailAssumed);
             }
             let Some(target) = target else {
@@ -540,10 +554,7 @@ impl StreamRemovals<'_> {
     /// The Remove and relation records of the stream by kind and entity id. A record
     /// that two rows register, whose header selects another row, or whose
     /// paired header names no owner collection, is absent.
-    fn records(
-        &self,
-        frames: &[PrimaryRecordFrame],
-    ) -> HashMap<(RecordKind, u64), RegisteredRecord<'_>> {
+    fn records(&self, index: &RecordIndex<'a>) -> HashMap<(RecordKind, u64), RegisteredRecord<'a>> {
         let mut row_of = HashMap::new();
         for (ordinal, row) in self.meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
@@ -554,60 +565,70 @@ impl StreamRemovals<'_> {
             }
         }
         let mut out = HashMap::new();
-        for frame in frames {
-            let Some(ordinal) = row_of.get(&frame.entity_id).copied().flatten() else {
+        for frame in index.frames() {
+            let entity = frame.entity_id;
+            let Some(row) = row_of.get(&entity).copied().flatten() else {
                 continue;
             };
-            let Some(kind) = RecordKind::of(&self.meta.types[ordinal]) else {
+            let Some(kind) = RecordKind::of(&self.meta.types[row]) else {
                 continue;
             };
-            let record = self
-                .bytes
-                .get(frame.start..frame.member_end)
-                .filter(|members| indexed_header_selects(members, ordinal, frame.entity_id))
-                .and_then(|members| {
-                    let (owner, inline) = super::scopes::component_context::paired_owner_reference(
-                        self.bytes.get(..frame.end)?,
-                        frame.member_end,
-                        u32::try_from(frame.entity_id).ok()?,
-                    )?;
-                    if inline.is_some_and(|guid| !guid.eq_ignore_ascii_case(OWNER_TYPE)) {
-                        return None;
-                    }
-                    let owner_row = row_of.get(&owner).copied().flatten()?;
-                    self.meta.types[owner_row]
+            let Some(record) = index.record(entity, row) else {
+                continue;
+            };
+            let owner = self.owner(&record.frame).filter(|owner| {
+                row_of.get(owner).copied().flatten().is_some_and(|row| {
+                    self.meta.types[row]
                         .type_guid
                         .as_str()
                         .eq_ignore_ascii_case(OWNER_TYPE)
-                        .then_some(RegisteredRecord {
-                            members,
-                            version: self.meta.types[ordinal].version,
-                            owner,
-                        })
-                });
-            if let Some(record) = record {
-                out.insert((kind, frame.entity_id), record);
+                })
+            });
+            if let Some(owner) = owner {
+                out.insert(
+                    (kind, entity),
+                    RegisteredRecord {
+                        members: record.members,
+                        version: record.design_type.version,
+                        owner,
+                    },
+                );
             }
         }
         out
+    }
+
+    /// The owner collection that the paired header of `frame` names.
+    fn owner(&self, frame: &PrimaryRecordFrame) -> Option<u64> {
+        let (owner, inline) = super::scopes::component_context::paired_owner_reference(
+            self.bytes.get(..frame.end)?,
+            frame.member_end,
+            u32::try_from(frame.entity_id).ok()?,
+        )?;
+        inline
+            .is_none_or(|guid| guid.eq_ignore_ascii_case(OWNER_TYPE))
+            .then_some(owner)
     }
 }
 
 /// The placement carrier that the relation `index` names. The relation has
 /// the owner collection `owner` of its Remove.
 fn carrier(
+    ctx: &DecodeContext<'_>,
     records: &HashMap<(RecordKind, u64), RegisteredRecord<'_>>,
     index: u64,
     form: ItemForm,
     owner: u64,
-) -> Option<u32> {
-    let relation = records
+) -> Result<Option<u32>, CodecError> {
+    let Some(relation) = records
         .get(&(RecordKind::Relation, index))
-        .filter(|record| record.owner == owner)?;
-    let (carrier, guid) =
-        super::scopes::derived_instance::relation_carrier(relation.members, form)?;
-    guid.is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
-        .then(|| u32::try_from(carrier).ok())?
+        .filter(|record| record.owner == owner)
+    else {
+        return Ok(None);
+    };
+    Ok(relation_carrier(ctx, relation.members, form)?
+        .filter(|carrier| carrier.matches_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
+        .and_then(|carrier| u32::try_from(carrier.target).ok()))
 }
 
 /// The effect of a `RemoveInstance` record on the current design state.
@@ -636,10 +657,10 @@ enum Removal {
 fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
-        let (key, zeros_at) = lp_utf16_bounded(record, key_at, 36..=36)?;
+        let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36)?;
         let history_at = zeros_at.checked_add(KEY_ZEROS)?;
         let kind_at = history_at.checked_add(run::KIND_LENGTH - run::HISTORY_STATE)?;
-        if !is_guid_hyphenated(&key) || record.get(zeros_at..history_at)? != [0; KEY_ZEROS] {
+        if !key.is_guid_hyphenated() || record.get(zeros_at..history_at)? != [0; KEY_ZEROS] {
             return None;
         }
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=64)?;
@@ -649,7 +670,7 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
     if keys.next().is_some() {
         return None;
     }
-    if key != NULL_KEY {
+    if !key.chars().eq(NULL_KEY.chars()) {
         return Some(Removal::Moved);
     }
     let form = form?;

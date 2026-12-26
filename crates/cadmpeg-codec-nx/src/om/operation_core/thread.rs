@@ -78,14 +78,7 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
         }
         _ => return None,
     }
-    r.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\0\0")?;
+    r.inherited_prefix([0, 0])?;
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x02\x01")?;
@@ -98,9 +91,6 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
         b"\x03\0\x01" => r.fixed(b"\0\0\0")?,
         _ => return None,
     }
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, endpoint])
+    r.record_end()?;
+    Some([owner, endpoint])
 }

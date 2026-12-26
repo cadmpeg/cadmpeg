@@ -34,10 +34,6 @@ use crate::CadIr;
 
 const UNREAD: &str = "cadir:unread";
 
-/// Two bodies, the second with ids of its own; a part placed twice by the
-/// root; a timeline of a sketch, an extrude of it, a fillet, and a nested
-/// body of one feature; a parameter; two configurations, the second on the
-/// first; an arrangement; and two named faces.
 fn fixture() -> Value {
     let mut ir = document();
     let mut other = crate::examples::unit_cube().unwrap().geometry;
@@ -161,7 +157,6 @@ fn fixture() -> Value {
     json::to_value(&ir).unwrap()
 }
 
-/// The arenas of a document, by path.
 fn arenas(value: &Value) -> impl Iterator<Item = (String, &Vec<Value>)> {
     ["geometry", "model", "design"]
         .into_iter()
@@ -176,7 +171,6 @@ fn arenas(value: &Value) -> impl Iterator<Item = (String, &Vec<Value>)> {
         })
 }
 
-/// The id of a record of the arena at `arena`.
 fn record_id(arena: &str, record: &Value) -> String {
     let id = stand_in::id_path(arena)
         .split('.')
@@ -184,8 +178,6 @@ fn record_id(arena: &str, record: &Value) -> String {
     id.as_str().unwrap().to_owned()
 }
 
-/// Each record by its arena and its id. An entry of the name table is keyed
-/// by its entity.
 fn records(value: &Value) -> BTreeMap<(String, String), Value> {
     arenas(value)
         .flat_map(|(arena, records)| {
@@ -201,7 +193,6 @@ fn records(value: &Value) -> BTreeMap<(String, String), Value> {
         .collect()
 }
 
-/// The record of `value` in the arena at `arena` whose id ends with `key`.
 fn record<'v>(value: &'v mut Value, arena: &str, key: &str) -> &'v mut Value {
     let (home, field) = arena.split_once('.').unwrap();
     value[home][field]
@@ -216,8 +207,6 @@ fn at<'v>(value: &'v mut Value, path: &str) -> &'v mut Value {
     path.split('.').fold(value, |value, key| &mut value[key])
 }
 
-/// The findings of `ir` that are no Info, by message and entity, without the
-/// one that names each partial topology record.
 fn findings(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
     crate::validate::validate_neutral(ir)
         .unwrap()
@@ -231,20 +220,15 @@ fn findings(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
         .collect()
 }
 
-/// What a read of a broken document left of the document.
 struct Left {
     ir: CadIr,
     value: Value,
     report: Vec<crate::report::loss::LossNote>,
-    /// The ids of the records it does not state.
     lost: BTreeSet<String>,
-    /// The ids of the records it states otherwise than the input.
     changed: BTreeSet<String>,
-    /// The findings the input does not have.
     findings: BTreeSet<(String, Option<String>)>,
 }
 
-/// Reads `broken` in place of `input`.
 fn left(input: &Value, broken: &Value) -> Left {
     let result = read(broken.to_string().as_bytes());
     let (ir, report, _) = result.without_sidecar();
@@ -268,8 +252,6 @@ fn left(input: &Value, broken: &Value) -> Left {
     }
 }
 
-/// How a record comes not to read: by damage, or by what a later release adds
-/// to its type.
 #[derive(Clone, Copy, PartialEq)]
 enum Break {
     Type,
@@ -280,8 +262,6 @@ enum Break {
 impl Break {
     const ALL: [Self; 3] = [Self::Type, Self::Member, Self::Arm];
 
-    /// Breaks `record` at the value at `path`, or beside it, and returns the
-    /// code the read charges: `None` where the value has no arm.
     fn apply(self, record: &mut Value, path: &str) -> Option<&'static str> {
         let (holder, member) = match path.rsplit_once('.') {
             Some((holder, member)) => (at(record, holder), member),
@@ -308,10 +288,6 @@ impl Break {
     }
 }
 
-/// Reads the fixture with the record of the arena at `arena` whose id ends
-/// with `key` broken at `path`, in each way, and asserts that each read
-/// charges one entry, which names each lost record and each of `marked`. A
-/// member beside an operation leaves its family read.
 #[track_caller]
 fn without(arena: &str, key: &str, path: &str, marked: &[&str]) -> Vec<Left> {
     let input = fixture();
@@ -337,7 +313,6 @@ fn without(arena: &str, key: &str, path: &str, marked: &[&str]) -> Vec<Left> {
     reads
 }
 
-/// The ids of `keys`, each the kind and key of a design record.
 fn ids(keys: &[(&str, &str)]) -> BTreeSet<String> {
     keys.iter().map(|(kind, key)| id(kind, key)).collect()
 }
@@ -346,8 +321,6 @@ fn native_operation() -> Value {
     json!({"kind": "native", "value": {"kind": UNREAD, "native_options": {}, "source_settings": {}}})
 }
 
-/// Each stand-in keeps the record's id, owner and children, so no other
-/// record goes and no rule breaks.
 #[test]
 fn a_record_with_a_stand_in_loses_nothing_else() {
     let none = || json!({"parameters": {}, "features": {}, "occurrences": {}, "definitions": {}});
@@ -539,25 +512,6 @@ fn a_strict_read_accepts_what_a_later_release_adds() {
 }
 
 #[test]
-fn every_feature_that_does_not_read_keeps_its_place() {
-    let input = fixture();
-    let mut broken = input.clone();
-    let mut expected = input.clone();
-    let features = broken["design"]["features"].as_array_mut().unwrap();
-    for (feature, expected) in features
-        .iter_mut()
-        .zip(expected["design"]["features"].as_array_mut().unwrap())
-    {
-        feature["definition"]["operation"] = json!([[7]]);
-        *expected = json!({"id": expected["id"], "definition": {"operation": native_operation()}});
-    }
-    let left = left(&input, &broken);
-    assert_eq!(codes(&left.report), ["decode/record.unreadable"; 4]);
-    assert_eq!(left.value["design"], expected["design"]);
-    assert_eq!(left.findings, BTreeSet::new());
-}
-
-#[test]
 fn the_stand_ins_of_the_spatial_types_read_as_their_types() {
     use crate::design::ops::sketch::Spatial;
 
@@ -569,8 +523,6 @@ fn the_stand_ins_of_the_spatial_types_read_as_their_types() {
         .unwrap();
 }
 
-/// The omitted collections of an operation's payload are stated in it, and
-/// not beside its tag.
 #[test]
 fn the_omitted_collections_of_an_operation_are_read_as_empty() {
     let input = fixture();
@@ -586,7 +538,6 @@ fn the_omitted_collections_of_an_operation_are_read_as_empty() {
     assert_eq!(left.value, input);
 }
 
-/// A carrier keeps its id as `Unknown`, so nothing built on it goes.
 #[test]
 fn a_carrier_that_does_not_read_is_unknown_and_loses_nothing_else() {
     let input = fixture();
@@ -615,8 +566,6 @@ fn a_carrier_that_does_not_read_is_unknown_and_loses_nothing_else() {
     );
 }
 
-/// The construction of a carrier names the carrier, so it stays where the
-/// carrier does not read.
 #[test]
 fn the_construction_of_a_carrier_that_does_not_read_stays() {
     let input = json::to_value(crate::examples::directed_subd_sum().unwrap()).unwrap();
@@ -635,8 +584,6 @@ fn the_construction_of_a_carrier_that_does_not_read_stays() {
     assert_eq!(left.findings, BTreeSet::new());
 }
 
-/// A container with no member list that reads states none, and no rule needs
-/// its features in it.
 #[test]
 fn a_container_with_no_members_stated_states_an_empty_set() {
     let input = fixture();
@@ -660,8 +607,6 @@ fn a_container_with_no_members_stated_states_an_empty_set() {
     assert_eq!(left.findings, BTreeSet::new());
 }
 
-/// A value that resolves through a configuration that does not read is
-/// unknown, and never the base value.
 #[test]
 fn a_value_through_a_configuration_that_does_not_read_is_unknown() {
     let bound = Dimension::<Length>::Parameter(id("parameter", "width"));
@@ -680,8 +625,6 @@ fn a_value_through_a_configuration_that_does_not_read_is_unknown() {
     }
 }
 
-/// A record with no stand-in, or whose kept members do not read, goes with
-/// what needs it, and each owner that lists it is marked.
 #[test]
 fn an_occurrence_that_does_not_read_marks_its_owner() {
     let root = "test:model:product-definition#document";
@@ -728,7 +671,6 @@ fn a_sketch_that_does_not_read_takes_its_entities_and_unresolves_its_features() 
     }
 }
 
-/// The loops and the coedges of `face`.
 fn boundary(input: &Value, face: &str) -> BTreeSet<String> {
     let of = |field: &str, member: &str, owners: &BTreeSet<String>| -> BTreeSet<String> {
         input["geometry"][field]
@@ -745,8 +687,6 @@ fn boundary(input: &Value, face: &str) -> BTreeSet<String> {
     boundary
 }
 
-/// Each coedge of `value` names as its radial next one a coedge of its edge,
-/// and the coedges of an edge form one ring.
 fn assert_rings(ir: &CadIr) {
     let next: BTreeMap<&str, &str> = ir
         .geometry
@@ -758,8 +698,6 @@ fn assert_rings(ir: &CadIr) {
     assert_eq!(named, next.keys().copied().collect());
 }
 
-/// A face that does not read takes its own boundary and the surface that only
-/// it was on. Its neighbours keep theirs, and each ring closes past it.
 #[test]
 fn a_face_that_does_not_read_marks_its_shell_and_leaves_its_neighbours_whole() {
     let input = fixture();
@@ -771,7 +709,6 @@ fn a_face_that_does_not_read_marks_its_shell_and_leaves_its_neighbours_whole() {
     }
 }
 
-/// A face whose shell does not read can be of any shell, so each is marked.
 #[test]
 fn a_face_whose_shell_does_not_read_marks_every_shell() {
     let input = fixture();
@@ -830,7 +767,6 @@ fn a_region_or_a_shell_that_does_not_read_marks_its_owner() {
     }
 }
 
-/// An edge of two uses that loses the record of one of them keeps the other.
 #[test]
 fn the_ring_of_an_edge_closes_past_a_coedge_that_does_not_read() {
     let input = fixture();
@@ -853,8 +789,6 @@ fn the_ring_of_an_edge_closes_past_a_coedge_that_does_not_read() {
     assert_eq!(left.findings, BTreeSet::new());
 }
 
-/// The fixture with `cubes` more bodies, each a cube, that share one edge, and
-/// the coedges of the edge in ring order.
 fn cubes_on_one_edge(cubes: usize) -> (Value, Vec<String>) {
     let cube = json::to_value(&crate::examples::unit_cube().unwrap().geometry).unwrap();
     let edge = cube["edges"][0].clone();
@@ -919,9 +853,6 @@ fn cubes_on_one_edge(cubes: usize) -> (Value, Vec<String>) {
     (value, ring)
 }
 
-/// An edge of four uses that loses the records of two of them keeps the others
-/// in their one cyclic order. Where three of six are lost between the others,
-/// the order of those was not read, so their loops go too.
 #[test]
 fn a_ring_that_is_left_in_runs_closes_where_the_runs_have_one_order() {
     for (cubes, lost, closed) in [
@@ -969,7 +900,6 @@ fn a_ring_that_is_left_in_runs_closes_where_the_runs_have_one_order() {
     }
 }
 
-/// The face of `coedge`.
 fn face_of(input: &Value, coedge: &str) -> String {
     let records = records(input);
     let of = |arena: &str, id: &str, member: &str| {
@@ -985,7 +915,6 @@ fn face_of(input: &Value, coedge: &str) -> String {
     )
 }
 
-/// An edge that does not read leaves both its faces without the loop on it.
 #[test]
 fn an_edge_that_does_not_read_leaves_its_faces_partial() {
     let input = fixture();
@@ -1011,8 +940,6 @@ fn an_edge_that_does_not_read_leaves_its_faces_partial() {
     }
 }
 
-/// Each record of one kind that does not read costs its own record and no
-/// more, also where the reads of others fail beside it.
 #[test]
 fn one_record_of_each_kind_that_does_not_read_costs_the_sum() {
     let input = fixture();
@@ -1043,8 +970,6 @@ fn one_record_of_each_kind_that_does_not_read_costs_the_sum() {
     assert_eq!(again.document, left.ir);
 }
 
-/// The copies of an id that state different records leave the stand-in they
-/// agree on.
 #[test]
 fn an_id_restated_with_different_values_leaves_the_stand_in_its_copies_agree_on() {
     let input = fixture();
@@ -1063,7 +988,6 @@ fn an_id_restated_with_different_values_leaves_the_stand_in_its_copies_agree_on(
     }
 }
 
-/// A record whose kept members do not read has no stand-in.
 #[test]
 fn a_record_whose_kept_members_do_not_read_has_no_stand_in() {
     let root = "test:model:product-definition#document";

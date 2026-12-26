@@ -19,10 +19,8 @@ use cadmpeg_ir::topology::{
 use cadmpeg_test_support::model::{id, push_vertex};
 use cadmpeg_test_support::solids::closed_edge;
 
-/// A coedge of a face's loop: its key, its edge and its sense.
 type Use = (String, String, Sense);
 
-/// [`revolved_about`] `+z`, with `r` along `+x`.
 pub(super) fn revolved(corners: &[(f64, f64)]) -> CadIr {
     revolved_about(
         corners,
@@ -31,13 +29,6 @@ pub(super) fn revolved(corners: &[(f64, f64)]) -> CadIr {
     )
 }
 
-/// The solid that the closed polygon `corners` of `(r, z)` points, in mm and
-/// counterclockwise in the half-plane `r ≥ 0`, sweeps in a full turn about
-/// the unit `axis` through the origin, `z` measured along `axis` and `r`
-/// along the unit `reference` across it. Each side with both ends on the
-/// axis makes no face; a side of constant `z` makes a plane, a side of
-/// constant `r` a cylinder with a seam at angle 0. A corner off the axis
-/// makes a circle edge.
 pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: Vector3) -> CadIr {
     let place = |r: f64, z: f64| {
         Point3::new(
@@ -65,7 +56,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         });
         ir.geometry.edges.push(closed_edge(&key, &key, &key));
     }
-    // Each face with its loops, each loop a ring of coedge uses.
     let mut faces: Vec<(String, Sense, Vec<Vec<Use>>)> = Vec::new();
     for at in 0..count {
         let next = (at + 1) % count;
@@ -75,8 +65,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             continue;
         }
         if (za - zb).abs() <= f64::EPSILON {
-            // Outward normal (dz, -dr) of the counterclockwise polygon:
-            // `-z` where r grows, `+z` where it shrinks.
             let up = rb < ra;
             ir.geometry.surfaces.push(Surface {
                 id: id(SurfaceId::mint, "surface", &face),
@@ -155,7 +143,6 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             faces.push((face, sense, vec![ring]));
         }
     }
-    // The plane coedge on a circle runs against the cylinder coedge on it.
     let mut uses = std::collections::HashMap::<String, Vec<(String, Sense)>>::new();
     for (face, _, loops) in &faces {
         for ring in loops {
@@ -265,8 +252,6 @@ fn face_is_plane(ir: &CadIr, face: &str) -> bool {
     })
 }
 
-/// A body of one face on each of `surfaces`, with no edges: enough for the
-/// face rows of the plan, which read the faces' surfaces alone.
 pub(super) fn faces_only(surfaces: Vec<SolvedSurfaceGeometry>) -> CadIr {
     let mut ir = revolved(&[(2.0, 0.0), (4.0, 0.0), (4.0, 6.0), (2.0, 6.0)]);
     ir.geometry.coedges.clear();

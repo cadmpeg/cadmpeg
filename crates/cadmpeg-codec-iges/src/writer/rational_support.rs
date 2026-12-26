@@ -4,25 +4,26 @@
 
 use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists, visit_pole_uses};
 use super::degrade::{naming, Unwritten};
-use super::exact::nurbs_form;
 use super::same_range;
 use super::{edge_span, flatten_curve, solved_curve, TopologyIndex};
-use crate::entities::curve_conversion::{elliptical_arc_nurbs, ANGULAR_TOLERANCE};
+use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::{ring_band, LoopWalk, RingBand};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{Face, LoopBoundary, LoopRing, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
@@ -30,23 +31,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// The largest degree `|p| + |q|` of the exact image of a parameter line of
-/// slope `p / q` on a sphere or torus that the writer states.
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
+
+const ONE_HEIGHT: f64 = 1e-9 * TAU;
 
 /// The number of times the writer halves a piece of a rational image whose
 /// Bernstein weights are not all positive.
 const RATIONAL_PIECE_SPLITS: u32 = 8;
 
-/// The document with each cylinder, cone, sphere or torus face support
-/// restated as the rational B-spline surface that equals it over a domain
-/// that holds its faces, and the parameter curves of those faces restated
-/// on it. A face whose parameter curves are not all exact on the restated
-/// support keeps its model-space boundary: its parameter curves are removed
-/// and each is charged `writer.pcurve-omitted`. Only the supports that
-/// `admit` names are restated. Fails naming a face that no restated domain
-/// holds. The seam cuts name where a loop of a face passes the end of the
-/// turn that holds the face.
 pub(super) fn rational_analytic_supports<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -59,7 +51,7 @@ pub(super) fn rational_analytic_supports<'ir>(
         .filter(|surface| admit(surface.id.as_str()))
         .filter_map(|surface| match &surface.geometry {
             SurfaceGeometry::Solved(geometry) => {
-                Some((surface.id.as_str(), Revolved::of(geometry)?))
+                Some((surface.id.as_str(), RevolvedForm::of(geometry)?))
             }
             SurfaceGeometry::Procedural { .. } => None,
         })
@@ -143,23 +135,16 @@ pub(super) fn rational_analytic_supports<'ir>(
     Ok((Cow::Owned(restated), losses, cuts))
 }
 
-/// An end of a parameter curve in the direction of its parameter.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum CurveEnd {
     Start,
     End,
 }
 
-/// The ends of parameter curves where a loop of a face on a restated support
-/// passes the end of the turn that holds the face: the end and the start of
-/// the two pieces of a curve cut there, and the ends of two curves that meet
-/// there. Each pair is in sorted order.
 #[derive(Default)]
 pub(super) struct SeamCuts(BTreeSet<[(String, CurveEnd); 2]>);
 
 impl SeamCuts {
-    /// Whether a loop passes the end of its turn where the end `first` of
-    /// one parameter curve meets the end `second` of the next.
     pub(super) fn cut_between(&self, first: (&str, CurveEnd), second: (&str, CurveEnd)) -> bool {
         let mut pair = [first, second].map(|(id, end)| (id.to_owned(), end));
         pair.sort();
@@ -167,9 +152,6 @@ impl SeamCuts {
     }
 }
 
-/// Removes the parameter curve uses of each face in `faces`, and each
-/// parameter curve record that no use then references, with one
-/// `writer.pcurve-omitted` note per removed record.
 fn model_space_boundaries(ir: &mut CadIr, faces: &[ModelSpaceFace]) -> Vec<LossNote> {
     let owners = faces
         .iter()
@@ -239,7 +221,6 @@ fn model_space_boundaries(ir: &mut CadIr, faces: &[ModelSpaceFace]) -> Vec<LossN
     notes
 }
 
-/// The finite start and end points of each bounded parameter curve.
 fn pcurve_ends<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -264,220 +245,91 @@ fn pcurve_ends<'ir>(
     Ok(ends)
 }
 
-/// An analytic surface as `O + ρ(v)(cos u X + k sin u Y) + h(v) Z`.
-pub(super) struct Revolved {
-    origin: Point3,
-    x_axis: Vector3,
-    y_axis: Vector3,
-    pub(super) z_axis: Vector3,
-    profile: Profile,
+pub(super) fn v_periodic(form: &RevolvedForm) -> bool {
+    matches!(form.profile, RevolvedProfile::Circular { offset, .. } if offset != 0.0)
 }
 
-enum Profile {
-    /// `ρ(v) = radius + slope v`, `h(v) = v`, with `k = ratio`.
-    Ruled { radius: f64, slope: f64, ratio: f64 },
-    /// `ρ(v) = offset + radius cos v`, `h(v) = radius sin v`, with `k = 1`.
-    Circular { offset: f64, radius: f64 },
-}
-
-impl Revolved {
-    pub(super) fn of(geometry: &SolvedSurfaceGeometry) -> Option<Self> {
-        let (origin, frame, profile) = match geometry {
-            SolvedSurfaceGeometry::Cylinder(cylinder) => (
-                cylinder.origin(),
-                cylinder.frame(),
-                Profile::Ruled {
-                    radius: cylinder.radius().get(),
-                    slope: 0.0,
-                    ratio: 1.0,
-                },
-            ),
-            SolvedSurfaceGeometry::Cone(cone) => (
-                cone.origin(),
-                cone.frame(),
-                Profile::Ruled {
-                    radius: cone.radius().get(),
-                    slope: cone.half_angle().get().portable_tan(),
-                    ratio: cone.ratio().get(),
-                },
-            ),
-            SolvedSurfaceGeometry::Sphere(sphere) => (
-                sphere.center(),
-                sphere.frame(),
-                Profile::Circular {
-                    offset: 0.0,
-                    radius: sphere.radius().get(),
-                },
-            ),
-            // A reversed parameter frame places the point at azimuth `u + π`
-            // and latitude `π − v`, which is the point at `(u, v)` of the
-            // profile circle centred at the negated major radius.
-            SolvedSurfaceGeometry::Torus(torus) => (
-                torus.center(),
-                torus.frame(),
-                Profile::Circular {
-                    offset: if torus.parameter_frame_reversed() {
-                        -torus.major_radius().get()
-                    } else {
-                        torus.major_radius().get()
-                    },
-                    radius: torus.minor_radius().get(),
-                },
-            ),
+pub(super) fn face_sides(
+    form: &RevolvedForm,
+    sense: Sense,
+    loops: &[LoopSpan],
+) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
+    let orientation = if sense == Sense::Reversed { -1.0 } else { 1.0 };
+    let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
+    for (position, span) in loops.iter().enumerate() {
+        let (axis, side) = match span.winding {
+            [0, 0] => continue,
+            [turn, 0] => (1, f64::from(turn) * orientation),
+            [0, turn] => (0, -f64::from(turn) * orientation),
             _ => return None,
         };
-        let z_axis = *frame.axis().as_raw();
-        let x_axis = *frame.reference().as_raw();
-        Some(Self {
-            origin: origin.get(),
-            x_axis,
-            y_axis: z_axis.cross(x_axis),
-            z_axis,
-            profile,
-        })
-    }
-
-    /// The parameters of `point` on the surface, with the azimuth in
-    /// `(-π, π]`. Absent on the axis.
-    pub(super) fn parameters(&self, point: Point3) -> Option<Point2> {
-        let offset = Vector3::new(
-            point.x - self.origin.x,
-            point.y - self.origin.y,
-            point.z - self.origin.z,
-        );
-        let (x, y, h) = (
-            offset.dot(self.x_axis),
-            offset.dot(self.y_axis),
-            offset.dot(self.z_axis),
-        );
-        match self.profile {
-            Profile::Ruled {
-                radius,
-                slope,
-                ratio,
-            } => {
-                let rho = slope.mul_add(h, radius);
-                (rho != 0.0).then(|| Point2::new((y / (ratio * rho)).atan2(x / rho), h))
-            }
-            Profile::Circular { offset, radius } => {
-                let rho = x.hypot(y);
-                // A negative offset holds the profile circle on the far side
-                // of the axis from the azimuth direction.
-                let (u, rho) = if offset < 0.0 {
-                    ((-y).atan2(-x), -rho)
-                } else {
-                    (y.atan2(x), rho)
-                };
-                (rho != 0.0).then(|| Point2::new(u, (h / radius).atan2((rho - offset) / radius)))
-            }
+        let (lowers, uppers) = &mut sides[axis];
+        if side > 0.0 {
+            lowers.push(position);
+        } else {
+            uppers.push(position);
         }
     }
-
-    /// Whether the second parameter is an angle, which a torus states.
-    pub(super) fn v_periodic(&self) -> bool {
-        matches!(self.profile, Profile::Circular { offset, .. } if offset != 0.0)
-    }
-
-    /// The sign of `S_u × S_v` along the outward normal where `ρ > 0`.
-    pub(super) fn orientation(&self) -> f64 {
-        match self.profile {
-            Profile::Ruled { ratio, .. } => ratio.signum(),
-            Profile::Circular { offset, .. } => {
-                if offset < 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                }
-            }
-        }
-    }
-
-    /// The face side of each loop in `loops` that winds once around the
-    /// support, as the whole periods each loop moves by so that the upper
-    /// loop on a periodic parameter lies above the lower one, and the
-    /// parameter values the domain must reach past the loops: a pole or apex
-    /// that bounds the face, or one period past a lone loop on a periodic
-    /// parameter. None where the loops do not bound one face on the support.
-    pub(super) fn face_sides(
-        &self,
-        sense: Sense,
-        loops: &[LoopSpan],
-    ) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
-        let orientation = self.orientation() * if sense == Sense::Reversed { -1.0 } else { 1.0 };
-        let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
-        for (position, span) in loops.iter().enumerate() {
-            let (axis, side) = match span.winding {
-                [0, 0] => continue,
-                [turn, 0] => (1, f64::from(turn) * orientation),
-                [0, turn] => (0, -f64::from(turn) * orientation),
-                _ => return None,
-            };
-            let (lowers, uppers) = &mut sides[axis];
-            if side > 0.0 {
-                lowers.push(position);
-            } else {
-                uppers.push(position);
-            }
-        }
-        let mut shifts = vec![Point2::new(0.0, 0.0); loops.len()];
-        let mut reach: [Vec<f64>; 2] = Default::default();
-        for (axis, (lowers, uppers)) in sides.into_iter().enumerate() {
-            let periodic = axis == 0 || self.v_periodic();
-            let poles = if periodic { Vec::new() } else { self.poles() };
-            match (lowers.as_slice(), uppers.as_slice()) {
-                ([], []) => {}
-                ([lower], [upper]) => {
-                    let [_, low] = loops[*lower].extent[axis];
-                    let [high, _] = loops[*upper].extent[axis];
-                    if periodic {
-                        let gap = high - low;
-                        let moved = gap - TAU * ((gap / TAU).ceil() - 1.0);
-                        let shift = moved - gap;
-                        let shifted = &mut shifts[*upper];
-                        if axis == 0 {
-                            shifted.u += shift;
-                        } else {
-                            shifted.v += shift;
-                        }
-                    } else if high <= low {
+    let mut shifts = vec![Point2::new(0.0, 0.0); loops.len()];
+    let mut reach: [Vec<f64>; 2] = Default::default();
+    for (axis, (lowers, uppers)) in sides.into_iter().enumerate() {
+        let periodic = axis == 0 || v_periodic(form);
+        let poles = if periodic { Vec::new() } else { poles(form) };
+        match (lowers.as_slice(), uppers.as_slice()) {
+            ([], []) => {}
+            ([lower], [upper]) => {
+                let [_, low] = loops[*lower].extent[axis];
+                let [high, _] = loops[*upper].extent[axis];
+                if periodic {
+                    let RingBand::Above { turns, .. } =
+                        ring_band([low, high], [Some(true), Some(false)], TAU, ONE_HEIGHT)
+                    else {
                         return None;
+                    };
+                    let shift = turns * TAU;
+                    let shifted = &mut shifts[*upper];
+                    if axis == 0 {
+                        shifted.u += shift;
+                    } else {
+                        shifted.v += shift;
                     }
+                } else if high <= low {
+                    return None;
                 }
-                ([lower], []) => {
-                    let [_, low] = loops[*lower].extent[axis];
-                    reach[axis].push(if periodic {
-                        low + TAU
-                    } else {
-                        poles
-                            .into_iter()
-                            .filter(|pole| *pole > low)
-                            .min_by(f64::total_cmp)?
-                    });
-                }
-                ([], [upper]) => {
-                    let [high, _] = loops[*upper].extent[axis];
-                    reach[axis].push(if periodic {
-                        high - TAU
-                    } else {
-                        poles
-                            .into_iter()
-                            .filter(|pole| *pole < high)
-                            .max_by(f64::total_cmp)?
-                    });
-                }
-                _ => return None,
             }
+            ([lower], []) => {
+                let [_, low] = loops[*lower].extent[axis];
+                reach[axis].push(if periodic {
+                    low + TAU
+                } else {
+                    poles
+                        .into_iter()
+                        .filter(|pole| *pole > low)
+                        .min_by(f64::total_cmp)?
+                });
+            }
+            ([], [upper]) => {
+                let [high, _] = loops[*upper].extent[axis];
+                reach[axis].push(if periodic {
+                    high - TAU
+                } else {
+                    poles
+                        .into_iter()
+                        .filter(|pole| *pole < high)
+                        .max_by(f64::total_cmp)?
+                });
+            }
+            _ => return None,
         }
-        Some((shifts, reach))
     }
+    Some((shifts, reach))
+}
 
-    /// The second parameters of the poles of a sphere and the apex of a cone.
-    pub(super) fn poles(&self) -> Vec<f64> {
-        match self.profile {
-            Profile::Ruled { radius, slope, .. } if slope != 0.0 => vec![-radius / slope],
-            Profile::Circular { offset: 0.0, .. } => vec![-FRAC_PI_2, FRAC_PI_2],
-            Profile::Ruled { .. } | Profile::Circular { .. } => Vec::new(),
-        }
+fn poles(form: &RevolvedForm) -> Vec<f64> {
+    match form.profile {
+        RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => vec![-radius / slope],
+        RevolvedProfile::Circular { offset: 0.0, .. } => vec![-FRAC_PI_2, FRAC_PI_2],
+        RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => Vec::new(),
     }
 }
 
@@ -495,21 +347,15 @@ struct Restated {
     model_space: Vec<ModelSpaceFace>,
     copies: Vec<FaceCopy>,
     splits: Vec<FaceSplit>,
-    /// The ends of the parameter curves that meet at the end of the turn
-    /// that holds their face.
     jumps: Vec<[(String, CurveEnd); 2]>,
 }
 
-/// A copy of a parameter curve for the uses on the loops of one face, which
-/// place the curve at another period than the face that first uses it.
 struct FaceCopy {
     source: String,
     id: PcurveId,
     loops: BTreeSet<String>,
 }
 
-/// Adds the copy of its source curve that `copy` names, and moves the uses of
-/// the source on its loops to the copy.
 fn face_copy(ir: &mut CadIr, copy: &FaceCopy) {
     let Some(mut pcurve) = ir
         .geometry
@@ -545,18 +391,12 @@ fn face_copy(ir: &mut CadIr, copy: &FaceCopy) {
     }
 }
 
-/// The pieces of a parameter curve that one face uses across the end of the
-/// turn that holds the face, in the order of the curve's parameter, each with
-/// its parameter range. A curve that meets another curve of its loop at that
-/// end, across the turn, is one piece.
 struct FaceSplit {
     source: String,
     loops: BTreeSet<String>,
     pieces: Vec<(PcurveId, [f64; 2])>,
 }
 
-/// Adds the pieces that `split` names, and replaces each use of the source
-/// curve on its loops with uses of the pieces in the direction of the use.
 fn face_split(ir: &mut CadIr, split: &FaceSplit) {
     let cut = ir
         .geometry
@@ -634,7 +474,6 @@ fn face_split(ir: &mut CadIr, split: &FaceSplit) {
     }
 }
 
-/// A face written with its model-space boundary only.
 struct ModelSpaceFace {
     face: String,
     surface: String,
@@ -642,12 +481,6 @@ struct ModelSpaceFace {
     reason: String,
 }
 
-/// One exact parameter curve: its parameter range, its end points, for a
-/// line that is not isoparametric its slope `p / q` in whole numbers, whether
-/// its use runs against the curve, whether it starts a turn after the curve
-/// before it in its loop, and, for a piece of a curve cut at the end of a
-/// turn or a curve that meets another one there, the place of the piece along
-/// the curve.
 struct Exact {
     id: String,
     range: [f64; 2],
@@ -666,7 +499,6 @@ impl Exact {
         }
     }
 
-    /// The end points in the direction of the use.
     fn traversed(&self) -> [Point2; 2] {
         if self.backward {
             [self.end, self.start]
@@ -675,7 +507,6 @@ impl Exact {
         }
     }
 
-    /// The curve ends in the direction of the use.
     fn traversed_ends(&self) -> [CurveEnd; 2] {
         if self.backward {
             [CurveEnd::End, CurveEnd::Start]
@@ -685,7 +516,6 @@ impl Exact {
     }
 }
 
-/// The slope `p / q` of a parameter line in lowest whole numbers, `q > 0`.
 #[derive(Clone, Copy)]
 struct Slope {
     p: i32,
@@ -693,7 +523,6 @@ struct Slope {
 }
 
 impl Slope {
-    /// The degree `|p| + q` of the exact image of the line.
     fn degree(self) -> Option<usize> {
         usize::try_from(self.p.unsigned_abs() + self.q.unsigned_abs()).ok()
     }
@@ -715,8 +544,6 @@ impl LoopImages {
         }
     }
 
-    /// The least and greatest value of the parameter `axis` on the loop,
-    /// absent for a loop of no curve.
     fn extent(&self, axis: usize) -> Option<[f64; 2]> {
         let [low, high] = self.span().extent[axis];
         (low.is_finite() && high.is_finite()).then_some([low, high])
@@ -739,10 +566,6 @@ impl LoopImages {
     }
 }
 
-/// The parameter curves of each loop of one face on a revolved support, or
-/// the reason the face keeps its model-space boundary. Each curve of the
-/// chain of a loop moves by whole turns of the `periodic` parameters to start
-/// where the curve before it ends.
 fn face_images(
     ends: &BTreeMap<&str, [Point2; 2]>,
     index: &TopologyIndex<'_>,
@@ -776,7 +599,7 @@ fn face_images(
         }
         let mut images = Vec::new();
         let mut travel = [0.0; 2];
-        let mut exit: Option<Point2> = None;
+        let mut walk = LoopWalk::new(periodic.map(|periodic| periodic.then_some(TAU)));
         for (position, pcurve_use) in uses.into_iter().enumerate() {
             let mut image = match exact_image(ends, index, pcurve_use, circular)? {
                 Ok(image) => image,
@@ -790,21 +613,8 @@ fn face_images(
             travel[0] += sign * (image.end.u - image.start.u);
             travel[1] += sign * (image.end.v - image.start.v);
             if position < chain {
-                if let Some(exit) = exit {
-                    let [entry, _] = image.traversed();
-                    let turns = |periodic: bool, entry: f64, exit: f64| {
-                        if periodic {
-                            ((exit - entry) / TAU).round() * TAU
-                        } else {
-                            0.0
-                        }
-                    };
-                    image.shift(Point2::new(
-                        turns(periodic[0], entry.u, exit.u),
-                        turns(periodic[1], entry.v, exit.v),
-                    ));
-                }
-                exit = Some(image.traversed()[1]);
+                let joint = walk.step(image.traversed().map(Into::into));
+                image.shift(joint.shift.into());
             }
             images.push(image);
         }
@@ -827,8 +637,6 @@ fn face_images(
     Some(Ok(loops))
 }
 
-/// The exact image of one parameter curve use on the restated support, or
-/// the reason it has none.
 fn exact_image(
     ends: &BTreeMap<&str, [Point2; 2]>,
     index: &TopologyIndex<'_>,
@@ -918,8 +726,6 @@ fn exact_image(
     )))
 }
 
-/// The slope `p / q` with `|p| + q` at most [`RATIONAL_SLOPE_DEGREE`] of a
-/// parameter line of extent `delta`.
 fn whole_slope(delta: Point2) -> Option<Slope> {
     if delta.u == 0.0 || delta.v == 0.0 {
         return None;
@@ -932,18 +738,12 @@ fn whole_slope(delta: Point2) -> Option<Slope> {
     })
 }
 
-/// The rational form of the revolved support `surface` over a domain that
-/// holds its faces, with the exact image of each parameter curve on it. A
-/// face that states no loop on a sphere or torus covers the whole support.
-/// The faces move by whole turns into the one window of a turn that holds
-/// the most of them. An error names the first face that this window does not
-/// hold.
 fn restated_support(
     ctx: &DecodeContext<'_>,
     ends: &BTreeMap<&str, [Point2; 2]>,
     index: &TopologyIndex<'_>,
     surface: &str,
-    form: &Revolved,
+    form: &RevolvedForm,
 ) -> Option<Result<Restated, Unwritten>> {
     let geometry = &index.ir.geometry;
     let faces = geometry
@@ -954,7 +754,7 @@ fn restated_support(
     if faces.is_empty() {
         return None;
     }
-    let circular = matches!(form.profile, Profile::Circular { .. });
+    let circular = matches!(form.profile, RevolvedProfile::Circular { .. });
     let mut curves = Vec::new();
     let mut u_extent = Extent::default();
     let mut v_extent = Extent::default();
@@ -990,17 +790,17 @@ fn restated_support(
             whole = true;
             continue;
         }
-        match face_images(ends, index, face, circular, [true, form.v_periodic()])? {
+        match face_images(ends, index, face, circular, [true, v_periodic(form)])? {
             Ok(mut loops) => {
                 let spans = loops.iter().map(LoopImages::span).collect::<Vec<_>>();
-                let (shifts, reach) = form.face_sides(face.sense, &spans).unwrap_or_else(|| {
+                let (shifts, reach) = face_sides(form, face.sense, &spans).unwrap_or_else(|| {
                     (vec![Point2::new(0.0, 0.0); loops.len()], Default::default())
                 });
                 for (images, shift) in loops.iter_mut().zip(shifts) {
                     images.shift(shift);
                 }
                 for (axis, parameter) in [(0, "azimuth"), (1, "tube angle")] {
-                    if axis == 1 && !form.v_periodic() {
+                    if axis == 1 && !v_periodic(form) {
                         continue;
                     }
                     windowed(&mut loops, axis, &reach[axis]);
@@ -1037,7 +837,7 @@ fn restated_support(
         }
     }
     for (axis, parameter) in [(0, "azimuth"), (1, "tube angle")] {
-        if axis == 1 && !form.v_periodic() {
+        if axis == 1 && !v_periodic(form) {
             continue;
         }
         let extents = images_of_faces
@@ -1169,20 +969,19 @@ fn restated_support(
         u_extent.bounds()?
     };
     let [v_start, v_end] = match form.profile {
-        Profile::Circular { offset, .. } if whole => {
+        RevolvedProfile::Circular { offset, .. } if whole => {
             if offset == 0.0 {
                 [-FRAC_PI_2, FRAC_PI_2]
             } else {
                 full(&v_extent)
             }
         }
-        Profile::Circular { .. } => v_extent.bounds()?,
-        Profile::Ruled { .. } => {
+        RevolvedProfile::Circular { .. } => v_extent.bounds()?,
+        RevolvedProfile::Ruled { .. } => {
             if let Some([low, high]) = heights.0 {
                 v_extent.include(low);
                 v_extent.include(high);
-                // The face reaches the apex where its edges lie on one side.
-                for apex in form.poles() {
+                for apex in poles(form) {
                     if low >= apex || high <= apex {
                         v_extent.include(apex);
                     }
@@ -1191,85 +990,29 @@ fn restated_support(
             v_extent.bounds()?
         }
     };
-    let u_arc = UnitArc::new([u_start, u_end])?;
-    let (v_profile, v_arc) = match form.profile {
-        Profile::Ruled {
-            radius,
-            slope,
-            ratio,
-        } => {
-            let tolerance = ANGULAR_TOLERANCE * radius.max(1.0);
-            let at = |v: f64| slope.mul_add(v, radius);
-            if at(v_start) < -tolerance
-                || at(v_end) < -tolerance
-                || (at(v_start) <= 0.0 && at(v_end) <= 0.0)
-            {
+    let u_arc = turn_arc([u_start, u_end])?;
+    match form.profile {
+        RevolvedProfile::Ruled { .. } => {
+            let ends = [v_start, v_end].map(|v| form.end_radius(v));
+            if ends.iter().any(|end| *end < 0.0) || ends.iter().all(|end| *end <= 0.0) {
                 return None;
             }
-            (
-                VProfile {
-                    knots: vec![v_start, v_start, v_end, v_end],
-                    points: vec![(at(v_start).max(0.0), v_start), (at(v_end).max(0.0), v_end)],
-                    weights: vec![1.0, 1.0],
-                    degree: 1,
-                    ratio,
-                },
-                None,
-            )
         }
-        Profile::Circular { offset, radius } => {
-            if radius <= 0.0 {
-                return None;
-            }
-            let arc = UnitArc::new([v_start, v_end])?;
-            (
-                VProfile {
-                    knots: arc.knots.clone(),
-                    points: arc
-                        .points
-                        .iter()
-                        .map(|point| (radius.mul_add(point.u, offset), radius * point.v))
-                        .collect(),
-                    weights: arc.weights.clone(),
-                    degree: 2,
-                    ratio: 1.0,
-                },
-                Some(arc),
-            )
+        RevolvedProfile::Circular { .. } => {
+            turn_arc([v_start, v_end])?;
         }
-    };
-    let mut rows = Vec::new();
-    let mut weights = Vec::new();
-    for (direction, u_weight) in u_arc.points.iter().zip(&u_arc.weights) {
-        let mut row = Vec::new();
-        let mut row_weights = Vec::new();
-        for ((rho, height), v_weight) in v_profile.points.iter().zip(&v_profile.weights) {
-            let radial = form.x_axis.scale(rho * direction.u)
-                + form.y_axis.scale(rho * v_profile.ratio * direction.v)
-                + form.z_axis.scale(*height);
-            row.push(Point3::new(
-                form.origin.x + radial.x,
-                form.origin.y + radial.y,
-                form.origin.z + radial.z,
-            ));
-            row_weights.push(u_weight * v_weight);
-        }
-        rows.push(row);
-        weights.push(row_weights);
     }
-    let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, u_arc.knots.clone(), false),
-        NurbsSurfaceAxis::new(v_profile.degree, v_profile.knots, false),
-        NurbsPoleGrid::from_lanes(rows, Some(weights)).ok()?,
-        false,
-    )
-    .ok()?;
+    let RevolvedPatch {
+        surface,
+        profile: v_arc,
+    } = form.patch(u_arc, false, [v_start, v_end], false).ok()?;
     let map = |point: Point2| {
         Some(Point2::new(
-            u_arc.parameter(point.u)?,
-            v_arc
-                .as_ref()
-                .map_or(Some(point.v), |arc| arc.parameter(point.v))?,
+            u_arc.parameter(angle_on(&u_arc, point.u)?),
+            match &v_arc {
+                Some(arc) => arc.parameter(angle_on(arc, point.v)?),
+                None => point.v,
+            },
         ))
     };
     let mut pcurves = BTreeMap::new();
@@ -1300,12 +1043,10 @@ fn restated_support(
     }))
 }
 
-/// The whole turns that move the value `low` to at least `start`.
 fn window_turns(start: f64, low: f64) -> f64 {
     ((start - low - ANGULAR_TOLERANCE) / TAU).ceil() * TAU
 }
 
-/// The point `value` along the parameter `axis`.
 fn along(axis: usize, value: f64) -> Point2 {
     if axis == 0 {
         Point2::new(value, 0.0)
@@ -1314,13 +1055,6 @@ fn along(axis: usize, value: f64) -> Point2 {
     }
 }
 
-/// The start of one window of a turn of a periodic parameter, and the whole
-/// turns that move each face, of extent `extents` in that parameter, into
-/// that window, or none for a face that the window does not hold. The window
-/// starts at the least value of one face and holds the most faces. Of windows
-/// that hold equally many faces, the window of the face that comes first in
-/// the document applies. Without a face extent, no window applies and no
-/// face moves.
 fn shared_window(extents: &[Option<[f64; 2]>]) -> (Option<f64>, Vec<Option<f64>>) {
     let placed = |start: f64| {
         extents
@@ -1351,18 +1085,6 @@ fn shared_window(extents: &[Option<[f64; 2]>]) -> (Option<f64>, Vec<Option<f64>>
     )
 }
 
-/// Moves each loop of a face that does not turn around the other parameter
-/// by whole turns of the periodic parameter `axis` into one window of a
-/// turn. The loops that turn around the other parameter bound the face in
-/// `axis` and keep their places: the window starts at the least value of
-/// these loops and of `reach`, the bounds their face sides set. Without such
-/// loops, the window is the narrowest that holds the loops that turn around
-/// neither parameter, and of these windows the narrowest that holds every
-/// loop. The chain of a loop that turns around `axis` keeps each curve where
-/// the curve before it ends, except where it passes an end of the window: a
-/// curve that crosses that end is cut there, and its pieces lie at the two
-/// ends of the window; a curve that starts at that end and leaves the window
-/// moves by a turn to the other end.
 fn windowed(loops: &mut [LoopImages], axis: usize, reach: &[f64]) {
     let other = 1 - axis;
     let extents = |turning: bool| {
@@ -1431,7 +1153,6 @@ fn windowed(loops: &mut [LoopImages], axis: usize, reach: &[f64]) {
     }
 }
 
-/// The least value of the parameter `axis` on `image`.
 fn image_low(image: &Exact, axis: usize) -> f64 {
     if axis == 0 {
         image.start.u.min(image.end.u)
@@ -1440,11 +1161,6 @@ fn image_low(image: &Exact, axis: usize) -> f64 {
     }
 }
 
-/// `image` moved by `turns` of the parameter `axis`, in the window of a turn
-/// from `start`, and the turns of the curve after it in the chain. A curve
-/// that crosses an end of the window is cut there into two pieces, and the
-/// piece past that end moves by a turn to the other end. A curve that lies
-/// past an end moves by a turn and starts a turn after the curve before it.
 fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec<Exact>, f64) {
     let coordinate = |point: Point2| if axis == 0 { point.u } else { point.v };
     image.shift(along(axis, turns));
@@ -1518,7 +1234,6 @@ fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec
     (vec![head, tail], next)
 }
 
-/// Whether two parameter curve images start and end at the same points.
 fn same_ends(first: [Point2; 2], second: [Point2; 2]) -> bool {
     first.iter().zip(&second).all(|(first, second)| {
         (first.u - second.u).abs() <= ANGULAR_TOLERANCE
@@ -1526,13 +1241,11 @@ fn same_ends(first: [Point2; 2], second: [Point2; 2]) -> bool {
     })
 }
 
-/// The heights along the axis of the control points of the exact rational
-/// forms of the edge curves of `face`, which bound the heights of the face.
 fn edge_heights(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
     face: &Face,
-    form: &Revolved,
+    form: &RevolvedForm,
 ) -> Option<Vec<f64>> {
     let mut heights = Vec::new();
     for loop_id in face.loops.stated() {
@@ -1543,7 +1256,10 @@ fn edge_heights(
             let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
             let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
             let span = edge_span(ctx, index, edge, &geometry).ok()?;
-            let nurbs = nurbs_form(&geometry, span.range)?;
+            let nurbs = geometry
+                .solved()?
+                .to_nurbs(span.range.get(), TURN_ARCS)
+                .ok()?;
             heights.extend(nurbs.control_points().into_iter().map(|point| {
                 let point = point.get();
                 Vector3::new(
@@ -1551,7 +1267,7 @@ fn edge_heights(
                     point.y - form.origin.y,
                     point.z - form.origin.z,
                 )
-                .dot(form.z_axis)
+                .dot(form.z)
             }));
         }
     }
@@ -1570,8 +1286,8 @@ fn edge_heights(
 /// knots are the parameters of the line at the piece ends, and its middle is
 /// at the line parameter of the piece middle.
 fn rational_line(
-    u_arc: &UnitArc,
-    v_arc: &UnitArc,
+    u_arc: &RationalArc,
+    v_arc: &RationalArc,
     start: Point2,
     end: Point2,
     slope: Slope,
@@ -1579,14 +1295,10 @@ fn rational_line(
 ) -> Option<PcurveNurbs> {
     let delta = Point2::new(end.u - start.u, end.v - start.v);
     let mut breaks = vec![0.0, 1.0];
-    for (boundaries, origin, extent) in [
-        (&u_arc.boundaries, start.u, delta.u),
-        (&v_arc.boundaries, start.v, delta.v),
-    ] {
+    for (arc, origin, extent) in [(u_arc, start.u, delta.u), (v_arc, start.v, delta.v)] {
         breaks.extend(
-            boundaries
-                .iter()
-                .map(|boundary| (boundary - origin) / extent)
+            arc.joints()
+                .map(|joint| (joint - origin) / extent)
                 .filter(|s| *s > 0.0 && *s < 1.0),
         );
     }
@@ -1646,7 +1358,6 @@ fn rational_line(
 /// line parameter, its poles and its weights.
 type Piece = ([f64; 2], Vec<Point2>, Vec<f64>);
 
-/// A parameter line `start + s delta` with `delta = k (p, q)`.
 struct Line {
     start: Point2,
     delta: Point2,
@@ -1660,8 +1371,8 @@ impl Line {
     /// times.
     fn pieces(
         &self,
-        u_arc: &UnitArc,
-        v_arc: &UnitArc,
+        u_arc: &RationalArc,
+        v_arc: &RationalArc,
         [s0, s1]: [f64; 2],
         splits: u32,
         pieces: &mut Vec<Piece>,
@@ -1680,17 +1391,17 @@ impl Line {
     /// weight is not positive.
     fn piece(
         &self,
-        u_arc: &UnitArc,
-        v_arc: &UnitArc,
+        u_arc: &RationalArc,
+        v_arc: &RationalArc,
         [s0, s1]: [f64; 2],
     ) -> Option<(Vec<Point2>, Vec<f64>)> {
         let middle = 0.5 * (s0 + s1);
         // `x = k (s - middle) / 2`, and `w = tan x` runs over `[-t, t]`.
         let half = (0.25 * self.k * (s1 - s0)).portable_tan();
         let tangent = [-half, 2.0 * half];
-        let axis = |arc: &UnitArc, origin: f64, extent: f64, power: i32| {
+        let axis = |arc: &RationalArc, origin: f64, extent: f64, power: i32| {
             let angle = extent.mul_add(middle, origin);
-            let span = arc.span(angle)?;
+            let span = arc.span_at(angle_on(arc, angle)?);
             let sweep = span[1] - span[0];
             let alpha = 0.5 * (angle - 0.5 * (span[0] + span[1]));
             let (sin, cos) = alpha.sin_cos();
@@ -1725,19 +1436,15 @@ impl Line {
     }
 }
 
-/// A real polynomial in `t` by its coefficients in increasing degree.
 #[derive(Clone)]
 struct Polynomial(Vec<f64>);
 
 impl Polynomial {
-    /// The real and imaginary parts `D`, `N` of `(1 + i w)^n` for `n ≥ 0`, or
-    /// of `(1 - i w)^|n|` for `n < 0`, for the linear `w = w[0] + w[1] t`.
     fn tangent_multiple(w: [f64; 2], n: i32) -> (Self, Self) {
         let sign = if n < 0 { -1.0 } else { 1.0 };
         let step = Self(vec![sign * w[0], sign * w[1]]);
         let (mut real, mut imaginary) = (Self(vec![1.0]), Self(vec![0.0]));
         for _ in 0..n.unsigned_abs() {
-            // (a + i b)(1 + i c) = (a - b c) + i (b + a c)
             let next_real = real.plus(&imaginary.times(&step).scaled(-1.0));
             imaginary = imaginary.plus(&real.times(&step));
             real = next_real;
@@ -1806,15 +1513,6 @@ impl Polynomial {
     }
 }
 
-struct VProfile {
-    knots: Vec<f64>,
-    /// `(ρ, h)` of each pole.
-    points: Vec<(f64, f64)>,
-    weights: Vec<f64>,
-    degree: u32,
-    ratio: f64,
-}
-
 #[derive(Default)]
 struct Extent(Option<[f64; 2]>);
 
@@ -1825,79 +1523,15 @@ impl Extent {
         *high = high.max(value);
     }
 
-    /// The extent, when it has positive width.
     fn bounds(&self) -> Option<[f64; 2]> {
         self.0.filter(|[low, high]| high > low)
     }
 }
 
-/// The rational quadratic unit circular arc over an angle interval, with
-/// knots at its segment boundaries' angles.
-struct UnitArc {
-    knots: Vec<f64>,
-    points: Vec<Point2>,
-    weights: Vec<f64>,
-    boundaries: Vec<f64>,
-}
-
-impl UnitArc {
-    fn new(interval: [f64; 2]) -> Option<Self> {
-        let arc = elliptical_arc_nurbs(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            PositiveLength::new(1.0)?,
-            PositiveLength::new(1.0)?,
-            interval,
-        )
-        .ok()??;
-        let knots = arc
-            .knots()
-            .finite_knots()
-            .map(FiniteReal::get)
-            .collect::<Vec<_>>();
-        let mut boundaries = knots.clone();
-        boundaries.dedup();
-        Some(Self {
-            points: arc
-                .control_points()
-                .into_iter()
-                .map(|point| {
-                    let point = point.get();
-                    Point2::new(point.x, point.y)
-                })
-                .collect(),
-            weights: arc
-                .weights()?
-                .into_iter()
-                .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                .collect(),
-            knots,
-            boundaries,
-        })
-    }
-
-    /// The span boundaries around angle `angle`.
-    fn span(&self, angle: f64) -> Option<[f64; 2]> {
-        let first = *self.boundaries.first()?;
-        let last = *self.boundaries.last()?;
-        if angle < first - ANGULAR_TOLERANCE || angle > last + ANGULAR_TOLERANCE {
-            return None;
-        }
-        let angle = angle.clamp(first, last);
-        let segment = self.boundaries.windows(2).find(|pair| angle <= pair[1])?;
-        Some([segment[0], segment[1]])
-    }
-
-    /// The arc parameter at the point of angle `angle`.
-    fn parameter(&self, angle: f64) -> Option<f64> {
-        let [start, end] = self.span(angle)?;
-        let angle = angle.clamp(start, end);
-        let sweep = end - start;
-        let offset = angle - start - sweep * 0.5;
-        let fraction = (1.0 + (offset * 0.5).portable_tan() / (sweep * 0.25).portable_tan()) * 0.5;
-        Some(fraction.mul_add(sweep, start))
-    }
+fn angle_on(arc: &RationalArc, angle: f64) -> Option<f64> {
+    let [first, last] = arc.range();
+    (angle >= first - ANGULAR_TOLERANCE && angle <= last + ANGULAR_TOLERANCE)
+        .then(|| angle.clamp(first, last))
 }
 
 #[cfg(test)]

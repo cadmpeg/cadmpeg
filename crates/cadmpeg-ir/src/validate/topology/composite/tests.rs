@@ -4,8 +4,6 @@ use crate::document::CadIr;
 use crate::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, CurveGeometry, SolvedCurveGeometry,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-use cadmpeg_core::CodecError;
 
 fn model(rows: &[(&str, &[&str])]) -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
@@ -35,7 +33,7 @@ fn model(rows: &[(&str, &[&str])]) -> CadIr {
 }
 
 #[test]
-fn composite_cycle_validation_keeps_lexical_roots_and_repeated_backedges() {
+fn composite_cycle_validation_reports_each_cycle_once_in_lexical_order() {
     let ir = model(&[
         ("test:model:curve#z", &["test:model:curve#z"]),
         (
@@ -43,19 +41,14 @@ fn composite_cycle_validation_keeps_lexical_roots_and_repeated_backedges() {
             &["test:model:curve#a", "test:model:curve#a"],
         ),
     ]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::check(&ctx, &ir, &mut findings).unwrap();
+    super::check(&ir, &mut findings);
     assert_eq!(
         findings
             .iter()
             .map(|finding| finding.entity.as_deref())
             .collect::<Vec<_>>(),
-        [
-            Some("test:model:curve#a"),
-            Some("test:model:curve#a"),
-            Some("test:model:curve#z")
-        ]
+        [Some("test:model:curve#a"), Some("test:model:curve#z")]
     );
     for finding in findings {
         assert_eq!(
@@ -68,29 +61,16 @@ fn composite_cycle_validation_keeps_lexical_roots_and_repeated_backedges() {
 }
 
 #[test]
-fn composite_cycle_validation_uses_active_session_depth_for_nested_frames() {
-    let ir = model(&[
-        ("test:model:curve#a", &["test:model:curve#b"]),
-        ("test:model:curve#b", &["test:model:curve#missing"]),
-    ]);
-    for (limit, caller) in [(1, false), (2, true)] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = limit;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let guard = caller.then(|| ctx.enter_nested("active caller").unwrap());
-        let mut findings = Vec::new();
-        let Err(CodecError::ResourceLimit(resource)) = super::check(&ctx, &ir, &mut findings)
-        else {
-            panic!("nested frame must refuse");
-        };
-        assert_eq!(resource.dimension, ResourceDimension::RecursionDepth);
-        assert!(findings.is_empty());
-        drop(guard);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == resource)
-        );
-    }
+fn a_chain_of_composites_longer_than_the_recursion_limit_validates() {
+    let names = (0..300)
+        .map(|index| format!("test:model:curve#{index:03}"))
+        .collect::<Vec<_>>();
+    let joined = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let rows = joined.windows(2).map(|pair| (pair[0], &pair[1..]));
+    let ir = model(&rows.collect::<Vec<_>>());
+    let report = crate::validate::validate_neutral(&ir).expect("no limit refuses the chain");
+    let rule = crate::rule_name!("topology.composite-curve-graph-contains-cycle");
+    assert!(report.findings.iter().all(|finding| finding.rule != rule));
 }
 
 #[test]
@@ -102,8 +82,7 @@ fn composite_cycle_validation_admits_repeated_acyclic_edges_and_missing_children
         ),
         ("test:model:curve#b", &["test:model:curve#missing"]),
     ]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::check(&ctx, &ir, &mut findings).unwrap();
+    super::check(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:?}");
 }

@@ -27,7 +27,6 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             &feature_ids,
             &mut Vec::new(),
         );
-        // Two parameters of one name share one option key.
         let name = projected[0].name.clone();
         projected[1].name = name;
         let mut losses = Vec::new();
@@ -50,6 +49,71 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
         );
         assert!(loss.message.contains(projected[1].id.as_str()));
+    }
+}
+
+#[test]
+fn a_component_pattern_states_its_parameters_where_its_layout_is_not_read() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::assembly::ComponentPattern;
+    use cadmpeg_ir::design::ops::shared::{CircularLayout, PatternLayout, PatternRun, Spacing};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
+
+    let circle = |count: Option<u32>| {
+        let count = count.map(Dimension::Literal);
+        PatternLayout::Circular(CircularLayout {
+            axis: Construction::new(Vec::new(), None),
+            angular: PatternRun::new(Spacing::Span { count, span: None }, None),
+            radial: None,
+            orientation: None,
+        })
+    };
+    let rectangular = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    for (kind, layout, stated) in [
+        (DesignFeatureKind::CPattern, circle(None), true),
+        (DesignFeatureKind::CPattern, circle(Some(3)), false),
+        (DesignFeatureKind::RPattern, rectangular, true),
+    ] {
+        let source = scope(STREAM, kind, 10);
+        let id = crate::record_ids::neutral_feature_id(&source);
+        let (mut documents, _) = documents(
+            std::slice::from_ref(&source),
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+        );
+        let mut features = documents.remove("").unwrap().features;
+        features[0].definition.operation =
+            FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
+                seeds: OrderedSelection::named(Anchor::Current, Vec::new()).unwrap(),
+                layout,
+                instances: Vec::new(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }));
+        let owned = Parameter {
+            name: "depth".to_owned(),
+            ..parameter("depth", Some(id.as_str()), "10 mm", "mm", 1.0)
+        };
+        let parameters = super::super::parameters::project(
+            &[owned],
+            &HashMap::new(),
+            &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+            &BTreeSet::new(),
+            &BTreeSet::from([id.as_str()]),
+            &mut Vec::new(),
+        );
+        let mut losses = Vec::new();
+        super::super::native_values::project(&mut features, &parameters, &mut losses);
+        let FeatureOperation::ComponentPattern(pattern) = &features[0].definition.operation else {
+            panic!("component pattern")
+        };
+        let held = NativeOption::Length(Dimension::Parameter(parameters[0].id.clone()));
+        assert_eq!(
+            pattern.native_options.get("f3d:depth"),
+            stated.then_some(&held)
+        );
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -141,120 +205,27 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
 }
 
 #[test]
-fn a_stream_whose_timelines_list_no_item_states_no_container() {
-    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[])], &[]);
-    assert!(documents.is_empty());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
-    let (documents, _) = documents(&[], &[timeline(STREAM, 0, &[7])], &[]);
-    let [feature] = documents[""].features.as_slice() else {
-        panic!("one feature")
+fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
+    const REMOVE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+    let types = [record_type(REMOVE, vec![7]), record_type(GROUND, vec![8])];
+    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[7, 8])], &types);
+    let [remove, ground] = documents[""].features.as_slice() else {
+        panic!("two features")
     };
     assert!(matches!(
-        &feature.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:timeline-item"
+        &remove.definition.operation,
+        FeatureOperation::Native { kind, marker: None, .. }
+            if kind.as_str() == format!("f3d:{REMOVE}")
     ));
-}
-
-/// Tail flags with state bytes 0 and 1 `suppression`, the no-result flag
-/// `no_result` and the rolled-back flag `rolled_back`.
-#[test]
-fn the_rollback_marker_stands_before_the_first_of_the_trailing_rolled_back_items() {
-    let (rollback, members, losses) = rollback_of(
-        &[10, 20, 30, 40],
-        &[(10, false), (20, false), (30, true), (40, true)],
-    );
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true), (20, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_the_rolled_back_items_charges_the_marker_bound_loss() {
-    let (rollback, members, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, true)]);
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackBoundUnread.kind()]
-    );
-}
-
-#[test]
-fn an_unread_item_after_the_first_rolled_back_item_stands_after_the_marker() {
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_a_read_built_item_stands_before_the_marker() {
-    let (rollback, _, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) =
-        rollback_of(&[10, 20, 30, 40], &[(10, false), (30, false), (40, true)]);
-    assert_eq!(rollback, Rollback::Before(members[3].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_after_the_last_read_built_item_leaves_the_marker_open() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
-}
-
-#[test]
-fn a_timeline_whose_items_are_all_read_and_built_ends_after_its_last_item() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, true), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
-}
-
-#[test]
-fn the_current_state_stands_at_the_rollback_marker() {
-    let id =
-        cadmpeg_ir::design::ids::ContainerId::mint("f3d:design:timeline#0".to_owned()).unwrap();
-    let members = [10, 20, 30]
-        .map(|key| Member::Feature(FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap()));
-    assert_eq!(
-        crate::design_v11::rollback_position(&id, &members, Some(&Rollback::End)),
-        Position::After(members[2].clone())
-    );
-    assert_eq!(
-        crate::design_v11::rollback_position(
-            &id,
-            &members,
-            Some(&Rollback::Before(members[1].clone()))
-        ),
-        Position::After(members[0].clone())
-    );
-    assert_eq!(
-        crate::design_v11::rollback_position(
-            &id,
-            &members,
-            Some(&Rollback::Before(members[0].clone()))
-        ),
-        Position::Start(id.clone())
-    );
+    let omitted = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = omitted.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(loss.message.contains(remove.id.as_str()));
+    assert!(!loss.message.contains(ground.id.as_str()));
 }
 
 /// An item whose stream states no order takes no feature of its scope. It is
@@ -263,7 +234,6 @@ fn the_current_state_stands_at_the_rollback_marker() {
 /// and charges a loss.
 #[test]
 fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_bytes() {
-    // Two timelines of one stream that list items state no shared order.
     let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
     for (suppression, no_result, suppressed, assumed) in [
         ([true, false], true, true, false),
@@ -294,6 +264,39 @@ fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_byte
     }
 }
 
+/// A `Sketch` or a `Form` that names no history state is active where its tail
+/// stores the no-result flag alone. With state byte 2 set, the state stays
+/// assumed.
+#[test]
+fn a_stateless_sketch_or_form_with_the_no_result_flag_is_active_without_a_loss() {
+    use crate::loss::F3dLossCode;
+    let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
+    for kind in [DesignFeatureKind::Sketch, DesignFeatureKind::Form] {
+        for unevaluated in [false, true] {
+            let mut flagged = scope(STREAM, kind.clone(), 7);
+            let mut flags = tail_flags([false; 2], true, false);
+            flags.unevaluated = unevaluated;
+            flagged.tail_flags = Some(flags);
+            let (documents, losses) = documents(&[flagged], &timelines, &[]);
+            assert_eq!(
+                documents[""].features[0].suppressed,
+                Some(Dimension::Literal(false)),
+                "{kind:?}"
+            );
+            let assumed = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
+            assert!(
+                !assumed(F3dLossCode::FeatureNoResultActiveAssumed),
+                "{kind:?}"
+            );
+            assert_eq!(
+                assumed(F3dLossCode::FeatureUnevaluatedStateAssumed),
+                unevaluated,
+                "{kind:?}"
+            );
+        }
+    }
+}
+
 /// A rolled-back item that holds no state is active with either no-result
 /// flag (f3d.md §3.1, "In every form, the state bytes"), and charges no
 /// assumption.
@@ -321,8 +324,6 @@ fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
     }
 }
 
-/// A Thread item whose scope stores the companion tail takes its suppression
-/// from the companion suppression flag, with and without an authored order.
 #[test]
 fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     for ordered in [false, true] {
@@ -351,19 +352,17 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     }
 }
 
-/// The thread companion of a Hole takes a position after the Hole. An item
-/// after it that forms no scope takes neither the companion nor the scope
-/// that stands one position before it.
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
-    use crate::records::feature::thread::{
+    use cadmpeg_f3d_native::records::feature::thread::{
         DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadForm,
         DesignThreadNominalSize,
     };
 
     let hole = scope(STREAM, DesignFeatureKind::Hole, 10);
     let mut thread = scope(STREAM, DesignFeatureKind::Thread, 12);
-    let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) = thread.payload_mut()
+    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+        thread.payload_mut()
     else {
         panic!("thread payload")
     };

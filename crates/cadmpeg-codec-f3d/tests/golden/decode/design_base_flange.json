@@ -59,12 +59,6 @@
         {
           "id": "f3d:brep:entity#1",
           "kind": "sheet",
-          "color": {
-            "r": 0.1,
-            "g": 0.2,
-            "b": 0.3,
-            "a": 1.0
-          },
           "visible": true
         }
       ],
@@ -1344,12 +1338,24 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "design.body-physical-material-unresolved",
+            "kind": "reference_graph_not_closed"
+          }
+        },
+        "severity": "warning",
+        "message": "Body f3d:brep:entity#1 names the physical material PrismMaterial-018 (99999999-8888-8777-A666-555555555555), which no Protein library of the document states once; its physical material and density stay unbound."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "sketch.curve-tail-construction-assumed",
             "kind": "metadata_not_transferred"
           }
         },
         "severity": "warning",
-        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."
+        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2328."
       },
       {
         "code": {
@@ -1361,7 +1367,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof."
+        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2951."
       },
       {
         "code": {
@@ -1373,7 +1379,7 @@
           }
         },
         "severity": "warning",
-        "message": "5 decoded sketch point(s) have no neutral sketch entity."
+        "message": "5 decoded sketch point(s) have no neutral sketch entity. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1006, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1212, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1418, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1624, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#2070."
       },
       {
         "code": {
@@ -1385,7 +1391,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded sketch curve(s) have no neutral sketch entity."
+        "message": "1 decoded sketch curve(s) have no neutral sketch entity. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830."
       },
       {
         "code": {
@@ -1397,7 +1403,7 @@
           }
         },
         "severity": "warning",
-        "message": "2 decoded sketch relation(s) have no neutral constraint."
+        "message": "2 decoded sketch relation(s) have no neutral constraint. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#33, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#44."
       },
       {
         "code": {
@@ -1409,7 +1415,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3088."
       }
     ],
     "notes": [

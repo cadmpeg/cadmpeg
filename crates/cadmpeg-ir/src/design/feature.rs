@@ -110,6 +110,90 @@ pub struct Feature {
     pub native_ref: Option<Identity>,
 }
 
+/// What a feature states beside its operation that has a part in its result.
+/// A writer whose target holds only the operation refuses each one, or names
+/// its loss.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BesideOperation<'a> {
+    /// Operands of the operation that the document does not state.
+    Unstated,
+    /// A placement of the result after the operation.
+    Placement,
+    /// A feature of another scope that defines this one.
+    DrivenBy,
+    /// Participants in an assembly.
+    Assembly,
+    /// Whether redundant splitter boundaries are removed from the result.
+    Refine(bool),
+    /// The Boolean tolerance.
+    FuzzyTolerance(&'a FuzzyTolerance),
+}
+
+impl Feature {
+    /// What the feature states beside the operation of `definition`, its own
+    /// or the one that applies in a configuration. Its suppression and the
+    /// definition that lists it are not among them.
+    pub fn beside_operation<'a>(
+        &'a self,
+        definition: &'a FeatureDefinition,
+    ) -> impl Iterator<Item = BesideOperation<'a>> {
+        let Self {
+            id: _,
+            name: _,
+            suppressed: _,
+            definition: _,
+            placement,
+            component: _,
+            driven_by,
+            unstated,
+            native_ref: _,
+        } = self;
+        let FeatureDefinition {
+            operation: _,
+            assembly,
+            refine,
+            fuzzy_tolerance,
+        } = definition;
+        [
+            unstated.map(|_| BesideOperation::Unstated),
+            placement.as_ref().map(|_| BesideOperation::Placement),
+            driven_by.as_ref().map(|_| BesideOperation::DrivenBy),
+            assembly.as_ref().map(|_| BesideOperation::Assembly),
+            refine.map(BesideOperation::Refine),
+            fuzzy_tolerance
+                .as_ref()
+                .map(BesideOperation::FuzzyTolerance),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Whether the feature asks for a treatment of its result that a kernel
+    /// does not give by itself: the removal of splitter boundaries, or a
+    /// Boolean tolerance of its own.
+    #[must_use]
+    pub fn treats_its_result(&self) -> bool {
+        let tolerance = self.definition.fuzzy_tolerance.as_ref();
+        self.definition.refine == Some(true)
+            || tolerance.is_some_and(|tolerance| *tolerance != FuzzyTolerance::KernelDefault)
+    }
+
+    /// Whether the feature states that it is suppressed, as a literal.
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        matches!(self.suppressed, Some(Dimension::Literal(true)))
+    }
+
+    /// Whether the feature is stateless (§5.4) by its own statement: it is
+    /// suppressed, or its operation cannot change a state.
+    /// [`CadIr::is_stateless`](crate::CadIr::is_stateless) also reads the
+    /// configurations and the parameters.
+    #[must_use]
+    pub fn is_stateless(&self) -> bool {
+        self.is_suppressed() || self.definition.operation.cannot_change_state()
+    }
+}
+
 /// The feature that defines a feature generated in another scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -464,9 +548,6 @@ impl FeatureOperation {
         )
     }
 
-    /// The operation's family: the [`OperationFamily`] whose wire name is
-    /// the operation's `kind`. `Unresolved` states its own family; `Native`
-    /// and `Stored` have none.
     pub(crate) fn family(&self) -> Option<OperationFamily> {
         if let Self::Unresolved { family, .. } = self {
             return Some(*family);
@@ -705,15 +786,10 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 
-/// What an operation states about the body it builds.
 enum Built<Output, Field> {
-    /// A solid output, with its form and its `Boolean`.
     Solid(Output),
-    /// A `Boolean` only.
     Joined(Field),
-    /// A result whose output is unstated.
     Unstated,
-    /// No `Boolean`.
     Absent,
 }
 
@@ -895,5 +971,35 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
             BooleanField::Unstated => None,
             BooleanField::Stated(boolean) => Some(matches!(boolean, Boolean::Apply { .. })),
         },
+    }
+}
+
+impl crate::document::Design {
+    pub(crate) fn feature_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        let overrides = self
+            .configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            );
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(overrides.flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature.as_str(), state.definition.as_ref()?))
+                    })
+            }))
     }
 }

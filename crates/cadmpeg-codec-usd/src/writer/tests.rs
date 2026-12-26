@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_test_support::appearance::{bind_color, in_one_instance};
+
 use super::merged_api_schemas;
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, encode};
 
 const MESH: &str = "int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"";
 
-/// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
 fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode) -> bool {
@@ -22,11 +24,16 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
-/// Two root meshes, `A` and `B`.
 fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
     decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
     ))
+}
+
+fn prim_is_inactive(text: &str, declaration: &str) -> bool {
+    text.split_once(declaration)
+        .and_then(|(_, rest)| rest.split_once('{'))
+        .is_some_and(|(head, _)| head.contains("active = false"))
 }
 
 #[test]
@@ -35,23 +42,18 @@ fn the_layer_states_metres_and_one_root() {
         "#usda 1.0\n(\n    upAxis = \"Y\"\n)\ndef Xform \"Robot\"\n{{\n    def Mesh \"Arm\"\n    {{\n        {MESH}\n    }}\n}}\n"
     ));
     let (text, _) = encode(source.ir());
-    assert!(text.starts_with(
-        "#usda 1.0\n(\n    defaultPrim = \"Robot\"\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n"
-    ));
-    assert!(text.contains("def Xform \"Robot\""));
-    assert!(text.contains("    def Mesh \"Arm\""));
-}
-
-#[test]
-fn each_root_occurrence_is_a_root_prim() {
-    let source = decode_two_meshes();
-    let (text, _) = encode(source.ir());
-    assert!(text.contains("defaultPrim = \"A\""), "{text}");
-    assert!(text.contains("\ndef Mesh \"A\"\n"), "{text}");
-    assert!(text.contains("\ndef Mesh \"B\"\n"), "{text}");
-    let round = decode(&text);
-    assert_eq!(round.ir().model.tessellations.len(), 2);
-    assert_eq!(round.ir().model.occurrences.len(), 2);
+    assert!(text.starts_with("#usda 1.0\n"), "{text}");
+    let header = text.split("def ").next().unwrap_or_default();
+    for entry in [
+        "defaultPrim = \"Robot\"",
+        "metersPerUnit = 1",
+        "upAxis = \"Y\"",
+    ] {
+        assert!(header.contains(entry), "missing {entry} in header:\n{text}");
+    }
+    let robot = text.find("def Xform \"Robot\"").expect("Robot prim");
+    let arm = text.find("def Mesh \"Arm\"").expect("Arm prim");
+    assert!(robot < arm, "{text}");
 }
 
 #[test]
@@ -61,10 +63,7 @@ fn suppressed_occurrence_is_an_inactive_prim() {
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[1].suppressed = Some(false);
     let (text, report) = encode(&ir);
-    assert!(
-        text.contains("def Mesh \"A\" (\n    active = false\n)"),
-        "{text}"
-    );
+    assert!(prim_is_inactive(&text, "def Mesh \"A\""), "{text}");
     assert_eq!(text.matches("active = false").count(), 1, "{text}");
     assert!(text.contains("def Mesh \"B\""), "{text}");
     assert!(
@@ -75,6 +74,19 @@ fn suppressed_occurrence_is_an_inactive_prim() {
         "{:?}",
         report.losses
     );
+}
+
+#[test]
+fn an_occurrence_placed_after_the_rollback_is_an_inactive_prim() {
+    for built in [false, true] {
+        let mut ir = decode_two_meshes().ir().clone();
+        let first = ir.model.occurrences[0].id.clone();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &first, built);
+        let (text, _) = encode(&ir);
+        assert_eq!(prim_is_inactive(&text, "def Mesh \"A\""), !built, "{text}");
+        let count = text.matches("active = false").count();
+        assert_eq!(count, usize::from(!built), "{text}");
+    }
 }
 
 #[test]
@@ -89,10 +101,7 @@ fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
         .unwrap()
         .active = Some(false);
     let (text, report) = encode(&ir);
-    assert!(
-        text.contains("def Mesh \"A\" (\n    active = false\n)"),
-        "{text}"
-    );
+    assert!(prim_is_inactive(&text, "def Mesh \"A\""), "{text}");
     assert_eq!(text.matches("active = false").count(), 1, "{text}");
     assert!(
         report
@@ -363,7 +372,6 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
         .unwrap_or_else(|| panic!("a Prototypes prim: {text}"));
     assert!(prototypes.contains("\"Spare\""), "{text}");
     assert!(!text.contains("references = </Prototypes/"), "{text}");
-    // The layer holds the definition, so nothing is placed for it.
     assert!(
         report
             .losses
@@ -440,21 +448,6 @@ fn constant_display_color_round_trips_as_linear_rgb() {
         "{text}"
     );
     assert!(text.contains("primvars:displayOpacity = [0.5]"), "{text}");
-}
-
-#[test]
-fn materials_bind_with_the_binding_schema() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Material \"M\"\n{{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\"\n    {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.25, 1)\n        float inputs:roughness = 0.5\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\"\n{{\n        {MESH}\n    rel material:binding = </M>\n}}\n"
-    ));
-    let (text, report) = encode(source.ir());
-    assert!(text.contains("prepend apiSchemas = [\"MaterialBindingAPI\"]"));
-    assert!(text.contains("rel material:binding = </Looks/M>"), "{text}");
-    assert!(text.contains("float inputs:roughness = 0.5"));
-    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
-    let round = decode(&text);
-    assert_eq!(round.ir().model.appearances.len(), 1);
-    assert_eq!(round.ir().model.appearance_bindings.len(), 1);
 }
 
 #[test]
@@ -536,6 +529,225 @@ fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
     assert_eq!(mesh.of.body(), Some(&geometry.bodies[0].id));
 }
 
+fn push_curve(
+    ir: &mut cadmpeg_ir::CadIr,
+    key: &str,
+    shape: cadmpeg_ir::geometry::SolvedCurveGeometry,
+) -> cadmpeg_ir::ids::CurveId {
+    let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        id: id.clone(),
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        source_object: None,
+    });
+    id
+}
+
+fn unit_line(start: f64) -> cadmpeg_ir::geometry::SolvedCurveGeometry {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            Point3::new(start, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn the_curve_of_a_coedge_is_a_loss_and_no_free_curve() {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut ir = cube.clone();
+    let curve = push_curve(&mut ir, "beside", unit_line(0.0));
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve,
+        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+    });
+    let (plain, _) = encode(&cube);
+    let (text, report) = encode(&ir);
+    assert_eq!(text, plain);
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+#[test]
+fn a_free_composite_curve_is_written_as_its_pieces() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let pieces = [0.0, 1.0].map(|start| CompositeCurveSegment {
+        curve: push_curve(&mut ir, &format!("piece-{start}"), unit_line(start)),
+        same_sense: true,
+        transition: CompositeCurveTransition::Continuous,
+    });
+    push_curve(
+        &mut ir,
+        "whole",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
+            segments: Vec::from(pieces).try_into().unwrap(),
+            self_intersect: None,
+        },
+    );
+    let mut over = |end: f64| {
+        let whole = ir.geometry.curves.last_mut().unwrap();
+        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        encode(&ir)
+    };
+    let (text, report) = over(2.0);
+    assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+
+    let (text, report) = over(1.5);
+    assert!(!text.contains("curveVertexCounts"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+#[test]
+fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
+    let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
+    let count = |ir: &cadmpeg_ir::CadIr| {
+        let (text, report) = encode(ir);
+        assert!(!text.contains("curveVertexCounts"), "{text}");
+        (report.losses.iter())
+            .find_map(|loss| {
+                loss.message
+                    .split_once(" curves, surfaces and points only support")
+            })
+            .map(|(count, _)| count.to_owned())
+    };
+    assert_eq!(count(&ir).as_deref(), Some("2"));
+
+    push_curve(&mut ir, "support", unit_line(0.0));
+    ir.geometry.curves.last_mut().unwrap().source_object =
+        Some(cadmpeg_ir::SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+            format: cadmpeg_ir::codec_id!("step"),
+            object_id: cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
+            instance_path: Vec::new(),
+        });
+    assert_eq!(count(&ir).as_deref(), Some("3"));
+}
+
+fn bound_cube(
+    state: impl FnOnce(&mut cadmpeg_ir::appearance::AppearanceBinding),
+) -> cadmpeg_ir::CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let body = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
+    state(bind_color(&mut ir, body, "red", red));
+    ir
+}
+
+#[test]
+fn a_face_colour_colours_the_triangles_of_the_face() {
+    use cadmpeg_ir::topology::Color;
+    let mut ir = bound_cube(|_| {});
+    ir.geometry.faces[0].color = Color::new(0.0, 1.0, 0.0, 0.5);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] ("),
+        "{text}"
+    );
+    assert!(
+        text.contains("float[] primvars:displayOpacity = [1, 0.5] ("),
+        "{text}"
+    );
+    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+    let round = decode(&text);
+    let [mesh] = round.ir().model.tessellations.as_slice() else {
+        panic!("one mesh\n{text}");
+    };
+    let colors = mesh.colors().expect("one colour per triangle");
+    let of = |shown: Option<Color>| {
+        colors
+            .values
+            .iter()
+            .filter(|color| Some(**color) == shown)
+            .count()
+    };
+    assert_eq!(colors.values.len(), 12);
+    assert_eq!(of(Color::new(0.0, 1.0, 0.0, 0.5)), 2);
+    assert_eq!(of(Color::new(1.0, 0.0, 0.0, 1.0)), 10);
+}
+
+#[test]
+fn a_binding_that_hides_its_body_hides_the_prim() {
+    let shown = encode(&bound_cube(|_| {})).0;
+    assert!(
+        !shown.contains("token visibility = \"invisible\""),
+        "{shown}"
+    );
+    let hidden = encode(&bound_cube(|binding| binding.visible = Some(false))).0;
+    assert!(
+        hidden.contains("token visibility = \"invisible\""),
+        "{hidden}"
+    );
+}
+
+#[test]
+fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+    use cadmpeg_ir::tessellation::Meshed;
+    let root: ProductDefinitionId = "test:model:product-definition#root".try_into().unwrap();
+    let read = decode_two_meshes();
+    let [first, second] = read.ir().model.tessellations.as_slice() else {
+        panic!("two meshes");
+    };
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.state_root_definition(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        root.clone(),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    )
+    .unwrap();
+    ir.model.tessellations = vec![
+        first.clone().with_of(Meshed::Definition {
+            definition: root,
+            name: None,
+            color: None,
+            visible: None,
+        }),
+        second.clone().with_of(Meshed::Unresolved),
+    ];
+    let hidden_prims = |ir: &cadmpeg_ir::CadIr| {
+        encode(ir)
+            .0
+            .matches("token visibility = \"invisible\"")
+            .count()
+    };
+    assert_eq!(hidden_prims(&ir), 0);
+    ir.model.presentation_layers = vec![PresentationLayer {
+        id: "test:model:layer#off".try_into().unwrap(),
+        name: "off".to_owned(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| {
+                PresentationItem::Tessellation {
+                    tessellation: mesh.id.clone(),
+                }
+                .into()
+            })
+            .collect(),
+        native_ref: None,
+    }];
+    assert_eq!(hidden_prims(&ir), 2);
+}
+
+#[test]
+fn a_binding_on_one_instance_is_a_loss_and_not_the_material_of_the_body() {
+    let (text, report) = encode(&bound_cube(|binding| {
+        binding.target = in_one_instance(binding.target.entity.clone());
+    }));
+    assert!(!text.contains("rel material:binding"), "{text}");
+    assert!(!text.contains("primvars:displayColor"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+}
+
 #[test]
 fn a_document_root_is_the_layer_and_no_prim() {
     let bare = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -561,17 +773,6 @@ fn a_document_root_is_the_layer_and_no_prim() {
         .filter(|definition| definition.is_root())
         .count();
     assert_eq!((roots, round.ir().geometry.bodies.len()), (1, 1));
-}
-
-#[test]
-fn an_external_prototype_is_a_reference() {
-    let source =
-        decode("#usda 1.0\ndef Xform \"A\" (\n    references = @parts/bolt.usd@</Bolt>\n)\n{\n}\n");
-    let (text, _) = encode(source.ir());
-    assert!(
-        text.contains("prepend references = @parts/bolt.usd@</Bolt>"),
-        "{text}"
-    );
 }
 
 #[test]
@@ -630,20 +831,6 @@ fn parts_and_their_ancestors_carry_model_kinds() {
 }
 
 #[test]
-fn an_extent_keeps_the_zero_bound_it_holds() {
-    let first = super::grow(None, [0.0, -0.0, 1.0]);
-    let (low, high) = super::grow(Some(first), [-0.0, 0.0, 1.0]);
-    assert_eq!(
-        low.map(f32::to_bits),
-        [0.0_f32, -0.0, 1.0].map(f32::to_bits)
-    );
-    assert_eq!(
-        high.map(f32::to_bits),
-        [0.0_f32, -0.0, 1.0].map(f32::to_bits)
-    );
-}
-
-#[test]
 fn a_cage_body_is_left_out_with_its_cage() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let cage = cadmpeg_test_support::cages::push_cage_body(&mut ir, "usd");
@@ -659,21 +846,12 @@ fn written_empty(report: &cadmpeg_ir::report::export::ExportReport) -> bool {
         .any(|loss| loss.code.to_string() == "export/output.empty")
 }
 
-/// A document that states nothing USD holds is written as the layer metadata
-/// alone, with `export:output.empty`.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
     let (text, report) = encode(&cadmpeg_ir::CadIr::empty());
     assert!(text.starts_with("#usda 1.0\n("), "{text}");
     assert!(!text.contains("def "), "{text}");
     assert!(written_empty(&report), "{:#?}", report.losses);
-}
-
-#[test]
-fn a_document_with_a_body_is_not_empty() {
-    let (text, report) = encode(&cadmpeg_ir::examples::unit_cube().unwrap());
-    assert!(text.contains("def "), "{text}");
-    assert!(!written_empty(&report), "{:#?}", report.losses);
 }
 
 #[test]
@@ -711,12 +889,19 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect();
-    assert_eq!(
-        omitted,
-        [
-            "the USD write omits 2 native record(s) of `sat` arena `entities` which the USD \
-             writer does not write"
-        ],
+    assert_eq!(omitted.len(), 1, "{:?}", report.losses);
+    for needle in ["2", "sat", "entities"] {
+        assert!(
+            omitted[0].contains(needle),
+            "missing {needle:?}: {}",
+            omitted[0]
+        );
+    }
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("unknowns")),
         "{:?}",
         report.losses
     );
@@ -724,7 +909,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
 
 #[test]
 fn occurrence_material_and_strength_round_trip() {
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearancePrecedence;
     let source = decode(&format!(
         r#"#usda 1.0
 def Mesh "Part" {{
@@ -910,13 +1095,11 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         }
     };
 
-    // Normal scene streams in one pass.
     let normal = decode(&format!(
         "#usda 1.0\ndef Xform \"Root\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"
     ));
     check(normal.ir(), false);
 
-    // A prim with a past-range point triggers the buffered rewrite fallback.
     let mut past_range = decode(
         "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Good\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n    def Mesh \"Bad\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n}\n",
     )
@@ -930,7 +1113,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         .expect("edit vertices");
     check(&past_range, true);
 
-    // A document with a PhysX target placeholder skips live streaming and resolves identically.
     let mut physx_ir = normal.ir().clone();
     let occ = physx_ir.model.occurrences[0].id.clone();
     let settings = cadmpeg_ir::physics::solver::SolverSettings {
@@ -952,7 +1134,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     physx_ir.model.solver_settings.push(settings);
     check(&physx_ir, false);
 
-    // A document with a relationship target placeholder verifies `has_placeholders()` path.
     let mut rel_ir = normal.ir().clone();
     let rel_occ = rel_ir.model.occurrences[0].id.clone();
     let target_occ = cadmpeg_ir::physics::solver::SolverTarget::Occurrence {

@@ -49,7 +49,6 @@ impl From<KindArg> for SurfaceKind {
     }
 }
 
-/// A radius range: `MIN..MAX`, `MIN..`, `..MAX`, or `R`.
 #[derive(Debug, Clone)]
 pub(crate) struct RadiusArg {
     text: String,
@@ -110,7 +109,6 @@ pub(crate) struct HistoryArgs {
 }
 
 impl HistoryArgs {
-    /// Whether the command reads design records.
     pub(crate) fn needs_design(&self) -> bool {
         self.evaluation.is_some() || self.config.is_some() || self.reject_stale
     }
@@ -163,7 +161,6 @@ pub(crate) struct SelectionArgs {
     radius: Option<RadiusArg>,
 }
 
-/// The one table `--tsv` prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
     Bodies,
@@ -173,22 +170,18 @@ pub(super) enum Level {
 }
 
 impl SelectionArgs {
-    /// Whether a face selector or filter is given.
     pub(super) fn face_level(&self) -> bool {
         !self.faces.is_empty() || self.all_faces || !self.kind.is_empty() || self.radius.is_some()
     }
 
-    /// Whether an edge selector is given.
     pub(super) fn edge_level(&self) -> bool {
         !self.edges.is_empty() || self.all_edges
     }
 
-    /// Whether a surface selector is given.
     pub(super) fn surface_level(&self) -> bool {
         !self.surfaces.is_empty()
     }
 
-    /// The number of row levels other than bodies the selectors select.
     pub(super) fn levels(&self) -> usize {
         [self.face_level(), self.edge_level(), self.surface_level()]
             .into_iter()
@@ -208,8 +201,6 @@ impl SelectionArgs {
         }
     }
 
-    /// Resolve every selector against `ir`. Every unresolved or ambiguous
-    /// selector is reported before the command exits.
     pub(super) fn resolve(&self, ir: &CadIr) -> Result<Selection, ApplicationError> {
         let mut errors = Vec::new();
         let bodies = resolve_all(
@@ -288,7 +279,6 @@ impl SelectionArgs {
         })
     }
 
-    /// The note printed when a face or edge selection matches no row.
     pub(super) fn empty_note(&self, report: &MeasureReport) -> Option<String> {
         if self.face_level() && report.faces().is_empty() {
             let mut filters = Vec::new();
@@ -316,7 +306,6 @@ impl SelectionArgs {
     }
 }
 
-/// The arena a selector reads, for messages.
 #[derive(Clone, Copy)]
 struct Arena {
     kind: &'static str,
@@ -324,8 +313,6 @@ struct Arena {
     path: &'static str,
 }
 
-/// Resolve each request against the arena's IDs, once per distinct ID,
-/// recording each failure.
 fn resolve_all<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,
@@ -342,8 +329,6 @@ fn resolve_all<'a, T: Clone + 'a>(
     resolved
 }
 
-/// Resolve each request against the arena's IDs in request order, one ID
-/// per request, by [`crate::selection`], recording each failure.
 fn resolve_each<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,

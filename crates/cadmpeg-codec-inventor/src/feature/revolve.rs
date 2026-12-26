@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve controls and parameter dimensions.
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -22,7 +23,8 @@ use super::{
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
-use crate::pmdc::{type_id_string, Cursor, PmDcListMetadata, PmDcReference};
+use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
@@ -37,7 +39,7 @@ pub(crate) const DIMENSION_TYPE: [u8; 16] = [
 pub(crate) struct DimensionPayload {
     pub(crate) header_value: u32,
     pub(crate) header_id: u16,
-    pub(crate) item_count: u32,
+    pub(crate) item_count: usize,
     pub(crate) metadata: Option<PmDcListMetadata>,
     pub(crate) items: NativeBytes<Vec<u8>>,
     pub(crate) annotation: NativeBytes<[u8; 5]>,
@@ -71,25 +73,14 @@ pub(super) fn parse_dimension(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("feature dimension header value")?;
     let header_id = cursor.u16("feature dimension header id")?;
-    if cursor.u32("feature dimension list marker")? != 0x3000_0002 {
-        return Err(CodecError::malformed(
-            "Inventor feature dimension list marker is invalid",
-        ));
-    }
-    let count = cursor.u32("feature dimension item count")?;
-    let metadata = if count == 0 {
-        None
-    } else {
-        Some(PmDcListMetadata::U32(
-            cursor.u32_array("feature dimension list metadata")?,
-        ))
-    };
+    let (count, metadata) = cursor.list_head(2, 1, "feature dimension list", Cursor::u32_array)?;
+    let metadata = metadata.map(PmDcListMetadata::U32);
     let mut source = cursor.into_view();
     let data_len = source
         .remaining()
         .checked_sub(dimension_tail::LEN)
         .ok_or_else(|| CodecError::truncated(source.location(), "feature dimension tail"))?;
-    if (count == 0 && data_len != 0) || bounded_len(u64::from(count), 1, data_len).is_none() {
+    if (count == 0 && data_len != 0) || count > data_len {
         return Err(CodecError::malformed(
             "Inventor feature dimension count disagrees with its annotation data",
         ));
@@ -118,7 +109,6 @@ pub(super) fn parse_dimension(
     })
 }
 
-/// The axis of a revolve in model space.
 pub(crate) struct Axis {
     pub(crate) origin: FinitePoint3,
     pub(crate) direction: NonzeroVector3,
@@ -130,7 +120,6 @@ pub(crate) struct Operands {
     pub(crate) symmetric: bool,
     pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
-    /// The direction control applies a reading that no sample settles.
     pub(crate) direction_assumed: bool,
 }
 
@@ -193,8 +182,6 @@ pub(super) fn indexed_operands(
     )
 }
 
-/// Slot count, slots that must be null, and the slots with a required
-/// record type of one revolve form.
 type SlotForm = (usize, &'static [usize], &'static [(usize, [u8; 16])]);
 
 pub(crate) fn operands<'a>(
@@ -264,15 +251,10 @@ pub(crate) fn operands<'a>(
         } if actual == family && type_value == expected_type => Some(value),
         _ => None,
     };
-    let op = match enumeration(0, PmDcFeatureEnumFamily::PartOperation, 5)
-        .ok_or(NativeReason::Operation)?
-    {
-        1 => BodyBoolean::NewBody,
-        2 => BodyBoolean::Cut,
-        3 => BodyBoolean::Join,
-        4 => BodyBoolean::Intersect,
-        _ => return Err(NativeReason::Operation),
-    };
+    let op = property(0)
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(BodyBoolean::from_code)
+        .ok_or(NativeReason::Operation)?;
     if enumeration(9, PmDcFeatureEnumFamily::Auxiliary, 4).ok_or(NativeReason::Slot(9))? != 0 {
         return Err(NativeReason::Slot(9));
     }
@@ -366,8 +348,6 @@ pub(crate) fn operands<'a>(
         (REVOLVE_EXTENT_FULL, Some(value)) if value > 1 => return Err(NativeReason::Slot(5)),
         (REVOLVE_EXTENT_FULL, _) => std::f64::consts::TAU,
         (1, Some(value)) if value > 2 => return Err(NativeReason::Direction(value)),
-        // A full turn about the axis covers the same swept region in either
-        // rotation direction.
         (1, _) if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
         }
@@ -398,15 +378,10 @@ pub(crate) fn operands<'a>(
     })
 }
 
-/// The segment major version at which slot-5 value 1 is a settled reversal.
 const REVOLVE_REVERSE_SETTLED_MAJOR: u8 = 16;
 
-/// The segment major version whose revolves store the 13-slot body form.
 const BODY_FORM_MAJOR: u8 = 10;
-/// The property-vector length of the body form.
 const BODY_FORM_SLOTS: usize = 13;
-/// The slot of the body form that selects the surface body the revolve
-/// changes.
 pub(crate) const BODY_SLOT: usize = 6;
 
 /// Whether `source` stores the segment-major-10 body form: no slots after
@@ -416,124 +391,23 @@ pub(crate) fn is_body_form(source: &PmDcFeature) -> bool {
     source.save_version_major == BODY_FORM_MAJOR
 }
 
-/// Largest difference, in radians, of a stored fixed angle from one turn at
-/// which the angle states a full turn.
 const EPS_FULL_TURN_ANGLE: f64 = 1.0e-12;
 
-/// Distance from the axis, in sketch units, at or below which a profile
-/// point lies on the axis.
-pub(crate) const EPS_AXIS_SIDE: f64 = 1.0e-7;
-/// Largest component of the axis direction along the sketch normal.
+const EPS_AXIS_SIDE: f64 = 1.0e-7;
 const EPS_AXIS_DIRECTION_NORMAL: f64 = 1.0e-9;
-/// Largest distance of the axis origin from the sketch plane, in sketch units.
 const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 
-/// A revolve axis in the coordinates of its profile sketch.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SketchAxis {
-    origin: [f64; 2],
-    direction: [f64; 2],
+fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
+    let axes = &sketch.axes;
+    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let direction = axis.direction.get().unit()?;
+    let normal = Vector3::from(frame.z_axis);
+    let offset = axis.origin.get().vector_from(axes.origin.get());
+    (direction.dot(normal).abs() <= EPS_AXIS_DIRECTION_NORMAL
+        && offset.dot(normal).abs() <= EPS_AXIS_PLANE_OFFSET)
+        .then(|| LinearForm::toward_normal(&frame, axis.origin.get(), direction))
 }
 
-impl SketchAxis {
-    /// The axis in the sketch plane, or `None` when the axis does not lie in
-    /// that plane or the sketch is unplaced.
-    pub(crate) fn in_sketch(sketch: &ReadSketch, axis: &Axis) -> Option<Self> {
-        let axes = &sketch.axes;
-        let (frame_origin, normal, u) = (axes.origin.get(), axes.normal.get(), axes.u_axis.get());
-        let normal = unit([normal.x, normal.y, normal.z])?;
-        let u = unit([u.x, u.y, u.z])?;
-        let v = [
-            normal[1] * u[2] - normal[2] * u[1],
-            normal[2] * u[0] - normal[0] * u[2],
-            normal[0] * u[1] - normal[1] * u[0],
-        ];
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let direction = axis.direction.get();
-        let direction = unit([direction.x, direction.y, direction.z])?;
-        let origin = axis.origin.get();
-        let offset = [
-            origin.x - frame_origin.x,
-            origin.y - frame_origin.y,
-            origin.z - frame_origin.z,
-        ];
-        if dot(direction, normal).abs() > EPS_AXIS_DIRECTION_NORMAL
-            || dot(offset, normal).abs() > EPS_AXIS_PLANE_OFFSET
-        {
-            return None;
-        }
-        Some(Self {
-            origin: [dot(offset, u), dot(offset, v)],
-            direction: [dot(direction, u), dot(direction, v)],
-        })
-    }
-
-    /// Signed distance of a sketch point from the axis, scaled by the in-plane
-    /// length of the axis direction.
-    fn side(&self, point: [f64; 2]) -> f64 {
-        self.direction[0] * (point[1] - self.origin[1])
-            - self.direction[1] * (point[0] - self.origin[0])
-    }
-
-    /// The exact range of [`Self::side`] over one profile curve, or `None` for
-    /// a curve kind this predicate does not evaluate. The side is linear in the
-    /// point, so a circle spans `side(center) ± radius * |direction|`, and an
-    /// arc spans its endpoint values plus each extreme its sweep passes.
-    fn side_range(&self, curve: &PlanarCurve) -> Option<(f64, f64)> {
-        let span =
-            (self.direction[0] * self.direction[0] + self.direction[1] * self.direction[1]).sqrt();
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                let (a, b) = (self.side([start.u, start.v]), self.side([end.u, end.v]));
-                Some((a.min(b), a.max(b)))
-            }
-            PlanarCurve::Circle { center, radius } => {
-                let middle = self.side([center.u, center.v]);
-                let reach = radius.get() * span;
-                Some((middle - reach, middle + reach))
-            }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let start = start.get();
-                let mut sweep = end.get() - start;
-                if sweep <= 0.0 {
-                    sweep += std::f64::consts::TAU;
-                }
-                let middle = self.side([center.u, center.v]);
-                let reach = radius.get() * span;
-                // side(center + r(cos t, sin t)) = middle + reach * sin(t - phase).
-                let phase = self.direction[1].atan2(self.direction[0]);
-                let at = |angle: f64| middle + reach * (angle - phase).sin();
-                let (a, b) = (at(start), at(start + sweep));
-                let (mut low, mut high) = (a.min(b), a.max(b));
-                let passes =
-                    |extreme: f64| (extreme - start).rem_euclid(std::f64::consts::TAU) <= sweep;
-                if passes(phase + std::f64::consts::FRAC_PI_2) {
-                    high = middle + reach;
-                }
-                if passes(phase - std::f64::consts::FRAC_PI_2) {
-                    low = middle - reach;
-                }
-                Some((low, high))
-            }
-            _ => None,
-        }
-    }
-}
-
-fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
-    let norm = vector.iter().map(|c| c * c).sum::<f64>().sqrt();
-    (norm.is_finite() && norm > 0.0).then(|| vector.map(|c| c / norm))
-}
-
-/// Whether the revolve profile has points on both sides of its axis. `None`
-/// when the profile form, a profile curve, or the axis placement is outside
-/// what this predicate evaluates: whole-loop regions of lines, arcs, and
-/// circles about an axis in the sketch plane.
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
     axis: &Axis,
@@ -547,19 +421,18 @@ pub(crate) fn profile_crosses_axis<'a>(
     else {
         return None;
     };
-    let axis = SketchAxis::in_sketch(sketch(id)?, axis)?;
-    let (mut negative, mut positive) = (false, false);
+    let distance = distance_from_axis(sketch(id)?, axis)?;
+    let mut profile = Side::On;
     for region in regions {
         let RegionRead::Loops { outer, holes, .. } = region else {
             return None;
         };
         for member in outer.iter().chain(holes.iter().flatten()) {
-            let (low, high) = axis.side_range(entity(member)?.curve.planar.as_ref()?)?;
-            negative |= low < -EPS_AXIS_SIDE;
-            positive |= high > EPS_AXIS_SIDE;
+            let curve = entity(member)?.curve.planar.as_ref()?;
+            profile = profile.and(distance.side(curve, EPS_AXIS_SIDE)?);
         }
     }
-    Some(negative && positive)
+    Some(profile == Side::Both)
 }
 
 #[cfg(test)]

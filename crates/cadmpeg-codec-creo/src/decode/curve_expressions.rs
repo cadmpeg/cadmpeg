@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Curve-from-equation feature transfer and assignment parameter ordering.
+//! Curve-from-equation feature transfer and assignment parameters.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
@@ -37,14 +36,6 @@ const EPS_HELIX_BASIS_ORIGIN: f64 = 1.0e-12;
 const EPS_HELIX_UV_EQUAL: f64 = 1.0e-9;
 const EPS_HELIX_UV_ORTHO: f64 = 1.0e-9;
 
-#[derive(Debug)]
-struct CurveExpressionParameterOrder {
-    ordinals: Vec<u32>,
-    cyclic_edges: HashSet<(usize, usize)>,
-}
-
-/// The frame a curve relation's coordinates are in: its x axis, y axis, z axis
-/// and origin.
 fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
 ) -> Option<([Vector3; 3], Point3)> {
@@ -159,136 +150,28 @@ fn curve_expression_helix_operation(
     }))
 }
 
-/// The strongly connected component of each assignment.
-fn expression_dependency_components(
-    ctx: &DecodeContext<'_>,
-    dependencies: &[Vec<usize>],
-) -> Result<Vec<usize>, CodecError> {
-    const OPERATION: &str = "creo curve-expression dependency components";
-    let count = dependencies.len();
-    // Discovery ordinals start at one; zero marks an unvisited assignment.
-    let mut discovered = ctx.alloc_filled(count, 0usize, OPERATION)?;
-    let mut lowest = ctx.alloc_filled(count, 0usize, OPERATION)?;
-    let mut components = ctx.alloc_filled(count, None, OPERATION)?;
-    let mut next_ordinal = 1usize;
-    let mut next_component = 0usize;
-    let mut open = Vec::new();
-    let mut path = Vec::new();
-    for start in 0..count {
-        if discovered[start] != 0 {
-            continue;
-        }
-        path.push((start, 0usize));
-        while let Some((index, next)) = path.last_mut() {
-            let index = *index;
-            if *next == 0 {
-                discovered[index] = next_ordinal;
-                lowest[index] = next_ordinal;
-                next_ordinal += 1;
-                open.push(index);
-            }
-            if let Some(&dependency) = dependencies[index].get(*next) {
-                *next += 1;
-                if discovered[dependency] == 0 {
-                    path.push((dependency, 0));
-                } else if components[dependency].is_none() {
-                    lowest[index] = lowest[index].min(discovered[dependency]);
-                }
-                continue;
-            }
-            path.pop();
-            if let Some(&(parent, _)) = path.last() {
-                lowest[parent] = lowest[parent].min(lowest[index]);
-            }
-            if lowest[index] == discovered[index] {
-                while let Some(member) = open.pop() {
-                    components[member] = Some(next_component);
-                    if member == index {
-                        break;
-                    }
-                }
-                next_component += 1;
-            }
-        }
-    }
-    Ok(components.into_iter().flatten().collect())
-}
-
-fn curve_expression_parameter_order(
-    ctx: &DecodeContext<'_>,
+fn curve_expression_cyclic_edges(
     record: &crate::curve::CurveExpressionRecord,
     unique_assignment_indices: &BTreeMap<String, usize>,
-) -> Result<Option<CurveExpressionParameterOrder>, CodecError> {
-    let mut dependencies = ctx.alloc_filled(
-        record.assignments.len(),
-        Vec::new(),
-        "creo curve-expression dependency rows",
-    )?;
-    for (row, assignment) in dependencies.iter_mut().zip(&record.assignments) {
-        let mut seen = HashSet::new();
-        for name in &assignment.dependencies {
-            let mut key = name.clone();
-            key.make_ascii_lowercase();
-            let Some(&index) = unique_assignment_indices.get(&key) else {
-                continue;
-            };
-            if seen.insert(index) {
-                row.push(index);
-            }
-        }
-    }
-    let components = expression_dependency_components(ctx, &dependencies)?;
+) -> HashSet<(usize, usize)> {
+    let dependencies = |assignment: usize| {
+        record.assignments[assignment]
+            .dependencies
+            .iter()
+            .filter_map(|name| {
+                unique_assignment_indices
+                    .get(&name.to_ascii_lowercase())
+                    .copied()
+            })
+    };
     let mut cyclic_edges = HashSet::new();
-    let mut consumers = ctx.alloc_filled(
-        dependencies.len(),
-        Vec::new(),
-        "creo curve-expression consumer rows",
-    )?;
-    let mut unassigned = ctx.alloc_filled(
-        dependencies.len(),
-        0usize,
-        "creo curve-expression unassigned dependencies",
-    )?;
-    for (consumer, dependency_indices) in dependencies.iter().enumerate() {
-        for &dependency in dependency_indices {
-            if components[dependency] == components[consumer] {
-                cyclic_edges.insert((consumer, dependency));
-            } else {
-                consumers[dependency].push(consumer);
-                unassigned[consumer] += 1;
-            }
+    for set in cycles(record.assignments.len(), dependencies).sets {
+        for &consumer in &set {
+            let within = dependencies(consumer).filter(|index| set.binary_search(index).is_ok());
+            cyclic_edges.extend(within.map(|dependency| (consumer, dependency)));
         }
     }
-    let mut ordinals = ctx.alloc_filled(
-        dependencies.len(),
-        0u32,
-        "creo curve-expression parameter ordinals",
-    )?;
-    let mut ready = BinaryHeap::new();
-    ready.extend(
-        (0..dependencies.len())
-            .filter(|&index| unassigned[index] == 0)
-            .map(Reverse),
-    );
-    for ordinal in 0..dependencies.len() {
-        let Some(Reverse(index)) = ready.pop() else {
-            return Ok(None);
-        };
-        let Ok(ordinal) = u32::try_from(ordinal) else {
-            return Ok(None);
-        };
-        ordinals[index] = ordinal;
-        for &consumer in &consumers[index] {
-            unassigned[consumer] -= 1;
-            if unassigned[consumer] == 0 {
-                ready.push(Reverse(consumer));
-            }
-        }
-    }
-    Ok(Some(CurveExpressionParameterOrder {
-        ordinals,
-        cyclic_edges,
-    }))
+    cyclic_edges
 }
 
 fn curve_expression_parameter_names(
@@ -391,29 +274,6 @@ fn curve_expression_assignment_indices(
     AssignmentIndices { by_name, unique }
 }
 
-fn curve_expression_emitted_ordinals(
-    record: &crate::curve::CurveExpressionRecord,
-    parameter_ordinals: &[u32],
-) -> Result<BTreeMap<usize, u32>, CodecError> {
-    let mut indices = Vec::new();
-    for (index, assignment) in record.assignments.iter().enumerate() {
-        if assignment.parameter_target().is_some() {
-            indices.push(index);
-        }
-    }
-    indices
-        .as_mut_slice()
-        .sort_by(|left, right| parameter_ordinals[*left].cmp(&parameter_ordinals[*right]));
-    let mut emitted = BTreeMap::new();
-    for (ordinal, index) in indices.into_iter().enumerate() {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("curve expression parameter ordinal exceeds u32"))?;
-        emitted.insert(index, ordinal);
-    }
-    Ok(emitted)
-}
-
-/// The names an assignment reads whose assignment closes a cycle.
 fn curve_expression_cyclic_names(
     assignment: &crate::curve::CurveExpressionAssignment,
     assignment_ordinal: usize,
@@ -505,20 +365,10 @@ pub(super) fn transfer_curve_expression_features(
             format_args!("{}-{}", record.entity_id, record.offset),
         )?;
         let indices = curve_expression_assignment_indices(record);
-        let Some(CurveExpressionParameterOrder {
-            ordinals: parameter_ordinals,
-            cyclic_edges,
-        }) = curve_expression_parameter_order(ctx, record, &indices.unique)?
-        else {
-            continue;
-        };
+        let cyclic_edges = curve_expression_cyclic_edges(record, &indices.unique);
         let parameter_names = curve_expression_parameter_names(&record.assignments)?;
-        let emitted_ordinals = curve_expression_emitted_ordinals(record, &parameter_ordinals)?;
         for (assignment_ordinal, assignment) in record.assignments.iter().enumerate() {
             let Some((_assignment_name, _declared_unit)) = assignment.parameter_target() else {
-                continue;
-            };
-            let Some(&ordinal) = emitted_ordinals.get(&assignment_ordinal) else {
                 continue;
             };
             let Some(parameter_name) = parameter_names
@@ -582,7 +432,6 @@ pub(super) fn transfer_curve_expression_features(
             source_carriers.admit_parameter(Parameter {
                 id: crate::identity::copy_checked_id(parameter_id.as_str())?,
                 owner: crate::identity::copy_checked_id(feature_id.as_str())?,
-                ordinal,
                 name: parameter_name.to_owned(),
                 reading,
                 source: ParameterSource::Assignment {

@@ -20,12 +20,9 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::reader;
 use crate::records::ReferenceTable;
-use crate::rse::{
-    RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor, SegmentKind,
-    SegmentMetaState,
-};
+use crate::rse::{RseInventory, SegmentDescriptor, SegmentMetaState};
 
-fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
@@ -75,18 +72,6 @@ pub(super) fn reference_counts(
         }
     }
     Ok(Some(counts))
-}
-
-fn framed_records<'a, 'b>(
-    segment: &'b SegmentDescriptor<'a>,
-) -> Option<&'b [crate::records::RseRecordFrame<'a>]> {
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return None;
-    };
-    let RecordFrameState::Framed(records) = &bulk.records else {
-        return None;
-    };
-    Some(&records.records)
 }
 
 type KernelLinks<'a> = std::collections::HashMap<(&'a str, u16), Option<&'a PmDcKernelEntityLink>>;
@@ -167,8 +152,6 @@ pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcRe
     }
 }
 
-/// Whether `link` selects the active carrier record from the surface-body
-/// wrapper `wrapper`, apart from the link's state byte.
 fn carrier_selection(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -187,10 +170,6 @@ fn carrier_selection(
         && link.body.record_ordinal() == Some(carrier_ordinal)
 }
 
-/// Whether `link` selects the active carrier record from the Base result
-/// wrapper `wrapper`. The body key then names a body of that carrier.
-/// State 0 marks a body of the final solid. A link in any other state does
-/// not select a history body.
 fn carrier_link(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -200,8 +179,7 @@ fn carrier_link(
     carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
-/// Bodies of the final model that carry the key of `link`.
-fn keyed_bodies<'a>(
+pub(super) fn keyed_bodies<'a>(
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
     carrier_ordinal: u32,
@@ -214,18 +192,10 @@ fn keyed_bodies<'a>(
     })
 }
 
-/// Body key of the result that `link` selects.
 pub(crate) fn result_key(link: &PmDcKernelEntityLink) -> i64 {
     i64::from(link.entity_id)
 }
 
-/// The unique current body whose ASM key equals `link`'s entity identifier.
-///
-/// The link selects the active carrier. State 0 names a body of the final
-/// solid. State 3 names a stored body outside that solid when the key is
-/// present. Any other state names no current body. A state-3 link with no
-/// current key is not a history body: [`history_candidate`] still requires
-/// state 0.
 pub(crate) fn current_body<'a>(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -241,9 +211,6 @@ pub(crate) fn current_body<'a>(
     one(keyed_bodies(link, carrier_token, carrier_ordinal, keys))
 }
 
-/// Whether the result of a Base feature can only be a body of a history
-/// state: the link selects the active carrier record and no body of the final
-/// model has its key.
 pub(crate) fn history_candidate(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -257,20 +224,13 @@ pub(crate) fn history_candidate(
             .is_none()
 }
 
-/// What the history state of a Base feature shows of its result body.
 enum StateBody {
-    /// The state holds the result body, and the state before it does not.
     Held,
-    /// No state introduces the key.
     Absent,
-    /// The state does not decode, or does not hold a body with the key.
     Failed,
-    /// A limit gave up the state of the result body.
     Bounded(StateLimit),
 }
 
-/// Read the state that first lists `source_index` for the result key of
-/// `link` (spec section 13.4).
 fn state_body(
     ctx: &DecodeContext<'_>,
     states: Option<&dyn ResultStates>,
@@ -327,13 +287,9 @@ enum SourceBody {
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
-/// Body keys from one inspection of a kernel carrier.
 enum CarrierBodies {
-    /// `asm_body_key` of every body the inspection emitted, including repeats.
     Keys(Vec<u64>),
-    /// The carrier has no header, or the inspection does not decode.
     Absent,
-    /// The inspection reached a resource limit.
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -376,8 +332,8 @@ fn source_body<'doc>(
     else {
         return Ok(SourceBody::Absent);
     };
-    let Some(record) = framed_records(segment).and_then(|records| {
-        one(records.iter().filter(|record| {
+    let Some(record) = segment.record_table().and_then(|table| {
+        one(table.records.iter().filter(|record| {
             Some(record.ordinal) == link.body.record_ordinal()
                 && record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID
         }))
@@ -409,7 +365,6 @@ fn source_body<'doc>(
     )
 }
 
-/// Whether `entity_id` is the only body key of `bodies`.
 fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     match bodies {
         CarrierBodies::Keys(keys) => {
@@ -425,10 +380,6 @@ fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     }
 }
 
-/// The body keys of `carrier`, inspected once for this segment record.
-///
-/// A source check names one entity. The inspection reads the whole carrier,
-/// so later entities of the same record reuse it.
 fn cached_carrier_entity<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -480,27 +431,19 @@ pub(crate) struct Projection {
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,
-    /// Derived features whose stored result body names one external reference.
     pub(crate) resolved_derived: usize,
 }
 
-/// Records that the Base projection reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub(crate) document: &'a RseInventory<'a>,
     pub(crate) inventory: &'a FeatureInventory,
     pub(crate) design: &'a DesignInventory,
     pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
-    /// Body keys of the final model.
     pub(crate) keys: &'a [BodyNativeKey],
-    /// Bodies of the final model.
     pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
-    /// The history nodes of the part.
     pub(crate) nodes: &'a [Node],
-    /// Views of history states, for a result that the final model no longer
-    /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
-    /// Admitted external-reference entries, in table order.
     pub(crate) external_references: &'a [crate::native::ufrx::ExternalReferenceRecord],
 }
 
@@ -535,26 +478,11 @@ pub(crate) fn project(
     {
         return Ok(Projection::default());
     }
-    let Some(target) = one(document.segments.iter().filter(|segment| {
-        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == &carrier.segment_token
-    })) else {
+    let Some((target, target_meta)) =
+        super::body_selection::target_segment(document, &carrier.segment_token)
+    else {
         return Ok(Projection::default());
     };
-    let SegmentMetaState::Parsed(target_meta) = &target.meta else {
-        return Ok(Projection::default());
-    };
-    if document
-        .segments
-        .iter()
-        .filter(|segment| {
-            matches!(&segment.meta, SegmentMetaState::Parsed(meta)
-                if meta.segment_id == target_meta.segment_id)
-        })
-        .count()
-        != 1
-    {
-        return Ok(Projection::default());
-    }
     let properties = unique_index(inventory.properties.iter().map(|property| {
         (
             (
@@ -601,14 +529,7 @@ pub(crate) fn project(
         if !FeatureFamily::Base.class_ids().contains(&label.class_id()) {
             continue;
         }
-        let Some(root) = one(design.model_roots.iter().filter(|root| {
-            root.identity.segment_token.as_str() == token
-                && crate::design::scope::root_role(root, &design.brep_segments)
-                    == Some(crate::design::scope::BrepSegmentRole::Document)
-        })) else {
-            continue;
-        };
-        if root.brep_segment != target_meta.display_name {
+        if !super::body_selection::names_target(design, token, target_meta) {
             continue;
         }
         let Some((input, output)) = wrappers(source, label.class_id(), |ordinal| {
@@ -630,7 +551,7 @@ pub(crate) fn project(
             else {
                 continue;
             };
-            let Some(records) = framed_records(segment) else {
+            let Some(table) = segment.record_table() else {
                 continue;
             };
             let Some(operands) = super::derived::operands(
@@ -642,7 +563,11 @@ pub(crate) fn project(
                         .copied()
                 },
                 |ordinal| {
-                    one(records.iter().filter(|record| record.ordinal == ordinal)).map(|record| {
+                    one(table
+                        .records
+                        .iter()
+                        .filter(|record| record.ordinal == ordinal))
+                    .map(|record| {
                         (
                             crate::pmdc::type_id_string(record.type_id),
                             cadmpeg_core::decode::u64_from_index(record.payload.remaining()),

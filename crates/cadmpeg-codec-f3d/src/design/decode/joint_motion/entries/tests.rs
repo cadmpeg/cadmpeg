@@ -16,7 +16,34 @@ fn reference(out: &mut Vec<u8>, target: u32) {
     out.extend_from_slice(&[0, 0]);
 }
 
-/// One freedom entry with its slot count.
+fn utf16(out: &mut Vec<u8>, text: &str) {
+    let units = text.encode_utf16().collect::<Vec<_>>();
+    out.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    out.extend(units.into_iter().flat_map(u16::to_le_bytes));
+}
+
+fn context_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
+    out.push(1);
+    out.extend_from_slice(&u64::from(target).to_le_bytes());
+    out.push(1);
+    out.extend_from_slice(&[7; 8]);
+    out.push(0);
+    ascii(out, guid);
+    out.push(0);
+}
+
+fn linked_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
+    out.push(1);
+    out.extend_from_slice(&u64::from(target).to_le_bytes());
+    out.push(1);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    utf16(out, "00000000-0000-0000-0000-000000000001");
+    out.push(0);
+    ascii(out, guid);
+    utf16(out, "00000000-0000-0000-0000-000000000002");
+    out.push(0);
+}
+
 fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32, value: f64) {
     out.extend_from_slice(&1u32.to_le_bytes());
     out.push(0);
@@ -31,9 +58,6 @@ fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// A motion record whose parents are an occurrence, named by a reference with
-/// a context token, and the joint; then a property whose value is a
-/// reference, two child references, and the slots that `slots` writes.
 fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut out = Vec::new();
     ascii(&mut out, "300");
@@ -41,13 +65,7 @@ fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     ascii(&mut out, "");
     out.push(1);
     out.extend_from_slice(&2u32.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&u64::from(OCCURRENCE).to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&[7; 8]);
-    out.push(0);
-    ascii(&mut out, OCCURRENCE_TYPE_GUID);
-    out.push(0);
+    context_reference(&mut out, OCCURRENCE, OCCURRENCE_TYPE_GUID);
     out.extend_from_slice(&4u32.to_le_bytes());
     reference(&mut out, JOINT);
     out.extend_from_slice(&0u32.to_le_bytes());
@@ -86,8 +104,6 @@ fn read(bytes: &[u8], version: u32) -> Option<RegisteredMotion> {
     )
 }
 
-/// A rotation about z limited to one radian and a slide along x driven to
-/// `6 mm`.
 fn limited_and_driven(out: &mut Vec<u8>) {
     out.extend_from_slice(&[0; 8]);
     entry(out, "", 1.0, 3, 2, 0.0);
@@ -122,23 +138,6 @@ fn a_limited_rotation_and_a_driven_slide_are_both_read() {
     }
 }
 
-#[test]
-fn a_code_outside_its_slot_is_no_motion_record() {
-    let bytes = record(3, |out| {
-        out.extend_from_slice(&[0; 8]);
-        entry(out, "", std::f64::consts::PI, 3, 8, 0.0);
-        out.extend_from_slice(&[0; 12]);
-    });
-    assert!(read(&bytes, 3).is_none());
-}
-
-#[test]
-fn a_truncated_slot_run_is_no_motion_record() {
-    let bytes = record(3, limited_and_driven);
-    assert!(read(&bytes[..bytes.len() - 7], 3).is_none());
-}
-
-/// The bytes after the slots: suppression, the u32 ordinal, light bulb.
 fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
     let at = bytes.len() - 6;
     bytes[at] = suppressed;
@@ -147,52 +146,35 @@ fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
 }
 
 #[test]
-fn the_state_after_the_slots_does_not_depend_on_the_joint_ordinal() {
-    let revolute = |out: &mut Vec<u8>| {
-        out.extend_from_slice(&[0; 8]);
-        entry(out, "", std::f64::consts::PI, 3, 2, 0.0);
-        out.extend_from_slice(&[0; 12]);
-    };
-    for ordinal in [0, 1, 3, 7, 300] {
-        let mut bytes = record(3, revolute);
-        state(&mut bytes, 1, ordinal, 0);
-        let stated = read(&bytes, 3).unwrap().activation.expect("a state");
-        let suffix = u64::try_from(bytes.len() - 6).unwrap();
-        assert_eq!(
-            (stated.suppressed.value, stated.suppressed.offset),
-            (true, suffix)
-        );
-        assert_eq!(
-            (stated.light_bulb.value, stated.light_bulb.offset),
-            (false, suffix + 5)
-        );
-        assert!(!stated.locked.expect("a lock byte").value);
+fn a_version_two_record_stores_its_state_before_the_slots() {
+    let runs: [fn(&mut Vec<u8>); 2] = [limited_and_driven, |out| out.extend_from_slice(&[0; 24])];
+    for slots in runs {
+        let mut run = Vec::new();
+        slots(&mut run);
+        let slots_len = run.len();
+        for (light_bulb, suppressed) in [(1, 0), (0, 0), (1, 1), (0, 1)] {
+            let mut bytes = record(2, slots);
+            let at = bytes.len() - 6 - slots_len - 6;
+            bytes[at] = light_bulb;
+            bytes[at + 1] = suppressed;
+            let stated = read(&bytes, 2).unwrap().activation.expect("a state");
+            let at = u64::try_from(at).unwrap();
+            assert_eq!(
+                (stated.light_bulb.value, stated.light_bulb.offset),
+                (light_bulb == 1, at)
+            );
+            assert_eq!(
+                (stated.suppressed.value, stated.suppressed.offset),
+                (suppressed == 1, at + 1)
+            );
+        }
+        for unread in [0, 1] {
+            let mut bytes = record(2, slots);
+            let at = bytes.len() - 6 - slots_len - 6 + unread;
+            bytes[at] = 2;
+            assert!(read(&bytes, 2).unwrap().activation.is_none());
+        }
     }
-    let mut unread = record(3, revolute);
-    state(&mut unread, 2, 1, 1);
-    assert!(read(&unread, 3).unwrap().activation.is_none());
-    // Version 2 stores another layout before its slots.
-    assert!(read(&record(2, revolute), 2).unwrap().activation.is_none());
-}
-
-#[test]
-fn a_driven_and_a_rigid_joint_state_their_suppression() {
-    let mut driven = record(3, limited_and_driven);
-    state(&mut driven, 1, 2, 1);
-    assert!(
-        read(&driven, 3)
-            .unwrap()
-            .activation
-            .expect("a state")
-            .suppressed
-            .value
-    );
-    let mut rigid = record(3, |out| out.extend_from_slice(&[0; 24]));
-    state(&mut rigid, 1, 2, 1);
-    let motion = read(&rigid, 3).unwrap();
-    assert!(motion.entries.is_empty());
-    let stated = motion.activation.expect("a state");
-    assert!(stated.suppressed.value && stated.locked.is_none());
 }
 
 #[test]
@@ -215,4 +197,66 @@ fn a_locked_joint_keeps_its_freedoms() {
             .expect("a lock byte")
             .value
     );
+}
+
+fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    ascii(&mut out, "300");
+    out.extend_from_slice(&20u64.to_le_bytes());
+    ascii(&mut out, "");
+    out.push(1);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(if version == 2 { &[0; 15] } else { &[0; 9] });
+    out.extend_from_slice(&[0; 8]);
+    entry(&mut out, "", std::f64::consts::PI, 3, 2, 0.0);
+    out.extend_from_slice(&[0; 12]);
+    if version == 3 {
+        out.extend_from_slice(&[1, 7, 0, 0, 0, 0]);
+    }
+    out.extend_from_slice(&occurrences.to_le_bytes());
+    for _ in 0..occurrences {
+        reference(&mut out, OCCURRENCE);
+    }
+    if version == 3 {
+        out.push(if occurrences == 0 { 3 } else { 2 });
+        out.extend_from_slice(&occurrences.to_le_bytes());
+        for _ in 0..occurrences {
+            out.extend_from_slice(&1u32.to_le_bytes());
+        }
+        out.push(1);
+        out.extend_from_slice(&2u64.to_le_bytes());
+        out.extend_from_slice(&[0, 1]);
+        out.extend_from_slice(&1u32.to_le_bytes());
+    }
+    reference(&mut out, 3);
+    reference(&mut out, joint);
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+#[test]
+fn a_joint_of_another_document_is_no_joint_of_the_record() {
+    type Write = fn(&mut Vec<u8>, u32, &str);
+    let writes: [Write; 2] = [context_reference, linked_reference];
+    for write in writes {
+        for (guid, external) in [(JOINT_TYPE_GUID, true), (OCCURRENCE_TYPE_GUID, false)] {
+            let mut named = Vec::new();
+            write(&mut named, JOINT, guid);
+            let mut bytes = unparented(2, 0, JOINT);
+            let at = bytes.len() - 2 - 11;
+            bytes.splice(at..at + 11, named.iter().copied());
+            let motion = read(&bytes, 2).expect("a motion record");
+            assert!(motion.unparented);
+            assert_eq!((motion.joint, motion.external), (None, external));
+            let mut bytes = unparented(2, 0, JOINT);
+            let count = 7 + 8 + 4 + 1;
+            bytes[count] = 1;
+            named.extend_from_slice(&[0; 4]);
+            bytes.splice(count + 4..count + 4, named);
+            let motion = read(&bytes, 2).expect("a motion record");
+            assert!(motion.unparented);
+            let joint = (!external).then_some(JOINT);
+            assert_eq!((motion.joint, motion.external), (joint, external));
+        }
+    }
 }

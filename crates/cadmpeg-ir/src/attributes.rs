@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::units::Quantity;
 use crate::drawings::DrawingId;
 use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
@@ -91,6 +92,14 @@ pub enum AttributeValue {
     Integer(i64),
     /// A floating-point value.
     Float(#[cfg_attr(feature = "schema", schemars(with = "f64"))] FiniteReal),
+    /// A number with a dimension.
+    Quantity {
+        /// The number, in the canonical unit of `quantity`.
+        #[cfg_attr(feature = "schema", schemars(with = "f64"))]
+        value: FiniteReal,
+        /// The exponents of the number's dimension.
+        quantity: Quantity,
+    },
     /// A text value.
     String(String),
     /// A boolean value.
@@ -172,6 +181,18 @@ impl AttributeValue {
         FiniteReal::new(value).map(Self::Float)
     }
 
+    /// A value in the canonical unit of `quantity`: a float where `quantity`
+    /// has no dimension, and `None` when `value` is not finite.
+    #[must_use]
+    pub fn quantity(value: f64, quantity: Quantity) -> Option<Self> {
+        let value = FiniteReal::new(value)?;
+        Some(if quantity == Quantity::REAL {
+            Self::Float(value)
+        } else {
+            Self::Quantity { value, quantity }
+        })
+    }
+
     /// A vector value, or `None` when a component is not finite.
     pub fn vector(values: impl IntoIterator<Item = f64>) -> Option<Self> {
         values
@@ -206,13 +227,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn attribute_target_copy_preserves_the_target() {
-        let target = AttributeTarget::Face(crate::ids::FaceId::mint("test:model:face#17").unwrap());
-        assert_eq!(target.clone(), target);
-        assert_eq!(AttributeTarget::Document.clone(), AttributeTarget::Document);
-    }
-
-    #[test]
     fn a_configuration_target_and_a_parameter_value_are_adjacently_tagged() {
         let target = AttributeTarget::Configuration(
             crate::design::ids::ConfigurationId::mint("test:design:configuration#large").unwrap(),
@@ -229,6 +243,31 @@ mod tests {
         assert_eq!(
             json::from_value::<super::AttributeValue>(wire).unwrap(),
             value
+        );
+    }
+
+    #[test]
+    fn a_quantity_states_its_number_and_exponents_and_a_plain_number_is_a_float() {
+        use super::AttributeValue;
+        use crate::design::units::Quantity;
+
+        let value = AttributeValue::quantity(1.0e-6, Quantity::of(-3, 1, 0, 0)).unwrap();
+        let wire = cadmpeg_core::json!({
+            "kind": "quantity",
+            "value": {
+                "value": 1.0e-6,
+                "quantity": {"length": -3, "mass": 1, "angle": 0, "time": 0},
+            },
+        });
+        assert_eq!(json::to_value(&value).unwrap(), wire);
+        assert_eq!(json::from_value::<AttributeValue>(wire).unwrap(), value);
+        assert_eq!(
+            AttributeValue::quantity(0.5, Quantity::REAL),
+            AttributeValue::float(0.5)
+        );
+        assert_eq!(
+            AttributeValue::quantity(f64::INFINITY, Quantity::LENGTH),
+            None
         );
     }
 
@@ -272,7 +311,6 @@ mod tests {
 #[cfg(test)]
 mod wire_forms;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
 
 mod identity_rewrite;

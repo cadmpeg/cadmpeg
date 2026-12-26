@@ -166,9 +166,7 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "692c51ad976d56b5210ba2aa9611aa49628aeb057f4baa1ed3c4361a39c96263"
-    },
+    "codec_digests": {},
     "content_digest": "bbf8ce57acf7293f06c592e35a65213351483ce1d1c644f334642749b1a5aeaa",
     "decode_digest": "c5bd7ce7d0e54bab9f82d7a643ac5124a9f78bb01881e46659d8b9e752356786",
     "file_digests": {},
@@ -189,7 +187,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:source-image#0": {
         "bytes": {
@@ -201,6 +202,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

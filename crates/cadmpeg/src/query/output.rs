@@ -15,7 +15,6 @@ pub(super) struct OutputArgs {
 }
 
 impl OutputArgs {
-    /// Resolves command-line output arguments into one output mode.
     pub(super) fn mode(&self) -> Output<'_> {
         if self.json {
             Output::Json
@@ -27,7 +26,6 @@ impl OutputArgs {
     }
 }
 
-/// Record-oriented query output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Output<'a> {
     Pretty,

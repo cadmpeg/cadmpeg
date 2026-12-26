@@ -156,7 +156,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 8. **Honest write targets.** `ExportReport.target` always identifies the exact dialect re-classified when the written bytes are decoded back.
 9. **Orthogonal fidelity resolution.** `NotProvided`, `NotConsumed`, `Replayed`, and `Degraded` describe sidecar usage only. Dialect changes emit `target.source-dialect-displaced` or `target.request-displaced` without marking fidelity degraded.
 10. **Structural refusal only.** `read = "refused"` in [`dialect-support.toml`](../crates/cadmpeg-registry/docs/dialect-support.toml) requires a typed structural `refusal` cause (alternate unparsed encoding or missing framing evidence). Unlisted version numbers decode via `Admission::Unverified` (identifying the substituted grammar in `using`) or `Admission::Residual` with a dialect-unverified loss.
-11. **Measurement as oracle.** Decoders and encoders never branch on `cadmpeg-measure`. Source policy permits production `cadmpeg-measure` dependencies only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively under [`crates/cadmpeg-codec-f3d/src/writer/`](../crates/cadmpeg-codec-f3d/src/writer/mod.rs) for body boxes).
+11. **Measurement as oracle.** Decoders and encoders never branch on `cadmpeg-measure`. Source policy permits production `cadmpeg-measure` dependencies only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively under [`crates/cadmpeg-codec-f3d/src/writer/`](../crates/cadmpeg-codec-f3d/src/writer/mod.rs) for body boxes). `cadmpeg-registry` measures the shells of each solid region that states more than one, and passes the outer, void, and separate-solid roles to the STEP writer as an option.
 12. **Two separate registries.** [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml) describes vendor formats; [`dialect-support.toml`](../crates/cadmpeg-registry/docs/dialect-support.toml) describes cadmpeg's implementation.
 13. **Single-authored dialect constants.** `scripts/check-dialects.py --write-generated` generates private Rust dialect-ID modules from [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml); codecs never duplicate dialect ID literals.
 
@@ -171,7 +171,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
 | `cadmpeg-core` | Decode budgets, arenas, views, container entries, checked conversions, text/JSON helpers, and `CodecError`. |
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |
-| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives. |
+| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
@@ -183,6 +183,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
+| `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
 | `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |

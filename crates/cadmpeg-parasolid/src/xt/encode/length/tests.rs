@@ -5,21 +5,16 @@ use super::{metres, weighted, weighted_metres};
 
 const LENGTH_SCALE: f64 = 0.001;
 
-/// The neighbouring doubles searched for an exact preimage that the
-/// conversion does not find.
 const SEARCH_ULPS: usize = 16;
 
-/// The reader's product of a metre value and the reciprocal length scale.
 fn read_metres(value: f64) -> f64 {
     value * LENGTH_SCALE.recip()
 }
 
-/// Millimetre lengths whose metre values step across several binades.
 fn lengths() -> impl Iterator<Item = f64> {
     (1..=20_000_i32).map(|step| read_metres(f64::from(step) * 0.000_731_9 - 7.3))
 }
 
-/// Pole weights of rational conics and general rational splines.
 const WEIGHTS: [f64; 6] = [
     std::f64::consts::FRAC_1_SQRT_2,
     0.5,
@@ -29,7 +24,6 @@ const WEIGHTS: [f64; 6] = [
     3.7,
 ];
 
-/// Whether a double within `SEARCH_ULPS` of `written` reads back to `target`.
 fn has_exact_preimage(written: f64, target: f64, read: impl Fn(f64) -> f64) -> bool {
     let mut below = written;
     let mut above = written;
@@ -43,7 +37,6 @@ fn has_exact_preimage(written: f64, target: f64, read: impl Fn(f64) -> f64) -> b
     false
 }
 
-/// Whether `value` and `target` differ by at most one unit in the last place.
 fn within_one_ulp(value: f64, target: f64) -> bool {
     value == target || value.next_up() == target || value.next_down() == target
 }

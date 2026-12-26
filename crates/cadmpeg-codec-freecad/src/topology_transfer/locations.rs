@@ -126,7 +126,7 @@ impl Locations {
     ) -> Result<Located, CodecError> {
         let location = location.into();
         location.resolve(tables.locations)?;
-        let identity = self.source[usize::from(location)];
+        let identity = self.source[location.index()];
         let transform = self.identities[identity].1;
         Ok(Located {
             transform,

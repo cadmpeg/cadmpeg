@@ -20,21 +20,17 @@ pub(crate) fn push_list(bytes: &mut Vec<u8>, marker: u16, metadata: &[u32], refe
     }
 }
 
-/// Appends a type-2 list whose metadata is the count and a zero word.
 pub(crate) fn push_reference_list(bytes: &mut Vec<u8>, references: &[u32]) {
     let count = u32::try_from(references.len()).expect("fixture reference count");
     push_list(bytes, 2, &[count, 0], references);
 }
 
-/// The bytes of [`push_reference_list`].
 pub(crate) fn reference_list_bytes(references: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_reference_list(&mut bytes, references);
     bytes
 }
 
-/// A decoded list of kind `marker` whose metadata, present for a non-empty
-/// list, is `first` and a zero word.
 pub(crate) fn typed_list(
     marker: u16,
     first: u32,
@@ -48,13 +44,11 @@ pub(crate) fn typed_list(
     .expect("fixture list metadata matches length")
 }
 
-/// A [`typed_list`] whose first metadata word is the count.
 pub(crate) fn counted_list(marker: u16, references: Vec<PmDcReference>) -> PmDcReferenceList {
     let count = u32::try_from(references.len()).expect("fixture reference count");
     typed_list(marker, count, references)
 }
 
-/// A type-2 [`typed_list`] of packed reference words.
 pub(crate) fn packed_list(first: u32, values: &[u32]) -> PmDcReferenceList {
     typed_list(
         2,

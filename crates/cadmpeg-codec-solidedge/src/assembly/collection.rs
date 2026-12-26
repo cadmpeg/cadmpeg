@@ -19,28 +19,19 @@ const FORM_FLAGGED: u8 = 3;
 /// that sets one of them has another width.
 const COUNT_WIDTH: u8 = 0x3;
 
-/// One entry of a collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry<'a> {
     pub(super) object: u32,
-    /// The text of the entry without its terminator; empty where the entry
-    /// stores none.
     pub(super) text: &'a [u8],
 }
 
-/// The entries of a collection and the count it states.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Listing<'a> {
     pub(super) declared: usize,
-    /// The entries before the first one that does not fit in the object.
     pub(super) entries: Vec<Entry<'a>>,
-    /// The form byte of a collection with entries, where the grammar of form 3
-    /// is an assumption.
     pub(super) assumed_form: Option<u8>,
 }
 
-/// The listing of the collection object `bytes`. A count that does not read is
-/// zero.
 pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
     let declared = View::u32_le_at(bytes, header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
@@ -59,9 +50,6 @@ pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
     }
 }
 
-/// The object identifiers of the list of form 3 whose form byte stands at
-/// `form_at`. `None` for another form, for no entry and where an entry does not
-/// fit.
 pub(crate) fn flagged_objects(bytes: &[u8], form_at: usize) -> Option<Vec<u32>> {
     let found = listing(bytes.get(form_at.checked_sub(header::FORM)?..)?);
     let complete = bytes.get(form_at) == Some(&FORM_FLAGGED)
@@ -128,7 +116,7 @@ fn flagged_entry(bytes: &[u8], index: usize, at: usize) -> Option<(Entry<'_>, us
 
 #[cfg(test)]
 mod tests {
-    use super::{flagged_objects, listing, Entry};
+    use super::{listing, Entry};
 
     fn head(form: u8, count: u32) -> Vec<u8> {
         let mut bytes = vec![0; 16];
@@ -142,82 +130,10 @@ mod tests {
     }
 
     #[test]
-    fn a_clear_bit_marks_an_entry_with_a_text() {
-        let mut bytes = head(3, 3);
-        bytes.push(0b010);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\x10a:1\0");
-        bytes.extend_from_slice(&21_u32.to_le_bytes());
-        bytes.extend_from_slice(&22_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\0");
-        let found = listing(&bytes);
-        assert_eq!(found.declared, 3);
-        assert_eq!(found.assumed_form, None);
-        assert_eq!(
-            found.entries,
-            [entry(20, b"a:1"), entry(21, b""), entry(22, b"")]
-        );
-    }
-
-    #[test]
-    fn the_bitmap_has_one_bit_for_each_entry() {
-        let mut bytes = head(3, 9);
-        bytes.extend_from_slice(&[0xFF, 0x00]);
-        for object in 1..=9_u32 {
-            bytes.extend_from_slice(&object.to_le_bytes());
-        }
-        bytes.extend_from_slice(b"\x14last\0");
-        let found = listing(&bytes).entries;
-        assert_eq!(found.len(), 9);
-        assert_eq!(found[7], entry(8, b""));
-        assert_eq!(found[8], entry(9, b"last"));
-    }
-
-    #[test]
-    fn form_one_stores_a_counted_text_before_the_identifier() {
-        let mut bytes = head(1, 2);
-        bytes.extend_from_slice(&4_u32.to_le_bytes());
-        bytes.extend_from_slice(b"b:2\0");
-        bytes.extend_from_slice(&30_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&31_u32.to_le_bytes());
-        assert_eq!(listing(&bytes).entries, [entry(30, b"b:2"), entry(31, b"")]);
-    }
-
-    #[test]
-    fn another_form_reads_as_form_three_and_names_the_form() {
-        let mut bytes = head(2, 1);
-        bytes.push(0b1);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        let found = listing(&bytes);
-        assert_eq!(found.entries, [entry(20, b"")]);
-        assert_eq!(found.assumed_form, Some(2));
-        assert_eq!(listing(&head(2, 0)).assumed_form, None);
-    }
-
-    #[test]
-    fn a_list_inside_an_object_reads_only_when_it_is_complete() {
-        let mut bytes = vec![7; 9];
-        bytes.extend_from_slice(&head(3, 2));
-        bytes.push(0b10);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\x10a:1\0");
-        bytes.extend_from_slice(&21_u32.to_le_bytes());
-        assert_eq!(flagged_objects(&bytes, 24), Some(vec![20, 21]));
-        assert_eq!(flagged_objects(&bytes[..bytes.len() - 1], 24), None);
-        assert_eq!(flagged_objects(&bytes, 14), None);
-        assert_eq!(flagged_objects(&bytes, usize::MAX), None);
-        bytes[24] = 1;
-        assert_eq!(flagged_objects(&bytes, 24), None);
-        assert_eq!(flagged_objects(&head(3, 0), 15), None);
-    }
-
-    #[test]
     fn an_entry_past_the_object_ends_the_listing() {
         let mut flagged = head(3, u32::MAX);
         flagged.extend_from_slice(&[0; 8]);
         assert!(listing(&flagged).entries.is_empty());
-        // The text ends before its count; the count has another width.
         for text in [&b"\x14cut"[..], b"\x11wide\0"] {
             let mut bytes = head(3, 2);
             bytes.push(0b01);

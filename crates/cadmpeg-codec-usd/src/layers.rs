@@ -12,51 +12,36 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::text::syntax::{Layer, MetaItem, MetaValue};
 use crate::usdz::Package;
 
-/// Where a resource that a layer names is.
 #[derive(Debug)]
 pub(crate) enum Resource<'l, 'a> {
-    /// A package member: its identity, and the package and member name that
-    /// hold it.
     Embedded {
         id: String,
         package: &'l Package<'a>,
         name: String,
     },
-    /// A companion file, by identity.
     Located(String),
-    /// Neither: the path is kept as written.
     Unlocated,
 }
 
-/// One layer of the decode.
 #[derive(Debug)]
 pub(crate) struct Loaded {
-    /// The identity of the layer, or `None` for the root layer.
     pub(crate) id: Option<String>,
     pub(crate) layer: Layer,
-    /// The layer index of each asset path that the layer names.
     pub(crate) assets: BTreeMap<String, usize>,
-    /// The companion identity of the file that holds the layer, or `None`
-    /// for the input.
     file: Option<String>,
-    /// The package and member name of a layer inside a package.
+    path: Option<String>,
     member: Option<(usize, String)>,
 }
 
-/// The layers of a decode; index 0 is the root layer.
 #[derive(Debug)]
 pub(crate) struct Layers<'a> {
     pub(crate) all: Vec<Loaded>,
-    /// The packages that hold layers.
     packages: Vec<Package<'a>>,
-    /// The asset paths that did not open, with the reason.
     pub(crate) unavailable: BTreeMap<String, String>,
-    /// The losses of reading the layers after the root layer.
     pub(crate) losses: Vec<LossNote>,
 }
 
 impl<'a> Layers<'a> {
-    /// The root layer alone.
     pub(crate) fn single(layer: Layer) -> Self {
         Self {
             all: vec![Loaded {
@@ -64,6 +49,7 @@ impl<'a> Layers<'a> {
                 layer,
                 assets: BTreeMap::new(),
                 file: None,
+                path: None,
                 member: None,
             }],
             packages: Vec::new(),
@@ -76,9 +62,6 @@ impl<'a> Layers<'a> {
         &self.all[0].layer
     }
 
-    /// Where the image that `path` names from layer `from` is: a member of
-    /// the package that holds the layer, or a companion file. A path that
-    /// neither names is kept as written.
     pub(crate) fn texture(
         &self,
         ctx: &DecodeContext<'_>,
@@ -95,33 +78,41 @@ impl<'a> Layers<'a> {
                 name,
             };
         }
-        match ctx.locate_companion(loaded.file.as_deref(), path) {
-            Ok(id) => Resource::Located(id),
-            Err(_) => Resource::Unlocated,
+        let locate = |anchor, path: &str| ctx.locate_companion(anchor, path).ok();
+        match locate(loaded.file.as_deref(), path) {
+            Some(id)
+                if loaded.file.is_none()
+                    || locate(None, &self.path_from_input(from, path)).as_ref() == Some(&id) =>
+            {
+                Resource::Located(id)
+            }
+            _ => Resource::Unlocated,
         }
     }
 
-    /// The layer that `asset` names from layer `from`.
+    pub(crate) fn path_from_input(&self, from: Option<usize>, path: &str) -> String {
+        let base = from
+            .and_then(|from| self.all.get(from))
+            .and_then(|loaded| loaded.path.as_deref());
+        joined(base, path)
+    }
+
     pub(crate) fn resolve(&self, from: usize, asset: &str) -> Option<usize> {
         self.all.get(from)?.assets.get(asset).copied()
     }
 
-    /// The layer stack of layer `index`: the layer, then the stacks of its
-    /// sublayers in order, each layer once.
     pub(crate) fn stack(&self, index: usize) -> Vec<usize> {
         let mut out = Vec::new();
         self.collect_stack(index, &mut out);
         out
     }
 
-    /// Whether every sublayer of the layer stack of layer `index` opened.
     pub(crate) fn stack_is_whole(&self, index: usize) -> bool {
         self.stack(index)
             .into_iter()
             .all(|layer| self.sublayers_open(layer))
     }
 
-    /// Whether every sublayer of every layer opened.
     pub(crate) fn stacks_are_whole(&self) -> bool {
         (0..self.all.len()).all(|layer| self.sublayers_open(layer))
     }
@@ -158,8 +149,6 @@ fn sublayer_assets(layer: &Layer) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The asset paths that a layer names: its sublayers, then the assets of
-/// its references and payloads.
 fn asset_paths(layer: &Layer) -> Vec<String> {
     let mut out: Vec<String> = sublayer_assets(layer).map(str::to_owned).collect();
     for prim in &layer.prims {
@@ -176,17 +165,30 @@ fn metadata_assets(metadata: &[MetaItem], out: &mut Vec<String>) {
     }
 }
 
-/// A layer that an asset path names: its identity, the file and package
-/// member that hold it, and its bytes.
+pub(crate) fn is_absolute(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || path
+            .split_once(':')
+            .is_some_and(|(scheme, _)| !scheme.is_empty() && !scheme.contains(['/', '\\']))
+}
+
+fn joined(base: Option<&str>, path: &str) -> String {
+    match base.and_then(|base| base.rfind(['/', '\\']).and_then(|end| base.get(..=end))) {
+        Some(directory) if !is_absolute(path) => {
+            format!("{directory}{}", path.strip_prefix("./").unwrap_or(path))
+        }
+        _ => path.to_owned(),
+    }
+}
+
 struct Named<'a> {
     id: String,
     file: Option<String>,
+    path: Option<String>,
     member: Option<(usize, String)>,
     view: View<'a>,
 }
 
-/// The member of the package that holds `from` that `path` names: the
-/// index of the package, the package, and the member name.
 fn member<'p, 'a>(
     packages: &'p [Package<'a>],
     from: &Loaded,
@@ -203,14 +205,10 @@ fn member<'p, 'a>(
         .then_some((*index, package, name))
 }
 
-/// The identity of member `name` of the package that holds `from`.
 fn member_id(from: &Loaded, name: &str) -> String {
     format!("{}[{name}]", from.file.as_deref().unwrap_or(""))
 }
 
-/// The identity that [`open`] gives the layer that `asset` names from
-/// `from`, without reading the layer, or `None` when the companion source
-/// does not locate the file.
 fn identity(
     ctx: &DecodeContext<'_>,
     packages: &[Package<'_>],
@@ -223,8 +221,6 @@ fn identity(
     }
 }
 
-/// Opens the layer that `asset` names from `from`: a member of the package
-/// that holds `from`, or a companion file.
 fn open<'a>(
     ctx: &DecodeContext<'a>,
     packages: &[Package<'a>],
@@ -236,6 +232,7 @@ fn open<'a>(
         return Ok(Ok(Named {
             id: member_id(from, &name),
             file: from.file.clone(),
+            path: from.path.clone(),
             member: Some((index, name)),
             view,
         }));
@@ -243,16 +240,15 @@ fn open<'a>(
     Ok(match ctx.open_companion(from.file.as_deref(), asset)? {
         CompanionLoad::Loaded { id, view } => Ok(Named {
             file: Some(id.clone()),
+            path: Some(joined(from.path.as_deref(), asset)),
             id,
             member: None,
             view,
         }),
-        CompanionLoad::Unavailable(reason) => Err(reason),
+        CompanionLoad::Unavailable(error) => Err(error.to_string()),
     })
 }
 
-/// Opens every layer that `root` names, directly or through the layers it
-/// opens. `package` is the package that holds `root`.
 pub(crate) fn load<'a>(
     ctx: &DecodeContext<'a>,
     root: Layer,
@@ -293,13 +289,11 @@ pub(crate) fn load<'a>(
                 resolved.insert(asset, *index);
                 continue;
             }
-            let mut source = match crate::usdz::source::source(ctx, named.view) {
+            let mut source = match crate::usdz::source::source(ctx, named.view, Some(&asset)) {
                 Ok(source) => source,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    layers
-                        .unavailable
-                        .insert(asset, format!("{}: {error}", named.id));
+                    layers.unavailable.insert(asset, error.to_string());
                     continue;
                 }
             };
@@ -307,9 +301,7 @@ pub(crate) fn load<'a>(
                 Ok(layer) => layer,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    layers
-                        .unavailable
-                        .insert(asset, format!("{}: {error}", named.id));
+                    layers.unavailable.insert(asset, error.to_string());
                     continue;
                 }
             };
@@ -331,6 +323,7 @@ pub(crate) fn load<'a>(
                 layer,
                 assets: BTreeMap::new(),
                 file: named.file,
+                path: named.path,
                 member,
             });
         }

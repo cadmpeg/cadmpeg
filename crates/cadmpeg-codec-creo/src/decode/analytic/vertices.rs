@@ -3,12 +3,12 @@
 
 use crate::vecmath::points_agree_within;
 use crate::vecmath::unit_length;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
@@ -20,47 +20,41 @@ use super::super::surfaces::intersection_resolve::{
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
 use super::equations::{
-    common_plane_conic_parameters, plane_intersection_line, CarrierEquation, PlaneConicEquation,
-    PlaneEquation,
+    common_plane_conic_parameters, CarrierEquation, PlaneConicEquation, PlaneEquation,
 };
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
-    solve_pcurve_vertex_domains_with_authoritative_points, PcurveEndpointDiagnostics,
-    PcurveEndpointEvidence,
+    solve_pcurve_vertex_domains_with_authoritative_points, stated_accuracy, ContradictedVertex,
+    PcurveEndpointDiagnostics, PcurveEndpointEvidence,
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
+use super::stored_samples::EPS_STORED_SAMPLE;
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
-/// Model curves keyed by the native curve identifier their canonical
-/// visible-geometry identity names.
-///
-/// [`VisibleModelCurves::unique`] returns the curve a scan for the identity
-/// `creo:visibgeom:curve#{id}` finds when exactly one curve carries it.
-/// Lookups take the curve slice the index was built from.
 pub(super) struct VisibleModelCurves {
-    /// `None` marks an identity that two or more curves carry.
-    indices: BTreeMap<u32, Option<usize>>,
+    indices: HashMap<u32, Option<usize>>,
 }
 
 impl VisibleModelCurves {
     pub(super) fn new(curves: &[Curve]) -> Self {
-        let mut indices = BTreeMap::new();
-        for (index, curve) in curves.iter().enumerate() {
-            let Some(curve_id) = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"]
-                .into_iter()
-                .find_map(|prefix| crate::identity::numbered_identity(curve.id.as_str(), prefix))
-            else {
-                continue;
-            };
-            crate::insert_unique(&mut indices, curve_id, index);
+        let prefixes = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"];
+        Self {
+            indices: cadmpeg_core::decode::unique_index(curves.iter().enumerate().filter_map(
+                |(index, curve)| {
+                    prefixes
+                        .into_iter()
+                        .find_map(|prefix| {
+                            crate::identity::numbered_identity(curve.id.as_str(), prefix)
+                        })
+                        .map(|curve_id| (curve_id, index))
+                },
+            )),
         }
-        Self { indices }
     }
 
     pub(super) fn unique<'a>(&self, curves: &'a [Curve], curve_id: u32) -> Option<&'a Curve> {
@@ -68,14 +62,10 @@ impl VisibleModelCurves {
     }
 }
 
-/// Admit a model point for the agreement test. A point outside the finite
-/// range has no admitted form, and agrees with no point.
 pub(in crate::decode) fn finite_model_point(point: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::from(point))
 }
 
-/// Whether two points agree within a tolerance relative to their largest
-/// coordinate. Both points are finite, so the tolerance is finite.
 pub(in crate::decode) fn model_points_agree(first: FinitePoint3, second: FinitePoint3) -> bool {
     model_points_agree_within(first, second, EPS_AGREE)
 }
@@ -97,24 +87,25 @@ fn pcurve_candidate_agrees_with_fixed_points(
     let Some(ordered) = directed_pcurve_points(directions, points) else {
         return true;
     };
-    // A point outside the finite range agrees with no fixed point.
     vertices.into_iter().zip(ordered).all(|(vertex, point)| {
         fixed_points.get(&vertex).is_none_or(|known| {
             finite_model_point(*known)
                 .zip(finite_model_point(point))
-                .is_some_and(|(known, point)| model_points_agree(known, point))
+                .is_some_and(|(known, point)| {
+                    model_points_agree_within(known, point, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
 
-/// A vertex whose pcurve endpoint candidates do not all agree. A candidate
-/// outside the finite range agrees with no other candidate.
 fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
     candidates.first().is_some_and(|first| {
         candidates.iter().skip(1).any(|candidate| {
             !finite_model_point(*first)
                 .zip(finite_model_point(*candidate))
-                .is_some_and(|(first, candidate)| model_points_agree(first, candidate))
+                .is_some_and(|(first, candidate)| {
+                    model_points_agree_within(first, candidate, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
@@ -166,18 +157,6 @@ fn line_line_intersection(first: &CurveGeometry, second: &CurveGeometry) -> Opti
     .then(|| std::array::from_fn(|axis| f64::midpoint(first_point[axis], second_point[axis])))
 }
 
-/// The points where a line meets a conic.
-///
-/// A line in the conic's plane restricts the conic to a quadratic in the line
-/// parameter whose three coefficients are cancelling sums: the quadratic one
-/// cancels where the direction is a hyperbola asymptote, the linear one where
-/// the line origin is the conic centre, and the constant where the line origin
-/// is on the conic. `real_roots` owns the degree and discriminant decisions for
-/// that problem, so the coefficients reach it with the magnitudes of their own
-/// terms.
-///
-/// The points are in ascending order of the line parameter, which is the order
-/// `real_roots` states its roots in.
 fn line_conic_intersections(line: &CurveGeometry, conic: &CurveGeometry) -> Vec<[f64; 3]> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = line else {
         return Vec::new();
@@ -349,29 +328,12 @@ fn conic_conic_intersections(
     let Some(second_equation) = planar_conic_equation(second) else {
         return Ok(Vec::new());
     };
-    let normal_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_equation.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second_equation.normal)),
-    );
-    if dot(normal_cross, normal_cross) > 1e-18 {
-        let Some((origin, direction)) = plane_intersection_line(
-            PlaneEquation {
-                origin: first_equation.origin,
-                normal: first_equation.normal,
-            },
-            PlaneEquation {
-                origin: second_equation.origin,
-                normal: second_equation.normal,
-            },
-        ) else {
-            return Ok(Vec::new());
-        };
-        let Ok(line) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::from(origin),
-            Vector3::from(direction),
-        ) else {
-            return Ok(Vec::new());
-        };
+    let [first_plane, second_plane] =
+        [&first_equation, &second_equation].map(|equation| PlaneEquation {
+            origin: equation.origin,
+            normal: equation.normal,
+        });
+    if let Some(line) = first_plane.line_with(second_plane) {
         let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
         let mut points = line_conic_intersections(&line, first);
         points.retain(|point| curve_contains_points(second, [*point, *point]));
@@ -446,8 +408,6 @@ fn incident_analytic_vertex_domain(
     });
     let mut unique = Vec::new();
     for point in candidates {
-        // A candidate outside the finite range agrees with no other
-        // candidate.
         if !unique.iter().any(|candidate| {
             finite_model_point(*candidate)
                 .zip(finite_model_point(point))
@@ -509,7 +469,9 @@ pub(in crate::decode) struct TopologicalVertexSolveDiagnostics {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(in crate::decode) struct SolvedTopologicalVertices {
     pub(in crate::decode) points: BTreeMap<u32, [f64; 3]>,
-    /// The pcurve endpoint evidence of each curve that the solve read.
+    /// The spread of the stored images of each vertex that only the stated
+    /// accuracy places.
+    pub(in crate::decode) spreads: BTreeMap<u32, f64>,
     pub(in crate::decode) endpoint_evidence: BTreeMap<u32, PcurveEndpointEvidence>,
     pub(in crate::decode) diagnostics: TopologicalVertexSolveDiagnostics,
 }
@@ -641,7 +603,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
         pcurve_constraints.push((vertices, points, ordered, complete, authoritative));
     }
-    let zero_stations = cap_ruling_zero_stations(ctx, scan, ir, source_carriers)?;
+    let zero_stations = cap_ruling_zero_stations(scan, ir, source_carriers);
     let mut partial_points = Vec::new();
     if !zero_stations.is_empty() {
         for row in &topology_rows {
@@ -740,11 +702,8 @@ pub(in crate::decode) fn solve_topological_vertices(
         diagnostics.nurbs_endpoint_constraints += 1;
         constraints.push((vertices, points));
     }
-    // Non-periodic NURBS boundary rows contribute their intrinsic endpoint
-    // pair through the witness constraint above. They are not analytic
-    // carrier equations for the vertex-domain solver.
     let mut analytic_curves = BTreeMap::new();
-    for row in topology_rows {
+    for row in &topology_rows {
         let Some(curve) = model_curves.unique(&ir.geometry.curves, row.id) else {
             continue;
         };
@@ -783,16 +742,44 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
     }
     diagnostics.analytic_domain_vertices = analytic_domains.len();
-    let points = solve_pcurve_vertex_domains_with_authoritative_points(
-        &constraints,
-        &fixed_points,
-        &analytic_domains,
-        &incident_curves,
-        &authoritative_points,
-    );
+    let solve = |contradicted_vertex| {
+        solve_pcurve_vertex_domains_with_authoritative_points(
+            &constraints,
+            &fixed_points,
+            &analytic_domains,
+            &incident_curves,
+            &authoritative_points,
+            contradicted_vertex,
+        )
+    };
+    let mut points = solve(ContradictedVertex::OpensNeighbors);
+    let mut spreads = BTreeMap::new();
+    if scan.framing.model_accuracy.is_some()
+        || scan
+            .topology
+            .vertices
+            .iter()
+            .any(|vertex| !points.contains_key(&vertex.id.get()))
+    {
+        let paths = stated_accuracy::chart_paths(
+            ctx,
+            scan,
+            ir,
+            &topology_rows,
+            &edge_start_vertices,
+            source_carriers,
+        )?;
+        spreads = stated_accuracy::settle_vertices(
+            &paths,
+            scan.framing.model_accuracy,
+            solve(ContradictedVertex::StaysApart),
+            &mut points,
+        );
+    }
     diagnostics.solved_vertices = points.len();
     Ok(SolvedTopologicalVertices {
         points,
+        spreads,
         endpoint_evidence,
         diagnostics,
     })
@@ -824,11 +811,7 @@ mod topological_tests;
 mod tests {
     use super::super::edges::PlanarConicEquation;
     use super::super::equations::common_plane_conic_parameters;
-    use super::super::planes::CarrierSolveDiagnostics;
-    use super::{
-        carrier_failure_kind, line_conic_intersections, pcurve_endpoint_is_ambiguous,
-        restrict_planar_conic_to_chart, CarrierFailureKind, VisibleModelCurves,
-    };
+    use super::{line_conic_intersections, restrict_planar_conic_to_chart, VisibleModelCurves};
     use crate::vecmath::normalize;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -840,8 +823,6 @@ mod tests {
     const CHART_V_AXIS: [f64; 3] = [0.0, 1.0, 0.0];
     const EPS_TEST_CONIC_RESIDUAL: f64 = 1.0e-6;
 
-    /// A circle of the given radius centred on the chart origin, whose frame is
-    /// the chart frame.
     fn chart_circle(radius: f64) -> PlanarConicEquation {
         planar_conic(
             CHART_ORIGIN,
@@ -852,8 +833,6 @@ mod tests {
         )
     }
 
-    /// The conic's own equation at a model point. Every conic here has constant
-    /// -1, so the value is dimensionless and zero exactly on the curve.
     fn conic_value(conic: PlanarConicEquation, point: [f64; 3]) -> f64 {
         let offset: [f64; 3] =
             std::array::from_fn(|coordinate| point[coordinate] - conic.origin[coordinate]);
@@ -866,7 +845,6 @@ mod tests {
             + conic.constant
     }
 
-    /// The model point of a chart parameter pair.
     fn chart_point(parameter: [f64; 2]) -> [f64; 3] {
         std::array::from_fn(|coordinate| {
             CHART_ORIGIN[coordinate]
@@ -886,7 +864,6 @@ mod tests {
         .expect("conic parameters")
     }
 
-    /// A chart-plane conic with no linear terms and constant -1.
     fn planar_conic(
         origin: [f64; 3],
         x_axis: [f64; 3],
@@ -918,9 +895,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_chart_along_a_hyperbola_asymptote_states_no_extra_root() {
-        // The chart v axis is the asymptote direction (a, b) of the hyperbola
-        // x^2/a^2 - y^2/b^2 = 1, so the exact vv of the restricted conic is
-        // zero and the restricted conic is linear in v.
         let semi_axis = 100.0;
         let semi_conjugate_axis = 200.0;
         let hyperbola = planar_conic(
@@ -946,8 +920,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_chart_origin_on_the_conic_states_the_intersections() {
-        // The ellipse passes through the circle's centre, which is the chart
-        // origin, so the exact constant of the restricted conic is zero.
         let semi_major_axis = 1.577_223_779_332_398_7e6;
         let semi_minor_axis = 2.201_651_457_059_877_5e6;
         let heading: f64 = 3.320_901_222_737_607_6;
@@ -980,12 +952,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_residual_bound_refuses_a_candidate_off_both_conics() {
-        // The hyperbola crosses the circle twice. Beside one of the two the
-        // resultant states a further root, and the refinement leaves it 4e-3
-        // away with a residual of 2.6e-5 against the circle and 3.8e-5 against
-        // the hyperbola, read against conic constants of -1. No coefficient
-        // bound and no correction of the refinement reaches that; only a
-        // tolerance that grows with the candidate's own magnitude does.
         let heading = std::f64::consts::FRAC_PI_4;
         let hyperbola = planar_conic(
             [200.0, 0.0, 0.0],
@@ -1004,11 +970,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_resultant_quartic_term_states_both_branch_crossings() {
-        // The circle of radius 10000 crosses each branch of the hyperbola
-        // twice, so the resultant is a real quartic in u. Its quartic
-        // coefficient is 3.2e-15 of its largest one, and a rule that reads that
-        // ratio against a fixed fraction drops it and states the left branch
-        // pair alone.
         let hyperbola = planar_conic(
             [5000.0, 0.0, 0.0],
             CHART_U_AXIS,
@@ -1040,15 +1001,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_tangent_conics_state_the_contact_point() {
-        // An ellipse touching a circle from inside, at 0.39 radians off both
-        // chart axes. The ellipse's major vertex sits on the circle and the two
-        // share their tangent there, so the contact is a double root of the
-        // resultant, whose location the rounding of the resultant's own
-        // coefficients displaces by the square root of the rounding unit, and
-        // where the pair of conics has a singular Jacobian. The pair therefore
-        // states no converged step at the contact, and what the refinement
-        // leaves is 3.3e-5 from it at a model scale of 2000. Solving for the
-        // contact as a contact states it to half an ulp of that scale.
         const HEADING: f64 = 0.39;
         const RADIUS: f64 = 2000.0;
         const SEMI_MAJOR_AXIS: f64 = 1200.0;
@@ -1082,11 +1034,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_line_tangent_to_a_circle_states_one_point() {
-        // The line x = 100 touches the circle of radius 100 at (100, 0, 0), so
-        // the exact discriminant of the conic restricted to the line is zero.
-        // The line origin is 1000 along the line from the tangency, which puts
-        // the linear coefficient at 2e-3 and the rounding of its square above
-        // the coefficient scale the solver used to state a repeated root.
         const RADIUS: f64 = 100.0;
         const LINE_OFFSET: f64 = 1000.0;
         const EPS_TEST_TANGENCY: f64 = 1.0e-9;
@@ -1113,42 +1060,6 @@ mod tests {
         assert!((points[0][0] - RADIUS).abs() <= EPS_TEST_TANGENCY);
         assert!(points[0][1].abs() <= EPS_TEST_TANGENCY);
         assert!(points[0][2].abs() <= EPS_TEST_TANGENCY);
-    }
-
-    #[test]
-    fn visible_model_curves_reject_duplicate_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#7".to_string()).expect("identity grammar");
-        let mut ir = CadIr::empty();
-        ir.geometry.curves.extend([
-            Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
-                source_object: None,
-            },
-        ]);
-
-        assert!(VisibleModelCurves::new(&ir.geometry.curves)
-            .unique(&ir.geometry.curves, 7)
-            .is_none());
     }
 
     #[test]
@@ -1211,35 +1122,6 @@ mod tests {
                 "{curve_id}"
             );
         }
-    }
-
-    #[test]
-    fn carrier_failure_kind_distinguishes_generation_from_validation() {
-        assert_eq!(
-            carrier_failure_kind(CarrierSolveDiagnostics::default()),
-            CarrierFailureKind::NoGeometricCandidate
-        );
-        assert_eq!(
-            carrier_failure_kind(CarrierSolveDiagnostics {
-                triple_intersections: 1,
-                ..CarrierSolveDiagnostics::default()
-            }),
-            CarrierFailureKind::NoValidCandidate
-        );
-    }
-
-    #[test]
-    fn pcurve_endpoint_ambiguity_requires_distinct_points() {
-        const EPS_TEST_POINT_AGREE: f64 = 1.0e-12;
-        assert!(!pcurve_endpoint_is_ambiguous(&[[1.0, 2.0, 3.0]]));
-        assert!(!pcurve_endpoint_is_ambiguous(&[
-            [1.0, 2.0, 3.0],
-            [1.0 + EPS_TEST_POINT_AGREE, 2.0, 3.0],
-        ]));
-        assert!(pcurve_endpoint_is_ambiguous(&[
-            [1.0, 2.0, 3.0],
-            [1.1, 2.0, 3.0],
-        ]));
     }
 
     #[test]

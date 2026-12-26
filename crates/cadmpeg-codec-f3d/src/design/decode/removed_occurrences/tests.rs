@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
-use crate::design::decode::scopes::parameter_scope::{ITEM_BASE_TYPE_GUID, SCOPE_BASE_TYPE_GUID};
+use crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE;
+use crate::design::decode::scopes::position::OPERATION_BASE_TYPE_GUID;
 use crate::metastream::MODERN_SERIALIZER_MAGIC;
-use crate::records::entity_header::DesignTimelineItemTail;
-use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransfer, DesignPasteOwner};
-use crate::records::feature::scope::DesignScopeTailFlags;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::cut_paste;
 use crate::test_support::occurrence_tree::{
     carrier, guid, occurrence, parents, xref_reference, STREAM,
@@ -22,7 +19,14 @@ use crate::test_support::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
 };
-use crate::test_support::{local_reference, lp_utf16};
+use crate::test_support::{local_reference, lp_utf16, with_decode_policy};
+use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
+    DesignOccurrenceTransfer, DesignPasteOwner,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const OWNER: u64 = 91;
 const CARRIER: u32 = 10;
@@ -188,20 +192,26 @@ impl Design<'_> {
     /// `stated`.
     fn read_stated(&self, stated: StreamScopes) -> Removals {
         let (bytes, meta) = self.streams(MODERN_SERIALIZER_MAGIC);
-        let meta = crate::metastream::parse(&meta, "Design1/MetaStream.dat").unwrap();
-        let mut out = Removals::default();
-        StreamRemovals {
-            bytes: &bytes,
-            meta: &meta,
-            entry: ENTRY,
-            scope: STREAM,
-            stated,
-            magic: MODERN_SERIALIZER_MAGIC,
-        }
-        .read(&remove_records(&meta), &mut out)
-        .unwrap();
-        out
+        read_streams(&bytes, &meta, stated)
     }
+}
+
+fn read_streams(bytes: &[u8], meta: &[u8], stated: StreamScopes) -> Removals {
+    let meta = crate::metastream::parse(meta, "Design1/MetaStream.dat").unwrap();
+    let mut out = Removals::default();
+    let stream = StreamRemovals {
+        bytes,
+        meta: &meta,
+        entry: ENTRY,
+        scope: STREAM,
+        stated,
+        magic: MODERN_SERIALIZER_MAGIC,
+    };
+    with_decode_policy(&DecodePolicy::default(), |ctx| {
+        stream.read(ctx, &remove_records(&meta), &mut out)
+    })
+    .unwrap();
+    out
 }
 
 /// An archive with `design` as its Design segment.
@@ -210,13 +220,24 @@ fn archive(design: &Design<'_>, magic: u32) -> Vec<u8> {
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(&[], &[], &bulk, &meta)
 }
 
+fn removals(
+    scan: &ContainerScan<'_>,
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> Removals {
+    with_decode_policy(&DecodePolicy::default(), |ctx| {
+        decode_removals(ctx, scan, scopes, timelines)
+    })
+    .unwrap()
+}
+
 fn decoded(archive: &[u8], scopes: &[DesignParameterScope]) -> Removals {
     with_scan(archive, |scan| {
         let mut losses = Vec::new();
         let timelines =
             crate::design::decode::meta::decode_feature_timelines(scan, &mut losses).unwrap();
         assert!(losses.is_empty(), "{losses:#?}");
-        decode_removals(scan, scopes, &timelines).unwrap()
+        removals(scan, scopes, &timelines)
     })
 }
 
@@ -628,7 +649,7 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
         context: 6,
         component: 3,
     };
-    let mut scope = cut_paste::scope(false, 0);
+    let mut scope = cut_paste::scope_with_references(false, 0, false);
     let cuts = StreamScopes::by_stream(std::slice::from_ref(&scope), &[]);
     assert!(cuts[STREAM].cut.is_empty());
     assert_eq!(cuts[STREAM].partial.len(), 1);
@@ -656,7 +677,7 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
     assert_eq!(cuts[STREAM].pasted, BTreeSet::from([record]));
     let [mut scope] = scopes;
     for (stream, stated) in [
-        (crate::ids::native_scope(ARCHIVE_ENTRY), true),
+        (cadmpeg_f3d_native::ids::native_scope(ARCHIVE_ENTRY), true),
         ("f3d:other".to_owned(), false),
     ] {
         scope.id = scope.id.replacen(STREAM, &stream, 1);
@@ -709,7 +730,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
             },
             MODERN_SERIALIZER_MAGIC,
         );
-        let found = with_scan(&archive, |scan| decode_removals(scan, &[], &[]).unwrap());
+        let found = with_scan(&archive, |scan| removals(scan, &[], &[]));
         assert_eq!(found.applied.len(), 1);
         assert!(found.applied[0].timeline_unread);
         assert!(found.native.named.is_empty());
@@ -720,7 +741,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
         ..Design::default()
     };
     let archive = archive(&rolled_back, MODERN_SERIALIZER_MAGIC);
-    let found = with_scan(&archive, |scan| decode_removals(scan, &[], &[]).unwrap());
+    let found = with_scan(&archive, |scan| removals(scan, &[], &[]));
     let [note] = &found.native.named[..] else {
         panic!("one note")
     };
@@ -796,10 +817,12 @@ fn a_rolled_back_remove_before_a_built_item_is_unread() {
 #[test]
 fn the_scope_after_a_rolled_back_remove_states_whether_it_is_built() {
     const ITEMS: &[u32] = &[REMOVE, RELATION];
-    let mut scope = cut_paste::scope(false, 0);
-    scope.id = scope
-        .id
-        .replacen(STREAM, &crate::ids::native_scope(ARCHIVE_ENTRY), 1);
+    let mut scope = cut_paste::scope_with_references(false, 0, false);
+    scope.id = scope.id.replacen(
+        STREAM,
+        &cadmpeg_f3d_native::ids::native_scope(ARCHIVE_ENTRY),
+        1,
+    );
     scope.record_index = RELATION;
     let design = |state| Design {
         remove: plain_removal(([0; 3], 0, state)),
@@ -867,11 +890,13 @@ fn the_item_tails_of_a_timeline_state_its_items_without_a_scope() {
                             .with_item_tails(vec![DesignTimelineItemTail {
                                 record_index: u64::from(item),
                                 flags,
+                                parameter_owner_record_indices: Vec::new(),
+                                unlinked_derive: false,
                             }])
                             .unwrap()
                     })
                     .collect::<Vec<_>>();
-            decode_removals(scan, &[], &timelines).unwrap()
+            removals(scan, &[], &timelines)
         })
     };
     // The item after the rolled-back Remove is built.
@@ -949,18 +974,18 @@ fn the_base_versions_select_the_item_tail_and_the_relation() {
 
 #[test]
 fn base_rows_without_a_specified_form_leave_a_remove_unread() {
-    const SCOPE: (&str, u32, &str) = (SCOPE_BASE_TYPE_GUID, 4, "Fusion");
-    const ITEM: (&str, u32, &str) = (ITEM_BASE_TYPE_GUID, 2, "Fusion");
+    const SCOPE: (&str, u32, &str) = (OPERATION_BASE_TYPE_GUID, 4, "Fusion");
+    const ITEM: (&str, u32, &str) = (SCOPE_MEMBER_TYPE, 2, "Fusion");
     let rows: [BaseRows; 9] = [
         &[],
         &[SCOPE],
         &[ITEM],
         &[SCOPE, SCOPE, ITEM],
         &[SCOPE, ITEM, ITEM],
-        &[(SCOPE_BASE_TYPE_GUID, 4, "Body"), ITEM],
-        &[SCOPE, (ITEM_BASE_TYPE_GUID, 2, "Body")],
-        &[(SCOPE_BASE_TYPE_GUID, 3, "Fusion"), ITEM],
-        &[(SCOPE_BASE_TYPE_GUID, 5, "Fusion"), ITEM],
+        &[(OPERATION_BASE_TYPE_GUID, 4, "Body"), ITEM],
+        &[SCOPE, (SCOPE_MEMBER_TYPE, 2, "Body")],
+        &[(OPERATION_BASE_TYPE_GUID, 3, "Fusion"), ITEM],
+        &[(OPERATION_BASE_TYPE_GUID, 5, "Fusion"), ITEM],
     ];
     for base_rows in rows {
         assert_unread(&Design {
@@ -1226,7 +1251,7 @@ fn the_design_streams_of_an_archive_give_the_removes() {
                 entry: ARCHIVE_ENTRY.to_owned(),
                 ..record(&design)
             },
-            stream: crate::ids::native_scope(ARCHIVE_ENTRY),
+            stream: cadmpeg_f3d_native::ids::native_scope(ARCHIVE_ENTRY),
             target: CARRIER,
             timeline_unread: false,
             form_assumed: magic != MODERN_SERIALIZER_MAGIC,
@@ -1571,6 +1596,27 @@ fn a_registered_record_that_the_index_does_not_have_is_unread_without_a_position
         "{}",
         note.message
     );
+}
+
+/// The record extents of the MetaStream pass the end of a cut BulkStream.
+#[test]
+fn a_damaged_record_index_leaves_each_remove_unread() {
+    const SECOND: u32 = REMOVE + 2;
+    let design = Design {
+        second_remove: Some(SECOND),
+        ..Design::default()
+    };
+    let (bytes, meta) = design.streams(MODERN_SERIALIZER_MAGIC);
+    let found = read_streams(&bytes[..bytes.len() / 2], &meta, StreamScopes::default());
+    let unread = [REMOVE, SECOND].map(|entity| {
+        RemoveRecord {
+            entry: ENTRY.to_owned(),
+            entity: u64::from(entity),
+            offset: None,
+        }
+        .unread()
+    });
+    assert_eq!(outcome(&found), (Vec::new(), unread.to_vec(), 0));
 }
 
 #[test]

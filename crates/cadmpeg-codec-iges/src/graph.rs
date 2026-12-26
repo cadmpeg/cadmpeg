@@ -9,13 +9,14 @@ use crate::card::{CardScan, Section};
 use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
+use cadmpeg_core::graph::keyed_cycles;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::cell::RefCell;
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap};
 
-/// The largest sequence address representable by an IGES pointer constant.
 // resource-cap: MAX_POINTER_SEQUENCE = 1
 const MAX_POINTER_SEQUENCE: i64 = 9_999_999;
 
@@ -42,7 +43,6 @@ enum Resolution {
 }
 
 impl Resolution {
-    /// The report vocabulary this resolution is named by, everywhere it is named.
     const fn key(self) -> &'static str {
         match self {
             Self::Resolved(_) => "resolved",
@@ -141,7 +141,6 @@ impl Serialize for TargetId {
 
 impl Serialize for ReferenceEdge {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
             expected: &'a ReferenceExpectation,
@@ -201,8 +200,6 @@ impl<'a> ParameterResolver<'a> {
         }
     }
 
-    /// Resolves a raw pointer to its target sequence, recording the
-    /// reference edge. Link builders pass raw pointer fields unguarded.
     pub(crate) fn resolve(
         &self,
         source: u32,
@@ -239,9 +236,6 @@ impl<'a> ParameterResolver<'a> {
         )
     }
 
-    /// Records the reference edge of `raw_pointer` to `target_sequence`. A zero
-    /// raw pointer resolves to `None` before any edge is recorded or predicate
-    /// runs.
     fn resolve_sequence(
         &self,
         source: u32,
@@ -549,45 +543,14 @@ fn accepts(kind: ReferenceKind, source: &DirectoryEntry, target: &DirectoryEntry
     }
 }
 
-fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> BTreeSet<u32> {
-    let mut next = BTreeMap::new();
-    for (source, values) in edges {
-        if let Some(target) = values
+fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<u32> {
+    let transforms = edges.iter().filter_map(|(&source, edges)| {
+        let target = edges
             .iter()
-            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))
-        {
-            next.insert(*source, target);
-        }
-    }
-    let mut cyclic = BTreeSet::new();
-    let mut completed = BTreeSet::new();
-    let mut active = BTreeMap::<u32, usize>::new();
-    for start in next.keys().copied() {
-        let mut path = Vec::new();
-        let mut current = start;
-        loop {
-            if completed.contains(&current) {
-                break;
-            }
-            if let Some(position) = active.get(&current).copied() {
-                for node in path[position..].iter().copied() {
-                    cyclic.insert(node);
-                }
-                break;
-            }
-            active.insert(current, path.len());
-            path.push(current);
-            let Some(target) = next.get(&current).copied() else {
-                break;
-            };
-            current = target;
-        }
-        for node in path {
-            active.remove(&node);
-            completed.insert(node);
-        }
-    }
-    cyclic
+            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))?;
+        Some((source, [target]))
+    });
+    keyed_cycles(transforms).members().collect()
 }
 
 const GRAPH_BUILD_CHUNK: usize = 512;
@@ -618,31 +581,11 @@ fn build_entry_edges(
 
 pub(crate) fn build(directory: &[DirectoryEntry]) -> BTreeMap<u32, Vec<ReferenceEdge>> {
     let index = crate::directory::seq_index(directory.iter());
-    let mut graph = BTreeMap::new();
-    if directory.len() < GRAPH_BUILD_CHUNK {
-        for entry in directory {
-            graph.insert(entry.sequence, build_entry_edges(entry, &index));
-        }
-    } else {
-        let chunks: Vec<_> = directory.chunks(GRAPH_BUILD_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(u32, Vec<ReferenceEdge>)> {
-            chunks[at]
-                .iter()
-                .map(|entry| (entry.sequence, build_entry_edges(entry, &index)))
-                .collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            for (sequence, edges) in chunk {
-                graph.insert(sequence, edges);
-            }
-        }
-    }
+    let mut graph = Schedule::default()
+        .map_chunks(directory, GRAPH_BUILD_CHUNK, |entry| {
+            (entry.sequence, build_entry_edges(entry, &index))
+        })
+        .collect::<BTreeMap<_, _>>();
     let cyclic = cyclic_transform_nodes(&graph);
     for source in cyclic {
         if let Some(edge) = graph.get_mut(&source).and_then(|edges| {

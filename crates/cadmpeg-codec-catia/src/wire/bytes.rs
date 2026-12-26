@@ -6,7 +6,6 @@
 //! finite types; 24-bit and compact integer decoders; persistent and
 //! allocation reference tokens; and fixed-size finite `f64` array reads.
 
-use super::cursor::Cursor;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -43,9 +42,37 @@ pub(crate) fn u32_le_24(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 pub(crate) fn compact_int(bytes: &[u8], at: &mut usize) -> Option<u32> {
-    let mut cursor = Cursor::new_at(bytes, *at)?;
-    let value = cursor.compact_uint()?;
-    *at = cursor.position();
+    let mut view = View::over_retained(bytes);
+    view.seek(*at)?;
+    let value = compact_uint(&mut view)?;
+    *at = view.position();
+    Some(value)
+}
+
+/// Read the compact unsigned integer at `view`, advancing past it.
+///
+/// A lead byte with `lead % 4 == 1` encodes `(lead - 1) / 4` in one byte.
+/// A nonzero lead with `lead % 4 == 0` encodes a `lead / 4`-byte
+/// little-endian value (width at most four).
+pub(crate) fn compact_uint(view: &mut View<'_>) -> Option<u32> {
+    let mut next = *view;
+    let lead = next.u8()?;
+    let value = if lead % 4 == 1 {
+        u32::from((lead - 1) / 4)
+    } else if lead != 0 && lead % 4 == 0 {
+        let width = usize::from(lead / 4);
+        if width > 4 {
+            return None;
+        }
+        let mut value = 0u32;
+        for shift in 0..width {
+            value |= u32::from(next.u8()?) << (8 * shift);
+        }
+        value
+    } else {
+        return None;
+    };
+    *view = next;
     Some(value)
 }
 
@@ -79,14 +106,12 @@ pub(crate) enum AllocationReferenceEncoding {
     TaggedU24,
 }
 
-/// One allocation reference with its addressing form retained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AllocationReference {
     pub(crate) value: u32,
     pub(crate) encoding: AllocationReferenceEncoding,
 }
 
-/// Read one allocation reference without discarding its addressing form.
 pub(crate) fn allocation_reference(bytes: &[u8], at: &mut usize) -> Option<AllocationReference> {
     match *bytes.get(*at)? {
         0x06 => {
@@ -149,7 +174,19 @@ pub(crate) fn finite_f64_lane(bytes: &[u8]) -> Option<Vec<FiniteReal>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{allocation_reference, AllocationReferenceEncoding};
+    use super::{allocation_reference, compact_uint, AllocationReferenceEncoding};
+    use cadmpeg_core::decode::View;
+
+    #[test]
+    fn compact_uint_matches_single_and_multi_byte_encodings() {
+        let read = |bytes: &[u8]| {
+            let mut view = View::over_retained(bytes);
+            (compact_uint(&mut view), view.position())
+        };
+        assert_eq!(read(&[0x05]), (Some(1), 1));
+        assert_eq!(read(&[0x08, 0x2a, 0x00]), (Some(42), 3));
+        assert_eq!(read(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00]), (None, 0));
+    }
 
     #[test]
     fn allocation_refs_strip_single_byte_dialect_bits() {

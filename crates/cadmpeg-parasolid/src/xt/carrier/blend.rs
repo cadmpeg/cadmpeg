@@ -28,17 +28,15 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector3};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
 
-/// A service-policy decode context for the feature-gated host-facing helpers.
-///
-/// The shared crate has no `cadmpeg-test-support` dependency, so the helpers
-/// that retained host tests call build the same context here.
 #[cfg(any(test, feature = "test-support"))]
 fn service_decode_context() -> cadmpeg_core::decode::DecodeContext<'static> {
     let arena = Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
@@ -75,9 +73,6 @@ pub fn support_from_offset(
 const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const BLEND_SECTION_CANONICAL_DOMAIN: [f64; 2] = [0.0, 1.0];
-// A source intersection chart can continue across either finite blend rail.
-// Admit one additional section on each side, then require point reproduction
-// before transferring the continuation back into the chart.
 const BLEND_SECTION_SOURCE_CONTINUATION_DOMAIN: [f64; 2] = [-1.0, 2.0];
 const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
 const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
@@ -140,8 +135,6 @@ pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimi
     geometry_budget: &GeometryWorkBudget<'_>,
     missing: impl FnOnce() -> Result<Option<Point3>, E>,
 ) -> Result<Option<Point3>, E> {
-    // A non-finite point is returned as the evaluation reached it; only an
-    // evaluation with no value falls back to the blend construction.
     match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
         .within_work_slice(geometry_budget, |admission| {
             model_surface_point_by_id(admission, index, surface, u, v)
@@ -154,7 +147,6 @@ pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimi
     }
 }
 
-/// Evaluate the model-space point of one surface carrier at a parameter pair.
 pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -169,8 +161,6 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     })
 }
 
-/// The point that `direct` evaluates; without a value there, the point of the
-/// model carrier, then of the blend construction.
 pub(super) fn direct_or_model_surface_point(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -188,8 +178,6 @@ pub(super) fn direct_or_model_surface_point(
     if depth >= 32 {
         return Ok(None);
     }
-    // A non-finite point is returned as the evaluation reached it; only an
-    // evaluation with no value falls back to the next route.
     let evaluated =
         match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, direct)
@@ -218,7 +206,6 @@ pub(super) fn direct_or_model_surface_point(
     }
 }
 
-/// Invert blend-surface parameters with a service decode context.
 #[cfg(test)]
 pub(crate) fn blend_surface_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -244,7 +231,6 @@ pub(crate) fn blend_surface_parameters(
     )
 }
 
-/// Invert one blend-surface parameter with a service decode context.
 #[cfg(test)]
 pub(crate) fn blend_surface_parameters_for_fit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -266,15 +252,11 @@ pub(crate) fn blend_surface_parameters_for_fit(
     )
 }
 
-/// The blend-section parameter grid a caller supplies to one fit.
 #[derive(Clone, Copy)]
 pub(crate) enum BlendParameterGrid<'a> {
-    /// Build the grid from the surface domain.
     #[cfg(test)]
     Build,
-    /// Search without a stored grid.
     Disabled,
-    /// Use the caller's grid samples.
     Provided(&'a [(Point2, Point3)]),
 }
 
@@ -323,7 +305,6 @@ pub(super) fn blend_surface_parameters_for_fit_with_grid_and_budget(
     )
 }
 
-/// Invert one blend-surface parameter, admitting the source continuation domain.
 pub(crate) fn blend_surface_parameters_for_fit_with_source_continuation_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -346,9 +327,6 @@ pub(crate) fn blend_surface_parameters_for_fit_with_source_continuation_and_budg
         geometry_budget,
     )
 }
-
-// The explicit search inputs keep canonical and source-continuation policies
-// visible at every recursive boundary instead of hiding them in mutable state.
 
 struct BlendSectionFit<'inputs> {
     point: Point3,
@@ -386,9 +364,6 @@ fn blend_surface_parameters_for_fit_with_section_domain_and_budget(
         geometry_budget,
     )
 }
-
-// The search state is explicit so every recursive evaluation shares the
-// caller's model-wide work slice.
 
 struct BlendSurfaceFit<'inputs> {
     point: Point3,
@@ -555,9 +530,6 @@ fn blend_surface_parameters_inner(
         None
     };
     if let Some((initial, angular_distance)) = angular {
-        // The angular candidate has already been evaluated against the query
-        // point. A fit-qualified candidate is a complete inverse result; do
-        // not spend the recursive Newton solve to rediscover the same proof.
         if section_domain.contains(initial.v)
             && fit_tolerance.is_some_and(|tolerance| angular_distance <= tolerance)
         {
@@ -673,7 +645,6 @@ fn blend_surface_parameters_inner(
     Ok(None)
 }
 
-/// Invert blend-surface parameters from the coarse grid.
 #[cfg(test)]
 pub(crate) fn coarse_blend_surface_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -709,7 +680,6 @@ fn coarse_blend_surface_parameters_with_index_and_budget(
     Ok(closest_blend_surface_grid_parameters(&grid, point))
 }
 
-/// Sample the blend-section parameter grid within the geometry budget.
 pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -835,7 +805,6 @@ pub(super) fn blend_surface_parameters_from_grid_for_fit_and_budget(
     Ok((Point3::distance(candidate, point) <= fit_tolerance).then_some(parameters))
 }
 
-/// Refine a blend-surface parameter from a coarse seed.
 #[cfg(test)]
 pub(crate) fn refine_blend_surface_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -983,8 +952,8 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
             return Ok(None);
         };
         let alpha = signed_angle(first, second, tangent);
-        let radial = rodrigues_rotate(first, tangent, parameters.v * alpha);
-        let section_tangent = tangent.cross(radial);
+        let radial = Turn::new(tangent, parameters.v * alpha).vector(first);
+        let section_tangent = tangent.as_raw().cross(radial);
         let dv = Vector3::new(
             radius * alpha * section_tangent.x,
             radius * alpha * section_tangent.y,
@@ -1120,12 +1089,8 @@ pub(super) fn blend_surface_point_inner_with_index_and_budget(
     )
 }
 
-/// Ball centre, unit spine tangent, unit contact directions at the `s = 0`
-/// and `s = 1` rails, and radius.
-type BlendSurfaceFrame = (Point3, Vector3, Vector3, Vector3, f64);
+type BlendSurfaceFrame = (Point3, UnitVector3, Vector3, Vector3, f64);
 
-/// A section-ordered frame and the serialized ordinal of the support whose
-/// contact is the `s = 0` rail.
 type BlendSectionFrame = (BlendSurfaceFrame, usize);
 
 // resource-cap: MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES = N
@@ -1164,8 +1129,6 @@ impl BitEq for Vector3 {
     }
 }
 
-/// The parameter of a completed surface fit, or `None` where no parameter
-/// fits.
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceFit(pub(super) Option<FinitePoint2>);
 
@@ -1173,6 +1136,12 @@ impl BitEq for SurfaceFit {
     fn bit_eq(&self, other: &Self) -> bool {
         let bits = |value: &Self| value.0.map(|point| [point.u, point.v].map(f64::to_bits));
         bits(self) == bits(other)
+    }
+}
+
+impl BitEq for UnitVector3 {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.as_raw().bit_eq(other.as_raw())
     }
 }
 
@@ -1234,7 +1203,6 @@ impl CertKeyRef<BoundaryPointKey> for BoundaryPointKeyRef<'_> {
     }
 }
 
-/// A fit of one point to one NURBS surface of the model.
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceFitQuery<'a> {
     surface: &'a str,
@@ -1295,44 +1263,29 @@ impl CertKeyRef<Arc<str>> for &str {
     }
 }
 
-/// One certificate slot in a [`Certificates`] store.
 #[derive(Clone)]
 struct Slot<K, V> {
     key: K,
     key_hash: u64,
     value: V,
-    /// The insertion that created the entry.
     seq: u64,
-    /// The write that set the value.
     stamp: u64,
-    /// Next slot index in the same hash bucket.
     next: Option<usize>,
 }
 
-/// One step of a fork store, in order: a lookup with the stamp of the entry
-/// it found, or a write.
 #[derive(Clone)]
 enum Step<K, V> {
     Lookup(K, Option<u64>),
     Write(K, V),
 }
 
-/// Bounded certificates of one kind. The store keeps the `capacity` latest
-/// insertions; a rewrite keeps the place of its entry.
-///
-/// A fork store starts empty over a frozen base. It holds what the fork
-/// wrote and records its lookups and writes in order, so that the parent
-/// can admit the fork only where the same steps find the same entries in
-/// item order.
 #[derive(Clone)]
 struct Certificates<K, V> {
     capacity: u64,
     slots: Vec<Option<Slot<K, V>>>,
     fifo: VecDeque<usize>,
     buckets: HashMap<u64, usize, FastBuildHasher>,
-    /// Insertions so far, the base's included.
     inserted: u64,
-    /// Writes so far, the base's included.
     written: u64,
     steps: Vec<Step<K, V>>,
 }
@@ -1350,7 +1303,6 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         }
     }
 
-    /// An empty fork store over `base`.
     fn fork(base: &Self) -> Self {
         Self {
             capacity: base.capacity,
@@ -1363,15 +1315,11 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         }
     }
 
-    /// Whether a store of `capacity` still holds the entry of insertion
-    /// `seq` after `inserted` insertions.
     fn holds(capacity: u64, seq: u64, inserted: u64) -> bool {
         seq.checked_add(capacity)
             .is_none_or(|last_held| last_held >= inserted)
     }
 
-    /// The entry matching `(key_hash, matches)` that the store holds after
-    /// `inserted` insertions.
     fn find_slot_index(
         &self,
         inserted: u64,
@@ -1480,9 +1428,6 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
             .and_then(|base| base.find_slot(inserted, key_hash, |candidate| *candidate == key))
             .map(|entry| (entry.seq, entry.stamp, entry.value.bit_eq(&value)));
         if let Some((_, base_stamp, true)) = base_match {
-            // Idempotent rewrite of a base entry: keep stamp and written
-            // unchanged and record a read-only dependency on that base stamp
-            // instead of a no-op write.
             self.steps.push(Step::Lookup(key, Some(base_stamp)));
             return;
         }
@@ -1533,9 +1478,6 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         }
     }
 
-    /// Whether the steps of `fork`, a fork store over a base with
-    /// `base_written` writes, find the same entries when they run on this
-    /// store.
     fn admits(&self, fork: &Self, base_written: u64) -> bool {
         let mut inserted = self.inserted;
         let mut written = base_written;
@@ -1573,7 +1515,6 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         true
     }
 
-    /// Make the writes of an admitted fork store, in their order.
     fn absorb(&mut self, fork: Self) {
         for step in fork.steps {
             if let Step::Write(key, value) = step {
@@ -1595,53 +1536,26 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
     }
 }
 
-/// A frame certificate key: blend, spine parameter bits, and contact policy.
 type FrameKey = (Arc<str>, u64, bool);
-/// A boundary point certificate key: blend, spine parameter bits, and
-/// boundary.
 type BoundaryPointKey = (Arc<str>, u64, usize);
-/// A surface fit key: surface, point bits, seed bits, and tolerance bits.
 type SurfaceFitKey = (Arc<str>, [u64; 3], Option<[u64; 2]>, u64);
 
-/// The settled rail order of one blend.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettledRailOrder {
-    /// The serialized ordinal of the `s = 0` support.
     Read(usize),
-    /// No section at the stations evaluates, or two sections disagree.
     Unread,
 }
 
-/// Bounded certificates for deterministic blend-geometry evaluations and
-/// surface fits.
-///
-/// Entries belong to one [`GeometryWorkBudget`] and are valid only while its
-/// model index is unchanged. Failed blend evaluations are not retained because
-/// a later contact seed or route may produce a valid witness.
-///
-/// A fork cache reads a frozen cache and records its reads and writes; see
-/// [`BlendSurfaceFrameCache::admits`].
 pub(super) struct BlendSurfaceFrameCache {
     frames: Arc<Certificates<FrameKey, BlendSectionFrame>>,
     boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
-    /// The `s = 0` support ordinal of each blend at its last evaluated
-    /// section. A blend keeps one rail order along its spine.
     section_starts: Arc<Certificates<Arc<str>, usize>>,
     surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
-    /// Blends whose rail order was read by assumption. Clearing the
-    /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
-    /// The rail orders each blend read from its sections, as serialized
-    /// ordinals of the `s = 0` support. Clearing the certificates keeps this
-    /// record.
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
-    /// The settled rail order of each blend.
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
-    /// Blend surfaces with at least one cached certificate or settled rail order.
     warm_surfaces: Arc<HashSet<Arc<str>, FastBuildHasher>>,
-    /// The frozen cache a fork cache reads.
     base: Option<Arc<BlendSurfaceFrameCache>>,
-    /// The settled rail orders a fork cache read from its base.
     settled_reads: Vec<(Arc<str>, Option<SettledRailOrder>)>,
 }
 
@@ -1663,8 +1577,6 @@ impl Default for BlendSurfaceFrameCache {
 }
 
 impl BlendSurfaceFrameCache {
-    /// The certificates of this cache for fork caches to read; `None` for a
-    /// fork cache.
     pub(super) fn frozen(&self) -> Option<Arc<Self>> {
         self.base.is_none().then(|| {
             Arc::new(Self {
@@ -1682,7 +1594,6 @@ impl BlendSurfaceFrameCache {
         })
     }
 
-    /// An empty fork cache over `base`.
     pub(super) fn fork(base: &Arc<Self>) -> Self {
         Self {
             frames: Arc::new(Certificates::fork(&base.frames)),
@@ -1704,9 +1615,6 @@ impl BlendSurfaceFrameCache {
         }
     }
 
-    /// Whether every read of the fork cache `fork` gives the same answer
-    /// from this cache, when this cache stands where the fork's base stood
-    /// in item order. The base of `fork` must be frozen from this cache.
     pub(super) fn admits(&self, fork: &Self) -> bool {
         let Some(base) = fork.base.as_deref() else {
             return false;
@@ -1726,7 +1634,6 @@ impl BlendSurfaceFrameCache {
             })
     }
 
-    /// Make the writes of an admitted fork cache.
     pub(super) fn absorb(&mut self, fork: Self) {
         if fork.frames.has_writes() {
             for step in &fork.frames.steps {
@@ -1909,12 +1816,10 @@ impl BlendSurfaceFrameCache {
             .insert(start);
     }
 
-    /// Take the rail orders each blend read from its sections.
     pub(super) fn take_section_orders_read(&mut self) -> BTreeMap<String, BTreeSet<usize>> {
         std::mem::take(&mut self.section_orders_read)
     }
 
-    /// Record the rail orders another cache read.
     pub(super) fn extend_section_orders_read(&mut self, read: BTreeMap<String, BTreeSet<usize>>) {
         for (surface, starts) in read {
             self.section_orders_read
@@ -1924,12 +1829,10 @@ impl BlendSurfaceFrameCache {
         }
     }
 
-    /// Take the blends whose rail order was read by assumption.
     pub(super) fn take_section_orders_assumed(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.section_orders_assumed)
     }
 
-    /// Record the blends whose rail order another cache read by assumption.
     pub(super) fn extend_section_orders_assumed(&mut self, assumed: BTreeSet<String>) {
         self.section_orders_assumed.extend(assumed);
     }
@@ -1955,12 +1858,6 @@ struct BlendContactSeed {
     parameters: Point2,
 }
 
-/// Bounded chart seeds for one continuous pcurve transfer.
-///
-/// Seeds are scoped by the target support, its spine, and the offset carrier.
-/// Keeping a small nearest-parameter set makes adaptive endpoint and midpoint
-/// sampling local without allowing a model-wide cache to select a branch from
-/// an unrelated intersection.
 #[derive(Default)]
 pub(crate) struct BlendContactSeedCache {
     entries: Vec<BlendContactSeed>,
@@ -2026,7 +1923,7 @@ fn blend_surface_point_from_frame(
     v: f64,
 ) -> Point3 {
     let alpha = signed_angle(first, second, tangent);
-    let radial = rodrigues_rotate(first, tangent, v * alpha);
+    let radial = Turn::new(tangent, v * alpha).vector(first);
     Point3::new(
         center.x + radius * radial.x,
         center.y + radius * radial.y,
@@ -2034,7 +1931,6 @@ fn blend_surface_point_from_frame(
     )
 }
 
-/// Evaluate the u derivative of one blend surface.
 #[cfg(test)]
 pub(crate) fn blend_surface_u_derivative(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -2335,13 +2231,6 @@ fn blend_surface_frame_with_index_and_budget_and_options(
     .map(|(frame, _)| frame))
 }
 
-/// The serialized ordinal of the support whose contact is the `s = 0` rail
-/// at spine parameter `u`. Where a contact does not evaluate at `u`, the
-/// blend takes its settled rail order ([`settled_blend_rail_start`]), else
-/// the rail order of its last evaluated section, so that every lane of one
-/// blend takes one rail order. A blend with no evaluated section takes the
-/// rail on its first serialized support, and the cache records that
-/// assumption.
 fn blend_section_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -2396,8 +2285,6 @@ fn blend_section_start_with_index_and_budget(
         }))
 }
 
-/// The section boundary `s` of the rail on the support with serialized
-/// `ordinal` at spine parameter `u`.
 pub(super) fn blend_support_section_boundary_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -2409,9 +2296,6 @@ pub(super) fn blend_support_section_boundary_with_index_and_budget(
     Ok(if ordinal == start { 0.0 } else { 1.0 })
 }
 
-/// The serialized ordinal of the support whose contact is the `s = 0` rail.
-/// The section arc from that contact to the other one turns against the
-/// spine tangent, so `Pu × Pv` points away from the ball centre.
 fn section_start_support(first: Vector3, second: Vector3, tangent: Vector3) -> usize {
     usize::from(first.cross(second).dot(tangent) > 0.0)
 }
@@ -2455,6 +2339,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         };
         let Some(tangent) =
             model_curve_tangent_with_index_and_budget(index, spine, u, geometry_budget)?
+                .and_then(UnitVector3::new)
         else {
             return Ok(None);
         };
@@ -2482,7 +2367,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         let [Some(first), Some(second)] = directions else {
             return Ok(None);
         };
-        let start = section_start_support(first, second, tangent);
+        let start = section_start_support(first, second, *tangent.as_raw());
         let (first, second) = if start == 0 {
             (first, second)
         } else {
@@ -2509,9 +2394,6 @@ fn blend_section_frame_with_index_and_budget_and_options(
     Ok(frame)
 }
 
-// Keep the frame inputs, recursion depth, contact policy, seed cache, and
-// caller-owned work slice explicit at this geometry boundary.
-
 struct SpineContactLocation<'inputs> {
     support: &'inputs SurfaceId,
     spine: &'inputs CurveId,
@@ -2519,8 +2401,6 @@ struct SpineContactLocation<'inputs> {
     radius: f64,
 }
 
-/// One support of a rolling-ball section at spine parameter `parameter`:
-/// the ball centre `C` and the ball radius.
 struct BallContactQuery<'inputs> {
     support: &'inputs SurfaceId,
     spine: &'inputs CurveId,
@@ -2529,10 +2409,6 @@ struct BallContactQuery<'inputs> {
     radius: f64,
 }
 
-/// The unit direction from the ball centre to the contact on one blend
-/// support. A complete spine lane gives the contact, and otherwise the
-/// certified support projection of the centre. Where the projection has
-/// no certificate, its parameters seed the exact contact solve.
 fn section_contact_direction_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
@@ -2631,8 +2507,6 @@ fn support_pair_edge_with_index<'a>(
     }
 }
 
-/// The cache fit tolerance of the intersection chart that carries `curve`,
-/// zero for an exact curve.
 fn curve_fit_tolerance_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
@@ -2644,11 +2518,6 @@ fn curve_fit_tolerance_with_index(
         .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
 }
 
-/// The contact of a rolling ball on the common edge `edge` of a support pair:
-/// the point of the edge nearest the ball centre, where the centre is at the
-/// ball radius from it within the linear tolerance and the fit tolerance of
-/// the edge. As for a contact on a surface support, the fit tolerance of the
-/// ball's spine does not widen this radius certificate.
 fn support_pair_edge_contact_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
@@ -2677,14 +2546,10 @@ fn support_pair_edge_contact_with_index_and_budget(
     )
 }
 
-/// Newton steps of the closest-point solve from one seed.
 // resource-cap: MAX_BALL_CONTACT_ITERATIONS = 4
 const MAX_BALL_CONTACT_ITERATIONS: usize = 32;
-/// Step halvings before a closest-point step is rejected.
 // resource-cap: MAX_BALL_CONTACT_STEP_HALVINGS = 4
 const MAX_BALL_CONTACT_STEP_HALVINGS: usize = 16;
-/// Parameter step, relative to the parameter magnitude, at which the
-/// closest-point solve has converged.
 const EPS_BALL_CONTACT_PARAMETER_STEP: f64 = 1.0e-14;
 
 /// The exact rolling-ball contact on a support from the seed `seed`: the
@@ -2803,8 +2668,6 @@ fn exact_ball_contact_with_index_and_budget(
     Ok((at_radius && closest).then_some(current.point))
 }
 
-/// The length of the component of `offset` in the tangent plane that the
-/// partials `du` and `dv` span.
 fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     let normal = FiniteVector3::new(du.cross(dv)).and_then(FiniteVector3::unit_nonzero)?;
     let normal_distance = offset.dot(normal);
@@ -2818,7 +2681,6 @@ fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     )
 }
 
-/// A support point of the closest-point solve and its first partials.
 struct BallContactPoint {
     parameters: Point2,
     residual: Vector3,
@@ -2961,9 +2823,6 @@ fn blend_boundary_point_with_index_and_budget(
     Ok(point)
 }
 
-// Boundary inversion carries the geometric query state and the shared work
-// slice explicitly so nested certification cannot allocate a private budget.
-
 struct BlendBoundaryFit<'inputs> {
     surface: &'inputs SurfaceId,
     point: Point3,
@@ -2995,8 +2854,6 @@ fn blend_boundary_parameter_with_index_and_budget(
     else {
         return Ok(None);
     };
-    // A circular blend's u parameter is its spine parameter. Invert that
-    // defining carrier directly, then certify the requested boundary point.
     let Some(parameter) =
         closest_spine_parameter_with_index_and_budget(index, spine, point, seed, geometry_budget)
     else {
@@ -3014,104 +2871,11 @@ fn blend_boundary_parameter_with_index_and_budget(
     .map(|_| parameter))
 }
 
-/// The point, seed, and tolerance one boundary inversion must reproduce.
 #[derive(Clone, Copy)]
 pub(crate) struct BoundaryInverseTarget {
-    /// Model-space target point in millimetres.
     pub(crate) point: Point3,
-    /// Optional parameter seed.
     pub(crate) seed: Option<Point2>,
-    /// Fit tolerance in millimetres.
     pub(crate) tolerance: f64,
-}
-
-pub(super) fn blend_boundary_parameter_from_support_pcurve_with_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    blend: &SurfaceId,
-    support: &SurfaceId,
-    support_pcurve: &PcurveGeometry,
-    curve_parameter: f64,
-    target: BoundaryInverseTarget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(carrier) = index.surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let support_geometry = &carrier.geometry;
-    blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
-        index,
-        blend,
-        &SupportCurveSample {
-            support,
-            support_geometry,
-            support_pcurve,
-            curve_parameter,
-        },
-        target,
-        geometry_budget,
-    )
-}
-
-struct SupportCurveSample<'inputs> {
-    support: &'inputs SurfaceId,
-    support_geometry: &'inputs SurfaceGeometry,
-    support_pcurve: &'inputs PcurveGeometry,
-    curve_parameter: f64,
-}
-
-fn blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    blend: &SurfaceId,
-    support_curve_sample: &SupportCurveSample<'_>,
-    target: BoundaryInverseTarget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let &SupportCurveSample {
-        support,
-        support_geometry,
-        support_pcurve,
-        curve_parameter,
-    } = support_curve_sample;
-
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, blend)
-    else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    for (ordinal, candidate) in supports.into_iter().enumerate() {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)?
-            && selected.replace(ordinal).is_some()
-        {
-            return Ok(None);
-        }
-    }
-    let Some(support_ordinal) = selected else {
-        return Ok(None);
-    };
-    let Some(contact_pcurve) =
-        spine_contact_pcurve_with_index(index, support, spine, radius, 0, geometry_budget.ctx)?
-    else {
-        return Ok(None);
-    };
-    blend_boundary_parameter_from_contact_pcurve(
-        index,
-        &ContactCurveSample {
-            support,
-            support_geometry,
-            contact_pcurve,
-            blend,
-            support_ordinal,
-            support_pcurve,
-            curve_parameter,
-        },
-        target,
-        geometry_budget,
-    )
 }
 
 pub(super) struct ContactCurveSample<'inputs> {
@@ -3199,25 +2963,13 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
     Ok(Some(Point2::new(parameter, boundary)))
 }
 
-/// One source-chart sample carried from a blend boundary onto a support chart.
 pub(crate) struct SourcePcurveSample<'inputs> {
-    /// Blend surface the sample was taken on.
     pub(crate) blend: &'inputs SurfaceId,
-    /// Support surface the sample transfers onto.
     pub(crate) support: &'inputs SurfaceId,
-    /// Serialized source pcurve.
     pub(crate) source_pcurve: &'inputs PcurveGeometry,
-    /// Parameter of the sample on the source pcurve.
     pub(crate) curve_parameter: f64,
 }
 
-/// Transfer a source-chart sample from a blend boundary onto its declared
-/// support chart.
-///
-/// Nested blend supports are inverted from the source sample directly.  For
-/// analytic and offset supports, the serialized spine contact chart remains
-/// the fast path, with a bounded 3D closest-point fallback.  Every result is
-/// certified by reproducing the source sample on the target support.
 pub(crate) fn blend_support_parameter_from_source_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     source_pcurve_sample: &SourcePcurveSample<'_>,
@@ -3256,12 +3008,6 @@ pub(crate) fn blend_support_parameter_from_source_pcurve(
         return Ok(None);
     }
 
-    // A nested blend support does not use the source blend's spine contact
-    // chart.  Its completed boundary lane is a separate intersection whose
-    // pcurve is carried by the source blend.  Invert the already evaluated
-    // source sample on the declared support and require point reproduction;
-    // the support declaration is the relation proof and the fit is the
-    // geometric certificate.
     if blend_surface_definition_with_index(index, support).is_some() {
         if let Some(parameters) = blend_surface_parameters_from_point_with_index_and_budget(
             index,
@@ -3324,7 +3070,6 @@ pub(crate) fn blend_support_parameter_from_source_pcurve(
     certify(parameter)
 }
 
-/// Invert blend-surface parameters from one model-space point.
 pub(crate) fn blend_surface_parameters_from_point_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -3334,9 +3079,6 @@ pub(crate) fn blend_surface_parameters_from_point_with_index_and_budget(
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    // A circular blend sample can lie on the finite continuation of either
-    // rail.  Keep both chart domains bounded and require point reproduction
-    // before admitting the recovered section parameter.
     let Some(CircularBlendDefinition { spine, radius, .. }) =
         blend_surface_definition_with_index(index, surface)
     else {
@@ -3706,7 +3448,6 @@ fn closest_pcurve_parameter_from_seed(
     Ok(Some(parameter))
 }
 
-/// Return the closest parameters of one NURBS pcurve.
 #[cfg(test)]
 pub(crate) fn closest_pcurve_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -4005,7 +3746,6 @@ fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
     })
 }
 
-/// Combine two Bernstein polynomials of one degree coefficient by coefficient.
 fn zip_bernstein_polynomials(
     first: Vec<f64>,
     second: Vec<f64>,
@@ -4114,8 +3854,6 @@ pub fn scalar_bezier_roots_with_budget(
 }
 
 fn scalar_bernstein_sign_variations(controls: &[f64]) -> usize {
-    // Bernstein-form Descartes variation bounds the roots in the open span.
-    // Exact zero controls do not contribute a sign.
     controls
         .iter()
         .copied()
@@ -4145,7 +3883,6 @@ fn subdivide_scalar_bezier_span(
             control
         })
         .collect();
-    // The final levels are the controls of the second half.
     (
         ScalarBezierSpan {
             domain: [span.domain[0], middle],
@@ -4163,10 +3900,6 @@ fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f6
     value
 }
 
-/// The control count up to which a Bezier evaluation runs in a stack buffer.
-const INLINE_BEZIER_CONTROLS: usize = 16;
-
-/// Return the residual distance of homogeneous control values to a parameter on the same span.
 pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
     controls: &[[f64; DIMENSION]],
     parameter: f64,
@@ -4179,7 +3912,6 @@ pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
         .fold(0.0, f64::hypot)
 }
 
-/// The de Casteljau point of the Bezier `controls` at `parameter` of `domain`.
 fn bezier_control<const DIMENSION: usize>(
     controls: &[[f64; DIMENSION]],
     parameter: f64,
@@ -4187,26 +3919,7 @@ fn bezier_control<const DIMENSION: usize>(
 ) -> [f64; DIMENSION] {
     let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-    let mut inline = [[0.0_f64; DIMENSION]; INLINE_BEZIER_CONTROLS];
-    let mut spilled;
-    let values: &mut [[f64; DIMENSION]] = match inline.get_mut(..controls.len()) {
-        Some(values) => {
-            values.copy_from_slice(controls);
-            values
-        }
-        None => {
-            spilled = controls.to_vec();
-            &mut spilled
-        }
-    };
-    for level in 1..values.len() {
-        for index in 0..values.len() - level {
-            values[index] = std::array::from_fn(|axis| {
-                (1.0 - fraction) * values[index][axis] + fraction * values[index + 1][axis]
-            });
-        }
-    }
-    values[0]
+    cadmpeg_ir::geometry::nurbs::bezier::value(controls, fraction)
 }
 
 fn closest_parameter_candidates(
@@ -4264,7 +3977,7 @@ fn lift_periodic_parameters(
     let period = domain[1] - domain[0];
     for parameter in &mut parameters {
         *parameter = if period.is_finite() {
-            super::offset::lift_periodic_parameter(*parameter, seed, period)
+            nearest_turn(*parameter, seed, period)
         } else {
             let half_period = domain[1] * 0.5 - domain[0] * 0.5;
             let shifted = [
@@ -4327,8 +4040,6 @@ fn spine_contact_point_with_index_and_budget(
     )
 }
 
-// Keep the support relation, recursion policy, bounded seed cache, and work
-// slice together so nested contact evaluation cannot hide an allocation.
 fn spine_contact_point_with_index_and_budget_and_options(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     spine_contact_location: &SpineContactLocation<'_>,
@@ -4470,7 +4181,6 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
             let Some(surface) = side.surface.as_ref() else {
                 continue;
             };
-            // A contact chart can belong to a neighboring offset of the same support.
             let distance = match constant_surface_offset_between_with_index(
                 index,
                 support,
@@ -4603,9 +4313,6 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
                 let Some(radial) = radial.unit_nonzero() else {
                     continue;
                 };
-                // The gate is the stated fit tolerance over the stated radius. A
-                // floor under it would admit a contact the source's own tolerance
-                // rejects, so a large radius states a strict gate and keeps it.
                 let angular_tolerance = contact_fit_tolerance / radius;
                 if radial.dot(tangent).abs() > angular_tolerance {
                     continue;
@@ -4683,7 +4390,6 @@ pub(super) fn spine_contact_pcurve_with_index<'a>(
     Ok(selected)
 }
 
-/// Return the constant offset distance between two model surfaces.
 #[cfg(test)]
 pub(crate) fn constant_surface_offset_between(
     ir: &CadIr,
@@ -4733,13 +4439,16 @@ fn constant_surface_offset_between_with_index(
     else {
         return Ok(None);
     };
-    let base_offset =
-        match analytic_surface_offset(&support_carrier.geometry, &offset_carrier.geometry) {
-            Some(offset) => Some(offset),
-            None => {
-                blend_surface_offset_with_index(index, support_base, offset_base, depth + 1, ctx)?
-            }
-        };
+    let analytic = match (&support_carrier.geometry, &offset_carrier.geometry) {
+        (SurfaceGeometry::Solved(support), SurfaceGeometry::Solved(offset)) => {
+            support.analytic_offset_distance(offset)
+        }
+        _ => None,
+    };
+    let base_offset = match analytic {
+        Some(offset) => Some(offset),
+        None => blend_surface_offset_with_index(index, support_base, offset_base, depth + 1, ctx)?,
+    };
     Ok(base_offset.map(|base_offset| base_offset + offset_distance - support_offset))
 }
 
@@ -4804,182 +4513,6 @@ fn blend_surface_offset_with_index(
     Ok((matches == 1).then_some(distance))
 }
 
-/// Return the constant offset distance between two analytic carriers, when one offsets the other.
-pub fn analytic_surface_offset(support: &SurfaceGeometry, offset: &SurfaceGeometry) -> Option<f64> {
-    match (support, offset) {
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
-        ) if {
-            let support_normal = plane_surface.frame().axis().as_raw();
-            let support_u = plane_surface.frame().reference().as_raw();
-            let offset_normal = plane_surface_2.frame().axis().as_raw();
-            let offset_u = plane_surface_2.frame().reference().as_raw();
-            support_normal == offset_normal && support_u == offset_u
-        } =>
-        {
-            let support_origin = plane_surface.origin();
-            let support_normal = plane_surface.frame().axis().as_raw();
-            let offset_origin = plane_surface_2.origin();
-            let delta = Vector3::new(
-                offset_origin.x - support_origin.x,
-                offset_origin.y - support_origin.y,
-                offset_origin.z - support_origin.z,
-            );
-            let distance = delta.dot(*support_normal);
-            let residual = Vector3::new(
-                delta.x - distance * support_normal.x,
-                delta.y - distance * support_normal.y,
-                delta.z - distance * support_normal.z,
-            );
-            let scale = [
-                support_origin.x,
-                support_origin.y,
-                support_origin.z,
-                offset_origin.x,
-                offset_origin.y,
-                offset_origin.z,
-                distance,
-            ]
-            .into_iter()
-            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-            let tolerance = 64.0 * f64::EPSILON * scale;
-            (residual.dot(residual) <= tolerance * tolerance).then_some(distance)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface_2)),
-        ) if {
-            let support_origin = cylinder_surface.origin();
-            let support_axis = cylinder_surface.frame().axis().as_raw();
-            let support_ref = cylinder_surface.frame().reference().as_raw();
-            let offset_origin = cylinder_surface_2.origin();
-            let offset_axis = cylinder_surface_2.frame().axis().as_raw();
-            let offset_ref = cylinder_surface_2.frame().reference().as_raw();
-            support_origin == offset_origin
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-        } =>
-        {
-            let support_radius = cylinder_surface.radius().get();
-            let offset_radius = cylinder_surface_2.radius().get();
-            Some(offset_radius - support_radius)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface_2)),
-        ) if {
-            let support_axis = cone_surface.frame().axis().as_raw();
-            let support_ref = cone_surface.frame().reference().as_raw();
-            let support_ratio = cone_surface.ratio().get();
-            let support_angle = cone_surface.half_angle().get();
-            let offset_axis = cone_surface_2.frame().axis().as_raw();
-            let offset_ref = cone_surface_2.frame().reference().as_raw();
-            let offset_ratio = cone_surface_2.ratio().get();
-            let offset_angle = cone_surface_2.half_angle().get();
-            support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_ratio.to_bits() == 1.0_f64.to_bits()
-                && offset_ratio.to_bits() == 1.0_f64.to_bits()
-                && support_angle.to_bits() == offset_angle.to_bits()
-        } =>
-        {
-            let support_origin = cone_surface.origin();
-            let support_axis = cone_surface.frame().axis().as_raw();
-            let support_radius = cone_surface.radius().get();
-            let support_angle = cone_surface.half_angle().get();
-            let offset_origin = cone_surface_2.origin();
-            let offset_radius = cone_surface_2.radius().get();
-            let delta = Vector3::new(
-                offset_origin.x - support_origin.x,
-                offset_origin.y - support_origin.y,
-                offset_origin.z - support_origin.z,
-            );
-            let axial_delta = delta.dot(*support_axis);
-            let residual = Vector3::new(
-                delta.x - axial_delta * support_axis.x,
-                delta.y - axial_delta * support_axis.y,
-                delta.z - axial_delta * support_axis.z,
-            );
-            let radial_delta = offset_radius - support_radius;
-            let distance = radial_delta * support_angle.cos() - axial_delta * support_angle.sin();
-            let tangent_residual =
-                radial_delta * support_angle.sin() + axial_delta * support_angle.cos();
-            let scale = [
-                support_origin.x,
-                support_origin.y,
-                support_origin.z,
-                offset_origin.x,
-                offset_origin.y,
-                offset_origin.z,
-                support_radius,
-                offset_radius,
-                axial_delta,
-                distance,
-                tangent_residual,
-            ]
-            .into_iter()
-            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-            let tolerance = 64.0 * f64::EPSILON * scale;
-            (distance.is_finite()
-                && residual.dot(residual) <= tolerance * tolerance
-                && tangent_residual.abs() <= tolerance)
-                .then_some(distance)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface_2)),
-        ) if {
-            let support_center = sphere_surface.center();
-            let support_axis = sphere_surface.frame().axis().as_raw();
-            let support_ref = sphere_surface.frame().reference().as_raw();
-            let support_radius = sphere_surface.radius().get();
-            let offset_center = sphere_surface_2.center();
-            let offset_axis = sphere_surface_2.frame().axis().as_raw();
-            let offset_ref = sphere_surface_2.frame().reference().as_raw();
-            let offset_radius = sphere_surface_2.radius().get();
-            support_center == offset_center
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_radius.signum().to_bits() == offset_radius.signum().to_bits()
-        } =>
-        {
-            let support_radius = sphere_surface.radius().get();
-            let offset_radius = sphere_surface_2.radius().get();
-            Some((offset_radius - support_radius) * support_radius.signum())
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface_2)),
-        ) if {
-            let support_center = torus_surface.center();
-            let support_axis = torus_surface.frame().axis().as_raw();
-            let support_ref = torus_surface.frame().reference().as_raw();
-            let support_major = torus_surface.major_radius().get();
-            let support_minor = torus_surface.minor_radius().get();
-            let offset_center = torus_surface_2.center();
-            let offset_axis = torus_surface_2.frame().axis().as_raw();
-            let offset_ref = torus_surface_2.frame().reference().as_raw();
-            let offset_major = torus_surface_2.major_radius().get();
-            let offset_minor = torus_surface_2.minor_radius().get();
-            support_center == offset_center
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_major.to_bits() == offset_major.to_bits()
-                && support_minor.signum().to_bits() == offset_minor.signum().to_bits()
-                && support_major > support_minor.abs()
-                && offset_major > offset_minor.abs()
-        } =>
-        {
-            let support_minor = torus_surface.minor_radius().get();
-            let offset_minor = torus_surface_2.minor_radius().get();
-            Some((offset_minor - support_minor) * support_minor.signum())
-        }
-        _ => None,
-    }
-}
-
-/// Return whether a contact offset and a spine-side offset equal the blend radius.
 pub(crate) fn blend_contact_offset_matches(
     support_offset: f64,
     spine_side_offset: f64,
@@ -4993,36 +4526,70 @@ pub(crate) fn blend_contact_offset_matches(
         && (actual - expected).abs() <= 64.0 * f64::EPSILON * scale
 }
 
+pub(crate) enum OffsetStep<'a, Id: ?Sized, T> {
+    Base(T),
+    Offset { support: &'a Id, distance: f64 },
+    Stop,
+}
+
+pub(crate) fn walk_offset_lineage<'a, Id: ?Sized, T, E>(
+    start: &'a Id,
+    max_steps: usize,
+    mut step: impl FnMut(&'a Id) -> Result<OffsetStep<'a, Id, T>, E>,
+) -> Result<Option<(T, f64)>, E> {
+    let mut current = start;
+    let mut distance = 0.0_f64;
+    for _ in 0..max_steps {
+        match step(current)? {
+            OffsetStep::Base(base) => return Ok(distance.is_finite().then_some((base, distance))),
+            OffsetStep::Offset {
+                support,
+                distance: delta,
+            } => {
+                distance += delta;
+                if !distance.is_finite() {
+                    return Ok(None);
+                }
+                current = support;
+            }
+            OffsetStep::Stop => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 fn surface_offset_lineage_with_index<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
     surface: &'a SurfaceId,
     depth: usize,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Option<(&'a SurfaceId, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    let _depth = ctx.enter_nested_limit("surface offset lineage depth")?;
-    if depth >= 32 {
+    let Some(max_steps) = 32_usize.checked_sub(depth) else {
         return Ok(None);
-    }
-    if index
-        .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let Some(procedural) =
-        index.procedural_surface_for_surface(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(Some((surface, 0.0)));
     };
-    let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
-        return Ok(Some((surface, 0.0)));
-    };
-    let support = definition_payload.support();
-    let distance = definition_payload.distance().get();
-    Ok(
-        surface_offset_lineage_with_index(index, support, depth + 1, ctx)?
-            .map(|(base, accumulated)| (base, accumulated + distance)),
-    )
+    let mut guards = Vec::new();
+    walk_offset_lineage(surface, max_steps, |current| {
+        guards.push(ctx.enter_nested_limit("surface offset lineage depth")?);
+        if index
+            .surfaces(current.as_str(), cadmpeg_ir::index::StandardIndex)
+            .is_none()
+        {
+            return Ok(OffsetStep::Stop);
+        }
+        let Some(procedural) = index
+            .procedural_surface_for_surface(current.as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            return Ok(OffsetStep::Base(current));
+        };
+        let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition()
+        else {
+            return Ok(OffsetStep::Base(current));
+        };
+        Ok(OffsetStep::Offset {
+            support: definition_payload.support(),
+            distance: definition_payload.distance().get(),
+        })
+    })
 }
 
 pub(super) struct CircularBlendDefinition<'a> {
@@ -5169,10 +4736,6 @@ fn surface_contact_direction_with_index_and_budget(
     )
 }
 
-/// The support parameters that the projection of the ball centre gives:
-/// the B-spline or offset inversion within `r` plus the linear tolerance,
-/// the blend inversion, the generator foot on a cone, or the analytic
-/// parameters of the centre on another analytic surface.
 fn projected_contact_parameters_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5234,10 +4797,6 @@ fn projected_contact_parameters_with_index_and_budget(
     })
 }
 
-/// The parameters of the point closest to `point` on the cone generator in
-/// the meridian half-plane of `point`. In axial and radial coordinates
-/// `(h, ρ)` the generator is `(v, R + v·tan α)`, and its foot is
-/// `v = h·cos²α + (ρ - R)·sin α·cos α`.
 fn cone_generator_foot_parameters(
     cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
     point: Point3,
@@ -5304,26 +4863,23 @@ fn blend_surface_contact_direction_with_budget(
     let within_section = (-2..=2)
         .map(|turn| (angle + f64::from(turn) * std::f64::consts::TAU) / sweep)
         .any(|v| BlendSectionDomain::Canonical.contains(v));
-    // The section angle selects the contact direction within the section
-    // plane. The radial component along the spine tangent stays, so a
-    // station whose radial is not normal to the tangent, such as a vertex of
-    // a polyline spine, keeps the contact on the station ball toward `point`.
     let candidate = if within_section {
         ball_point(frame, radial)
     } else {
-        let along = radial.dot(frame.1);
+        let tangent = *frame.1.as_raw();
+        let along = radial.dot(tangent);
         let across = Vector3::new(
-            radial.x - along * frame.1.x,
-            radial.y - along * frame.1.y,
-            radial.z - along * frame.1.z,
+            radial.x - along * tangent.x,
+            radial.y - along * tangent.y,
+            radial.z - along * tangent.z,
         )
         .norm();
         let boundary_point = |v: f64| {
             let boundary = blend_surface_point_from_frame(frame, v);
             FiniteVector3::new(Vector3::new(
-                along * frame.1.x + across * (boundary.x - frame.0.x) / frame.4,
-                along * frame.1.y + across * (boundary.y - frame.0.y) / frame.4,
-                along * frame.1.z + across * (boundary.z - frame.0.z) / frame.4,
+                along * tangent.x + across * (boundary.x - frame.0.x) / frame.4,
+                along * tangent.y + across * (boundary.y - frame.0.y) / frame.4,
+                along * tangent.z + across * (boundary.z - frame.0.z) / frame.4,
             ))
             .and_then(FiniteVector3::unit_nonzero)
             .map(|direction| ball_point(frame, direction))
@@ -5345,7 +4901,6 @@ fn blend_surface_contact_direction_with_budget(
     .and_then(FiniteVector3::unit_nonzero))
 }
 
-/// The point of the ball of `frame` in the unit `direction` from its centre.
 fn ball_point(frame: BlendSurfaceFrame, direction: Vector3) -> Point3 {
     Point3::new(
         frame.0.x + frame.4 * direction.x,
@@ -5390,7 +4945,6 @@ fn model_curve_tangent_with_index_and_budget(
     .map(|tangent| tangent.and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero))
 }
 
-/// Return the closest spine parameter to one model point.
 #[cfg(test)]
 pub(crate) fn closest_spine_parameter(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -5468,7 +5022,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         return None;
     }
     let circle_parameter = seed.map_or(phase, |seed| {
-        phase + ((seed - phase) / std::f64::consts::TAU).round() * std::f64::consts::TAU
+        nearest_turn(phase, seed, std::f64::consts::TAU)
     });
     if !circle_parameter.is_finite() {
         return None;
@@ -5481,8 +5035,6 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
     let minor_radius = ellipse_curve.minor_radius().get();
     let x = delta.dot(reference);
     let y = delta.dot(transverse);
-    // The normal offset is constant over the ellipse. Normalize its planar
-    // objective before forming products or ranking candidate parameters.
     let scale = major_radius.max(minor_radius).max(x.abs()).max(y.abs());
     let (major_radius, minor_radius, x, y) = (
         major_radius / scale,
@@ -5505,10 +5057,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         .map(|root| 2.0 * root.atan())
         .chain([0.0, std::f64::consts::PI])
         .chain(constant_distance.then_some(anchor))
-        .map(|parameter| {
-            parameter
-                + ((anchor - parameter) / std::f64::consts::TAU).round() * std::f64::consts::TAU
-        });
+        .map(|parameter| nearest_turn(parameter, anchor, std::f64::consts::TAU));
     let mut candidates = Vec::new();
     for parameter in parameters {
         if !geometry_budget.charge() {
@@ -5523,7 +5072,6 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         .and_then(|parameters| parameters.into_iter().next())
 }
 
-/// Return the real roots of one polynomial given in coefficient order.
 pub(crate) fn real_polynomial_roots(coefficients: &[f64]) -> Option<Vec<f64>> {
     if coefficients
         .iter()
@@ -5785,7 +5333,6 @@ fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
         .fold(0.0, |value, coefficient| value * parameter + coefficient)
 }
 
-/// Return the closest parameter on a model NURBS curve within the geometry budget.
 pub(crate) fn closest_nurbs_curve_parameter_with_budget(
     curve: &NurbsCurve,
     point: Point3,
@@ -5851,18 +5398,11 @@ pub(crate) fn closest_nurbs_curve_parameter_with_budget(
     parameters.into_iter().next()
 }
 
-fn signed_angle(first: Vector3, second: Vector3, axis: Vector3) -> f64 {
-    first.cross(second).dot(axis).atan2(first.dot(second))
-}
-
-fn rodrigues_rotate(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cross = axis.cross(vector);
-    let dot = axis.dot(vector);
-    Vector3::new(
-        vector.x * angle.cos() + cross.x * angle.sin() + axis.x * dot * (1.0 - angle.cos()),
-        vector.y * angle.cos() + cross.y * angle.sin() + axis.y * dot * (1.0 - angle.cos()),
-        vector.z * angle.cos() + cross.z * angle.sin() + axis.z * dot * (1.0 - angle.cos()),
-    )
+fn signed_angle(first: Vector3, second: Vector3, axis: UnitVector3) -> f64 {
+    first
+        .cross(second)
+        .dot(*axis.as_raw())
+        .atan2(first.dot(second))
 }
 
 /// Return the base carrier and accumulated distance of an offset lineage.
@@ -5882,13 +5422,8 @@ pub fn surface_offset_lineage(
 #[cfg(test)]
 mod tests;
 
-/// Face vertices of one blend at whose nearest spine parameters its rail
-/// order is read.
 const RAIL_ORDER_STATIONS: usize = 8;
 
-/// The serialized ordinal of the support whose contact is the `s = 0` rail of
-/// the blend `surface` at each spine parameter in `stations` whose section
-/// evaluates. `None` when no section evaluates or two sections disagree.
 fn blend_rail_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5925,10 +5460,6 @@ fn blend_rail_start_with_index_and_budget(
     Ok(rail_start)
 }
 
-/// The rail order of the blend `surface` on `spine`, read at the spine
-/// parameters nearest at most [`RAIL_ORDER_STATIONS`] of `points` under a
-/// work slice of its own: the serialized ordinal of its `s = 0` support, or
-/// `None` when no section there evaluates or two sections disagree.
 fn blend_rail_start_at_points(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5955,9 +5486,6 @@ fn blend_rail_start_at_points(
     blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)
 }
 
-/// The rail order that every section of the blend `surface` takes where it
-/// does not evaluate: its rail order at the vertices of its faces
-/// ([`blend_rail_start_at_points`]).
 fn settled_blend_rail_start(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -6013,25 +5541,17 @@ fn settled_blend_rail_start(
     blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
-/// A support lane that pcurve completion derived on a blend: the
-/// intersection construction, its side, and the geometry the lane had.
 type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 
 /// The rail orders in which pcurve completion stated its lanes on blends,
 /// which [`state_blend_supports_in_rail_order`] reads.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CompletedRailOrders {
-    /// The blends whose rail order completion read from their sections only
-    /// as the serialized order.
     serialized: BTreeSet<String>,
-    /// The NURBS lanes that completion derived on each blend whose rail order
-    /// it assumed and did not read from a section.
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
 }
 
 impl CompletedRailOrders {
-    /// The sides of the intersection constructions from `procedural_start`
-    /// that state a support pcurve.
     pub(crate) fn stated_lanes(
         ir: &cadmpeg_ir::document::CadIr,
         procedural_start: usize,
@@ -6057,12 +5577,6 @@ impl CompletedRailOrders {
         stated
     }
 
-    /// Record the rail orders of one completion: `read` holds the orders
-    /// each blend read from its sections, and `assumed` the blends whose
-    /// order it assumed. The lanes it derived are the lanes from
-    /// `procedural_start` that are not in `stated_before` and do not copy one
-    /// of the first `stored_pcurves` pcurve carriers, which the source
-    /// stores.
     pub(crate) fn record(
         &mut self,
         ir: &cadmpeg_ir::document::CadIr,
@@ -6116,9 +5630,6 @@ impl CompletedRailOrders {
         }
     }
 
-    /// Restate in the swapped rail order of the blend `surface` the lanes
-    /// that completion derived on it under an assumed order, and the coedge
-    /// pcurves of its faces that copy them: `s` becomes `1 - s`.
     fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, swapped: &[SurfaceId]) {
         let mut curves = BTreeMap::new();
         let mut uses = BTreeMap::new();
@@ -6209,8 +5720,6 @@ impl CompletedRailOrders {
     }
 }
 
-/// The NURBS pcurve `geometry` on a blend with its section parameter `s`
-/// reversed to `1 - s`.
 fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -6250,7 +5759,6 @@ pub fn state_blend_supports_in_rail_order(
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
-/// One blend whose rail order [`state_blend_supports_in_rail_order`] reads.
 struct RailCandidate<'a> {
     surface: &'a SurfaceId,
     procedural: &'a cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -6338,8 +5846,6 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .filter(|point| needed_points.contains(point.id.as_str()))
             .map(|point| (point.id.as_str(), point.position().get()))
             .collect();
-        // The fallback order on a nested support samples vertices in
-        // coedge order, while the outer solve groups them by face.
         let mut settled = rail_inputs::Samples::default();
         let mut face_points = Lookup::<&str, Vec<Point3>>::default();
         for coedge in &ir.geometry.coedges {

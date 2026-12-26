@@ -8,16 +8,10 @@ use crate::test_support::{
     write_indexed_header, write_marked_reference,
 };
 
-/// Build one Design `MetaStream` segment with an empty primary record index.
 pub(crate) fn design_metastream(types: &[(&str, &str, u32, &str, &[u64])]) -> Vec<u8> {
     design_metastream_with_records(types, &[])
 }
 
-/// Build one Design `MetaStream` segment holding `types`, each entry a
-/// `(type GUID, base type GUID, version, module, entity ids)` tuple, and the
-/// ordered primary `(entity id, BulkStream offset)` record index. An empty base
-/// GUID marks a root type. The segment carries the modern header shape and
-/// closes on its own end.
 pub(crate) fn design_metastream_with_records(
     types: &[(&str, &str, u32, &str, &[u64])],
     records: &[(u64, u64)],
@@ -32,9 +26,6 @@ pub(crate) fn design_metastream_with_records(
     )
 }
 
-/// Build one Design `MetaStream` segment holding `types` and `records`, as
-/// `design_metastream_with_records`, whose header stores the serializer magic
-/// `magic`.
 pub(crate) fn design_metastream_with_magic(
     types: &[(&str, &str, u32, &str, &[u64])],
     records: &[(u64, u64)],
@@ -93,9 +84,6 @@ fn segment_metastream(
             out.extend_from_slice(&entity_id.to_le_bytes());
         }
     }
-    // Empty named-entity list, the primary record index, and an empty secondary
-    // index, then the next-entity counter, the flag, and an empty property
-    // block.
     out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(
         &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -243,9 +231,9 @@ pub(crate) fn generated_design_types(
     };
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
-            crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
-            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
             "Body",
             &[985],
         ),
@@ -271,23 +259,23 @@ pub(crate) fn generated_design_types(
             &[33, 44],
         ),
         (
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[900],
         ),
         (
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             base,
-            crate::records::presentation::BREP_CONTAINER_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_BODY,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_VERSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
             &[7],
         ),
         (
-            crate::records::presentation::BODY_SCENE_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_GUID,
             base,
-            crate::records::presentation::BODY_SCENE_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_VERSION,
             "Scene",
             &[986],
         ),
@@ -295,7 +283,7 @@ pub(crate) fn generated_design_types(
             crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
             crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
             crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_BODY,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
             &[899],
         ),
         (
@@ -309,7 +297,7 @@ pub(crate) fn generated_design_types(
             "D82E012F-6DDD-4AED-BDE1-C0F7F9100B9B",
             base,
             3,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[800],
         ),
         (
@@ -332,14 +320,14 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001100",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[1100],
         ));
         types.push((
             "00000000-0000-0000-0000-000000000584",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[584],
         ));
     }
@@ -371,7 +359,7 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001400",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             feature_entity_ids,
         ));
     }
@@ -380,35 +368,35 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1601],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001403",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1602],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001404",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1603],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001405",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1604],
         ));
     } else if matches!(variant, GeneratedDesignMetastreamVariant::SurfaceStitch) {
@@ -416,21 +404,21 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1600],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1700],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001403",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1701],
         ));
     } else if matches!(variant, GeneratedDesignMetastreamVariant::CopyPaste) {
@@ -438,14 +426,14 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1600],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1601],
         ));
     }
@@ -461,7 +449,7 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001500",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1500],
         ));
     }
@@ -470,14 +458,13 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001700",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1700],
         ));
     }
     types
 }
 
-/// The class tag of the type row of `variant` that registers `record`.
 pub(super) fn generated_design_class_tag(
     variant: GeneratedDesignMetastreamVariant,
     record: u64,
@@ -670,7 +657,7 @@ pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     (out, records)
 }
 
-pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
+pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     fn reference(relation: &mut [u8], at: usize, target: u32) {
         relation[at] = 1;
         relation[at + 1..at + 9].copy_from_slice(&u64::from(target).to_le_bytes());
@@ -727,7 +714,7 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, "99999999-8888-8777-A666-555555555555");
     lp_utf16(
         &mut out,
-        crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
+        cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
     );
     lp_utf16(&mut out, "PrismMaterial-018");
     push_reference_u64(&mut out, 7);
@@ -739,7 +726,7 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, "11111111-2222-3333-4444-555555555555");
     lp_utf16(
         &mut out,
-        crate::records::presentation::APPEARANCE_LIBRARY_ID,
+        cadmpeg_f3d_native::records::presentation::APPEARANCE_LIBRARY_ID,
     );
     lp_utf16(&mut out, "Prism-001");
     records.push((
@@ -780,9 +767,6 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
             u64::from(record_index),
             u64::try_from(out.len()).expect("synthetic Design record offset"),
         ));
-        // A relation is `u8 1`, the counted `(reference, relation ordinal)`
-        // pairs, the property-block presence byte, `ParentNode`, the u64
-        // mask, the counted return run, and one zero byte.
         let mut relation = vec![0u8; 101];
         relation[0..4].copy_from_slice(&3u32.to_le_bytes());
         relation[4..7].copy_from_slice(class_tag.as_bytes());
@@ -1001,11 +985,6 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     (out, records)
 }
 
-/// Add a localized Sketch scope and its identity placement carrier to the
-/// generated Design stream. The existing stream already carries the sketch
-/// entity header, points, curves, and relations; this variant closes the
-/// scope-to-placement join so the normal projection pipeline can materialize
-/// that graph as a neutral Sketch.
 fn generated_design_sketch_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
 
@@ -1049,8 +1028,6 @@ fn generated_design_sketch_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     (out, records)
 }
 
-/// Add a typed `BaseFlange` scope, its profile group, and the sketch-profile
-/// placement join to the generated Design stream.
 pub(crate) fn generated_design_base_flange_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     fn lp_utf16(bytes: &mut [u8], at: usize, value: &str) {
         let units: Vec<u16> = value.encode_utf16().collect();
@@ -1183,7 +1160,6 @@ pub(crate) fn generated_design_base_flange_bulkstream() -> (Vec<u8>, Vec<(u64, u
     (out, records)
 }
 
-/// The head of the class-268 parameter scope `scope_record`.
 fn scope_head(scope_record: u32) -> Vec<u8> {
     let mut scope = Vec::new();
     scope.extend_from_slice(&3_u32.to_le_bytes());
@@ -1193,8 +1169,6 @@ fn scope_head(scope_record: u32) -> Vec<u8> {
     scope
 }
 
-/// End the parameter scope `scope_record`, which is `scope_len` bytes with its
-/// `label`, and append the head of its class-261 paired record.
 fn close_scope(scope: &mut Vec<u8>, label: &str, scope_len: usize, scope_record: u32) {
     scope.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(scope, label);
@@ -1206,8 +1180,6 @@ fn close_scope(scope: &mut Vec<u8>, label: &str, scope_len: usize, scope_record:
     scope.extend_from_slice(&scope_record.to_le_bytes());
 }
 
-/// Add the self-contained 267-byte result-body form of a `Base Feature`
-/// parameter scope to the generated Design stream.
 pub(crate) fn generated_design_base_feature_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let scope_record = 1_400_u32;
@@ -1226,8 +1198,6 @@ pub(crate) fn generated_design_base_feature_bulkstream() -> (Vec<u8>, Vec<(u64, 
     (out, records)
 }
 
-/// Add a `RemoveBody` scope and its single whole-body construction group to
-/// the generated Design stream.
 pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let scope_record = 1_400_u32;
@@ -1250,8 +1220,6 @@ pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u
     (out, records)
 }
 
-/// Append construction group 1500 of `scope_record`, whose one member is the
-/// whole-body operand 1600.
 pub(super) fn append_body_group(
     out: &mut Vec<u8>,
     records: &mut Vec<(u64, u64)>,
@@ -1339,8 +1307,6 @@ pub(super) fn append_body_group(
     }
 }
 
-/// Add a `SurfaceStitch` scope, one face-selection group, and its tolerance
-/// and settings records to the generated Design stream.
 pub(super) fn generated_design_surface_stitch_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let scope_record = 1_400_u32;
@@ -1485,8 +1451,6 @@ pub(super) fn generated_design_surface_stitch_bulkstream() -> (Vec<u8>, Vec<(u64
     (out, records)
 }
 
-/// Add two local component occurrences, their copy relation, and a `CopyPaste`
-/// scope with the long transform-bearing frame.
 pub(super) fn generated_design_copy_paste_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     const COMPONENT_GUID: &str = "11111111-2222-3333-4444-555555555555";
     const SOURCE_OCCURRENCE_GUID: &str = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
@@ -1613,8 +1577,6 @@ pub(super) fn generated_design_copy_paste_bulkstream() -> (Vec<u8>, Vec<(u64, u6
     (out, records)
 }
 
-/// Add one source-to-copy body relation and a `CopyPasteBodies` scope whose
-/// fixed relation lane is separate from the ordered body-operand table.
 pub(crate) fn generated_design_copy_paste_bodies_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let body_map_count_at = 11 + crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN;
@@ -1704,7 +1666,6 @@ pub(crate) fn generated_design_copy_paste_bodies_bulkstream() -> (Vec<u8>, Vec<(
     (out, records)
 }
 
-/// Add a `Form` scope and its retained compact selection-group carrier.
 pub(super) fn generated_design_form_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let scope_record = 1_400_u32;
@@ -1832,8 +1793,6 @@ pub(super) fn append_companion(
     out.extend_from_slice(&companion);
 }
 
-/// A parameter scope of a native feature name that no feature grammar claims:
-/// its reference table names the owner record and it states no geometry.
 pub(super) fn append_parameter_scope(
     out: &mut Vec<u8>,
     records: &mut Vec<(u64, u64)>,
@@ -1865,9 +1824,6 @@ pub(super) fn append_parameter_scope(
     out.extend_from_slice(&scope_record.to_le_bytes());
 }
 
-/// Add paired dimensional parameters and their companion payloads to the
-/// generated Sketch stream. The payload contains a paired two-locus frame over
-/// two additional point records and one construction recipe record.
 pub(super) fn generated_design_sketch_dimension_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     fn append_point(
         out: &mut Vec<u8>,

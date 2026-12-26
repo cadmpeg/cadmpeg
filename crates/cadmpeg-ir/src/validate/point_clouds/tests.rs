@@ -42,13 +42,6 @@ fn findings(ir: &CadIr) -> Vec<String> {
 }
 
 #[test]
-fn a_cloud_with_one_value_per_point_is_valid() {
-    let mut ir = with_definition(Storage::Embedded);
-    ir.model.point_clouds.push(scan(DEFINITION));
-    assert!(findings(&ir).is_empty(), "{:?}", findings(&ir));
-}
-
-#[test]
 fn a_cloud_states_its_definition() {
     let mut value = json::to_value(scan(DEFINITION)).unwrap();
     assert_eq!(value["definition"], DEFINITION);

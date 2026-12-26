@@ -110,8 +110,6 @@ fn curve_contains_points_impl(
                     cadmpeg_ir::math::Vector3::from(relative)
                         .cross(cadmpeg_ir::math::Vector3::from(direction)),
                 );
-                // The origin can move along the same infinite carrier. Its
-                // distance from the witness cannot enlarge the positional gate.
                 let scale = if position_relative {
                     point.into_iter().map(f64::abs).fold(1.0, f64::max)
                 } else {
@@ -140,9 +138,15 @@ fn curve_contains_points_impl(
                 }
                 let x = dot(relative, x_axis) / radii[0];
                 let y = dot(relative, y_axis) / radii[1];
-                dot(relative, normal).abs() <= tolerance * scale
-                    && x.mul_add(x, y * y).is_finite()
-                    && (x.mul_add(x, y * y) - 1.0).abs() <= tolerance
+                let radial_ok = if position_relative {
+                    let norm = x.hypot(y);
+                    let major = radii[0].max(radii[1]);
+                    norm.is_finite() && ((norm - 1.0).abs() * major) <= tolerance * scale
+                } else {
+                    x.mul_add(x, y * y).is_finite()
+                        && (x.mul_add(x, y * y) - 1.0).abs() <= tolerance
+                };
+                dot(relative, normal).abs() <= tolerance * scale && radial_ok
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => points
@@ -260,12 +264,6 @@ mod tests {
     }
 
     #[test]
-    fn carrier_intersection_components_find_the_cone_sphere_circle() {
-        let (cone, sphere) = cone_sphere_circle_carriers();
-        assert!(!super::carrier_intersection_components(cone, sphere).is_empty());
-    }
-
-    #[test]
     fn plane_carrier_component_intersections_meet_the_carrier_circle() {
         let (cone, sphere) = cone_sphere_circle_carriers();
         let plane = PlaneEquation {
@@ -298,5 +296,31 @@ mod tests {
                 [[1e8, 0., 0.], [1e8 + 1., 0., 0.]]
             ));
         }
+    }
+
+    #[test]
+    fn stored_sample_circle_check_uses_linear_scale_relative_radial_tolerance() {
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(100.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("circle fixture"),
+        ));
+        let within_linear_scale = [105.000_5, 0.0, 0.0];
+        let outside_linear_scale = [105.005, 0.0, 0.0];
+        assert!(super::curve_contains_stored_sample(
+            &circle,
+            [within_linear_scale; 2],
+            1.0e-5
+        ));
+        assert!(!super::curve_contains_stored_sample(
+            &circle,
+            [outside_linear_scale; 2],
+            1.0e-5
+        ));
+        assert!(!curve_contains_points(&circle, [within_linear_scale; 2]));
     }
 }

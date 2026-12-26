@@ -4,16 +4,13 @@ use std::collections::HashSet;
 
 use crate::design::dimensions::container_only_dimension_companions;
 use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CONTAINER: u32 = 10;
 const GOVERNED: u32 = 20;
 const PREVIOUS: u32 = 5;
 
-/// A frame with the null locus and one measured member, in the payload of
-/// companion `CONTAINER`, that governs the dimension of companion `GOVERNED`.
-/// `reference` is the length of each reference: 11 or 51.
 fn frame(reference: u64) -> DesignDimensionAnnotationFrame {
     annotation_frame(&AnnotationFrameSpec {
         stream: STREAM,

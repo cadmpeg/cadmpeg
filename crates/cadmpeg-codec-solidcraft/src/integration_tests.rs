@@ -10,15 +10,19 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::{blob_name, box_document, container, import_container, STEP_TEXT};
 use crate::SolidcraftCodec;
 
-/// The wire form of a literal dimension.
 fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
+}
+
+fn bound(name: &str) -> serde_json::Value {
+    json!({"kind": "parameter", "value": format!("solidcraft:design:parameter#{name}")})
 }
 
 fn loss_codes(bytes: &[u8]) -> Vec<String> {
@@ -111,6 +115,27 @@ fn blob_digest_missing_malformed_and_unreferenced_blobs_are_charged() {
 }
 
 #[test]
+fn a_document_name_loses_its_control_characters_with_a_charge() {
+    let mut document = box_document("solidcraft/57");
+    document["name"] = json!("Hinge\u{7}plate");
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(container(&document, &[])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        result.ir().source.as_ref().unwrap().attributes["document_name"],
+        "Hingeplate"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SolidcraftLossCode::HeaderControlsOmitted.kind()));
+}
+
+#[test]
 fn every_member_survives_as_a_retained_record() {
     let bytes = container(
         &box_document("solidcraft/57"),
@@ -128,7 +153,6 @@ fn every_member_survives_as_a_retained_record() {
         .namespace_any("solidcraft")
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
-    // The four members, and the appearances section on its own.
     assert_eq!(unknowns, 5);
 }
 
@@ -186,12 +210,30 @@ fn the_final_cached_state_decodes_into_one_closed_body() {
         codes.iter().all(|code| !code.contains("cache.body")),
         "{codes:?}"
     );
-    assert!(codes
+    assert!(
+        codes
+            .iter()
+            .all(|code| !code.ends_with("cache.model-undecoded")),
+        "{codes:?}"
+    );
+    assert_eq!(result.ir().design.evaluations.len(), 2);
+
+    let model_only = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(model_only
+        .report()
+        .losses
         .iter()
-        .any(|code| code.ends_with("cache.model-undecoded")));
+        .any(|loss| loss.code.to_string().ends_with("cache.model-undecoded")));
 }
 
-/// The loss codes of the cached design with `byte` appended to `member`.
 fn loss_codes_after_append(member: &str, byte: u8) -> Vec<String> {
     let mut content = crate::test_support::members(crate::test_support::CACHED_DESIGN)
         .into_iter()
@@ -234,7 +276,6 @@ fn features(bytes: &[u8]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The features of the timeline, in its order.
 fn timeline(ir: &CadIr) -> Vec<&Feature> {
     ir.design
         .containers
@@ -270,7 +311,6 @@ fn primitives_carry_their_evaluated_dimensions_and_placement() {
     assert_eq!(hole["output"]["boolean"]["op"]["kind"], "cut");
     assert_eq!(hole["placement"]["resolved"]["origin"]["z"], -1.0);
     assert_eq!(features[2]["definition"]["operation"]["kind"], "fillet");
-    // The one body of the final state names the feature that made it.
     let result = SolidcraftCodec
         .decode(
             &mut Cursor::new(crate::test_support::CACHED_DESIGN),
@@ -312,7 +352,7 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
     );
     assert_eq!(
         extrude["span"],
-        json!({"kind": "symmetric", "amount": literal(40.0), "measure": "total"})
+        json!({"kind": "symmetric", "amount": literal(20.0), "measure": "per_side"})
     );
     assert_eq!(extrude["output"]["boolean"]["op"]["kind"], "join");
     let result = SolidcraftCodec
@@ -324,7 +364,6 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
         sketch["plane"]["resolved"]["z_axis"],
         json!({"x": 0.0, "y": 1.0, "z": 0.0})
     );
-    // The line, the circle, and their three points.
     assert_eq!(result.ir().design.sketch_entities.len(), 5);
 }
 
@@ -410,7 +449,6 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
             .clone()
     };
     let entity = |name: &str| format!("solidcraft:design:sketch-entity#1%3A{name}");
-    // The lines share p2: one point with a role on each.
     assert_eq!(
         row("sketch_entities", entity("p2"))["roles"],
         json!([
@@ -418,16 +456,20 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
             {"of": entity("l2"), "role": {"kind": "start"}},
         ])
     );
-    // No curve uses point 0, so it is the sketch's own origin.
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
-    assert_eq!(constraint("k4")["kind"], "length");
-    let k4 = constraint("k4").to_string();
-    assert!(
-        k4.contains(&entity("l1")) && k4.contains("solidcraft:design:parameter#d1"),
-        "{k4}"
-    );
+    let k4 = constraint("k4");
+    assert_eq!(k4["kind"], "distance");
+    assert_eq!(k4["value"]["along"]["kind"], "aligned");
+    let k4 = k4.to_string();
+    for named in [
+        entity("p1"),
+        entity("p2"),
+        "solidcraft:design:parameter#d1".to_owned(),
+    ] {
+        assert!(k4.contains(&named), "{k4}");
+    }
     assert_eq!(constraint("k6")["kind"], "native");
     assert!(constraint("k6")
         .to_string()
@@ -531,17 +573,22 @@ fn the_operation_families_carry_their_semantics() {
     let operation = |index: usize| features[index]["definition"]["operation"]["value"].clone();
     assert_eq!(
         operation(1)["sets"][0]["section"]["size"],
-        json!({"kind": "radius", "value": literal(2.0)})
+        json!({"kind": "radius", "value": bound("r")})
     );
     assert_eq!(
         operation(4)["layout"]["value"]["second"]["run"]["sides"]["kind"],
         "symmetric"
     );
-    // Four copies a quarter turn apart.
     assert_eq!(
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
-        json!({"count": literal(4), "pitch": literal(std::f64::consts::TAU / 4.0)})
+        json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
+    // Body1 is the box. The pattern before took the name Body2 for a copy.
+    let body = &operation(10)["target"]["picks"];
+    assert_eq!(body["kind"], "named");
+    assert!(body.to_string().contains("solidcraft:design:feature#1"));
+    assert_eq!(operation(10)["tools"]["picks"]["kind"], "unread");
+    assert_eq!(operation(11)["bodies"]["picks"]["kind"], "unread");
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
         mirror["resolved"]["origin"],
@@ -554,7 +601,6 @@ fn the_operation_families_carry_their_semantics() {
     let coil = operation(16)["helix"].clone();
     assert_eq!(coil["hand"], literal("right"));
     assert_eq!(coil["placement"]["resolved"]["x_axis"]["y"], 1.0);
-    // Four copies over 30 from the first to the last.
     assert_eq!(
         operation(17)["layout"]["value"]["run"]["spacing"],
         json!({"kind": "span", "value": {"count": literal(4), "span": literal(30.0)}})
@@ -621,7 +667,9 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
-    assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
+    let split = &split_body["targets"]["picks"];
+    assert_eq!(split["kind"], "named");
+    assert!(split.to_string().contains("solidcraft:design:feature#1"));
     assert_eq!(split_body["tools"]["kind"], "plane");
     assert!(split_body["tools"]["inputs"]
         .to_string()
@@ -631,6 +679,8 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         "unread"
     );
     let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    // After the first split the name stands for one of two pieces.
+    assert_eq!(origin_split["targets"]["picks"]["kind"], "unread");
     assert_eq!(origin_split["tools"]["kind"], "plane");
     assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
     assert!(origin_split["tools"]["inputs"]
@@ -790,8 +840,12 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .collect()
     };
     assert_eq!(ids("product_definitions"), ["0", "1", "5"]);
-    // Each placement is one occurrence, owned by the definition it sits in:
-    // the design places the two leaves, and the leaf places the pin once.
+    assert!(result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .all(|definition| definition.kind.is_none()));
     assert_eq!(ids("occurrences"), ["2", "3", "6"]);
     let owned = |definition: &str| -> Vec<String> {
         let row = model["product_definitions"]
@@ -834,7 +888,6 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .as_str(),
         "solidcraft:design:product#1"
     );
-    // The first joint has frames; the second snaps to geometry.
     assert_eq!(joints.len(), 1);
     assert_eq!(joints[0]["id"], "solidcraft:design:feature#joint%3A1");
     let grounded: Vec<_> = design.scopes[0]
@@ -874,7 +927,6 @@ fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let model = cadmpeg_core::serde_erase::json::to_value(&result.ir().model).unwrap();
-    // The neutral model has no camera view, so the section stays native.
     let retained = serde_json::to_string(&result.ir().native).unwrap();
     assert!(
         retained.contains("solidcraft:native:section#named_views"),
@@ -912,15 +964,12 @@ fn an_earlier_design_decodes_through_the_upgrade() {
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
-    // The old XZ plane keeps its frame: x along +X, y along +Z.
     let sketch =
         cadmpeg_core::serde_erase::json::to_value(&result.ir().design.sketches[0]).unwrap();
     assert_eq!(
         sketch["plane"]["resolved"]["z_axis"],
         json!({"x": 0.0, "y": -1.0, "z": 0.0})
     );
-    // The negative direction of a two-sided extrude was ignored, and the
-    // second side followed the first across the plane.
     let features = features(&bytes);
     let extrude = &features[1]["definition"]["operation"]["value"];
     assert_eq!(extrude["direction"]["reversed"], literal(false));
@@ -931,7 +980,6 @@ fn an_earlier_design_decodes_through_the_upgrade() {
                "end": {"kind": "amount", "value": literal(10.0)}})
     );
     assert!(!loss_codes(&bytes).contains(&"solidcraft/history.features-undecoded".to_owned()));
-    // The frame of the XZ plane came from the upgrade, so it is derived.
     let result = cadmpeg_test_support::EditableDecodeResult::from(result);
     let fidelity = cadmpeg_core::serde_erase::json::to_value(result.source_fidelity()).unwrap();
     assert_eq!(
@@ -965,13 +1013,10 @@ fn a_current_two_sided_extrude_keeps_the_side_of_each_distance() {
     let negative = extrude("negative", "10", false);
     assert_eq!(negative["direction"]["reversed"], literal(true));
     assert_eq!(negative["span"]["start"]["value"], literal(4.0));
-    // A negative distance turns its own side over: the extrude has no
-    // neutral two-sided form, because both sides lie against the normal.
     assert_eq!(
         extrude("positive", "-10", false)["kind"],
         "solidcraft:extrude"
     );
-    // An older design's second side follows the first across the plane.
     let follows = extrude("positive", "-10", true);
     assert_eq!(follows["direction"]["reversed"], literal(true));
 }
@@ -1006,81 +1051,6 @@ fn through_all_extrude_direction_follows_the_saved_format() {
             "{format}"
         );
     }
-}
-
-#[test]
-fn values_the_document_does_not_state_are_not_byte_exact() {
-    let document = json!({
-        "format": "solidcraft/57",
-        "name": "Exact",
-        "units": "mm",
-        "params": [
-            {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
-            {"name": "h", "expr": "w * 2", "unit": "mm", "model": false}
-        ],
-        "features": [
-            {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
-             "plane": {"type": "origin", "name": "XY"},
-             "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
-                                   {"id": "c", "pos": [0.0, 0.0]}],
-                        "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}],
-                        "constraints": [{"id": "k1", "type": "radius", "c": 2, "value": 2.0}]}}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let result = SolidcraftCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .unwrap();
-    let result = cadmpeg_test_support::EditableDecodeResult::from(result);
-    let fidelity = cadmpeg_core::serde_erase::json::to_value(result.source_fidelity()).unwrap();
-    let exactness = &fidelity["annotations"]["exactness"];
-    // The value of h follows from its expression, so it is derived.
-    let h = &exactness["solidcraft:design:parameter#h"];
-    assert!(
-        h.is_object(),
-        "a derived parameter is annotated: {exactness}"
-    );
-    // The expression of a dimension parameter is this decoder's own text.
-    let dimension = &exactness["solidcraft:design:parameter#1%3Ak1"];
-    assert!(
-        dimension.is_object(),
-        "a dimension parameter is annotated: {exactness}"
-    );
-}
-
-#[test]
-fn a_body_transfer_is_a_native_operation() {
-    let identity = json!([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0]
-    ]);
-    let document = json!({
-        "format": "solidcraft/57",
-        "name": "Transfer",
-        "units": "mm",
-        "params": [],
-        "components": [{"id": 4, "name": "Sub", "parent": 0}],
-        "occurrences": [{"id": 5, "component": 4, "parent": 0, "name": "Sub:1", "transform": identity, "grounded": false}],
-        "features": [
-            {"id": 1, "name": "Box1", "suppressed": false, "type": "box", "corner": [0, 0, 0],
-             "length": "4", "width": "4", "height": "4", "operation": "new_body", "body_names": ["Body1"]},
-            {"id": 2, "name": "Move", "suppressed": false, "type": "body_transfer",
-             "bodies": ["Body1"], "from": 0, "to": 4, "component": 4, "transform": identity}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let features = features(&bytes);
-    // The neutral model has no operation that moves a body to a component.
-    let transfer = &features[1]["definition"]["operation"];
-    assert_eq!(transfer["kind"], "native");
-    assert_eq!(transfer["value"]["kind"], "solidcraft:body_transfer");
-    assert_eq!(
-        transfer["value"]["native_options"]["solidcraft:to"]["value"],
-        literal(4)
-    );
-    assert!(loss_codes(&bytes).contains(&"solidcraft/history.features-undecoded".to_owned()));
 }
 
 #[test]
@@ -1122,7 +1092,7 @@ fn body_and_face_looks_colour_the_cached_body() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let geometry = &result.ir().geometry;
-    let body = geometry.bodies[0].color.unwrap();
+    let body = shown_color(result.ir(), &geometry.bodies[0].id).unwrap();
     assert_eq!(
         (body.r(), body.g(), body.b(), body.a()),
         (1.0, 0.0, 0.0, 0.5)
@@ -1130,7 +1100,7 @@ fn body_and_face_looks_colour_the_cached_body() {
     let coloured: Vec<_> = geometry
         .faces
         .iter()
-        .filter_map(|face| face.color)
+        .filter_map(|face| stated_color(result.ir(), &face.id))
         .collect();
     assert_eq!(coloured.len(), 1);
     assert_eq!((coloured[0].r(), coloured[0].b()), (0.0, 1.0));
@@ -1155,446 +1125,25 @@ fn body_and_face_looks_colour_the_cached_body() {
         .unwrap();
     assert_eq!(look["name"], "Blue");
     assert_eq!(look["properties"]["metallic"], 0.25);
-    // 1.2 g/cm³ in the neutral kg/mm³.
+    let mass = &model["mass_properties"][0];
+    assert_eq!(
+        mass["target"]["entity"]["body"],
+        json!(geometry.bodies[0].id)
+    );
+    assert_eq!(mass["material"], model["physical_materials"][0]["id"]);
     let density = model["physical_materials"][0]["density"].as_f64().unwrap();
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod joint_limits;
+mod joints;
+mod looks;
+mod occurrences;
 mod parameters;
+mod repeated_ids;
+mod replay;
 mod suppressed_body;
-
-mod replay {
-    use std::io::Cursor;
-
-    use cadmpeg_core::decode::DecodeDepth;
-    use cadmpeg_ir::codec::write::target::TargetRequest;
-    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_test_support::EditableDecodeResult;
-
-    use super::parameters::expressions;
-    use crate::test_support::{box_document, container, CACHED_DESIGN};
-    use crate::SolidcraftCodec;
-
-    pub(super) fn full() -> DecodeOptions {
-        DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        }
-    }
-
-    pub(super) fn replayed(bytes: &[u8], request: TargetRequest<'_>) -> Vec<u8> {
-        let decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
-        );
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(request),
-            )
-            .unwrap();
-        let mut out = Vec::new();
-        plan.write_to(&mut out).unwrap();
-        out
-    }
-
-    #[test]
-    fn an_unedited_container_is_written_back_byte_for_byte() {
-        assert_eq!(
-            replayed(CACHED_DESIGN, TargetRequest::Inherit),
-            CACHED_DESIGN
-        );
-        let plain = container(&box_document("solidcraft/57"), &[]);
-        assert_eq!(replayed(&plain, TargetRequest::Inherit), plain);
-    }
-
-    #[test]
-    fn an_unedited_plain_json_design_is_written_back_byte_for_byte() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        assert_eq!(replayed(&json, TargetRequest::Inherit), json);
-    }
-
-    #[test]
-    fn a_bom_prefixed_plain_json_design_decodes_replays_and_patches() {
-        let mut bom_json = vec![0xef, 0xbb, 0xbf];
-        bom_json.extend(serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap());
-        assert_eq!(replayed(&bom_json, TargetRequest::Inherit), bom_json);
-        let edited = with_expression(&bom_json, "w", "35 mm");
-        assert!(edited.starts_with(&[0xef, 0xbb, 0xbf]));
-        assert_eq!(
-            expressions(&edited),
-            vec![("w".to_owned(), "35 mm".to_owned())]
-        );
-    }
-
-    fn plan_bytes(decoded: &EditableDecodeResult, request: TargetRequest<'_>) -> Vec<u8> {
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(request),
-            )
-            .unwrap();
-        let TargetRequest::Explicit(expected) = request else {
-            panic!("expected an explicit target");
-        };
-        assert_eq!(plan.report().target().unwrap().as_str(), expected);
-        let mut out = Vec::new();
-        plan.write_to(&mut out).unwrap();
-        assert_eq!(super::dialect(&out), expected);
-        out
-    }
-
-    fn features(bytes: &[u8]) -> Vec<(String, String)> {
-        let decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
-        );
-        decoded
-            .ir()
-            .design
-            .features
-            .iter()
-            .map(|feature| {
-                (
-                    feature.name.clone().unwrap_or_default(),
-                    serde_json::to_string(feature).unwrap(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn an_explicit_dialect_converts_between_the_two_encodings() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        let decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        let packed = plan_bytes(
-            &decoded,
-            TargetRequest::Explicit("solidcraft:container-1-v87"),
-        );
-        assert!(packed.starts_with(b"PK"));
-        assert_eq!(features(&packed), features(&json));
-        assert_eq!(expressions(&packed), expressions(&json));
-        let again = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&packed), &full())
-                .unwrap(),
-        );
-        let plain = plan_bytes(&again, TargetRequest::Explicit("solidcraft:json-v87"));
-        assert_eq!(features(&plain), features(&json));
-    }
-
-    #[test]
-    fn a_source_less_model_is_generated_and_read_back() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        decoded.ir_mut().source = None;
-        let plan = crate::test_support::encoder()
-            .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
-            .unwrap();
-        let mut out = Vec::new();
-        plan.write_to(&mut out).unwrap();
-        assert!(out.starts_with(b"PK"));
-        assert_eq!(features(&out), features(&json));
-        assert_eq!(expressions(&out), expressions(&json));
-    }
-
-    #[test]
-    fn an_unlisted_dialect_is_refused_with_the_catalog() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        let decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        let error = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v56")),
-            )
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("solidcraft:container-1-v87"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_feature_without_a_serializer_is_refused_by_name() {
-        let mut document = box_document("solidcraft/57");
-        document["features"]
-            .as_array_mut()
-            .unwrap()
-            .push(cadmpeg_core::json!({
-                "id": 2, "name": "Round", "suppressed": false, "type": "fillet",
-                "radius": "1 mm", "edges": [[0.0, 0.0, 2.0]]
-            }));
-        let json = serde_json::to_vec_pretty(&document).unwrap();
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        decoded.ir_mut().source = None;
-        let error = crate::test_support::encoder()
-            .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
-            .unwrap_err();
-        assert!(error.to_string().contains("Round"), "{error}");
-    }
-
-    #[test]
-    fn an_edited_design_is_refused_instead_of_replayed_stale() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        decoded.ir_mut().source.as_mut().unwrap().attributes.insert(
-            cadmpeg_core::nonblank_const!("document_name"),
-            "Edited".to_owned(),
-        );
-        let error = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Inherit),
-            )
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("beyond parameter expressions"),
-            "{error}"
-        );
-    }
-
-    fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
-        );
-        for parameter in &mut decoded.ir_mut().design.parameters {
-            if parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-            {
-                parameter.definition = ParameterDefinition::Expression(Expression::Source {
-                    dialect: ExpressionDialect::Native(
-                        cadmpeg_core::text::NonBlankString::new("solidcraft").unwrap(),
-                    ),
-                    tokens: vec![ExpressionToken::Text(expression.to_owned())],
-                    unplaced: Vec::new(),
-                });
-            }
-        }
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Inherit),
-            )
-            .unwrap();
-        let mut out = Vec::new();
-        plan.write_to(&mut out).unwrap();
-        out
-    }
-
-    #[test]
-    fn an_edited_parameter_is_patched_into_a_plain_json_design() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        let out = with_expression(&json, "w", "35 mm");
-        assert_eq!(
-            expressions(&out),
-            vec![("w".to_owned(), "35 mm".to_owned())]
-        );
-        assert!(cadmpeg_core::serde_erase::json::from_slice::<serde_json::Value>(&out).is_ok());
-    }
-
-    #[test]
-    fn an_edited_container_is_repacked_without_its_stale_cache() {
-        let source = crate::test_support::cached_design_editing(|document| {
-            document["params"] =
-                cadmpeg_core::json!([{"name": "w", "expr": "20 mm", "unit": "mm", "model": false}]);
-        });
-        let out = with_expression(&source, "w", "35 mm");
-        let before = crate::test_support::members(&source);
-        let after = crate::test_support::members(&out);
-        assert!(before.iter().any(|(name, _)| name.starts_with("cache/")));
-        assert!(!after.iter().any(|(name, _)| name.starts_with("cache/")));
-        assert_eq!(
-            after.len(),
-            before
-                .iter()
-                .filter(|(name, _)| !name.starts_with("cache/"))
-                .count()
-        );
-        assert!(expressions(&out).iter().any(|(_, text)| text == "35 mm"));
-    }
-
-    /// Writes an unedited and an edited container for the native check
-    /// (`scripts/verify-solidcraft-cli.py`) into `SOLIDCRAFT_WRITE_DIR`.
-    #[test]
-    #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
-    fn write_files_for_the_native_check() {
-        type Scenario = (&'static str, fn() -> cadmpeg_ir::document::CadIr);
-        let Some(dir) = std::env::var_os("SOLIDCRAFT_WRITE_DIR") else {
-            return;
-        };
-        let dir = std::path::PathBuf::from(dir);
-        let source = crate::test_support::cached_design_editing(|document| {
-            document["params"] =
-                cadmpeg_core::json!([{"name": "w", "expr": "20 mm", "unit": "mm", "model": false}]);
-            document["features"][0]["length"] = cadmpeg_core::json!("w");
-        });
-        std::fs::write(dir.join("source.sc"), &source).unwrap();
-        std::fs::write(
-            dir.join("edited.sc"),
-            with_expression(&source, "w", "35 mm"),
-        )
-        .unwrap();
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-        std::fs::write(dir.join("source.json.sc"), &json).unwrap();
-        std::fs::write(
-            dir.join("edited.json.sc"),
-            with_expression(&json, "w", "35 mm"),
-        )
-        .unwrap();
-        let scenarios: [Scenario; 14] = super::sketch_writer::native_scenarios();
-        for (name, scenario) in scenarios {
-            let scenario = scenario();
-            let plan = crate::test_support::encoder()
-                .plan(
-                    EncodeInput::new(&scenario, None)
-                        .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
-                )
-                .unwrap();
-            let mut bytes = Vec::new();
-            plan.write_to(&mut bytes).unwrap();
-            std::fs::write(dir.join(name), bytes).unwrap();
-        }
-        std::fs::write(
-            dir.join("suppressed-body.sc"),
-            super::suppressed_body::suppressed_body_remove(),
-        )
-        .unwrap();
-        let mut formula = box_document("solidcraft/87");
-        formula["params"] = cadmpeg_core::json!([
-            {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
-            {"name": "len", "expr": "2 * w + 5 mm", "unit": "mm", "model": false}
-        ]);
-        formula["features"][0]["length"] = cadmpeg_core::json!("len");
-        let bytes = serde_json::to_vec(&formula).unwrap();
-        let mut formula_ir = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
-        );
-        let length = formula_ir
-            .ir()
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == "len")
-            })
-            .unwrap()
-            .id
-            .clone();
-        let mut ir = formula_ir.ir_mut();
-        ir.source = None;
-        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
-            &mut ir.design.features[0].definition.operation
-        else {
-            panic!("expected primitive")
-        };
-        let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape
-        else {
-            panic!("expected box")
-        };
-        size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(length));
-        drop(ir);
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(formula_ir.ir(), None)
-                    .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
-            )
-            .unwrap();
-        let mut output = Vec::new();
-        plan.write_to(&mut output).unwrap();
-        std::fs::write(dir.join("formula.sc"), output).unwrap();
-        // Generated from the model alone, without its source.
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
-                .unwrap(),
-        );
-        decoded.ir_mut().source = None;
-        for (name, request) in [
-            (
-                "generated.sc",
-                TargetRequest::Explicit("solidcraft:container-1-v87"),
-            ),
-            (
-                "generated.json.sc",
-                TargetRequest::Explicit("solidcraft:json-v87"),
-            ),
-        ] {
-            let plan = crate::test_support::encoder()
-                .plan(EncodeInput::new(decoded.ir(), None).with_target(request))
-                .unwrap();
-            let mut out = Vec::new();
-            plan.write_to(&mut out).unwrap();
-            std::fs::write(dir.join(name), out).unwrap();
-        }
-    }
-}
-
-#[test]
-fn a_pattern_about_a_model_axis_takes_the_axis_it_was_made_with() {
-    let document = json!({
-        "format": "solidcraft/57", "name": "Ring", "units": "mm", "params": [],
-        "features": [
-            {"id": 1, "name": "Hole1", "suppressed": false, "type": "cylinder",
-             "base": [22, 0, 0], "axis": [0.0, 0.0, 1.0], "radius": "3", "height": "5",
-             "operation": "new_body"},
-            {"id": 2, "name": "AboutFace", "suppressed": false, "type": "pattern", "features": [1],
-             "pattern": {"type": "circular", "origin": [0.0, 0.0, 10.0], "axis": [0.0, 0.0, 1.0],
-                         "axis_ref": {"type": "face", "name": "F2:side", "at": [15.0, 0.0, 20.0]},
-                         "count": "5", "angle": "360 deg"}},
-            {"id": 3, "name": "AboutAxis", "suppressed": false, "type": "pattern", "features": [1],
-             "pattern": {"type": "circular", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 1.0, 0.0],
-                         "axis_feature": "Axis1", "count": "3", "angle": "360 deg"}}
-        ]
-    });
-    let bytes = serde_json::to_vec(&document).unwrap();
-    let features = features(&bytes);
-    for feature in &features[1..] {
-        let operation = &feature["definition"]["operation"];
-        assert_eq!(operation["kind"], "pattern", "{feature}");
-        assert_eq!(operation["value"]["layout"]["kind"], "circular");
-    }
-    let first = &features[1]["definition"]["operation"]["value"]["layout"]["value"];
-    assert_eq!(first["angular"]["spacing"]["value"]["count"], literal(5));
-    assert_eq!(
-        first["axis"]["resolved"]["origin"],
-        json!({"x": 0.0, "y": 0.0, "z": 10.0})
-    );
-}
+mod unread_content;
 
 #[test]
 fn a_sweep_carries_its_orientation_twist_and_scale_and_keeps_rails_native() {
@@ -1699,7 +1248,6 @@ fn conics_and_nurbs_splines_become_neutral_nurbs_entities() {
     let entities =
         cadmpeg_core::serde_erase::json::to_value(&decoded.ir().design.sketch_entities).unwrap();
     let entities = entities.as_array().unwrap();
-    // The two curves and the six points they run over.
     assert_eq!(entities.len(), 8, "{entities:?}");
     let poles = |name: &str| {
         let id = format!("solidcraft:design:sketch-entity#1%3A{name}");
@@ -1809,6 +1357,35 @@ fn a_canvas_image_decodes_to_an_embedded_asset() {
     assert_eq!(assets[0]["name"], "Front");
     assert_eq!(assets[0]["media_type"], "image/png");
     assert_eq!(assets[0]["content"]["kind"], "embedded");
+}
+
+#[test]
+fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
+    let png = b"\x89PNG\r\n\x1a\nimage";
+    let (image, points) = (blob_name(png, "png"), blob_name(png, "points"));
+    let undecoded = "solidcraft/document.section-undecoded".to_owned();
+    for (section, record, name) in [
+        (
+            "canvases",
+            json!([{"id": 1, "format": "png", "image_blob": image}]),
+            &image,
+        ),
+        (
+            "point_clouds",
+            json!([{"id": 1, "name": "Scan", "origin": [0.0, 0.0, 0.0], "points_blob": points}]),
+            &points,
+        ),
+    ] {
+        let mut document = box_document("solidcraft/57");
+        document[section] = record;
+        let bytes = archive(&[
+            RawEntry::compressed(name, 8, b"\xff\xff", png),
+            RawEntry::stored("document.json", &serde_json::to_vec(&document).unwrap()),
+            RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
+        ]);
+        let codes = loss_codes(&bytes);
+        assert!(codes.contains(&undecoded), "{section}: {codes:?}");
+    }
 }
 
 #[test]
@@ -1956,6 +1533,135 @@ fn generated_primitive_keeps_its_parameter_binding() {
     assert_eq!(result["features"][0]["length"], "w");
 }
 
+#[test]
+fn sheet_contour_decodes_to_contour_flange_and_refuses_invalid_inputs() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    let sketch = json!({
+        "id": 1,
+        "name": "Contour",
+        "suppressed": false,
+        "type": "sketch",
+        "plane": {"type": "origin", "name": "XZ"},
+        "sketch": {
+            "points": [
+                {"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                {"id": "p1", "pos": [0.0, 0.0], "fixed": false},
+                {"id": "p2", "pos": [40.0, 0.0], "fixed": false},
+                {"id": "p3", "pos": [40.0, -30.0], "fixed": false}
+            ],
+            "curves": [
+                {"id": "l1", "type": "line", "a": 1, "b": 2, "construction": false},
+                {"id": "l2", "type": "line", "a": 2, "b": 3, "construction": false}
+            ],
+            "constraints": []
+        }
+    });
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "Sheet",
+        "units": "mm",
+        "params": [{"name": "len", "expr": "50 mm", "unit": "mm", "model": false}],
+        "features": [
+            sketch,
+            {
+                "id": 2,
+                "name": "ContourFlange",
+                "suppressed": false,
+                "type": "sheet_contour",
+                "sketch": 1,
+                "curves": ["l1", "l2"],
+                "distance": "len",
+                "thickness": "2 mm",
+                "bend_radius": "1.5 mm"
+            }
+        ]
+    });
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[1].definition.operation
+    else {
+        panic!("expected SheetMetal feature");
+    };
+    let SheetMetalKind::ContourFlange {
+        edges,
+        extent,
+        thickness,
+        bend,
+        ..
+    } = &sheet.kind
+    else {
+        panic!("expected ContourFlange");
+    };
+    assert!(edges.is_none());
+    assert!(extent.is_some());
+    assert!(thickness.is_some());
+    assert!(bend.radius.is_some());
+
+    // Unknown field or non-positive distance falls back cleanly to native.
+    for bad in [
+        json!({"id": 2, "type": "sheet_contour", "sketch": 1, "curves": ["l1"], "distance": "0 mm"}),
+        json!({"id": 2, "type": "sheet_contour", "sketch": 1, "curves": ["l1"], "distance": "10 mm", "unknown_option": true}),
+    ] {
+        let doc = json!({
+            "format": "solidcraft/87", "name": "BadSheet", "units": "mm",
+            "params": [], "features": [sketch, bad]
+        });
+        let res = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&doc).unwrap()),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(res.report().losses.iter().any(|loss| loss
+            .code
+            .to_string()
+            .ends_with("history.features-undecoded")));
+    }
+}
+
+#[test]
+fn cached_intermediate_states_validate_and_respect_chain_depth_limit() {
+    let full = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(full.ir(), full.source_fidelity())
+            .unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+    assert_eq!(full.ir().design.evaluations.len(), 2);
+
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_state_chain_depth = 1;
+    let capped = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &options,
+        )
+        .unwrap();
+    assert_eq!(capped.ir().design.evaluations.len(), 1);
+    assert!(capped
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string().ends_with("cache.model-undecoded")));
+}
+
 mod live_chain;
+mod operation_sizes;
+mod patterns;
 mod sketch_constructs;
+mod sketch_points;
 pub(crate) mod sketch_writer;

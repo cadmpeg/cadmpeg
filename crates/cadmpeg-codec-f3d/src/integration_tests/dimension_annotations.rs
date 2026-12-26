@@ -13,8 +13,7 @@ use crate::test_support::zip_fixture::{
 };
 use crate::F3dCodec;
 
-/// The design entity of the sketch point whose record index is `index`.
-fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, index: u32) -> String {
     let source = native
         .sketch_points
         .iter()
@@ -27,7 +26,6 @@ fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> St
     entity["id"].as_str().unwrap().to_owned()
 }
 
-/// The two entities and the parameter of a horizontal distance.
 fn horizontal_distance(constraint: &Value) -> Option<([Value; 2], Value)> {
     let relation = &constraint["relation"];
     let value = &relation["value"];
@@ -162,6 +160,20 @@ fn records_after_a_position_without_references_are_kept_with_the_assumption_repo
                 .filter(|loss| loss.code == code.kind() && loss.message.contains("DR-4471"))
                 .count();
             assert_eq!(stated, usize::from(expected == Some(code)), "{code:?}");
+        }
+        if expected == Some(payload) {
+            let companion = native
+                .design_parameter_companions
+                .iter()
+                .find(|companion| companion.record_index() == 1202)
+                .unwrap();
+            let loss = result
+                .report()
+                .losses
+                .iter()
+                .find(|loss| loss.code == payload.kind())
+                .unwrap();
+            assert!(loss.message.contains(companion.id()));
         }
         let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
         assert_eq!(

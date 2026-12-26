@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use std::collections::HashMap;
 
 #[test]
 fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
-    let scope: DesignParameterScope = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test/Design/BulkStream.dat:scope", "byte_offset": 0, "class_tag": "300",
-        "record_index": 1, "frame_length": 200, "kind": "Fillet", "kind_offset": 32,
-        "feature_ordinal": 1, "feature_ordinal_offset": 128,
-        "history_state_id": 8, "history_state_id_offset": 24,
-        "previous_history_state_id": 7, "previous_history_state_id_offset": 158,
-        "reference_count_offset": 9, "reference_members": [2], "reference_member_offsets": [14],
-        "fixed_fillet_parameters": { "groups": [{
-            "radii": [0.3], "radius_record_indexes": [5], "radius_offsets": [0],
-            "intermediate_parameters": [], "intermediate_parameter_record_indexes": [],
-            "intermediate_parameter_offsets": []
-        }] },
-        "paired_class_tag": "261", "paired_byte_offset": 200
-    }))
-    .unwrap();
+    let scope: DesignParameterScope =
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+            "id": "f3d:test/Design/BulkStream.dat:scope", "byte_offset": 0, "class_tag": "300",
+            "record_index": 1, "frame_length": 200, "kind": "Fillet", "kind_offset": 32,
+            "feature_ordinal": 1, "feature_ordinal_offset": 128,
+            "history_state_id": 8, "history_state_id_offset": 24,
+            "previous_history_state_id": 7, "previous_history_state_id_offset": 158,
+            "reference_count_offset": 9, "reference_members": [2], "reference_member_offsets": [14],
+            "fixed_fillet_parameters": { "groups": [{
+                "radii": [0.3], "radius_record_indexes": [5], "radius_offsets": [0],
+                "intermediate_parameters": [], "intermediate_parameter_record_indexes": [],
+                "intermediate_parameter_offsets": []
+            }] },
+            "paired_class_tag": "261", "paired_byte_offset": 200
+        }))
+        .unwrap();
     let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test/Design/BulkStream.dat:group-2", "scope_record_index": 1, "scope_reference_ordinal": 0,
         "record_index": 2, "byte_offset": 0, "class_tag": "300",
@@ -69,25 +71,21 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
         let mut operands = operands.clone();
         operands[0].resolved_edge_slot = resolved;
         let mut losses = Vec::new();
-        let resolved_groups = crate::test_support::with_decode_context(|ctx| {
-            group_edges::resolve(
-                ctx,
-                group_edges::Sources {
-                    scopes: std::slice::from_ref(&scope),
-                    groups: std::slice::from_ref(&group),
-                    radius_groups: &[],
-                    operands: &operands,
-                    identities: &[],
-                    vertices: &[],
-                    owners: &[],
-                    parameters: &[],
-                    boundaries: &[],
-                },
-                &[],
-                &mut losses,
-            )
-        })
-        .unwrap()
+        let resolved_groups = group_edges::resolve(
+            group_edges::Sources {
+                scopes: std::slice::from_ref(&scope),
+                groups: std::slice::from_ref(&group),
+                radius_groups: &[],
+                operands: &operands,
+                identities: &[],
+                vertices: &[],
+                owners: &[],
+                parameters: &[],
+                boundaries: &[],
+            },
+            (&[], &HashMap::new()),
+            &mut losses,
+        )
         .into_groups();
         let Some(GroupEdges::State {
             state_id,

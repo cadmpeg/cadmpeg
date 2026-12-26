@@ -123,14 +123,28 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
+            push_revolution_loss(
+                losses,
+                feature_id,
+                "has a section of several closed profiles; its B-rep was skipped",
+                &[],
+            );
             continue;
         };
-        let Some(area) = extrusion_profile_signed_area(ctx, profile)? else {
+        let Some(area) = extrusion_profile_signed_area(profile) else {
             continue;
         };
         let vertex_curves = profile
             .iter()
             .map(|entity| revolved_section_circle(transform, entity.start(), &axis))
+            .collect::<Vec<_>>();
+        let circles_along_normal = vertex_curves
+            .iter()
+            .map(|circle| {
+                circle
+                    .as_ref()
+                    .is_some_and(|circle| circle.leaves_along(transform.normal_vector()))
+            })
             .collect::<Vec<_>>();
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let mut surfaces = Vec::new();
@@ -355,9 +369,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 geometry: pcurve_geometry,
             } in boundaries
             {
-                let (vertex_index, sense) = match boundary {
-                    RevolutionBoundary::Start => (index, Sense::Reversed),
-                    RevolutionBoundary::End => (next, Sense::Forward),
+                let (vertex_index, along_normal) = match boundary {
+                    RevolutionBoundary::Start => (index, area.get() < 0.0),
+                    RevolutionBoundary::End => (next, area.get() > 0.0),
+                };
+                let sense = if circles_along_normal[vertex_index] == along_normal {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
                 };
                 let Some(edge_id) = edges[vertex_index].clone() else {
                     continue;

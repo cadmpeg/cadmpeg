@@ -7,6 +7,7 @@ use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::value_block_7c0b as value_block;
+use crate::wire::source_frame::blocks;
 use crate::wire::tokens::{catalog_entry, entity_identity};
 
 /// One exact `7C0B` value block immediately preceding a schema catalog.
@@ -67,7 +68,6 @@ impl TryFrom<ValueBlockWire> for ValueBlock {
 pub(crate) struct InlineBytes(NativeBytes);
 
 impl InlineBytes {
-    /// Inline length code.
     pub(crate) fn code(&self) -> Result<u8, &'static str> {
         let length = u8::try_from(self.0.len()).map_err(|_| "inline length exceeds byte range")?;
         0xe7_u8
@@ -205,20 +205,13 @@ pub(crate) enum ValueField {
     },
 }
 
-/// One property of an entity's group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Property<'b> {
-    /// Zero-based ordinal of the catalog entry that names the property.
     pub(crate) key: usize,
-    /// The bytes of the value with its token.
     pub(crate) value: &'b [u8],
-    /// The bytes of an inline value.
     pub(crate) inline: Option<&'b [u8]>,
 }
 
-/// The property groups of a `7C0B` payload in entity order: one group
-/// `<count> (<key field> <value>){count}` for each entity. `None` where a byte
-/// belongs to no group.
 pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
     let mut groups = Vec::new();
     let mut at = 0;
@@ -238,11 +231,9 @@ pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
     Some(groups)
 }
 
-/// Maximum nesting of counted values in one property value.
 // resource-cap: MAX_VALUE_DEPTH = 2
 const MAX_VALUE_DEPTH: usize = 16;
 
-/// The inline bytes and the end offset of the property value at `at`.
 fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
     let framed = |length_at: usize| {
         let length = usize::try_from(View::u32_le_at(payload, length_at)?).ok()?;
@@ -273,55 +264,17 @@ fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u
     (end <= payload.len()).then_some((None, end))
 }
 
-/// Parse every exact `7C0B` value block immediately followed by `7C02`.
 pub(crate) fn parse(bytes: &[u8]) -> Vec<ValueBlock> {
-    let mut blocks = Vec::<ValueBlock>::new();
-    let mut enclosing_end = 0usize;
-    for pos in memchr::memchr_iter(0x7c, bytes) {
-        let Some(marker_tail) = pos.checked_add(1) else {
-            continue;
-        };
-        if bytes.get(marker_tail) != Some(&0x0b) {
-            continue;
-        }
-        let declared_end = pos
-            .checked_add(value_block::DECLARED_LEN)
-            .and_then(|length_offset| View::u32_le_at(bytes, length_offset))
-            .and_then(|length| usize::try_from(length).ok())
-            .and_then(|length| pos.checked_add(length))
-            .and_then(|terminator| terminator.checked_add(1));
-        if pos < enclosing_end && declared_end.is_some_and(|end| end <= enclosing_end) {
-            continue;
-        }
-        let Some(block) = parse_candidate(bytes, pos) else {
-            continue;
-        };
-        if let Some(block_end) = block.pos.checked_add(block.total_len()) {
-            enclosing_end = enclosing_end.max(block_end);
-        }
-        blocks.push(block);
-    }
-    blocks
-}
-
-fn parse_candidate(bytes: &[u8], pos: usize) -> Option<ValueBlock> {
-    let payload = (|| -> Option<_> {
-        let declared_len =
-            usize::try_from(View::u32_le_at(bytes, pos + value_block::DECLARED_LEN)?).ok()?;
-        if declared_len < value_block::LEN {
-            return None;
-        }
-        let terminator = pos.checked_add(declared_len)?;
-        let next = terminator.checked_add(1)?;
-        if bytes.get(terminator) != Some(&0xfe) || bytes.get(next..next + 2) != Some(&[0x7c, 0x02])
-        {
-            return None;
-        }
-        Some(&bytes[pos + value_block::LEN..terminator])
-    })()?;
-    Some(ValueBlock {
-        pos,
-        payload: payload.to_vec(),
+    blocks(bytes, 0x0b, 1, |frame| {
+        let (terminator, payload) = bytes
+            .get(frame.start + value_block::LEN..frame.end)?
+            .split_last()?;
+        (*terminator == 0xfe && bytes.get(frame.end..)?.starts_with(&[0x7c, 0x02])).then(|| {
+            ValueBlock {
+                pos: frame.start,
+                payload: payload.to_vec(),
+            }
+        })
     })
 }
 

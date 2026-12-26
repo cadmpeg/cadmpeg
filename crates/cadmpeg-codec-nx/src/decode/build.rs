@@ -22,7 +22,6 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_parasolid::xt::driver::XtHost;
 
-/// The material one successful geometry decode returns to the container pass.
 type GeometryDecode = (
     CadIr,
     DecodeBody,
@@ -32,16 +31,10 @@ type GeometryDecode = (
     Vec<GivenUpPart>,
 );
 
-/// The carrier records that a geometry decode which admits no carrier gave
-/// up. The metadata decode the caller falls back to reads no carrier record,
-/// so it commits these.
 pub(super) struct RefusedCarriers {
     pub(super) given_up: Vec<GivenUpPart>,
 }
 
-/// Decode analytic carriers from every Parasolid stream. Returns
-/// [`RefusedCarriers`] when no carrier of any kind passes its gate, so the
-/// caller falls back to metadata.
 pub(super) fn try_decode_geometry(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -72,20 +65,17 @@ pub(super) fn try_decode_geometry(
     };
     drop(xt_host);
 
-    if host.native_model().is_none() {
+    let Some(model) = host.native_model() else {
         return Err(CodecError::malformed("NX native model is not extracted"));
-    }
+    };
     let mut report = build_geometry_report(
-        &decoded.stats.streams,
         &GeometryReportFacts {
-            counts: &decoded.stats.counts,
+            stats: &decoded.stats,
             has_topology: !decoded.ir.geometry.faces.is_empty(),
             has_unresolved_sub_bodies: decoded.ir.geometry.bodies.len() > 1
                 && !host.selection_applied(),
+            unresolved_deltas: model.main_lines.unresolved(),
             tessellation_count: decoded.ir.model.tessellations.len(),
-            completion_budget: decoded.stats.completion,
-            lane_attempts: &decoded.stats.lane_attempts,
-            adaptive_geometry_exhausted: decoded.stats.adaptive_geometry_exhausted,
             dialect_losses,
             notes,
         },
@@ -114,9 +104,6 @@ pub(super) fn try_decode_geometry(
     report.losses.extend(host.take_selection_losses());
     report.losses.extend(host.take_attach_losses());
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
-    for (id, classes) in std::mem::take(&mut decoded.untyped) {
-        scan.note_untyped(&id, classes);
-    }
     Ok(Ok((
         decoded.ir,
         report,

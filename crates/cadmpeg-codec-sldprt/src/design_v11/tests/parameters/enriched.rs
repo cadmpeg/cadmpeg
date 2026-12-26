@@ -15,8 +15,6 @@ use crate::test_support::pmi::pmi_semantic_payload;
 
 const EPS_VALUE: f64 = 1.0e-9;
 
-/// A sketch whose history names no dimension, and a PMI dimension record
-/// that states `D1@Sketch1` as 25 mm.
 fn sketch_with_pmi_dimension() -> CadIr {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -74,10 +72,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     let Expression::Neutral(Neutral(Node::Number { value, unit })) = expression else {
         panic!("a one-literal expression: {expression:#?}");
     };
-    let [factor] = unit.0.as_slice() else {
-        panic!("a literal with one unit: {unit:#?}");
-    };
-    let (quantity, scale) = crate::design_v11::parameters::canonical(factor.symbol).unwrap();
+    let (scale, quantity) = unit.canonical().unwrap();
     assert_eq!(quantity, Quantity::LENGTH);
     assert!(
         (value.get() * scale - 25.0).abs() < EPS_VALUE,
@@ -95,8 +90,6 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     );
 }
 
-/// A dimension that only a `ResolvedFeatures` scalar states keeps the
-/// decoder's native reference, the id of that scalar.
 #[test]
 fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
     let mut source = sldprt_with_body(&triangle_body());
@@ -139,9 +132,6 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
             == Some(scalar.id.as_str())));
 }
 
-/// The decoder's reading of the history may hold a feature the history does
-/// not: each parameter still takes its text from the history's record of its
-/// own feature.
 #[test]
 fn a_feature_only_the_reading_holds_leaves_each_parameter_its_own_record_text() {
     let mut ir = decode(&with_history(

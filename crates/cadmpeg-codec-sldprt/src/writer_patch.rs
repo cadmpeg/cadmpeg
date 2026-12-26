@@ -2,27 +2,32 @@
 //! In-place edits to a retained native partition with a stable entity graph.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+use std::mem::discriminant;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords};
+use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId};
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
-use cadmpeg_parasolid::xt::encode::metres;
 
 pub(crate) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
-    source: Option<&crate::writer::RetainedImage<'_>>,
+    source: Option<(&crate::writer::RetainedImage<'_>, &CadIr)>,
     scale: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
     if !crate::writer::requires_native_partition(ir) {
         return Ok(None);
     }
-    let Some(image) = source else {
+    let Some((image, stored)) = source else {
         return Ok(None);
     };
     let scan = &image.scan;
@@ -65,12 +70,11 @@ pub(crate) fn patch_partition(
         Err(error) => return Err(CodecError::malformed(error)),
     };
     let native = native.as_ref();
-    let colors = crate::writer::face_colors(ir);
-    if native
-        .faces
-        .iter()
-        .any(|face| colors.get(&face.id).copied() != face.color)
-    {
+    let display = DisplayIndex::of(ir);
+    if native.faces.iter().any(|face| {
+        let stated = display.stated(&face.id).and_then(|look| look.color);
+        stated != face.color
+    }) {
         return Err(CodecError::NotImplemented(
             "SLDPRT native partition patch cannot write changed face colours".into(),
         ));
@@ -80,16 +84,11 @@ pub(crate) fn patch_partition(
             "SLDPRT native partition patch cannot write changed pcurve geometry or metadata".into(),
         ));
     }
-    if !same_graph(ir, native) {
+    let Some(edits) = carrier_edits(&ir.geometry, &stored.geometry) else {
         return Ok(None);
-    }
-    if validate_changed_annotations(
-        ir,
-        annotations,
-        native,
-        block.section.source_stream().as_str(),
-    )?
-    .is_none()
+    };
+    if !holds_records(native, &stored.geometry)
+        || !edits.are_located(annotations, block.section.source_stream().as_str())?
     {
         return Ok(None);
     }
@@ -107,13 +106,31 @@ pub(crate) fn patch_partition(
         .map(|node| (node.pos(), node.end()))
         .collect::<HashMap<_, _>>();
     let mut payload = block.payload.clone();
-    if patch_points(ir, annotations, native, &point_values, &mut payload, scale)?.is_none() {
-        return Ok(None);
-    }
-    if patch_surfaces(ir, annotations, native, &record_ends, &mut payload, scale)?.is_none() {
-        return Ok(None);
-    }
-    if patch_curves(ir, annotations, native, &record_ends, &mut payload, scale)?.is_none() {
+    if patch_points(
+        &edits.points,
+        annotations,
+        &point_values,
+        &mut payload,
+        scale,
+    )?
+    .is_none()
+        || patch_surfaces(
+            &edits.surfaces,
+            annotations,
+            &record_ends,
+            &mut payload,
+            scale,
+        )?
+        .is_none()
+        || patch_curves(
+            &edits.curves,
+            annotations,
+            &record_ends,
+            &mut payload,
+            scale,
+        )?
+        .is_none()
+    {
         return Ok(None);
     }
     Ok(Some((
@@ -122,60 +139,138 @@ pub(crate) fn patch_partition(
     )))
 }
 
-fn validate_changed_annotations(
-    ir: &CadIr,
-    annotations: &Annotations,
-    native: &crate::brep::site::Brep,
-    section: &str,
-) -> Result<Option<()>, CodecError> {
-    let points = native
-        .points
-        .iter()
-        .map(|value| (&value.id, value))
-        .collect::<HashMap<_, _>>();
-    let surfaces = native
-        .surfaces
-        .iter()
-        .map(|value| (&value.id, value))
-        .collect::<HashMap<_, _>>();
-    let curves = native
-        .curves
-        .iter()
-        .map(|value| (&value.id, value))
-        .collect::<HashMap<_, _>>();
-    for point in &ir.geometry.points {
-        if points
-            .get(&point.id)
-            .is_some_and(|old| old.position().get() != point.position().get())
-            && annotation_offset(annotations, &point.id, section)?.is_none()
-        {
-            return Ok(None);
-        }
-    }
-    for surface in &ir.geometry.surfaces {
-        if surfaces
-            .get(&surface.id)
-            .is_some_and(|old| old.geometry != surface.geometry)
-            && annotation_offset(annotations, &surface.id, section)?.is_none()
-        {
-            return Ok(None);
-        }
-    }
-    for curve in &ir.geometry.curves {
-        if curves
-            .get(&curve.id)
-            .is_some_and(|old| old.geometry != curve.geometry)
-            && annotation_offset(annotations, &curve.id, section)?.is_none()
-        {
-            return Ok(None);
-        }
-    }
-    Ok(Some(()))
+struct CarrierEdits<'a> {
+    points: EditedRecords<'a, &'a PointId, Point>,
+    surfaces: EditedRecords<'a, &'a SurfaceId, Surface>,
+    curves: EditedRecords<'a, &'a CurveId, Curve>,
 }
 
-/// Where the changed carrier `id` was read in `section`, or `None` where the
-/// decoder holds no position for it (a carrier it built itself): the patch
-/// cannot write it, and the writer rebuilds the BREP instead.
+impl CarrierEdits<'_> {
+    fn are_located(&self, annotations: &Annotations, section: &str) -> Result<bool, CodecError> {
+        let ids = self
+            .points
+            .iter()
+            .map(|(id, ..)| id.as_str())
+            .chain(self.surfaces.iter().map(|(id, ..)| id.as_str()))
+            .chain(self.curves.iter().map(|(id, ..)| id.as_str()));
+        for id in ids {
+            if annotation_offset(annotations, id, section)?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn carrier_edits<'a>(edited: &'a Topology, stored: &'a Topology) -> Option<CarrierEdits<'a>> {
+    changed(
+        &stored.bodies,
+        &edited.bodies,
+        |body| &body.id,
+        |rest, before| {
+            rest.name.clone_from(&before.name);
+            rest.color = before.color;
+            rest.visible = before.visible;
+            rest.transform = before.transform;
+        },
+    )?;
+    changed(
+        &stored.faces,
+        &edited.faces,
+        |face| &face.id,
+        |rest, before| {
+            rest.name.clone_from(&before.name);
+        },
+    )?;
+    let points = changed(
+        &stored.points,
+        &edited.points,
+        |point| &point.id,
+        |rest, before| {
+            rest.set_position(before.position());
+        },
+    )?;
+    let surfaces = changed(
+        &stored.surfaces,
+        &edited.surfaces,
+        |surface| &surface.id,
+        |rest, before| {
+            if same_surface_record(&rest.geometry, &before.geometry) {
+                rest.geometry.clone_from(&before.geometry);
+            }
+        },
+    )?;
+    let curves = changed(
+        &stored.curves,
+        &edited.curves,
+        |curve| &curve.id,
+        |rest, before| {
+            if same_curve_record(&rest.geometry, &before.geometry) {
+                rest.geometry.clone_from(&before.geometry);
+            }
+        },
+    )?;
+    let kept = [
+        unchanged(&stored.regions, &edited.regions, |region| &region.id),
+        unchanged(&stored.shells, &edited.shells, |shell| &shell.id),
+        unchanged(&stored.loops, &edited.loops, |one| &one.id),
+        unchanged(&stored.coedges, &edited.coedges, |coedge| &coedge.id),
+        unchanged(&stored.edges, &edited.edges, |edge| &edge.id),
+        unchanged(&stored.vertices, &edited.vertices, |vertex| &vertex.id),
+        unchanged(&stored.pcurves, &edited.pcurves, |pcurve| &pcurve.id),
+        unchanged(
+            &stored.procedural_surfaces,
+            &edited.procedural_surfaces,
+            |surface| &surface.id,
+        ),
+        unchanged(
+            &stored.procedural_curves,
+            &edited.procedural_curves,
+            |curve| &curve.id,
+        ),
+    ];
+    kept.iter().all(|kept| *kept).then_some(CarrierEdits {
+        points,
+        surfaces,
+        curves,
+    })
+}
+
+fn changed<'a, T: Clone + PartialEq, K: Ord>(
+    stored: &'a [T],
+    edited: &'a [T],
+    id: impl Fn(&'a T) -> K,
+    restore: impl Fn(&mut T, &T),
+) -> Option<EditedRecords<'a, K, T>> {
+    edited_records(stored, edited, id, |rest, before| {
+        restore(rest, before);
+        Ok::<(), Infallible>(())
+    })
+    .ok()
+}
+
+fn unchanged<'a, T: Clone + PartialEq, K: Ord>(
+    stored: &'a [T],
+    edited: &'a [T],
+    id: impl Fn(&'a T) -> K,
+) -> bool {
+    changed(stored, edited, id, |_, _| ()).is_some()
+}
+
+fn holds_records(native: &crate::brep::site::Brep, stored: &Topology) -> bool {
+    [
+        (native.bodies.len(), stored.bodies.len()),
+        (native.faces.len(), stored.faces.len()),
+        (native.edges.len(), stored.edges.len()),
+        (native.vertices.len(), stored.vertices.len()),
+        (native.points.len(), stored.points.len()),
+        (native.surfaces.len(), stored.surfaces.len()),
+        (native.curves.len(), stored.curves.len()),
+    ]
+    .iter()
+    .all(|(native, stored)| native == stored)
+}
+
 fn annotation_offset(
     annotations: &Annotations,
     id: impl std::fmt::Display,
@@ -246,187 +341,59 @@ fn same_pcurves(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
         })
 }
 
-fn same_graph(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
-    same_pcurves(ir, native)
-        && ir
-            .geometry
-            .bodies
-            .iter()
-            .map(|v| (&v.id, v.kind))
-            .eq(native.bodies.iter().map(|v| (&v.id, v.kind)))
-        && ir
-            .geometry
-            .regions
-            .iter()
-            .map(|v| {
-                (
-                    &v.id,
-                    &v.body,
-                    &v.unstated,
-                    v.stated_shells().collect::<Vec<_>>(),
+fn same_surface_record(edited: &SurfaceGeometry, stored: &SurfaceGeometry) -> bool {
+    match (edited, stored) {
+        (SurfaceGeometry::Solved(edited), SurfaceGeometry::Solved(stored)) => {
+            discriminant(edited) == discriminant(stored)
+                && matches!(
+                    edited,
+                    SolvedSurfaceGeometry::Plane(_)
+                        | SolvedSurfaceGeometry::Cylinder(_)
+                        | SolvedSurfaceGeometry::Cone(_)
+                        | SolvedSurfaceGeometry::Sphere(_)
+                        | SolvedSurfaceGeometry::Torus(_)
+                        | SolvedSurfaceGeometry::Nurbs(_)
                 )
-            })
-            .eq(native.regions.iter().map(|v| {
-                (
-                    &v.id,
-                    &v.body,
-                    &v.unstated,
-                    v.stated_shells().collect::<Vec<_>>(),
-                )
-            }))
-        && ir
-            .geometry
-            .shells
-            .iter()
-            .map(|v| (&v.id, &v.region, &v.members))
-            .eq(native.shells.iter().map(|v| (&v.id, &v.region, &v.members)))
-        && ir
-            .geometry
-            .faces
-            .iter()
-            .map(|v| (&v.id, &v.shell, &v.surface, v.sense, &v.loops, v.color))
-            .eq(native
-                .faces
-                .iter()
-                .map(|v| (&v.id, &v.shell, &v.surface, v.sense, &v.loops, v.color)))
-        && ir
-            .geometry
-            .loops
-            .iter()
-            .map(|v| (&v.id, &v.face, v.coedges()))
-            .eq(native.loops.iter().map(|v| (&v.id, &v.face, v.coedges())))
-        && ir
-            .geometry
-            .coedges
-            .iter()
-            .map(|v| {
-                (
-                    &v.id,
-                    &v.owner_loop,
-                    &v.edge,
-                    &v.radial_next,
-                    v.sense,
-                    &v.pcurves,
-                )
-            })
-            .eq(native.coedges.iter().map(|v| {
-                (
-                    &v.id,
-                    &v.owner_loop,
-                    &v.edge,
-                    &v.radial_next,
-                    v.sense,
-                    &v.pcurves,
-                )
-            }))
-        && ir
-            .geometry
-            .edges
-            .iter()
-            .map(|v| (&v.id, v.curve(), &v.ends, v.param_range()))
-            .eq(native
-                .edges
-                .iter()
-                .map(|v| (&v.id, v.curve(), &v.ends, v.param_range())))
-        && ir
-            .geometry
-            .vertices
-            .iter()
-            .map(|v| (&v.id, &v.point))
-            .eq(native.vertices.iter().map(|v| (&v.id, &v.point)))
-        && ir
-            .geometry
-            .points
-            .iter()
-            .map(|v| &v.id)
-            .eq(native.points.iter().map(|v| &v.id))
-        && ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|v| (&v.id, surface_class(&v.geometry)))
-            .eq(native
-                .surfaces
-                .iter()
-                .map(|v| (&v.id, surface_class(&v.geometry))))
-        && ir
-            .geometry
-            .curves
-            .iter()
-            .map(|v| (&v.id, curve_class(&v.geometry)))
-            .eq(native
-                .curves
-                .iter()
-                .map(|v| (&v.id, curve_class(&v.geometry))))
-}
-
-fn surface_class(value: &SurfaceGeometry) -> u8 {
-    match value {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => 0,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => 1,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => 2,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => 3,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => 4,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => 5,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => 6,
-        SurfaceGeometry::Procedural { .. } => 7,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(_)) => 7,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => 8,
+        }
+        _ => false,
     }
 }
 
-fn curve_class(value: &CurveGeometry) -> u8 {
-    match value {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => 0,
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => 1,
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)) => 2,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) => 3,
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => 4,
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_)) => 5,
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_)) => 6,
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => 7,
-        CurveGeometry::Procedural { .. } => 8,
-        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_)) => 8,
-        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => 9,
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => 10,
+fn same_curve_record(edited: &CurveGeometry, stored: &CurveGeometry) -> bool {
+    match (edited, stored) {
+        (CurveGeometry::Solved(edited), CurveGeometry::Solved(stored)) => {
+            discriminant(edited) == discriminant(stored)
+                && matches!(
+                    edited,
+                    SolvedCurveGeometry::Line(_)
+                        | SolvedCurveGeometry::Circle(_)
+                        | SolvedCurveGeometry::Ellipse(_)
+                        | SolvedCurveGeometry::Nurbs(_)
+                )
+        }
+        _ => false,
     }
 }
 
 fn patch_points(
-    ir: &CadIr,
+    edits: &[(&PointId, &Point, &Point)],
     annotations: &Annotations,
-    native: &crate::brep::site::Brep,
     point_values: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
 ) -> Result<Option<()>, CodecError> {
-    let mut current = HashMap::new();
-    for point in &ir.geometry.points {
-        current.insert(&point.id, point);
-    }
-    for old in &native.points {
-        let Some(new) = current.get(&old.id) else {
-            return Ok(None);
-        };
-        if new.position().get() == old.position().get() {
-            continue;
-        }
-        let offset = raw_annotation_offset(annotations, &old.id)?;
+    for (id, old, new) in edits {
+        let offset = raw_annotation_offset(annotations, id)?;
         let Some(&values) = point_values.get(&offset) else {
             return Ok(None);
         };
-        let old_xyz_m = [
-            old.position().get().x * 0.001,
-            old.position().get().y * 0.001,
-            old.position().get().z * 0.001,
-        ];
-        let new_xyz_m = [
-            new.position().get().x,
-            new.position().get().y,
-            new.position().get().z,
-        ]
-        .map(|value| metres(value, scale));
-        if !crate::brep::patch::patch_point_values(payload, values, old_xyz_m, new_xyz_m) {
+        if !crate::brep::patch::patch_point_values(
+            payload,
+            values,
+            old.position().get(),
+            new.position().get(),
+            scale,
+        ) {
             return Ok(None);
         }
     }
@@ -434,69 +401,31 @@ fn patch_points(
 }
 
 fn patch_surfaces(
-    ir: &CadIr,
+    edits: &[(&SurfaceId, &Surface, &Surface)],
     annotations: &Annotations,
-    native: &crate::brep::site::Brep,
     record_ends: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
 ) -> Result<Option<()>, CodecError> {
-    let old = native
-        .surfaces
-        .iter()
-        .map(|v| (&v.id, v))
-        .collect::<std::collections::HashMap<_, _>>();
-    for surface in &ir.geometry.surfaces {
-        let Some(baseline) = old.get(&surface.id) else {
-            return Ok(None);
-        };
-        match (&surface.geometry, &baseline.geometry) {
+    for (id, old, new) in edits {
+        let offset = raw_annotation_offset(annotations, id)?;
+        let patched = match (&old.geometry, &new.geometry) {
             (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }),
-            ) => continue,
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
-            ) if new == old => continue,
-            (
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
-            ) => {
-                if crate::brep::patch::patch_nurbs_surface(
-                    payload,
-                    raw_annotation_offset(annotations, &surface.id)?,
-                    old,
-                    new,
+            ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new, scale)?,
+            (_, geometry @ SurfaceGeometry::Solved(solved)) => {
+                let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
+                    geometry,
+                    cadmpeg_parasolid::xt::encode::surface_reference(solved),
                     scale,
-                )?
-                .is_none()
-                {
-                    return Ok(None);
-                }
-                continue;
+                    super::writer::XT_PRODUCT_LABEL,
+                )?;
+                patch_record_values(payload, record_ends, offset, &values)
             }
-            _ if surface.geometry == baseline.geometry => continue,
-            _ => {}
-        }
-        let Some(solved) = surface.geometry.solved() else {
-            return Ok(None);
+            (_, SurfaceGeometry::Procedural { .. }) => None,
         };
-        let reference = cadmpeg_parasolid::xt::encode::surface_reference(solved);
-        let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
-            &surface.geometry,
-            reference,
-            scale,
-            super::writer::XT_PRODUCT_LABEL,
-        )?;
-        if patch_record_values(
-            payload,
-            record_ends,
-            raw_annotation_offset(annotations, &surface.id)?,
-            &values,
-        )
-        .is_none()
-        {
+        if patched.is_none() {
             return Ok(None);
         }
     }
@@ -504,72 +433,35 @@ fn patch_surfaces(
 }
 
 fn patch_curves(
-    ir: &CadIr,
+    edits: &[(&CurveId, &Curve, &Curve)],
     annotations: &Annotations,
-    native: &crate::brep::site::Brep,
     record_ends: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
 ) -> Result<Option<()>, CodecError> {
-    let old = native
-        .curves
-        .iter()
-        .map(|v| (&v.id, v))
-        .collect::<std::collections::HashMap<_, _>>();
-    for curve in &ir.geometry.curves {
-        let Some(baseline) = old.get(&curve.id) else {
-            return Ok(None);
-        };
-        match (&curve.geometry, &baseline.geometry) {
+    for (id, old, new) in edits {
+        let offset = raw_annotation_offset(annotations, id)?;
+        let patched = match (&old.geometry, &new.geometry) {
             (
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }),
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }),
-            ) => continue,
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
-            ) if new == old => continue,
-            (
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
-            ) => {
-                if crate::brep::patch::patch_nurbs_curve(
-                    payload,
-                    raw_annotation_offset(annotations, &curve.id)?,
-                    old,
-                    new,
+            ) => crate::brep::patch::patch_nurbs_curve(payload, offset, old, new, scale)?,
+            (_, geometry) => {
+                let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+                    geometry,
                     scale,
-                )?
-                .is_none()
-                {
-                    return Ok(None);
-                }
-                continue;
+                    super::writer::XT_PRODUCT_LABEL,
+                )?;
+                patch_record_values(payload, record_ends, offset, &values)
             }
-            _ if curve.geometry == baseline.geometry => continue,
-            _ => {}
-        }
-        let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
-            &curve.geometry,
-            scale,
-            super::writer::XT_PRODUCT_LABEL,
-        )?;
-        if patch_record_values(
-            payload,
-            record_ends,
-            raw_annotation_offset(annotations, &curve.id)?,
-            &values,
-        )
-        .is_none()
-        {
+        };
+        if patched.is_none() {
             return Ok(None);
         }
     }
     Ok(Some(()))
 }
 
-/// Write `values` as the trailing value fields of the fixed record at
-/// `offset`.
 fn patch_record_values(
     payload: &mut [u8],
     record_ends: &HashMap<usize, usize>,
@@ -577,13 +469,7 @@ fn patch_record_values(
     values: &[f64],
 ) -> Option<()> {
     let end = *record_ends.get(&offset)?;
-    let start = end.checked_sub(values.len() * 8)?;
-    for (index, value) in values.iter().enumerate() {
-        payload
-            .get_mut(start + index * 8..start + (index + 1) * 8)?
-            .copy_from_slice(&value.to_be_bytes());
-    }
-    Some(())
+    crate::brep::patch::write_trailing_values(payload, end, values).then_some(())
 }
 
 #[cfg(test)]

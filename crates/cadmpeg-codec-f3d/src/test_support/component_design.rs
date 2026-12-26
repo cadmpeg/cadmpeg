@@ -18,24 +18,18 @@ use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
 /// The owner collection of a Remove and its occurrence relation.
 const OWNER_COLLECTION: u64 = 700;
 
-/// A repeated local module with two children and one existing body-map binding.
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
     component_design(body_owners, true, &[], &[], None, 1234)
 }
 
-/// A record that a component design stores beside its own.
 pub(crate) struct ExtraRecord {
     pub(crate) type_guid: &'static str,
     pub(crate) version: u32,
-    /// The module of the record type.
     pub(crate) module: &'static str,
     pub(crate) entity: u32,
-    /// The bytes after the indexed header.
     pub(crate) payload: Vec<u8>,
 }
 
-/// The nested local module design with `body_payload` in its body-presentation
-/// record and with the `extra` records.
 pub(crate) fn nested_local_component_design_with(
     body_owners: &[u64],
     body_payload: &[u8],
@@ -44,16 +38,6 @@ pub(crate) fn nested_local_component_design_with(
     component_design(body_owners, true, body_payload, extra, None, 1234)
 }
 
-/// The nested local module design with its occurrence placement records
-/// removed: three component definitions, one body-map binding, no occurrence.
-pub(crate) fn flat_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, false, &[], &[], None, 1234)
-}
-
-/// The nested local module design, in streams with the serializer magic
-/// `magic`, with a timeline of one item: a Remove in the state `state` of the
-/// occurrence whose placement carrier is `carrier`, and with the `extra`
-/// records.
 pub(crate) fn removed_component_design(
     carrier: u64,
     state: State,
@@ -181,14 +165,14 @@ fn component_design(
     let removal_records = [u64::from(RELATION), u64::from(REMOVE)];
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
-            crate::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
             "",
             2,
             "Component",
             &[100, 200, 300],
         ),
         (
-            crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
             "",
             2,
             "Component",
@@ -242,7 +226,7 @@ fn component_design(
         }
         types.extend([
             (
-                crate::records::feature::assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID,
+                cadmpeg_f3d_native::records::feature::assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID,
                 "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B",
                 0,
                 "Fusion",
@@ -256,7 +240,7 @@ fn component_design(
                 &removal_records[1..],
             ),
             (
-                crate::records::feature::occurrence_transfer::OWNER_TYPE,
+                cadmpeg_f3d_native::records::feature::occurrence_transfer::OWNER_TYPE,
                 "",
                 0,
                 "Fusion",

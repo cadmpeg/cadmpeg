@@ -184,7 +184,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Block",
           "occurrences": [],
           "source_name": "Block",
@@ -315,10 +314,8 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "a7e05597d400d535bc5e716fa61b62b067fc7bdc3dac633e6b4f5c811116c0f3"
-    },
-    "content_digest": "c3314f3eb182bc036685d4a85ce96fd17284ede424459f3b19ad7fcb0710500e",
+    "codec_digests": {},
+    "content_digest": "b2d48dbefe7972899a05bbbc5b0f67ebb2b8a6bba72e438a96f492440a5da579",
     "decode_digest": "476a1e8ae38db28e1012cd8498a313946618a0999f93adf8205a3df5c361b527",
     "file_digests": {},
     "retained_records": {

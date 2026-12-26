@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registration admission for construction tracking wrappers and carriers.
 use crate::metastream::MetaStream;
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::references::DesignClassTag;
-use crate::records::topology::construction::DesignConstructionTrackingPath;
-use std::collections::{HashMap, HashSet};
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionTrackingPath;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ enum Kind {
 
 pub(super) struct Registry {
     meta: Arc<MetaStream>,
-    kinds: HashMap<usize, Kind>,
+    kinds: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, Kind>,
     entities: HashSet<(usize, u64)>,
 }
 
@@ -56,7 +56,7 @@ fn registration(kind: &SegmentTypeData) -> Option<Kind> {
 
 impl Registry {
     pub(super) fn new(meta: Arc<MetaStream>) -> Self {
-        let mut kinds = HashMap::new();
+        let mut kinds = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut entities = HashSet::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             let Some(kind) = registration(row) else {
@@ -87,7 +87,7 @@ impl Registry {
 
     pub(super) fn supports_transform(
         &self,
-        transform: &crate::records::topology::construction::DesignConstructionOperandTransform,
+        transform: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform,
     ) -> bool {
         if !self.header(
             &transform.class_tag,

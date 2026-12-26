@@ -9,22 +9,20 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::hidden_occurrences::{
+use crate::loss::named_records::NamedRecords;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::hidden_occurrences::{
     DesignHiddenOccurrence, HiddenPart, HIDDEN_OCCURRENCE_TYPE_GUID,
 };
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 use super::meta::stream_types_by_entity;
 use crate::metastream::IndexedRecordOffsets;
 
-/// Bytes between the indexed header and the marker of the reference count.
 const ZERO_RUN: usize = 8;
-/// Bytes of a marked reference that follow its marker and u32 index.
 const REFERENCE_ZEROS: usize = 4;
 
-/// Decode every hidden-occurrence record of every Design `BulkStream`.
 pub(crate) fn decode_hidden_occurrences(
     scan: &ContainerScan<'_>,
     types: &[SegmentType],
@@ -41,15 +39,15 @@ pub(crate) fn decode_hidden_occurrences(
         let entities = stream_types
             .iter()
             .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(HIDDEN_OCCURRENCE_TYPE_GUID))
-            .filter_map(|(entity, _)| u32::try_from(*entity).ok())
+            .filter_map(|(entity, _)| u32::try_from(entity).ok())
             .collect::<BTreeSet<_>>();
         if entities.is_empty() {
             continue;
         }
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let occurrences = carriers
             .iter()
-            .filter(|carrier| crate::ids::native_stream(&carrier.id) == Some(stream.as_str()))
+            .filter(|carrier| cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str()))
             .map(|carrier| carrier.record_index)
             .chain(
                 references
@@ -63,10 +61,10 @@ pub(crate) fn decode_hidden_occurrences(
                     .iter()
                     .filter(|(_, (guid, _))| {
                         guid.eq_ignore_ascii_case(
-                    crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                    cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
                 )
                     })
-                    .filter_map(|(entity, _)| u32::try_from(*entity).ok()),
+                    .filter_map(|(entity, _)| u32::try_from(entity).ok()),
             )
             .collect::<BTreeSet<_>>();
         let bytes = scan.entry_bytes(&entry.name)?;
@@ -82,9 +80,6 @@ pub(crate) fn decode_hidden_occurrences(
     Ok(out)
 }
 
-/// The hidden-occurrence records of one stream. `entities` holds the record
-/// indexes of the type's entities; `occurrences` the record indexes of the
-/// stream's occurrence carriers.
 #[cfg(test)]
 pub(super) fn decode_stream(
     bytes: &[u8],
@@ -112,8 +107,6 @@ fn decode_stream_with_records(
         let Some(body) = bytes.get(start + 11..end) else {
             continue;
         };
-        // A path that reaches into the design an external occurrence places
-        // hides an occurrence there, not the external occurrence.
         if let Some(path) = crate::xref::contained_component_path(&bytes[start..end]) {
             let (Ok(target), Ok(ancestors)) = (
                 u32::try_from(path.placement_record_index),
@@ -185,10 +178,6 @@ fn occurrence_path(body: &[u8], occurrences: &BTreeSet<u32>) -> Option<Vec<u32>>
     (!path.is_empty()).then_some(path)
 }
 
-/// Record on each external occurrence the placement records of its design
-/// whose occurrences a hidden-occurrence record hides inside it. A record
-/// that also names local owners of the external occurrence is left out: it
-/// hides the occurrence only inside some instances of those owners.
 pub(crate) fn record_contained(
     references: &mut [XrefReference],
     hidden: &[DesignHiddenOccurrence],
@@ -213,8 +202,6 @@ pub(crate) fn record_contained(
     }
 }
 
-/// The stream and the record index of each occurrence carrier, by native
-/// identity: a local occurrence, or the placement of an external reference.
 pub(crate) fn carrier_records<'a>(
     carriers: &'a [DesignComponentOccurrence],
     references: &'a [XrefReference],
@@ -225,7 +212,7 @@ pub(crate) fn carrier_records<'a>(
             Some((
                 carrier.id.as_str(),
                 (
-                    crate::ids::native_stream(&carrier.id)?,
+                    cadmpeg_f3d_native::ids::native_stream(&carrier.id)?,
                     carrier.record_index,
                 ),
             ))
@@ -243,8 +230,6 @@ pub(crate) fn carrier_records<'a>(
         .collect()
 }
 
-/// Mark each occurrence that a hidden-occurrence record names.
-/// Return the number of paths that retain unbound carriers.
 pub(crate) fn apply_hidden_occurrences(
     occurrences: &mut [cadmpeg_ir::products::Occurrence],
     parents_of: &std::collections::BTreeMap<
@@ -255,11 +240,15 @@ pub(crate) fn apply_hidden_occurrences(
     references: &[XrefReference],
     hidden: &[DesignHiddenOccurrence],
     components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
-) -> usize {
-    let paths = hidden
+) -> NamedRecords {
+    let targets = hidden
         .iter()
-        .filter(|entry| entry.part == HiddenPart::Target)
-        .map(|entry| CarrierPath {
+        .enumerate()
+        .filter(|(_, entry)| entry.part == HiddenPart::Target)
+        .collect::<Vec<_>>();
+    let paths = targets
+        .iter()
+        .map(|(_, entry)| CarrierPath {
             stream: &entry.stream,
             target: entry.target,
             ancestors: &entry.ancestors,
@@ -275,14 +264,30 @@ pub(crate) fn apply_hidden_occurrences(
         &paths,
         components,
         |position, path| {
-            bound.insert(path);
+            bound.insert(targets[path].0);
             named.insert(position);
         },
     );
     for position in named {
         occurrences[position].visible = Some(false);
     }
-    hidden.len() - bound.len()
+    hidden
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bound.contains(index))
+        .map(|(_, entry)| entry.id.as_str())
+        .collect()
+}
+
+pub(crate) fn native_visibility_loss(
+    records: &NamedRecords,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!records.is_empty()).then(|| {
+        crate::loss::F3dLossCode::OccurrenceVisibilityNative.note_records(
+            records,
+            "hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected.",
+        )
+    })
 }
 
 /// An occurrence path of a Design stream by its carrier records.
