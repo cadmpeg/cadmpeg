@@ -30,7 +30,7 @@ pub(super) fn resolve(
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(PlanarProfileRef, LossNote)>, CodecError> {
-    let Some(scope) = scope.filter(|scope| adds_material(scope)) else {
+    let Some((scope, joined)) = scope.and_then(|scope| Some((scope, joins(scope)?))) else {
         return Ok(None);
     };
     let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
@@ -47,6 +47,7 @@ pub(super) fn resolve(
         },
         states,
         &named,
+        joined,
     )?;
     Ok(shown.map(|shown| {
         let feature = crate::record_ids::neutral_feature_id(scope);
@@ -58,14 +59,16 @@ pub(super) fn resolve(
     }))
 }
 
-fn adds_material(scope: &DesignParameterScope) -> bool {
-    matches!(
-        scope.payload(),
-        DesignScopePayload::Loft(Some(stored)) if matches!(
-            stored.operation,
-            DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join
-        )
-    )
+/// Whether a Loft joins a body or makes a new one. `None` when it does neither.
+fn joins(scope: &DesignParameterScope) -> Option<bool> {
+    let DesignScopePayload::Loft(Some(stored)) = scope.payload() else {
+        return None;
+    };
+    match stored.operation {
+        DesignExtrudeOperation::Join => Some(true),
+        DesignExtrudeOperation::NewBody => Some(false),
+        DesignExtrudeOperation::Cut | DesignExtrudeOperation::Intersect => None,
+    }
 }
 
 /// The curves that the outer rings of the section name and that `sketch` holds

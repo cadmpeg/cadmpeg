@@ -20,11 +20,14 @@ use crate::design::sketches::Sketch;
 
 /// The regions that the inserted faces in the plane of `sketch` show, when each
 /// of the curves `named` bounds one of them and each region has such a curve.
+/// The body that a Join meets can hide a part of the section, so a Join also
+/// needs each boundary curve to be named.
 pub(in crate::design::profile_select) fn section_face_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     named: &HashSet<SketchEntityId>,
+    joined: bool,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     if named.is_empty() {
         return Ok(None);
@@ -46,7 +49,11 @@ pub(in crate::design::profile_select) fn section_face_regions(
             .map(|use_| &use_.entity)
             .filter(|curve| named.contains(*curve))
             .collect::<HashSet<_>>();
-        if bounds.is_empty() || !states_whole_pieces(region, sketch, resolution) {
+        let hidden = joined
+            && region
+                .trimmed_uses()
+                .any(|use_| !named.contains(&use_.entity));
+        if bounds.is_empty() || hidden || !states_whole_pieces(region, sketch, resolution) {
             return Ok(None);
         }
         met.extend(bounds);

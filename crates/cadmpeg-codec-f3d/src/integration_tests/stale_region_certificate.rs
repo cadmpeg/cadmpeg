@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
-use crate::design::sketches::{Sketch, SketchEntity, SketchFrame};
+use crate::design::sketches::{SketchEntity, SketchFrame};
 use std::collections::HashMap;
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
@@ -121,23 +121,6 @@ fn bind_cut_selection(
     named_ring: bool,
     certificate: bool,
 ) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
-    bind_edited_cut(
-        both,
-        members,
-        (named_ring, certificate),
-        distance(3.0),
-        |_, _| {},
-    )
-}
-
-/// Bind a Cut with the end `end`, after `edit` changed its Sketch.
-fn bind_edited_cut(
-    both: bool,
-    members: &[(u32, bool)],
-    (named_ring, certificate): (bool, bool),
-    end: TravelEnd,
-    edit: impl FnOnce(&mut Sketch, &mut [SketchEntity]),
-) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
     let outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
     let mut geometry = Vec::new();
     for k in 0..4 {
@@ -164,7 +147,6 @@ fn bind_edited_cut(
         Vector3::new(1.0, 0.0, 0.0),
     )
     .unwrap();
-    edit(&mut sketch, &mut entities);
     let mut draft = scope.into_draft();
     draft.frame_length = 124;
     draft.paired_byte_offset = 124;
@@ -229,7 +211,7 @@ fn bind_edited_cut(
     }
     let history = cut_history(before, after);
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
-    let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(end));
+    let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(distance(3.0)));
     travel.reversed = Some(true);
     let mut extrusion = extrusion(&scope, profile, travel);
     let work = ProfileGeometryWork::new();
@@ -270,10 +252,9 @@ fn bind_edited_cut(
         )
     })
     .unwrap();
-    let certified = losses.iter().any(|loss| {
-        loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind()
-            || loss.code == F3dLossCode::FeatureProfileTransitionRegionAssumed.kind()
-    });
+    let certified = losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
     assert_eq!(extrusion.inferred, certified);
     let profile = extrusion.profile;
     (profile, losses, entities)
@@ -334,84 +315,6 @@ fn assert_native(profile: ProfileRef, losses: &[LossNote]) {
         "{}",
         loss.message
     );
-}
-
-fn to_face() -> TravelEnd {
-    TravelEnd::Faces {
-        group: "f3d:Design/BulkStream.dat:group#40".into(),
-        offset: Some(0.0),
-    }
-}
-
-/// Bind the Cut of the part to the right of the divider, with the left side of
-/// the rectangle as construction geometry where `construction` says so.
-fn bind_beside_left_side(
-    both: bool,
-    members: &[(u32, bool)],
-    end: TravelEnd,
-    construction: bool,
-) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
-    bind_edited_cut(both, members, (false, true), end, |sketch, entities| {
-        sketch.profiles.clear();
-        entities[3].construction = construction;
-    })
-}
-
-/// The divider was drawn after the pick, and the side that the ring names
-/// became construction geometry.
-#[test]
-fn a_cut_shows_the_region_of_a_ring_that_names_a_construction_curve() {
-    for end in [to_face(), distance(2.0)] {
-        let (profile, losses, entities) =
-            bind_beside_left_side(false, &[(4, false), (2, false)], end, true);
-        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
-            panic!("the removed region: {losses:?}");
-        };
-        let [SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        }] = regions.as_slice()
-        else {
-            panic!("one region: {regions:?}");
-        };
-        assert!(hole_boundaries.is_empty());
-        for (index, bounds) in [(0, true), (1, true), (2, true), (3, false), (4, true)] {
-            let held = outer_boundary
-                .iter()
-                .any(|use_| &use_.entity == entities[index].id());
-            assert_eq!(held, bounds, "{index}");
-        }
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureProfileTransitionRegionAssumed.kind()
-        );
-    }
-}
-
-#[test]
-fn a_cut_keeps_the_native_selection_of_rings_that_its_regions_do_not_fit() {
-    let left_and_right = [(4, false), (2, false)];
-    for (both, members, construction) in [
-        (false, &left_and_right[..], false),
-        (false, &[(5, false), (2, false)][..], false),
-        (false, &[(4, false)][..], true),
-        (true, &left_and_right[..], true),
-    ] {
-        let (profile, losses, _) = bind_beside_left_side(both, members, to_face(), construction);
-        assert!(
-            matches!(
-                profile,
-                ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-            ),
-            "{both} {members:?} {construction}: {profile:?}"
-        );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::FeatureProfileRegionUnresolved.kind()));
-    }
 }
 
 #[test]

@@ -749,76 +749,25 @@ pub(super) fn resolve_stale(
     if !stale {
         return Ok(None);
     }
-    let shown = super::cap_regions::compact::removed_candidate(sketch, resolution, states, sweep)?;
-    Ok(shown.filter(|shown| each_ring_has_a_region(&owned, shown)))
-}
-
-/// The regions that a Cut shows, when a curve of its rings bounds no region of
-/// `sketch` now because it is construction geometry or is gone. Each ring takes
-/// one of them, which its other curves bound.
-pub(super) fn resolve_beside_construction(
-    stream: &str,
-    profile: &DesignSketchProfileOperand,
-    sketch: &Sketch,
-    curves: &[SketchCurveIdentity],
-    resolution: ScopedExtrudeProfileResolution<'_>,
-    states: (i64, i64),
-    sweep: &ExtrudeTravel,
-) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let regions = profile
-        .planar_region_selection()
-        .and_then(DesignSketchProfileRegionSelection::resolution_regions);
-    let (Some(regions), Ok(owner)) = (regions, u32::try_from(profile.entity_id.suffix())) else {
+    let Some(candidate) =
+        super::cap_regions::compact::removed_candidate(sketch, resolution, states, sweep)?
+    else {
         return Ok(None);
     };
-    let construction = resolution
-        .entities
-        .iter()
-        .filter(|entity| entity.construction)
-        .map(SketchEntity::id)
-        .collect::<HashSet<_>>();
-    let mut members = 0;
-    let owned = regions
-        .iter()
-        .map(|region| {
-            members += region.members.len();
-            region
-                .members
-                .iter()
-                .filter_map(|member| {
-                    sketch_profile_member_entity(
-                        stream,
-                        owner,
-                        member,
-                        sketch,
-                        curves,
-                        resolution.entities,
-                    )
-                })
-                .filter(|curve| !construction.contains(curve))
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    if owned.iter().any(Vec::is_empty) || owned.iter().map(Vec::len).sum::<usize>() == members {
+    let PlanarProfileRef::SketchRegions { regions, .. } = &candidate else {
+        return Ok(None);
+    };
+    if regions.len() != owned.len() {
         return Ok(None);
     }
-    let shown = super::cap_regions::compact::removed_to_limit(sketch, resolution, states, sweep)?;
-    Ok(shown.filter(|shown| each_ring_has_a_region(&owned, shown)))
-}
-
-/// Whether the regions of `shown` and the rings `owned` pair up, so that each
-/// curve of a ring bounds the region of the ring.
-fn each_ring_has_a_region(owned: &[Vec<SketchEntityId>], shown: &PlanarProfileRef) -> bool {
-    let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
-        return false;
-    };
     let mut assignments = vec![None; owned.len()];
-    regions.len() == owned.len()
-        && (0..owned.len()).all(|index| {
-            let mut visited = vec![false; owned.len()];
-            assign_region(index, owned, regions, &mut assignments, &mut visited)
-        })
+    for index in 0..owned.len() {
+        let mut visited = vec![false; owned.len()];
+        if !assign_region(index, &owned, regions, &mut assignments, &mut visited) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(candidate))
 }
 
 fn assign_region(

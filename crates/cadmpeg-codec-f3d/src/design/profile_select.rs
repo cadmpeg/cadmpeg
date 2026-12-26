@@ -914,41 +914,6 @@ fn section_profile(
     cap_regions::new_body::section_regions(sketch, scoped, states, travel, &named)
 }
 
-/// The profile that a Cut removes, when its rings name a curve that bounds no
-/// region of the Sketch now.
-fn cut_beside_construction(
-    scope: &DesignParameterScope,
-    sketch: Option<&crate::design::sketches::Sketch>,
-    travel: &crate::design::extrude_travel::ExtrudeTravel,
-    selection: &SketchCurveSelectionResolution<'_>,
-    resolution: &ExtrudeProfileResolution<'_>,
-) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    if travel.operation != DesignExtrudeOperation::Cut {
-        return Ok(None);
-    }
-    let operand = scope
-        .extrude_profile()
-        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
-    let (Some(operand), Some(sketch), Some(stream), Some(states)) = (
-        operand,
-        sketch,
-        native_stream(&scope.id),
-        states_of_scope(scope, histories),
-    ) else {
-        return Ok(None);
-    };
-    region_members::resolve_beside_construction(
-        stream,
-        operand,
-        sketch,
-        selection.curve_identities,
-        resolution.scoped(histories),
-        states,
-        travel,
-    )
-}
-
 fn parallel_to_sketch_plane(
     sketch: &crate::design::sketches::SpatialSketch,
     profiles: &[u32],
@@ -2181,30 +2146,6 @@ fn bind_one_extrude_profile_selection_indexed(
                 ));
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
-                ));
-            }
-        }
-
-        if !picks_text
-            && profile_places.is_none()
-            && matches!(
-                &*profile,
-                ProfileRef::Planar(
-                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-                )
-            )
-        {
-            if let Some(selected) = cut_beside_construction(
-                scope,
-                planar_source,
-                travel,
-                curve_resolution,
-                &resolution,
-            )? {
-                *profile = ProfileRef::Planar(selected);
-                *inferred = true;
-                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions that its stored Cut removes; a curve of its stored rings bounds no region of the Sketch now, and the other curves of each ring bound one of these regions (DR-4294).{contradiction}")
                 ));
             }
         }

@@ -158,14 +158,15 @@ fn assert_native(case: &Case, forms: &[bool], reason: &str) {
 
 #[test]
 fn the_end_face_of_a_loft_states_the_section_beside_a_construction_curve() {
-    for operation in [
-        DesignExtrudeOperation::NewBody,
-        DesignExtrudeOperation::Join,
+    for (operation, named) in [
+        (DesignExtrudeOperation::NewBody, vec![1, 2, 3, 4]),
+        (DesignExtrudeOperation::Join, vec![1, 2, 3, 4, 5, 6, 7]),
     ] {
         for counted in [false, true] {
             let (bound, ids) = bind(
                 &Case {
                     operation,
+                    named: named.clone(),
                     ..Case::default()
                 },
                 counted,
@@ -229,6 +230,14 @@ fn a_section_that_its_loft_does_not_show_stays_native() {
         },
         &[true],
         "the selection names no profile curve",
+    );
+    assert_native(
+        &Case {
+            operation: DesignExtrudeOperation::Join,
+            ..Case::default()
+        },
+        &[false, true],
+        "the joined body can hide a part beyond a curve that is not named",
     );
     assert_native(
         &Case {
