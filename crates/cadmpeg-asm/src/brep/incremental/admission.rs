@@ -51,7 +51,7 @@ pub enum SlotAdmissionError {
 
 #[derive(Clone, Debug)]
 struct SlotAdmissionEntry {
-    record_index: usize,
+    record_index: Option<usize>,
     nonneg_refs: Arc<[i64]>,
     has_subtype_open: bool,
     subtype_depth_peak: u64,
@@ -230,7 +230,7 @@ impl SlotAdmissionTracker {
                     coalesced.insert(
                         *slot,
                         Some(SlotAdmissionEntry {
-                            record_index: rec.index,
+                            record_index: Some(rec.index),
                             nonneg_refs,
                             has_subtype_open,
                             subtype_depth_peak: peak,
@@ -293,7 +293,7 @@ impl SlotAdmissionTracker {
                         .map(|s| s.get())
                         .collect::<Vec<_>>()
                         .into();
-                    let record_index = meta.resolved_slot().index().unwrap_or(usize::MAX);
+                    let record_index = meta.resolved_slot().index();
                     coalesced.insert(
                         slot,
                         Some(SlotAdmissionEntry {
@@ -381,7 +381,7 @@ impl SlotAdmissionTracker {
             }
             match new_opt {
                 Some(entry) => {
-                    if usize::try_from(slot).ok() != Some(entry.record_index) {
+                    if usize::try_from(slot).ok() != entry.record_index {
                         self.index_mismatch_slots.insert(slot);
                     }
                     if entry.has_subtype_open {
@@ -397,11 +397,10 @@ impl SlotAdmissionTracker {
         }
 
         // Step 4: Link outgoing nonnegative refs of new records in `coalesced`.
-        for (&slot, new_opt) in coalesced {
+        for new_opt in coalesced.values() {
             let Some(new_entry) = new_opt else {
                 continue;
             };
-            let _ = slot;
             for &target in new_entry.nonneg_refs.iter() {
                 self.inc_ref_count(target);
                 if !self.is_slot_present(target) {
@@ -472,9 +471,9 @@ impl SlotAdmissionTracker {
         if max_depth == 0 {
             return Ok(());
         }
-        let depth_usize = usize::try_from(max_depth).unwrap_or(usize::MAX);
-        let mut guards = Vec::with_capacity(depth_usize.min(256));
-        for _ in 0..depth_usize {
+        let cap = usize::try_from(max_depth.min(256)).unwrap_or(256);
+        let mut guards = Vec::with_capacity(cap);
+        for _ in 0..max_depth {
             guards.push(ctx.enter_nested("follow ASM subtype reference")?);
         }
         Ok(())
