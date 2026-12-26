@@ -27,6 +27,164 @@ pub fn projection_step(tangent: Vector3, residual: Vector3) -> Option<FiniteReal
     })
 }
 
+/// Pre-factored two-column normal-equation system for repeated solves against
+/// the same surface partial derivatives `(du, dv)`.
+#[derive(Clone, Copy, Debug)]
+pub struct LeastSquares2x3 {
+    du: Vector3,
+    dv: Vector3,
+    du_scale: f64,
+    dv_scale: f64,
+    du_squared: f64,
+    mixed: f64,
+    dv_squared: f64,
+    determinant: f64,
+}
+
+impl LeastSquares2x3 {
+    /// Factor the column-scaled Gram system for `(du, dv)`, returning `None`
+    /// when either column vanishes or the columns are numerically rank-deficient.
+    #[inline]
+    #[must_use]
+    pub fn new(du: FiniteVector3, dv: FiniteVector3) -> Option<Self> {
+        let (du, dv) = (du.get(), dv.get());
+        let du_scale = du.x.abs().max(du.y.abs()).max(du.z.abs());
+        let dv_scale = dv.x.abs().max(dv.y.abs()).max(dv.z.abs());
+        if du_scale == 0.0 || dv_scale == 0.0 {
+            return None;
+        }
+        let du = Vector3::new(du.x / du_scale, du.y / du_scale, du.z / du_scale);
+        let dv = Vector3::new(dv.x / dv_scale, dv.y / dv_scale, dv.z / dv_scale);
+        // Each normalized vector has max component magnitude 1.0, so its squared
+        // Euclidean norm lies in [1.0, 3.0] and any subnormal square cannot cross
+        // a binary64 midpoint tie (squares have even lowest-set-bit exponents).
+        let du_squared = ((0.0 + du.x * du.x) + du.y * du.y) + du.z * du.z;
+        let dv_squared = ((0.0 + dv.x * dv.x) + dv.y * dv.y) + dv.z * dv.z;
+        let mixed = dot3_inline([du.x, du.y, du.z], [dv.x, dv.y, dv.z]);
+        let determinant = du_squared.mul_add(dv_squared, -mixed * mixed);
+        if determinant <= f64::EPSILON * du_squared * dv_squared {
+            return None;
+        }
+        Some(Self {
+            du,
+            dv,
+            du_scale,
+            dv_scale,
+            du_squared,
+            mixed,
+            dv_squared,
+            determinant,
+        })
+    }
+
+    /// Solve the factored system for `residual`, bit-identical to
+    /// [`least_squares_step`].
+    #[inline]
+    #[must_use]
+    pub fn solve(&self, residual: Vector3) -> Option<(FiniteReal, FiniteReal)> {
+        if !residual.is_finite() {
+            return None;
+        }
+        if residual.x == 0.0 && residual.y == 0.0 && residual.z == 0.0 {
+            return Some((FiniteReal::ZERO, FiniteReal::ZERO));
+        }
+        let &Self {
+            du,
+            dv,
+            du_scale,
+            dv_scale,
+            du_squared,
+            mixed,
+            dv_squared,
+            determinant,
+        } = self;
+        let r_a = [residual.x, residual.y, residual.z];
+        let du_residual = plain_or_small_dot3([du.x, du.y, du.z], r_a);
+        let dv_residual = plain_or_small_dot3([dv.x, dv.y, dv.z], r_a);
+        let fast = (|| {
+            let du_residual = du_residual?;
+            let dv_residual = dv_residual?;
+            let (u_numerator, v_numerator) = if mixed == 0.0 {
+                let u = dv_squared * du_residual;
+                let v = du_squared * dv_residual;
+                if (u != 0.0 && !u.is_normal())
+                    || (u == 0.0 && du_residual != 0.0)
+                    || (v != 0.0 && !v.is_normal())
+                    || (v == 0.0 && dv_residual != 0.0)
+                {
+                    return None;
+                }
+                (u, v)
+            } else {
+                let u = plain_or_small_dot2([dv_squared, -mixed], [du_residual, dv_residual])?;
+                let v = plain_or_small_dot2([du_squared, -mixed], [dv_residual, du_residual])?;
+                (u, v)
+            };
+            let u_denominator = determinant * du_scale;
+            let v_denominator = determinant * dv_scale;
+            if !u_denominator.is_normal() || !v_denominator.is_normal() {
+                return None;
+            }
+            let admitted = |value: f64, numerator: f64| {
+                FiniteReal::normal_or_zero(value)
+                    .filter(|value| value.get() != 0.0 || numerator == 0.0)
+            };
+            Some((
+                admitted(u_numerator / u_denominator, u_numerator)?,
+                admitted(v_numerator / v_denominator, v_numerator)?,
+            ))
+        })();
+        if let Some(step) = fast {
+            return Some(step);
+        }
+        self.solve_exact(residual)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn solve_exact(&self, residual: Vector3) -> Option<(FiniteReal, FiniteReal)> {
+        let &Self {
+            du,
+            dv,
+            du_scale,
+            dv_scale,
+            du_squared,
+            mixed,
+            dv_squared,
+            determinant,
+        } = self;
+        let mut u_numerator = super::sum::ExactSignedSum::default();
+        let mut v_numerator = super::sum::ExactSignedSum::default();
+        for (u, v, r) in [
+            (du.x, dv.x, residual.x),
+            (du.y, dv.y, residual.y),
+            (du.z, dv.z, residual.z),
+        ] {
+            u_numerator.add_factors([dv_squared, u, r]);
+            u_numerator.add_factors([-mixed, v, r]);
+            v_numerator.add_factors([du_squared, v, r]);
+            v_numerator.add_factors([-mixed, u, r]);
+        }
+        let mut u_denominator = super::sum::ExactSignedSum::default();
+        u_denominator.add_product(determinant, du_scale);
+        let mut v_denominator = super::sum::ExactSignedSum::default();
+        v_denominator.add_product(determinant, dv_scale);
+        let u_denominator = u_denominator.finish()?;
+        let v_denominator = v_denominator.finish()?;
+        let u = u_numerator
+            .finish()
+            .map_or(Some(FiniteReal::ZERO), |value| {
+                value.quotient(u_denominator).ok()
+            })?;
+        let v = v_numerator
+            .finish()
+            .map_or(Some(FiniteReal::ZERO), |value| {
+                value.quotient(v_denominator).ok()
+            })?;
+        Some((u, v))
+    }
+}
+
 /// Solve a two-column least-squares step without imposing an absolute rank scale.
 pub fn least_squares_step(
     du: FiniteVector3,
@@ -36,127 +194,13 @@ pub fn least_squares_step(
     if !residual.is_finite() {
         return None;
     }
-    let (du, dv) = (du.get(), dv.get());
-    let du_scale = du.x.abs().max(du.y.abs()).max(du.z.abs());
-    let dv_scale = dv.x.abs().max(dv.y.abs()).max(dv.z.abs());
-    if du_scale == 0.0 || dv_scale == 0.0 {
-        return None;
-    }
-    let du = Vector3::new(du.x / du_scale, du.y / du_scale, du.z / du_scale);
-    let dv = Vector3::new(dv.x / dv_scale, dv.y / dv_scale, dv.z / dv_scale);
-    let du_squared = du.dot(du);
-    let mixed = du.dot(dv);
-    let dv_squared = dv.dot(dv);
-    let determinant = du_squared.mul_add(dv_squared, -mixed * mixed);
-    if determinant <= f64::EPSILON * du_squared * dv_squared {
-        return None;
-    }
-    if residual.x == 0.0 && residual.y == 0.0 && residual.z == 0.0 {
-        return Some((FiniteReal::ZERO, FiniteReal::ZERO));
-    }
-    let du_residual =
-        plain_dot3([du.x, du.y, du.z], [residual.x, residual.y, residual.z]).or_else(|| {
-            super::sum::fast_dot(
-                [du.x, du.y, du.z],
-                [residual.x, residual.y, residual.z],
-                [du.x * residual.x, du.y * residual.y, du.z * residual.z],
-            )
-            .map(FiniteReal::get)
-        });
-    let dv_residual =
-        plain_dot3([dv.x, dv.y, dv.z], [residual.x, residual.y, residual.z]).or_else(|| {
-            super::sum::fast_dot(
-                [dv.x, dv.y, dv.z],
-                [residual.x, residual.y, residual.z],
-                [dv.x * residual.x, dv.y * residual.y, dv.z * residual.z],
-            )
-            .map(FiniteReal::get)
-        });
-    let fast = (|| {
-        let du_residual = du_residual?;
-        let dv_residual = dv_residual?;
-        let (u_numerator, v_numerator) = if mixed == 0.0 {
-            let u = dv_squared * du_residual;
-            let v = du_squared * dv_residual;
-            if (u != 0.0 && !u.is_normal())
-                || (u == 0.0 && du_residual != 0.0)
-                || (v != 0.0 && !v.is_normal())
-                || (v == 0.0 && dv_residual != 0.0)
-            {
-                return None;
-            }
-            (u, v)
-        } else {
-            let u = plain_dot2([dv_squared, -mixed], [du_residual, dv_residual]).or_else(|| {
-                super::sum::fast_dot(
-                    [dv_squared, -mixed],
-                    [du_residual, dv_residual],
-                    [dv_squared * du_residual, -mixed * dv_residual],
-                )
-                .map(FiniteReal::get)
-            })?;
-            let v = plain_dot2([du_squared, -mixed], [dv_residual, du_residual]).or_else(|| {
-                super::sum::fast_dot(
-                    [du_squared, -mixed],
-                    [dv_residual, du_residual],
-                    [du_squared * dv_residual, -mixed * du_residual],
-                )
-                .map(FiniteReal::get)
-            })?;
-            (u, v)
-        };
-        let u_denominator = determinant * du_scale;
-        let v_denominator = determinant * dv_scale;
-        if !u_denominator.is_normal() || !v_denominator.is_normal() {
-            return None;
-        }
-        let admitted = |value: f64, numerator: f64| {
-            FiniteReal::normal_or_zero(value).filter(|value| value.get() != 0.0 || numerator == 0.0)
-        };
-        Some((
-            admitted(u_numerator / u_denominator, u_numerator)?,
-            admitted(v_numerator / v_denominator, v_numerator)?,
-        ))
-    })();
-    if let Some(step) = fast {
-        return Some(step);
-    }
-
-    let mut u_numerator = super::sum::ExactSignedSum::default();
-    let mut v_numerator = super::sum::ExactSignedSum::default();
-    for (u, v, r) in [
-        (du.x, dv.x, residual.x),
-        (du.y, dv.y, residual.y),
-        (du.z, dv.z, residual.z),
-    ] {
-        u_numerator.add_factors([dv_squared, u, r]);
-        u_numerator.add_factors([-mixed, v, r]);
-        v_numerator.add_factors([du_squared, v, r]);
-        v_numerator.add_factors([-mixed, u, r]);
-    }
-    let mut u_denominator = super::sum::ExactSignedSum::default();
-    u_denominator.add_product(determinant, du_scale);
-    let mut v_denominator = super::sum::ExactSignedSum::default();
-    v_denominator.add_product(determinant, dv_scale);
-    let u_denominator = u_denominator.finish()?;
-    let v_denominator = v_denominator.finish()?;
-    let u = u_numerator
-        .finish()
-        .map_or(Some(FiniteReal::ZERO), |value| {
-            value.quotient(u_denominator).ok()
-        })?;
-    let v = v_numerator
-        .finish()
-        .map_or(Some(FiniteReal::ZERO), |value| {
-            value.quotient(v_denominator).ok()
-        })?;
-    Some((u, v))
+    LeastSquares2x3::new(du, dv)?.solve(residual)
 }
 
 /// Exact left-to-right IEEE-754 2-lane dot product when every product is
 /// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`.
 #[inline]
-fn plain_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+fn plain_or_small_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
     let p0 = a[0] * b[0];
     let p1 = a[1] * b[1];
     let abs0 = p0.abs();
@@ -168,11 +212,41 @@ fn plain_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
     }
     let scale = abs0.max(abs1);
     let sum = (0.0 + p0) + p1;
-    (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
+        Some(sum)
+    } else {
+        super::sum::exact_small_dot(a, b, [p0, p1]).map(FiniteReal::get)
+    }
 }
 
 /// Exact left-to-right IEEE-754 3-lane dot product when every product is
-/// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`.
+/// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`,
+/// falling back directly to [`super::sum::exact_small_dot`] without re-running
+/// the plain check.
+#[inline]
+fn plain_or_small_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let p2 = a[2] * b[2];
+    let abs0 = p0.abs();
+    let abs1 = p1.abs();
+    let abs2 = p2.abs();
+    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
+        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
+        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0)
+    {
+        return None;
+    }
+    let scale = abs0.max(abs1).max(abs2);
+    let sum = ((0.0 + p0) + p1) + p2;
+    if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
+        Some(sum)
+    } else {
+        super::sum::exact_small_dot(a, b, [p0, p1, p2]).map(FiniteReal::get)
+    }
+}
+
+#[cfg(test)]
 #[inline]
 fn plain_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
     let p0 = a[0] * b[0];
@@ -190,6 +264,27 @@ fn plain_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
     let scale = abs0.max(abs1).max(abs2);
     let sum = ((0.0 + p0) + p1) + p2;
     (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+}
+
+#[inline]
+fn dot3_inline(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let p2 = a[2] * b[2];
+    let abs0 = p0.abs();
+    let abs1 = p1.abs();
+    let abs2 = p2.abs();
+    if !((abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
+        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
+        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0))
+    {
+        let scale = abs0.max(abs1).max(abs2);
+        let sum = ((0.0 + p0) + p1) + p2;
+        if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
+            return sum;
+        }
+    }
+    super::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
 /// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
@@ -217,21 +312,13 @@ pub fn fast_gauss_newton_step(
         let du_a = [du_v.x, du_v.y, du_v.z];
         let dv_a = [dv_v.x, dv_v.y, dv_v.z];
         let r_a = [residual.x, residual.y, residual.z];
-        let juu = if (1.0e-70..=1.0e70).contains(&du_s) {
-            (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z
-        } else {
-            plain_dot3(du_a, du_a).unwrap_or_else(|| du_v.exact_dot(du_v))
-        };
-        let juv = plain_dot3(du_a, dv_a).unwrap_or_else(|| du_v.exact_dot(dv_v));
-        let jvv = if (1.0e-70..=1.0e70).contains(&dv_s) {
-            (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z
-        } else {
-            plain_dot3(dv_a, dv_a).unwrap_or_else(|| dv_v.exact_dot(dv_v))
-        };
+        let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
+        let juv = dot3_inline(du_a, dv_a);
+        let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
         let j_det = juu * jvv - juv * juv;
         if j_det > 1.0e-14 * (juu * jvv) {
-            let gu = plain_dot3(du_a, r_a).unwrap_or_else(|| du_v.exact_dot(residual));
-            let gv = plain_dot3(dv_a, r_a).unwrap_or_else(|| dv_v.exact_dot(residual));
+            let gu = dot3_inline(du_a, r_a);
+            let gv = dot3_inline(dv_a, r_a);
             let step_u = (jvv * gu - juv * gv) / j_det;
             let step_v = (juu * gv - juv * gu) / j_det;
             if let (Some(step_u), Some(step_v)) = (FiniteReal::new(step_u), FiniteReal::new(step_v))
@@ -387,6 +474,57 @@ mod tests {
             step(du, dv_ok, Vector3::new(0.0, 0.0, 0.0)),
             Some((0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn least_squares_2x3_and_fast_gauss_newton_match_on_orthogonal_and_converged() {
+        let cases = [
+            // Rotated orthogonal tangents (triggers plain_dot3 cancellation on du·dv == 0)
+            (
+                Vector3::new(0.6, 0.8, 0.0),
+                Vector3::new(-0.8, 0.6, 0.0),
+                Vector3::new(0.0, 0.0, 1.5), // residual orthogonal to tangent plane (du·r == dv·r == 0)
+            ),
+            (
+                Vector3::new(0.6, 0.8, 0.0),
+                Vector3::new(-0.8, 0.6, 0.0),
+                Vector3::new(0.3, -0.4, 2.0),
+            ),
+            // Skewed tangents at tiny scale and huge scale
+            (
+                Vector3::new(1.0e-85, 2.0e-85, -3.0e-85),
+                Vector3::new(-1.0e-85, 3.0e-85, 1.0e-85),
+                Vector3::new(5.0e-86, -2.0e-86, 4.0e-86),
+            ),
+            (
+                Vector3::new(1.0e85, -2.0e85, 0.5e85),
+                Vector3::new(0.5e85, 1.0e85, -1.5e85),
+                Vector3::new(0.25e85, 0.75e85, -0.5e85),
+            ),
+            // Exact zero residual
+            (
+                Vector3::new(2.0, 1.0, -0.5),
+                Vector3::new(-0.5, 3.0, 1.5),
+                Vector3::new(0.0, 0.0, 0.0),
+            ),
+        ];
+        for (du, dv, res) in cases {
+            let fdu = super::FiniteVector3::new(du).unwrap();
+            let fdv = super::FiniteVector3::new(dv).unwrap();
+            let solver = super::LeastSquares2x3::new(fdu, fdv).unwrap();
+            let via_solver = solver.solve(res).map(|(u, v)| (u.get(), v.get()));
+            let via_fn = super::least_squares_step(fdu, fdv, res).map(|(u, v)| (u.get(), v.get()));
+            assert_eq!(
+                via_solver.map(|(u, v)| (u.to_bits(), v.to_bits())),
+                via_fn.map(|(u, v)| (u.to_bits(), v.to_bits()))
+            );
+            let gn = super::fast_gauss_newton_step(fdu, fdv, res)
+                .map(|(u, v)| (u.get(), v.get()))
+                .unwrap();
+            let (lu, lv) = via_fn.unwrap();
+            assert!((gn.0 - lu).abs() <= 1.0e-12 * (1.0 + lu.abs()));
+            assert!((gn.1 - lv).abs() <= 1.0e-12 * (1.0 + lv.abs()));
+        }
     }
 
     #[test]
