@@ -4013,7 +4013,6 @@ pub(super) fn emit_carrier_records_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Carriers, r.index);
         let i = view.indices[pos];
         if (bits & R_SURFACE) != 0 {
             let surface_id = <SurfaceId>::from(id_cache.for_pos(canon, i));
@@ -4092,7 +4091,6 @@ pub(super) fn emit_pcurves_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Pcurves, r.index);
         let i = view.indices[pos];
         if let Some(geometry) = pcurve_geo.remove(&super::PcurveRecordIndex(i)) {
             if let Some(intcurve_ref) = view.ref_at(pos, r, 4) {
@@ -4190,7 +4188,6 @@ pub(super) fn emit_points_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Points, r.index);
         let c = collect_carrier(r);
         if let Some(p) = c.first_position() {
             let position = cadmpeg_ir::units::FinitePoint3::new(millimetres(p))
@@ -4244,7 +4241,6 @@ pub(super) fn emit_vertices_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Vertices, r.index);
         let i = view.indices[pos];
         if let Some(pi) = vertex_point_ref(r) {
             if reach.has_index(view, pi, R_POINT) {
@@ -4268,7 +4264,7 @@ pub(super) fn emit_vertices_dense(
                                 "vertex leading tolerance must be finite",
                             ));
                         };
-                        if reach.neutral || out.order.is_some() {
+                        if reach.neutral || reach.unit {
                             continue;
                         }
                         out.tolerant_vertex_tails.push(TolerantVertexTail {
@@ -4299,7 +4295,7 @@ pub(super) fn emit_vertices_dense(
                         });
                     }
                 }
-                if reach.neutral || out.order.is_some() {
+                if reach.neutral || reach.unit {
                     continue;
                 }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
@@ -4358,7 +4354,6 @@ pub(super) fn emit_edges_dense(
             continue;
         }
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Edges, r.index);
         let i = view.indices[pos];
         let (Some(start), Some(end)) = (view.ref_at(pos, r, 3), view.ref_at(pos, r, 5)) else {
             continue;
@@ -4468,7 +4463,7 @@ pub(super) fn emit_edges_dense(
             tolerance,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || reach.unit {
             continue;
         }
         if let Some((entity_revision, trailing_field)) = tolerant_tail {
@@ -4537,7 +4532,6 @@ pub(super) fn emit_coedges_dense(
             continue;
         }
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Coedges, r.index);
         let i = view.indices[pos];
         let (Some(next), Some(prev), Some(edge), Some(owner)) = (
             view.ref_at(pos, r, 3),
@@ -4693,7 +4687,7 @@ pub(super) fn emit_coedges_dense(
             use_curve,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if reach.neutral || out.order.is_some() {
+        if reach.neutral || reach.unit {
             continue;
         }
         if let Some((parameter_range, extension)) = tolerant {
@@ -4761,7 +4755,6 @@ pub(super) fn emit_loops_dense(
     for pos in loop_positions {
         let r = records[pos].as_ref();
         let canon = view.canon_pos(pos);
-        out.mark(super::units::Pass::Loops, r.index);
         let Some(owner) = view.ref_at(pos, r, 5) else {
             continue;
         };
@@ -4799,7 +4792,6 @@ pub(super) fn emit_faces_dense(
             continue;
         }
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::FaceRows, r.index);
         let i = view.indices[pos];
         let (Some(surface), Some(owner)) = (view.ref_at(pos, r, 7), view.ref_at(pos, r, 5)) else {
             continue;
@@ -4854,7 +4846,7 @@ pub(super) fn emit_faces_dense(
             tolerance: None,
         });
         reach.insert(canon, R_EMITTED_ENTITY);
-        if out.order.is_some() {
+        if reach.unit {
             continue;
         }
         let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
@@ -4972,7 +4964,6 @@ pub(super) fn emit_containers_dense(
 
     for &pos in &state.view.shells {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Shells, r.index);
         let canon = state.view.canon_pos(pos);
         let i = state.view.indices[pos];
         let Some(owner) = state.view.ref_at(pos, r, 7) else {
@@ -5020,7 +5011,6 @@ pub(super) fn emit_containers_dense(
     } = state;
     for &pos in &view.containers {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Containers, r.index);
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
         match view.kinds[pos] {
@@ -5074,8 +5064,7 @@ pub(super) fn emit_containers_dense(
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
                 let transform_record = transform_pos.map(|tp| records[tp].as_ref());
-                if let Some(transform) =
-                    transform_record.filter(|_| !reach.neutral && out.order.is_none())
+                if let Some(transform) = transform_record.filter(|_| !reach.neutral && !reach.unit)
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
@@ -5120,9 +5109,6 @@ pub(super) fn emit_containers_dense(
         }
     }
     for &edge in saved_free_edges {
-        let record = usize::try_from(edge)
-            .map_err(|_| cadmpeg_core::CodecError::malformed("ASM saved edge index is negative"))?;
-        out.mark(super::units::Pass::SavedEdges, record);
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);
@@ -5216,7 +5202,7 @@ pub(super) fn emit_attributes_dense(
         Vec::new()
     };
 
-    let face_edge_only = out.order.is_some();
+    let face_edge_only = reach.unit;
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
         let host = match view.kinds[pos] {
@@ -5252,7 +5238,6 @@ pub(super) fn emit_attributes_dense(
             continue;
         };
         let record = records[pos].as_ref();
-        out.mark(super::units::Pass::Attributes, record.index);
         if has_attribs {
             host_kinds[canon] = Some(host_kind);
         }
@@ -5294,7 +5279,6 @@ pub(super) fn emit_attributes_dense(
             continue;
         }
         let record = records[pos].as_ref();
-        out.mark(super::units::Pass::InheritedAttributes, record.index);
         let Some(owner) = attribute_owner(record) else {
             continue;
         };
@@ -5358,7 +5342,6 @@ pub(super) fn emit_passthrough_unknowns_dense(
 ) -> Result<(), cadmpeg_core::CodecError> {
     for (pos, raw) in records.iter().enumerate() {
         let r = raw.as_ref();
-        out.mark(super::units::Pass::Unknowns, r.index);
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
         let keep = reach.has(canon, R_UNDECODED_CARRIER)
