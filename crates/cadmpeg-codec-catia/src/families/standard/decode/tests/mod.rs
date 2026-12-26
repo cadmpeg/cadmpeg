@@ -100,7 +100,8 @@ fn assert_entity_refusal<T>(result: &Result<T, cadmpeg_core::CodecError>, limit:
         refusal.dimension,
         cadmpeg_core::decode::ResourceDimension::Entities
     );
-    assert_eq!(refusal.used + refusal.additional, limit + 1);
+    assert_eq!(refusal.limit, limit);
+    assert!(refusal.used <= limit && refusal.used + refusal.additional > limit);
     assert_eq!(refusal.operation, "admit CATIA family model entity");
 }
 

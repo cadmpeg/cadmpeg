@@ -4653,7 +4653,7 @@ mod tests {
         let mut overflowing_guide = crate::test_support::test_a5a8::a5_guide_curve_stream();
         let derivatives = overflowing_guide.len() - 48 - 2 * 96;
         overflowing_guide[derivatives..derivatives + 8].copy_from_slice(&f64::MAX.to_le_bytes());
-        overflowing_guide[derivatives + 96..derivatives + 104]
+        overflowing_guide[derivatives - 96..derivatives - 88]
             .copy_from_slice(&f64::MAX.to_le_bytes());
         for (bytes, code) in [
             (
