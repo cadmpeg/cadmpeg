@@ -120,7 +120,7 @@ fn direction(
     let edge = model
         .edges
         .iter()
-        .find(|edge| edge.id.as_str().ends_with("edge#41"))
+        .find(|edge| edge.id.as_str().ends_with("#41"))
         .unwrap_or_else(|| panic!("edge 41: {:?}", decoded.report().losses));
     assert!(edge.curve().is_some(), "{:?}", decoded.report().losses);
     let coedge = |name: &str| {
@@ -138,9 +138,9 @@ fn direction(
             .expect("edge ends")
             .start
             .as_str()
-            .ends_with("vertex#50"),
-        coedge_31: coedge("coedge#31"),
-        coedge_33: coedge("coedge#33"),
+            .ends_with("#50"),
+        coedge_31: coedge("#31"),
+        coedge_33: coedge("#33"),
     }
 }
 
