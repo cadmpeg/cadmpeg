@@ -59,7 +59,7 @@ use cadmpeg_parasolid::precision;
 use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
-    writable_model, write_transmit_header, write_transmit_stream, EmitterProfile,
+    writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
     SchemaDiscriminant,
 };
 
@@ -1437,7 +1437,7 @@ fn push_partition(
     }
     let mut profile = emitter_profile(schema_discriminant(&writable.ir), length_scale);
     profile.body_linear_resolution = linear_resolution;
-    let stream = write_transmit_stream(&writable.ir, &profile)?;
+    let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
         .losses
         .extend(reduce::opaque_carriers(&writable.opaque));

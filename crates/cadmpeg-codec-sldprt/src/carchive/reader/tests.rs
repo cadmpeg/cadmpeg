@@ -123,6 +123,28 @@ fn a_feature_keeps_the_numbers_of_its_children() {
 }
 
 #[test]
+fn a_feature_object_in_place_ends_with_itself_and_a_datum_does_not() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(10, 21), (20, 22), (40, 23)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 10));
+        reader.p = 35;
+        reader.note_nested("moProfileFeature_c", 20);
+        reader.p = 50;
+        reader.note_nested("moRefPlane_c", 40);
+        // No feature.
+        reader.note_nested("moEndSpec_c", 45);
+        let sketch = NestedFeature {
+            parent: 21,
+            at: 20,
+            end: 35,
+        };
+        assert_eq!(reader.nested_features, [sketch]);
+    });
+}
+
+#[test]
 fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     let ctx = service_decode_context();
     let bytes = [0; 64];
