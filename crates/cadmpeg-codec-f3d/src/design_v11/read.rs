@@ -39,7 +39,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::combine_tools::{self, Inserted};
-use super::joint::Places;
+use super::joint::{NamedPlace, Places};
 use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
@@ -1542,6 +1542,33 @@ impl<'a> Read<'a> {
         } = self.scope;
         let own = places.named(&limit.own.keys, definition)?;
         let target = places.named(&limit.target.keys, definition)?;
+        Some(self.reach_between(own, target, component))
+    }
+
+    /// As [`Self::limit_reach`], also for an occurrence that another component
+    /// holds since the pick.
+    pub(super) fn profile_face_reach(
+        &self,
+        face: &DesignExtrudeLimitFace,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let own = places.named_since(&face.own.keys, definition)?;
+        let target = places.named_since(&face.target.keys, definition)?;
+        Some(self.reach_between(own, target, component))
+    }
+
+    fn reach_between(
+        &self,
+        own: NamedPlace<'_>,
+        target: NamedPlace<'_>,
+        component: Option<&ProductDefinitionId>,
+    ) -> LimitReach {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
         let placement = own
             .placement
             .zip(target.placement)
@@ -1561,11 +1588,11 @@ impl<'a> Read<'a> {
             };
             Some(self.context_between(own, target.path))
         };
-        Some(LimitReach {
+        LimitReach {
             context,
             placement,
             own_confirmed,
-        })
+        }
     }
 
     fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
