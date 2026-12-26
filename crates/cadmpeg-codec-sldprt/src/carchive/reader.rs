@@ -633,6 +633,8 @@ pub(crate) struct NestedFeature {
     pub(crate) at: usize,
     /// Where it ends.
     pub(crate) end: usize,
+    /// Whether the object holds only the head of its feature, whose other bytes follow it.
+    pub(crate) headed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2258,16 +2260,40 @@ impl<'b> Reader<'b> {
     /// object of another feature.
     fn note_nested(&mut self, class: &str, at: usize) {
         let numbers = &self.feature_numbers;
-        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+        if !numbers.contains_key(&at) {
             return;
         }
-        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        let mut holders = self.open.iter().rev();
+        let holder = holders.find_map(|(_, holder)| numbers.get(holder));
         if let Some(parent) = holder.copied() {
             self.nested_features.push(NestedFeature {
                 parent,
                 at,
                 end: self.p,
+                headed: HEADED_DATUMS.contains(&class),
             });
+        }
+    }
+
+    /// The place in `nested_features` of the datum in place whose object ends here.
+    pub(crate) fn closed_datum(&self) -> Option<usize> {
+        let last = self.nested_features.last()?;
+        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    }
+
+    /// Let the datum `datum` hold what the walk read after its object: its data and the features
+    /// in place there.
+    pub(crate) fn extend_datum(&mut self, datum: Option<usize>) {
+        let held = datum.and_then(|datum| self.nested_features.get_mut(datum..));
+        let Some([datum, after @ ..]) = held else {
+            return;
+        };
+        datum.end = self.p;
+        if let Some(number) = self.feature_numbers.get(&datum.at) {
+            let holder = datum.parent;
+            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+                inner.parent = *number;
+            }
         }
     }
 

@@ -416,21 +416,28 @@ impl ExactProfiles {
         let nested = self.nested.get(lane).map_or(&[][..], Vec::as_slice);
         let own = nested
             .iter()
-            .filter(|own| (own.at..own.end).contains(&span.start));
+            .filter(|own| !own.headed && (own.at..own.end).contains(&span.start));
         let end = own.map(|own| own.end).min();
         let within = |at: usize| end.map_or(at, |end| at.min(end));
         let mut spans = Vec::new();
         let mut last = span.start..within(span.end);
+        // The bytes after the head of a datum are those of the datum.
+        let mut own = true;
         while let Some(child) = nested.iter().find(|child| {
             child.parent == feature
                 && last.contains(&child.at)
                 && last.end <= child.end
                 && end.is_none_or(|end| child.end < end)
         }) {
-            spans.push(last.start..child.at);
+            if own {
+                spans.push(last.start..child.at);
+            }
+            own = !child.headed;
             last = child.end..within(next(child.end)).max(child.end);
         }
-        spans.push(last);
+        if own {
+            spans.push(last);
+        }
         spans
     }
 
