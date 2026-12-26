@@ -1592,13 +1592,14 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let is_drafted_face = scope.kind()
         == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
         && exact_face_selection_group(operand, scope, operand_groups).is_some();
+    // The members of a full-round Fillet are center faces.
     let is_treated_face = matches!(
         feature_family,
         Some(
             crate::design::DesignFeatureFamily::Fillet
                 | crate::design::DesignFeatureFamily::Chamfer
         )
-    );
+    ) && scope.full_rounds().is_none();
     let own_face = if reads_index && recipe_face.is_none() && deletes_faces {
         deleted_name_face(operand, transition, member_name, withdrawals)
             .map(|face| (face, FaceNames::FirstOperand))
