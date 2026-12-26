@@ -2,24 +2,34 @@
 //! Stored parts that close beside the regions of a certified cap.
 
 use super::super::super::cap_regions::compact::tests::prism_over;
+use super::super::super::own_rings::closed_regions;
 use super::super::super::{EntitySelectionPathResolution, ScopedExtrudeProfileResolution};
+use super::super::with_closed_parts;
 use super::stale::{group, selection};
 use super::{xy_sketch, TOLERANCE};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::tests::placement;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
-use crate::design::sketches::{SketchEntity, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::distance;
+use crate::test_support::history::{history, linked_state};
 use crate::test_support::stream_sketch_curve;
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
-    DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileRegionGroup,
+    DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
+    DesignProfileRegionGroup,
 };
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::scalar::Length;
 
 type Ring = &'static [(u64, [u32; 3])];
 
@@ -132,123 +142,191 @@ fn prisms(columns: &[(f64, f64)]) -> AsmHistoricalTopology {
     all
 }
 
-fn region_groups(rings: &[Ring]) -> Vec<DesignProfileRegionGroup> {
+fn region_groups(regions: &[&[Ring]]) -> Vec<DesignProfileRegionGroup> {
     let mut cursor = 576;
-    rings
+    regions
         .iter()
-        .map(|ring| {
-            cursor += 8;
-            let entries = ring
+        .map(|rings| {
+            cursor += 4;
+            let region = rings
                 .iter()
-                .map(|&(primary_id, entry_fields)| {
-                    let primary_id_offset = cursor + 4;
-                    cursor += 40;
-                    DesignProfileCurveEntry {
-                        primary_id,
-                        secondary_id: 0,
-                        primary_id_offset,
-                        entry_fields,
-                        assumed_kind: None,
+                .enumerate()
+                .map(|(position, ring)| {
+                    cursor += 4;
+                    let entries = ring
+                        .iter()
+                        .map(|&(primary_id, entry_fields)| {
+                            let primary_id_offset = cursor + 4;
+                            cursor += 40;
+                            DesignProfileCurveEntry {
+                                primary_id,
+                                secondary_id: 0,
+                                primary_id_offset,
+                                entry_fields,
+                                assumed_kind: None,
+                            }
+                        })
+                        .collect();
+                    cursor += 1;
+                    DesignProfileCurveLoop {
+                        outer: position == 0,
+                        entries,
                     }
                 })
                 .collect();
-            cursor += 5;
+            cursor += 4;
             DesignProfileRegionGroup {
-                region: vec![DesignProfileCurveLoop {
-                    outer: true,
-                    entries,
-                }],
+                region,
                 further: Vec::new(),
             }
         })
         .collect()
 }
 
+struct Picked {
+    sketch: Sketch,
+    entities: Vec<SketchEntity>,
+    identities: Vec<SketchCurveIdentity>,
+    selection: DesignProfileCurveSelection,
+}
+
+impl Picked {
+    fn new(shapes: Vec<(u64, SketchGeometry)>, stored: &[&[Ring]]) -> Self {
+        let mut sketch = xy_sketch();
+        sketch.id = crate::record_ids::neutral_sketch_id(&placement());
+        let identities = shapes
+            .iter()
+            .map(|&(id, _)| stream_sketch_curve(u32::try_from(id).unwrap(), id, 0))
+            .collect();
+        let entities = shapes
+            .into_iter()
+            .map(|(id, geometry)| {
+                SketchEntity::new(
+                    neutral_sketch_curve_id(&sketch.id, id, 0),
+                    sketch.id.clone(),
+                    geometry,
+                )
+            })
+            .collect();
+        let mut selection = selection();
+        selection.groups = region_groups(stored);
+        selection.identity_end_offset = selection.lists_end().unwrap();
+        Self {
+            sketch,
+            entities,
+            identities,
+            selection,
+        }
+    }
+
+    fn read<T>(
+        &self,
+        histories: &[AsmHistory],
+        read: impl FnOnce(
+            &DesignConstructionOperandGroup,
+            &EntitySelectionPathResolution<'_>,
+            ScopedExtrudeProfileResolution<'_>,
+        ) -> Result<T, CodecError>,
+    ) -> T {
+        let mut group = group();
+        group
+            .try_set_members(vec![Located {
+                value: 10,
+                offset: 0,
+            }])
+            .unwrap();
+        crate::test_support::with_decode_context(|ctx| {
+            let work = ProfileGeometryWork::new();
+            read(
+                &group,
+                &EntitySelectionPathResolution {
+                    operands: &[],
+                    profile_curves: std::slice::from_ref(&self.selection),
+                    placements: &[placement()],
+                    curve_identities: &self.identities,
+                    sketches: std::slice::from_ref(&self.sketch),
+                    sketch_entities: &self.entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                ScopedExtrudeProfileResolution {
+                    entities: &self.entities,
+                    spatial_entities: &[],
+                    histories,
+                    linear_tolerance: TOLERANCE,
+                    angular_tolerance: TOLERANCE,
+                    profile_work: &work,
+                    ctx,
+                },
+            )
+        })
+        .unwrap()
+    }
+}
+
+fn line([x0, y0, x1, y1]: [f64; 4]) -> SketchGeometry {
+    SketchGeometry::line(Point2::new(x0, y0), Point2::new(x1, y1)).unwrap()
+}
+
+fn circle(center: f64, radius: f64) -> SketchGeometry {
+    SketchGeometry::circle(Point2::new(center, 0.0), Length::new(radius).unwrap()).unwrap()
+}
+
+fn arch(center: f64) -> SketchGeometry {
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(center + 2.0, 0.0),
+            Point2::new(center, 4.0),
+            Point2::new(center - 2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
+}
+
 fn select(
     curves: &[u64],
     stored: &[Ring],
     columns: &[(f64, f64)],
+    operation: DesignExtrudeOperation,
 ) -> (Vec<Vec<u64>>, Vec<F3dLossCode>) {
-    let placements = [placement()];
-    let mut sketch = xy_sketch();
-    sketch.id = crate::record_ids::neutral_sketch_id(&placements[0]);
-    let held = CURVES
+    let shapes = CURVES
         .into_iter()
         .filter(|(id, _)| curves.contains(id))
-        .collect::<Vec<_>>();
-    let identities = held
-        .iter()
-        .map(|&(id, _)| stream_sketch_curve(u32::try_from(id).unwrap(), id, 0))
-        .collect::<Vec<_>>();
-    let entities = held
-        .iter()
-        .map(|&(id, [x0, y0, x1, y1])| {
-            SketchEntity::new(
-                neutral_sketch_curve_id(&sketch.id, id, 0),
-                sketch.id.clone(),
-                SketchGeometry::line(Point2::new(x0, y0), Point2::new(x1, y1)).unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut group = group();
-    group
-        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 10,
-            offset: 0,
-        }])
-        .unwrap();
-    let mut selection = selection();
-    selection.groups = region_groups(stored);
-    selection.identity_end_offset = selection.lists_end().unwrap();
-    let mut after = crate::test_support::history::linked_state(2, None);
+        .map(|(id, ends)| (id, line(ends)))
+        .collect();
+    let stored = stored.iter().map(std::slice::from_ref).collect::<Vec<_>>();
+    let picked = Picked::new(shapes, &stored);
+    let mut after = linked_state(2, None);
     after.1 = Some(prisms(columns));
-    let history = crate::test_support::history::history(
+    let history = history(
         "history".into(),
         0,
         None,
         false,
-        vec![after, crate::test_support::history::linked_state(1, None)],
+        vec![after, linked_state(1, None)],
     );
-    let sketches = [sketch];
-    let selections = [selection];
-    let (profile, losses) = crate::test_support::with_decode_context(|ctx| {
-        let work = ProfileGeometryWork::new();
-        super::super::resolve(
-            &group,
-            &EntitySelectionPathResolution {
-                operands: &[],
-                profile_curves: &selections,
-                placements: &placements,
-                curve_identities: &identities,
-                sketches: &sketches,
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            ScopedExtrudeProfileResolution {
-                entities: &entities,
-                spatial_entities: &[],
-                histories: std::slice::from_ref(&history),
-                linear_tolerance: TOLERANCE,
-                angular_tolerance: TOLERANCE,
-                profile_work: &work,
-                ctx,
-            },
-            (2, 1),
-            &ExtrudeTravel {
-                operation: DesignExtrudeOperation::Join,
-                reversed: Some(false),
-                start: TravelStart::ProfilePlane,
-                sides: TravelSides::One(distance(2.0)),
-            },
-        )
-    })
-    .unwrap()
-    .expect("certified regions");
-    let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
-        panic!("sketch regions: {profile:?}");
-    };
-    let mut outlines = regions
+    let (profile, losses) = picked
+        .read(std::slice::from_ref(&history), |group, path, scoped| {
+            super::super::resolve(
+                group,
+                path,
+                scoped,
+                (2, 1),
+                &ExtrudeTravel {
+                    operation,
+                    reversed: Some(false),
+                    start: TravelStart::ProfilePlane,
+                    sides: TravelSides::One(distance(2.0)),
+                },
+            )
+        })
+        .expect("certified regions");
+    let mut outlines = regions_of(&profile)
         .iter()
         .map(|region| {
             let SketchProfileRegion::Trimmed {
@@ -262,9 +340,12 @@ fn select(
             let mut outline = outer_boundary
                 .iter()
                 .map(|use_| {
-                    held.iter()
-                        .map(|(id, _)| *id)
-                        .find(|id| neutral_sketch_curve_id(&sketches[0].id, *id, 0) == use_.entity)
+                    curves
+                        .iter()
+                        .copied()
+                        .find(|id| {
+                            neutral_sketch_curve_id(&picked.sketch.id, *id, 0) == use_.entity
+                        })
                         .unwrap()
                 })
                 .collect::<Vec<_>>();
@@ -277,16 +358,44 @@ fn select(
     (outlines, losses)
 }
 
+fn regions_of(profile: &PlanarProfileRef) -> &[SketchProfileRegion] {
+    let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
+        panic!("sketch regions: {profile:?}");
+    };
+    regions.as_slice()
+}
+
+fn join(
+    shapes: &[(u64, SketchGeometry)],
+    certified: &[&[Ring]],
+    stored: &[&[Ring]],
+    operation: DesignExtrudeOperation,
+) -> (usize, bool) {
+    let shown = Picked::new(shapes.to_vec(), certified);
+    let regions = shown.read(&[], |group, path, scoped| {
+        closed_regions(group, path, &shown.sketch, scoped)
+    });
+    assert_eq!(regions.len(), certified.len());
+    let certified = PlanarProfileRef::sketch_regions(shown.sketch.id.clone(), regions).unwrap();
+    let picked = Picked::new(shapes.to_vec(), stored);
+    let (profile, assumed) = picked.read(&[], |group, path, scoped| {
+        with_closed_parts(certified, operation, group, path, &picked.sketch, scoped)
+    });
+    (regions_of(&profile).len(), assumed)
+}
+
 const EVERY_CURVE: [u64; 7] = [BOTTOM, RIGHT, TOP, LEFT, FIRST, SECOND, SPUR];
 const NO_SPUR: [u64; 6] = [BOTTOM, RIGHT, TOP, LEFT, FIRST, SECOND];
 const OUTER_COLUMNS: [(f64, f64); 2] = [(0.0, 1.0), (2.0, 1.0)];
+const COLUMN_PARTS: [Ring; 3] = [LEFT_PART_WITH_SPUR, MIDDLE_PART, RIGHT_PART];
 
 #[test]
-fn a_closed_part_that_the_cap_does_not_show_stays_in_the_profile() {
+fn a_closed_part_beside_the_certified_regions_stays_in_the_profile() {
     let (outlines, losses) = select(
         &EVERY_CURVE,
-        &[LEFT_PART_WITH_SPUR, MIDDLE_PART, RIGHT_PART],
+        &COLUMN_PARTS,
         &OUTER_COLUMNS,
+        DesignExtrudeOperation::Join,
     );
     assert_eq!(
         outlines,
@@ -306,15 +415,182 @@ fn a_closed_part_that_the_cap_does_not_show_stays_in_the_profile() {
 }
 
 #[test]
-fn a_closed_part_that_the_cap_shows_in_pieces_replaces_them() {
-    let (outlines, losses) = select(&NO_SPUR, &[OUTLINE], &OUTER_COLUMNS);
-    assert_eq!(outlines, [vec![BOTTOM, RIGHT, TOP, LEFT]]);
+fn a_new_body_keeps_the_certified_regions_alone() {
+    let (outlines, losses) = select(
+        &EVERY_CURVE,
+        &COLUMN_PARTS,
+        &OUTER_COLUMNS,
+        DesignExtrudeOperation::NewBody,
+    );
+    assert_eq!(
+        outlines,
+        [
+            vec![BOTTOM, RIGHT, TOP, SECOND],
+            vec![BOTTOM, TOP, LEFT, FIRST],
+        ]
+    );
+    assert_eq!(losses, [F3dLossCode::FeatureProfilePartialEntryAssumed]);
+}
+
+#[test]
+fn certified_regions_that_cover_a_part_in_places_stay_with_a_loss() {
+    let (outlines, losses) = select(
+        &NO_SPUR,
+        &[OUTLINE],
+        &OUTER_COLUMNS,
+        DesignExtrudeOperation::Join,
+    );
+    assert_eq!(
+        outlines,
+        [
+            vec![BOTTOM, RIGHT, TOP, SECOND],
+            vec![BOTTOM, TOP, LEFT, FIRST],
+        ]
+    );
     assert_eq!(losses, [F3dLossCode::FeatureProfileTransitionRegionAssumed]);
 }
 
 #[test]
 fn a_cap_that_covers_each_closed_part_states_the_profile_alone() {
-    let (outlines, losses) = select(&NO_SPUR, &[OUTLINE], &[(0.0, 3.0)]);
+    let (outlines, losses) = select(
+        &NO_SPUR,
+        &[OUTLINE],
+        &[(0.0, 3.0)],
+        DesignExtrudeOperation::Join,
+    );
     assert_eq!(outlines.len(), 3);
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_disk_inside_a_certified_ring_with_a_slit_is_added() {
+    let shapes = [
+        (1, circle(0.0, 4.0)),
+        (2, circle(0.0, 2.0)),
+        (3, line([0.0, -6.0, 0.0, 1.0])),
+    ];
+    let ring_with_slit: Ring = &[(1, [0, 1, 1]), (2, [1, 1, 1]), (3, [0, 2, 3])];
+    assert_eq!(
+        join(
+            &shapes,
+            &[&[&[(1, [0, 1, 1])], &[(2, [1, 1, 1])]]],
+            &[&[&[(2, [0, 1, 1])]], &[ring_with_slit]],
+            DesignExtrudeOperation::Cut,
+        ),
+        (2, true)
+    );
+}
+
+const WHOLE_DISK: Ring = &[(1, [0, 1, 1])];
+const DISK_OUTSIDE_THE_OTHER: Ring = &[(1, [0, 2, 2]), (2, [1, 2, 2])];
+const COMMON_LENS: Ring = &[(1, [0, 1, 2]), (2, [0, 2, 2])];
+
+#[test]
+fn a_part_that_a_moved_circle_crosses_is_not_added() {
+    let shapes = [(1, circle(0.0, 2.0)), (2, circle(2.0, 1.0))];
+    for (operation, assumed) in [
+        (DesignExtrudeOperation::Cut, true),
+        (DesignExtrudeOperation::NewBody, false),
+    ] {
+        assert_eq!(
+            join(
+                &shapes,
+                &[&[DISK_OUTSIDE_THE_OTHER]],
+                &[&[WHOLE_DISK]],
+                operation
+            ),
+            (1, assumed)
+        );
+    }
+}
+
+#[test]
+fn a_part_inside_an_added_part_is_not_added_again() {
+    let shapes = [
+        (1, circle(0.0, 2.0)),
+        (2, circle(2.0, 1.0)),
+        (3, circle(10.0, 1.0)),
+    ];
+    assert_eq!(
+        join(
+            &shapes,
+            &[&[&[(3, [0, 1, 1])]]],
+            &[&[WHOLE_DISK], &[COMMON_LENS]],
+            DesignExtrudeOperation::Cut,
+        ),
+        (2, true)
+    );
+}
+
+#[test]
+fn a_part_with_a_coincident_side_of_equal_area_is_shown() {
+    let mut shapes = CURVES
+        .into_iter()
+        .filter(|(id, _)| [BOTTOM, RIGHT, TOP, LEFT].contains(id))
+        .map(|(id, ends)| (id, line(ends)))
+        .collect::<Vec<_>>();
+    shapes.push((8, line([3.0, 0.0, 3.0, 1.0])));
+    let other_side: Ring = &[
+        (BOTTOM, [0, 1, 1]),
+        (8, [0, 1, 1]),
+        (TOP, [0, 1, 1]),
+        (LEFT, [0, 1, 1]),
+    ];
+    assert_eq!(
+        join(
+            &shapes,
+            &[&[OUTLINE]],
+            &[&[other_side]],
+            DesignExtrudeOperation::Cut,
+        ),
+        (1, false)
+    );
+}
+
+const FIRST_ARCH: Ring = &[(1, [0, 1, 1]), (2, [0, 1, 1])];
+const OTHER_ARCH: Ring = &[(3, [0, 1, 1]), (4, [0, 1, 1])];
+
+#[test]
+fn equal_nurbs_parts_in_another_order_are_shown() {
+    let shapes = [
+        (1, arch(0.0)),
+        (2, line([-2.0, 0.0, 2.0, 0.0])),
+        (3, arch(10.0)),
+        (4, line([8.0, 0.0, 12.0, 0.0])),
+    ];
+    assert_eq!(
+        join(
+            &shapes,
+            &[&[OTHER_ARCH], &[FIRST_ARCH]],
+            &[&[FIRST_ARCH], &[OTHER_ARCH]],
+            DesignExtrudeOperation::Cut,
+        ),
+        (2, false)
+    );
+}
+
+#[test]
+fn a_nurbs_part_around_a_smaller_certified_region_leaves_it_with_a_loss() {
+    let shapes = [
+        (1, arch(0.0)),
+        (2, line([-2.0, -0.5, 2.0, -0.5])),
+        (3, line([-2.0, 0.0, -2.0, -0.5])),
+        (4, line([2.0, -0.5, 2.0, 0.0])),
+        (5, circle(0.0, 0.25)),
+    ];
+    let around: Ring = &[
+        (1, [0, 1, 1]),
+        (3, [0, 1, 1]),
+        (2, [0, 1, 1]),
+        (4, [0, 1, 1]),
+    ];
+    assert_eq!(
+        join(
+            &shapes,
+            &[&[&[(5, [0, 1, 1])]]],
+            &[&[around]],
+            DesignExtrudeOperation::Cut,
+        ),
+        (1, true)
+    );
 }

@@ -3,6 +3,7 @@
 
 use super::{
     cap_regions, own_rings, profile_curve_selection_candidates,
+    region_outline::boundaries_agree,
     transition_check::{covers, same_area},
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
@@ -48,17 +49,17 @@ pub(super) fn resolve(
     if let Some((certified, mut losses)) =
         certified_regions_bounded_by(source, &curves, scoped, states, sweep)?
     {
-        let profile = match with_closed_parts(&certified, group, resolution, source, scoped)? {
-            Parts::Shown => certified,
-            Parts::Unread => {
-                losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
-                certified
-            }
-            Parts::Added(profile) => {
-                losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
-                profile
-            }
-        };
+        let (profile, assumed) = with_closed_parts(
+            certified,
+            sweep.operation,
+            group,
+            resolution,
+            source,
+            scoped,
+        )?;
+        if assumed {
+            losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
+        }
         return Ok(Some((profile, losses)));
     }
     let mut selections = resolution.profile_curves.iter().filter(|selection| {
@@ -94,25 +95,24 @@ pub(super) fn resolve(
     )
 }
 
-enum Parts {
-    Shown,
-    Added(PlanarProfileRef),
-    Unread,
-}
-
-/// Compares the regions that `certified` shows with each stored part that
-/// closes with its stored pieces. A part that they do not cover replaces those
-/// inside it.
+/// Adds each stored part that closes with its stored pieces and overlaps no
+/// region of `certified`. The flag tells whether a part was added, or differs
+/// from the regions that it overlaps, or cannot be compared. The cap of a new
+/// body shows the complete profile and is not compared.
 fn with_closed_parts(
-    certified: &PlanarProfileRef,
+    certified: PlanarProfileRef,
+    operation: DesignExtrudeOperation,
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
     sketch: &Sketch,
     scoped: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Parts, CodecError> {
-    let PlanarProfileRef::SketchRegions { regions, .. } = certified else {
-        return Ok(Parts::Shown);
+) -> Result<(PlanarProfileRef, bool), CodecError> {
+    let PlanarProfileRef::SketchRegions { regions, .. } = &certified else {
+        return Ok((certified, false));
     };
+    if operation == DesignExtrudeOperation::NewBody {
+        return Ok((certified, false));
+    }
     let work = scoped.profile_work.with_isolated_flags();
     let isolated = ScopedExtrudeProfileResolution {
         profile_work: &work,
@@ -120,46 +120,35 @@ fn with_closed_parts(
     };
     let closed = own_rings::closed_regions(group, path, sketch, isolated)?;
     scoped.profile_work.note_skips_of(&work);
-    if work.skipped() {
-        return Ok(Parts::Unread);
-    }
+    let shown = regions.as_slice().len();
     let mut regions = regions.as_slice().to_vec();
-    let mut added = false;
+    let mut unsettled = work.skipped();
     for part in closed {
+        let own = std::slice::from_ref(&part);
         let mut inside = Vec::new();
-        let mut beside = Vec::new();
         for region in &regions {
-            match covers(std::slice::from_ref(&part), region, sketch, scoped)? {
+            match covers(own, region, sketch, scoped)? {
                 Some(true) => inside.push(region.clone()),
-                Some(false) => beside.push(region.clone()),
-                None => return Ok(Parts::Unread),
+                Some(false) => {}
+                None => unsettled = true,
             }
         }
-        let shown = if inside.is_empty() {
-            covers(&regions, &part, sketch, scoped)?
-        } else {
-            Some(same_area(
-                &inside,
-                std::slice::from_ref(&part),
-                sketch,
-                scoped,
-            ))
-        };
-        match shown {
+        if !inside.is_empty() {
+            unsettled |=
+                !(boundaries_agree(&inside, own) || same_area(&inside, own, sketch, scoped));
+            continue;
+        }
+        match covers(&regions, &part, sketch, scoped)? {
             Some(true) => {}
-            Some(false) => {
-                beside.push(part);
-                regions = beside;
-                added = true;
-            }
-            None => return Ok(Parts::Unread),
+            Some(false) => regions.push(part),
+            None => unsettled = true,
         }
     }
-    if !added {
-        return Ok(Parts::Shown);
+    if regions.len() == shown {
+        return Ok((certified, unsettled));
     }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
-        .map_or(Parts::Unread, Parts::Added))
+        .map_or((certified, true), |joined| (joined, true)))
 }
 
 pub(super) fn resolve_stale(

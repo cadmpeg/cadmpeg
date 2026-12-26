@@ -1014,7 +1014,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *inferred |= !selection_losses.is_empty();
                                 for code in selection_losses {
                                     let reading = if code == crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed {
-                                        "the certified cap lacks a stored part that closes, which is added, or a stored part cannot be compared with it (DR-4294)"
+                                        "the certified cap leaves out a stored part that closes, which is added, or it differs from a stored part or cannot be compared with it, and stays (DR-4294)"
                                     } else {
                                         "stored profile entries use their participating intervals on the certified cap boundary"
                                     };
