@@ -12,6 +12,7 @@ mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
 pub(crate) mod pmark_close;
+pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
@@ -1525,7 +1526,9 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
+            let datum = reader.closed_datum();
             reader.ptr(None)?;
+            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -3753,6 +3756,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
+        let named = r.entity_in(face_at..r.p);
+        r.turn_faces.push((start, named));
         // The face's handle block and box, the end's values and zero bytes up to the next object.
         let Some(next) = r
             .find(&M12345, r.p, r.p + REVOLVE_FACE_REACH)
@@ -6745,8 +6750,13 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moShell_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
-    if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
-        return Err(bad("shell: face list after the mark record"));
+    if isclass(r, r.p, SUOBLIST)? {
+        if !empty_list_at(r, r.p) {
+            // The face list stands after the mark record: the block's objects are read in turn.
+            return Err(bad("shell: face list after the mark record"));
+        }
+        // It is the first list of the shell all the same.
+        r.note_empty_list(r.p);
     }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
         return Err(bad("shell tail: no thickness"));

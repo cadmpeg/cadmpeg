@@ -312,3 +312,59 @@ fn a_spatial_spline_with_the_curve_type_of_an_arc_is_a_spline() {
     assert_eq!(ends, [points[0], points[2]]);
     assert!(spatial_arc(&payload, record).is_some());
 }
+
+/// A line record of selector `5` and value `0` joins the point records at its
+/// endpoint indices where other curves of the sketch end on both.
+#[test]
+fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
+    let Sample {
+        mut payload, line, ..
+    } = sample();
+    let kind = line + kind_offset(&payload, line);
+    payload[kind..kind + 4].copy_from_slice(&0u32.to_le_bytes());
+    payload[line + 37..line + 39].copy_from_slice(&5u16.to_le_bytes());
+    let joined = read(&payload, line, &millimetres).unwrap().unwrap();
+    assert!(matches!(
+        joined.geometry.definition(),
+        SketchGeometryDefinition::Line { start, end }
+            if (start.u, end.v) == (10.0, 10.0)
+    ));
+    let mut free = payload.clone();
+    free[line + 64..line + 66].copy_from_slice(&0u16.to_le_bytes());
+    assert_eq!(
+        read(&free, line, &millimetres),
+        Some(Err(ChordConflict::OpenSelector))
+    );
+    payload[kind..kind + 4].copy_from_slice(&1u32.to_le_bytes());
+    assert_eq!(
+        read(&payload, line, &millimetres),
+        Some(Err(ChordConflict::OpenSelector))
+    );
+}
+
+/// The u32 after a 48-byte head is `0` for a line that names its points otherwise.
+#[test]
+fn a_line_with_a_short_head_is_no_helper_line() {
+    let mut payload = vec![0; 160];
+    let mut put = |at: usize, bytes: &[u8]| payload[at..at + bytes.len()].copy_from_slice(bytes);
+    put(head48::TAG, &head48::TAG_VALUE);
+    put(head48::SCHEMA, &head48::SCHEMA_VALUE.to_le_bytes());
+    put(
+        head48::ATTRIBUTE_WORD,
+        &head48::ATTRIBUTE_WORD_VALUE.to_le_bytes(),
+    );
+    put(head48::LOCUS, &PROFILE_LOCUS);
+    put(head48::SELECTOR, &5_u16.to_le_bytes());
+    put(head48::UNIT, &head48::UNIT_VALUE.to_le_bytes());
+    let starts = field_starts(&payload, 0)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let fields = starts[0];
+    payload[fields..fields + 4].copy_from_slice(&[1, 0, 2, 0]);
+    payload[fields + MINUS_ONE..fields + MINUS_ONE + 8].copy_from_slice(&F64_MINUS_ONE);
+    assert_eq!(RecordHead::at(&payload, 0).form, HeadForm::Head48);
+    assert_eq!(record_selector(&payload, 0), Some(5));
+    assert_eq!(curve_fields(&payload, 0), Some(fields));
+    assert_eq!(helper_line(&payload, 0), None);
+}

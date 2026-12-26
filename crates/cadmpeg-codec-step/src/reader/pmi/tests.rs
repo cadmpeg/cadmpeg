@@ -33,6 +33,7 @@ mod datum_references;
 mod datum_targets;
 mod depth_limits;
 mod dimension_entities;
+mod notes;
 mod presentations;
 mod shared_walks;
 mod source_text;

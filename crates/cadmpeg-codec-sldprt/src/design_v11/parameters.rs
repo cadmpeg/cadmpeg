@@ -121,6 +121,7 @@ pub(super) struct Decoded<'a> {
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
     pub(super) shown: HashSet<(&'a str, &'a str)>,
+    pub(super) loose: HashSet<(&'a str, &'a str)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -186,6 +187,7 @@ impl<'a> Decoded<'a> {
             named,
             numbered: HashSet::new(),
             shown: HashSet::new(),
+            loose: HashSet::new(),
         }
     }
 
@@ -1022,6 +1024,7 @@ impl<'a> Entries<'a> {
         let mut assumed = NamedCount::default();
         let mut numbered = NamedCount::default();
         let mut shown = NamedCount::default();
+        let mut loose = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1041,6 +1044,9 @@ impl<'a> Entries<'a> {
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
                     numbered.push(entry.id.as_str());
+                }
+                if reading.by_scalar && readings.decoded.loose.contains(&key) {
+                    loose.push(entry.id.as_str());
                 }
                 if reading.by_scalar && readings.decoded.shown.contains(&key) {
                     shown.push(entry.id.as_str());
@@ -1119,6 +1125,13 @@ impl<'a> Entries<'a> {
                  no record binds to a sketch. Its object number follows that of their sketch with \
                  no other history record between, and its value shows their display: {numbered}",
                 numbered.count()
+            )));
+        }
+        if !loose.is_empty() {
+            losses.push(SldprtLossCode::DesignLooseParameterAssumed.note(format!(
+                "{} dimensions that no feature object states take the parameter of their name in \
+                 Contents/Config-N, which names no feature: {loose}",
+                loose.count()
             )));
         }
         if !shown.is_empty() {
