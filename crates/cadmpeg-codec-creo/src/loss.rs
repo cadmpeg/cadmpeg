@@ -41,6 +41,7 @@ pub(crate) enum CreoLossCode {
     /// Legacy type-10 string element retains non-UTF-8 source bytes.
     LegacyStringEncodingRetained,
     GeometryLengthUnitAssumed,
+    RevolvedRowExtentAssumed,
     PmiAssociationsUnresolved,
     PmiRecordUnresolved,
     PmiModifiersUnresolved,
@@ -210,6 +211,7 @@ impl CreoLossCode {
             Self::LegacyStringContinuationUndefined => "legacy.string-continuation-undefined",
             Self::LegacyStringEncodingRetained => "legacy.string-encoding-retained",
             Self::GeometryLengthUnitAssumed => "geometry.length-unit-assumed",
+            Self::RevolvedRowExtentAssumed => "geometry.revolved-row-extent-assumed",
             Self::PmiAssociationsUnresolved => "pmi.associations-unresolved",
             Self::PmiRecordUnresolved => "pmi.record-unresolved",
             Self::PmiModifiersUnresolved => "pmi.modifiers-unresolved",
@@ -423,6 +425,7 @@ impl CreoLossCode {
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
             Self::GeometryLengthUnitAssumed
+            | Self::RevolvedRowExtentAssumed
             | Self::PmiAssociationsUnresolved
             | Self::PmiRecordUnresolved
             | Self::PmiModifiersUnresolved
@@ -581,6 +584,7 @@ impl CreoLossCode {
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
             Self::GeometryLengthUnitAssumed
+            | Self::RevolvedRowExtentAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::PmiLengthUnitAssumed
             | Self::PmiAttributeUnitAssumed
@@ -783,6 +787,7 @@ mod tests {
                 "legacy.string-continuation-undefined",
                 "legacy.string-encoding-retained",
                 "geometry.length-unit-assumed",
+                "geometry.revolved-row-extent-assumed",
                 "pmi.associations-unresolved",
                 "pmi.record-unresolved",
                 "pmi.modifiers-unresolved",

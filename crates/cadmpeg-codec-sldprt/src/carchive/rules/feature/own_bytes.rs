@@ -51,7 +51,7 @@ fn own_bytes_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
         "moProfileFeature_c" | "mo3DProfileFeature_c" => {
             reader.zeros(at, profile_own::LEN) && objat(reader, at + profile_own::LEN)
         }
-        "moRefPlane_c" => {
+        "moRefPlane_c" | "moCoordSys_c" => {
             reader.zeros(at, ref_plane_body::ONE_34)
                 && reader
                     .pu32(at + ref_plane_body::ONE_34)
@@ -64,9 +64,8 @@ fn own_bytes_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
                     .pu32(at + ref_plane_body::ONE_54)
                     .is_ok_and(|one| one == 1)
         }
-        "moExtrusion_c" | "moHoleWzd_c" | "moLPattern_c" | "moMirrorPattern_c" => {
-            body_head_at(reader, class, at)
-        }
+        "moExtrusion_c" | "moHoleWzd_c" | "moLPattern_c" | "moMirrorPattern_c"
+        | "moTablePattern_c" => body_head_at(reader, class, at),
         "Fillet_c" => fillet_tail(reader, at),
         _ if super::COSMETIC_THREADS.contains(&class) => thread_frame_tail(reader, at),
         _ => false,

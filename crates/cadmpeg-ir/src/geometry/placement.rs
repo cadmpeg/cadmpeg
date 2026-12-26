@@ -3,19 +3,27 @@
 //!
 //! A placed carrier states the parameterization of the placed form it replaces:
 //! an affine map keeps that of a NURBS carrier, a line pcurve, a polyline and a
-//! point, and a proper rigid motion keeps that of every analytic carrier. Any
-//! other placement returns `None`, and the caller keeps the placed form.
+//! point, a similarity that keeps the sense of a turn keeps that of a conic
+//! pcurve, and a proper rigid motion keeps that of every analytic carrier. Any
+//! other placement returns `None`, and the caller keeps the placed form or
+//! takes the [`image`] with its own parameters.
+
+pub mod image;
 
 use std::borrow::Cow;
 
+use self::image::{snapped, SIMILARITY_TOLERANCE};
 use super::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use super::pcurve::{
     CirclePcurve, EllipsePcurve, HyperbolaPcurve, LinePcurve, ParabolaPcurve, PcurveGeometry,
+    TrimmedPcurve,
 };
 use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::math::Point2;
+use crate::scalar::PositiveReal;
 use crate::transform::{Transform, Transform2};
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
@@ -295,25 +303,43 @@ fn placed_point_2d(transform: Transform2, point: FinitePoint2) -> Option<FiniteP
     FinitePoint2::new(transform.apply_point(point.get()))
 }
 
-fn placed_axis_2d(transform: Transform2, axis: FinitePoint2) -> Option<FinitePoint2> {
-    FinitePoint2::new(transform.apply_vector(axis.get()))
+fn placed_axis_2d(
+    transform: Transform2,
+    scale: PositiveReal,
+    axis: FinitePoint2,
+) -> Option<FinitePoint2> {
+    let image = transform.apply_vector(axis.get());
+    FinitePoint2::new(Point2::new(image.u / scale.get(), image.v / scale.get()))
 }
 
 /// `geometry` placed by `transform`, with nested placements composed into it.
 ///
 /// An affine map keeps the parameterization of a line and of a NURBS curve, so
-/// either is placed under any finite `transform`. A conic is written from its
-/// center, first axis and radii, so it is placed only under a proper rigid
-/// motion.
+/// either is placed under any finite `transform`. A trimmed curve is placed
+/// where its basis is. A conic is written from its
+/// center, axes and radii, so it is placed only under a similarity that keeps
+/// the sense of a turn.
 #[must_use]
 pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let center = |point: &FinitePoint2| placed_point_2d(transform, *point);
-    let axis = |point: &FinitePoint2| placed_axis_2d(transform, *point);
-    let conic = transform.is_proper_rigid();
+    let similarity = transform
+        .similarity(SIMILARITY_TOLERANCE)
+        .filter(|similarity| !similarity.mirrored)
+        .and_then(|similarity| PositiveReal::new(snapped(similarity.scale.get(), 1.0)));
+    let axis = |point: &FinitePoint2| placed_axis_2d(transform, similarity?, *point);
+    let length = |length: PositiveReal| PositiveReal::new(length.get() * similarity?.get());
     Some(match geometry {
         PcurveGeometry::Transformed(placed) => {
             return placed_pcurve(transform.compose(*placed.transform()).ok()?, placed.basis());
         }
+        PcurveGeometry::Trimmed(trimmed) => PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new(
+                trimmed.parameter_range().endpoints(),
+                trimmed.same_sense(),
+                Box::new(placed_pcurve(transform, trimmed.basis())?),
+            )
+            .ok()?,
+        ),
         PcurveGeometry::Line(line) => PcurveGeometry::Line(LinePcurve::new(
             center(line.origin())?,
             NonzeroPoint2::new(transform.apply_vector(*line.direction().as_raw()))?,
@@ -325,38 +351,32 @@ pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option
                 .ok()?;
             PcurveGeometry::Nurbs { nurbs }
         }
-        PcurveGeometry::Circle(circle) if conic => {
-            PcurveGeometry::Circle(CirclePcurve::from_parts(
-                center(circle.center())?,
-                axis(circle.x_axis())?,
-                axis(circle.y_axis())?,
-                circle.radius(),
-            )?)
-        }
-        PcurveGeometry::Ellipse(ellipse) if conic => {
-            PcurveGeometry::Ellipse(EllipsePcurve::from_parts(
-                center(ellipse.center())?,
-                axis(ellipse.x_axis())?,
-                axis(ellipse.y_axis())?,
-                ellipse.major_radius(),
-                ellipse.minor_radius(),
-            )?)
-        }
-        PcurveGeometry::Parabola(parabola) if conic => {
-            PcurveGeometry::Parabola(ParabolaPcurve::from_parts(
-                center(parabola.vertex())?,
-                axis(parabola.x_axis())?,
-                axis(parabola.y_axis())?,
-                parabola.focal_distance(),
-            )?)
-        }
-        PcurveGeometry::Hyperbola(hyperbola) if conic => {
+        PcurveGeometry::Circle(circle) => PcurveGeometry::Circle(CirclePcurve::from_parts(
+            center(circle.center())?,
+            axis(circle.x_axis())?,
+            axis(circle.y_axis())?,
+            length(circle.radius())?,
+        )?),
+        PcurveGeometry::Ellipse(ellipse) => PcurveGeometry::Ellipse(EllipsePcurve::from_parts(
+            center(ellipse.center())?,
+            axis(ellipse.x_axis())?,
+            axis(ellipse.y_axis())?,
+            length(ellipse.major_radius())?,
+            length(ellipse.minor_radius())?,
+        )?),
+        PcurveGeometry::Parabola(parabola) => PcurveGeometry::Parabola(ParabolaPcurve::from_parts(
+            center(parabola.vertex())?,
+            axis(parabola.x_axis())?,
+            axis(parabola.y_axis())?,
+            length(parabola.focal_distance())?,
+        )?),
+        PcurveGeometry::Hyperbola(hyperbola) => {
             PcurveGeometry::Hyperbola(HyperbolaPcurve::from_parts(
                 center(hyperbola.center())?,
                 axis(hyperbola.x_axis())?,
                 axis(hyperbola.y_axis())?,
-                hyperbola.major_radius(),
-                hyperbola.minor_radius(),
+                length(hyperbola.major_radius())?,
+                length(hyperbola.minor_radius())?,
             )?)
         }
         _ => return None,

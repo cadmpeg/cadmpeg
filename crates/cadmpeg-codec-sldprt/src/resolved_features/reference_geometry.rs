@@ -42,6 +42,7 @@ use crate::layout::coordinate_system_endpoint_path_prefix as ep_path_pre;
 use crate::layout::coordinate_system_endpoint_path_suffix as ep_path_suf;
 use crate::layout::coordinate_system_extended_component_point as cs_ext;
 use crate::layout::coordinate_system_line_axis as line_axis;
+use crate::layout::coordinate_system_numerical_frame as cs_num;
 use crate::layout::coordinate_system_ordinal_axis_tail as ordinal_tail;
 use crate::layout::coordinate_system_two_point_separator as two_pt_sep;
 use crate::layout::coordinate_system_two_point_tail as two_pt_tail;
@@ -751,13 +752,28 @@ pub(super) fn coordinate_systems(
             let Some(span) = objects.span(feature) else {
                 continue;
             };
-            if let Some(frame) = resolved_coordinate_system(ctx, &lane.native_payload[span])? {
+            if let Some(frame) =
+                resolved_coordinate_system(ctx, &lane.native_payload[span.clone()])?
+            {
                 agree(
                     &mut candidates,
                     feature.id.as_str(),
                     frame,
                     coordinate_system_frame_key,
                 );
+            } else if let Some(name) = objects.names().of(feature) {
+                match coordinate_system_numerical_frame(&lane.native_payload, name, span.end) {
+                    NumericalFrame::Resolved(frame) => agree(
+                        &mut candidates,
+                        feature.id.as_str(),
+                        frame,
+                        coordinate_system_frame_key,
+                    ),
+                    NumericalFrame::Unsupported => {
+                        candidates.insert(feature.id.as_str(), None);
+                    }
+                    NumericalFrame::Absent => {}
+                }
             }
         }
     }
@@ -827,6 +843,118 @@ fn resolved_coordinate_system(
         let z_axis = x_axis.cross(y_axis).unit()?;
         Some((origin, x_axis, y_axis, z_axis))
     })())
+}
+
+enum NumericalFrame {
+    Absent,
+    Resolved(AxesFrame),
+    Unsupported,
+}
+
+fn coordinate_system_numerical_frame(
+    payload: &[u8],
+    name: &FeatureInputName,
+    record_end: usize,
+) -> NumericalFrame {
+    const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
+    const NATIVE_TO_IR: f64 = 1000.0;
+
+    let Some(object_id) = name.object_id.and_then(ObjectId::value) else {
+        return NumericalFrame::Absent;
+    };
+    let Some(name_start) = usize::try_from(name.offset).ok() else {
+        return NumericalFrame::Absent;
+    };
+    let Some(name_end) = name_start
+        .checked_add(NAME_MARKER.len() + 1)
+        .and_then(|at| at.checked_add(name.value.encode_utf16().count().checked_mul(2)?))
+    else {
+        return NumericalFrame::Absent;
+    };
+    let Some(end) = name_end.checked_add(cs_num::LEN) else {
+        return NumericalFrame::Absent;
+    };
+    if end > record_end {
+        return NumericalFrame::Absent;
+    }
+    let Some(body) = payload.get(name_end..end) else {
+        return NumericalFrame::Absent;
+    };
+    if body.get(cs_num::HEADER_ZEROS..cs_num::SCHEMA) != Some(&cs_num::HEADER_ZEROS_VALUE[..])
+        || !body
+            .get(cs_num::SCHEMA)
+            .is_some_and(|byte| SCHEMA_BYTES.contains(byte))
+        || View::u32_le_at(body, cs_num::OBJECT_ID) != Some(object_id)
+        || body.get(cs_num::ZERO_AFTER_ID..cs_num::ZERO_AFTER_ID + 4)
+            != Some(&cs_num::ZERO_AFTER_ID_VALUE[..])
+        || View::u32_le_at(body, cs_num::FORM_WORD) != Some(cs_num::FORM_WORD_VALUE)
+        || body.get(cs_num::ZERO_BEFORE_AXES..cs_num::X_AXIS_ORDINAL)
+            != Some(&cs_num::ZERO_BEFORE_AXES_VALUE[..])
+        || View::u16_le_at(body, cs_num::X_AXIS_ORDINAL) != Some(cs_num::X_AXIS_ORDINAL_VALUE)
+        || View::u16_le_at(body, cs_num::Y_AXIS_ORDINAL) != Some(cs_num::Y_AXIS_ORDINAL_VALUE)
+        || body.get(cs_num::ZERO_BEFORE_REPEATED_ORIGIN..cs_num::REPEATED_ORIGIN)
+            != Some(&cs_num::ZERO_BEFORE_REPEATED_ORIGIN_VALUE[..])
+    {
+        return NumericalFrame::Absent;
+    }
+    let read_point = |at: usize| -> Option<Point3> {
+        let scalar = |delta: usize| {
+            let value = finite_f64(body, at + delta)? * NATIVE_TO_IR;
+            value.is_finite().then_some(value)
+        };
+        Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
+    };
+    let (Some(origin), Some(repeated)) = (
+        read_point(cs_num::ORIGIN),
+        read_point(cs_num::REPEATED_ORIGIN),
+    ) else {
+        return NumericalFrame::Unsupported;
+    };
+    if reference_point_key(&origin) != reference_point_key(&repeated) {
+        return NumericalFrame::Unsupported;
+    }
+    let (Some(translation_flag), Some(rotation_flag)) = (
+        View::u32_le_at(body, cs_num::TRANSLATION_FLAG),
+        View::u32_le_at(body, cs_num::ROTATION_FLAG),
+    ) else {
+        return NumericalFrame::Unsupported;
+    };
+    if translation_flag > 1 || rotation_flag > 1 {
+        return NumericalFrame::Unsupported;
+    }
+    let (Some(rx), Some(ry), Some(rz)) = (
+        finite_f64(body, cs_num::ROTATION_ANGLES),
+        finite_f64(body, cs_num::ROTATION_ANGLES + 8),
+        finite_f64(body, cs_num::ROTATION_ANGLES + 16),
+    ) else {
+        return NumericalFrame::Unsupported;
+    };
+    let axes = if rotation_flag == 0 {
+        if rx != 0.0 || ry != 0.0 || rz != 0.0 {
+            return NumericalFrame::Unsupported;
+        }
+        (
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+    } else {
+        if rx != 0.0 || ry != 0.0 {
+            return NumericalFrame::Unsupported;
+        }
+        let (sin_rz, cos_rz) = rz.sin_cos();
+        let (Some(x), Some(y)) = (
+            Vector3::new(cos_rz, sin_rz, 0.0).unit(),
+            Vector3::new(-sin_rz, cos_rz, 0.0).unit(),
+        ) else {
+            return NumericalFrame::Unsupported;
+        };
+        let Some(z) = x.cross(y).unit() else {
+            return NumericalFrame::Unsupported;
+        };
+        (x, y, z)
+    };
+    NumericalFrame::Resolved((origin, axes.0, axes.1, axes.2))
 }
 
 fn coordinate_system_ordinal_axes(
