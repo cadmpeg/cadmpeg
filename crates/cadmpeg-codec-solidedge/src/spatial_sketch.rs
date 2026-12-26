@@ -25,6 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
 use cadmpeg_ir::units::FinitePoint3;
 
+use crate::counted_rows;
 use crate::extents::{has_slot_header, named, slot, vec3_at, MM_PER_M};
 use crate::features::{construction_function, feature_id, feature_indices, Kind, Listed};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
@@ -117,39 +118,23 @@ fn read_sketch_3d(
     if class != SKETCH_3D_CLASS {
         return Ok(Err(format!("the 3D sketch object is of class {class}")));
     }
-    let count = match View::u32_le_at(sketch_obj.bytes, sketch_3d::COUNT)
-        .ok_or_else(|| "the 3D sketch has no member count".to_owned())
-        .and_then(|c| {
-            usize::try_from(c).map_err(|_| "the 3D sketch member count overflows".to_owned())
-        }) {
-        Ok(count) => count,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let bitmap_len = count.div_ceil(8);
-    let Some(ids_start) = SKETCH_3D_BITMAP.checked_add(bitmap_len) else {
-        return Ok(Err("the 3D sketch member offset overflows".to_owned()));
-    };
-    let Some(ids_end) = count
-        .checked_mul(4)
-        .and_then(|bytes| ids_start.checked_add(bytes))
+    let Some((ids, _)) = View::u32_le_at(sketch_obj.bytes, sketch_3d::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+        .and_then(|count| SKETCH_3D_BITMAP.checked_add(count.div_ceil(8)))
+        .and_then(|start| counted_rows(sketch_obj.bytes, sketch_3d::COUNT, start, 4))
     else {
-        return Ok(Err("the 3D sketch member list overflows".to_owned()));
+        return Ok(Err("the 3D sketch member list does not read".to_owned()));
     };
-    if ids_end > sketch_obj.bytes.len() {
-        return Ok(Err(
-            "the 3D sketch member list runs past the object".to_owned()
-        ));
-    }
     ctx.charge_entities(1, "project Solid Edge spatial sketch")?;
     ctx.charge_entities(
-        u64_from_index(count),
+        u64_from_index(ids.len() / 4),
         "project Solid Edge spatial sketch members",
     )?;
     let sketch_id = spatial_sketch_id(sketch_obj_id);
     let mut entities = Vec::new();
     let mut unread = 0_usize;
-    for index in 0..count {
-        let Some(member_id) = View::u32_le_at(sketch_obj.bytes, ids_start + index * 4) else {
+    for id in ids.chunks_exact(4) {
+        let Some(member_id) = View::u32_le_at(id, 0) else {
             return Ok(Err("a 3D sketch member identifier is missing".to_owned()));
         };
         let Some((member, member_class)) =
