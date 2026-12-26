@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::cell::RefCell;
+
 use super::super::MAX_SUBDIVISIONS;
 use super::*;
 use crate::loss::F3dLossCode;
+use cadmpeg_ir::report::loss::LossNote;
 
 const EPS_DENSIFICATION_REGION: f64 = 1.0e-6;
 const EPS_SHARED_ARRANGEMENT: f64 = 1.0e-6;
