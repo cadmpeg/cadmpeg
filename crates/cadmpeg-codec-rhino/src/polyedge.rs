@@ -12,7 +12,7 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::mesh::MeshExpand;
 
 use crate::chunks::{chunk_at, ArchiveVersion, FramingError};
-use crate::objects::parse_class_wrapper;
+use crate::class_wrapper::parse_class_wrapper;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
@@ -49,25 +49,12 @@ pub(crate) struct PersistentReference {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HistoryReference {
-    pub(crate) curve: crate::history::ObjectReference,
-    pub(crate) sub_domain: [f64; 2],
-    pub(crate) domains: Option<EdgeDomains>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PolyEdge<R, P = f64, D = [f64; 2]> {
     pub(crate) parameters: Vec<P>,
     pub(crate) segments: Vec<Segment<R, D>>,
 }
 
 pub(crate) type PersistentPolyEdge = PolyEdge<PersistentReference, FiniteReal, FiniteVector<2>>;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HistoryPolyEdge {
-    pub(crate) polyedge: PolyEdge<HistoryReference>,
-    pub(crate) evaluation_mode: i32,
-}
 
 fn refused(offset: usize, error: &CodecError) -> FramingError {
     match error {

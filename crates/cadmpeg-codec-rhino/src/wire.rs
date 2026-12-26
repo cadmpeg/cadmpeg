@@ -5,14 +5,16 @@ use std::fmt;
 use std::hash::Hash;
 
 use cadmpeg_core::text::{hex_value, swap_guid_fields};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::curves::GeometryError;
+use crate::chunks::{
+    bounded_count, checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError,
+};
+use crate::geometry_error::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
-use crate::settings::MillimeterScale;
+
+pub(crate) const ANONYMOUS: u32 = 0x4000_8000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Uuid {
@@ -113,58 +115,15 @@ pub(crate) fn vector(value: [f64; 3]) -> Vector3 {
     Vector3::new(value[0], value[1], value[2])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unscaled {
-    NonFinite,
-    Overflow,
-}
+const UNSET_MAGNITUDE: f64 = 1.234_321_012_343_21e308;
 
-impl Unscaled {
-    /// The charge of the refusal `error`: `error` for a non-finite archive
-    /// value, and `error` restated as a decoder bound for an overflow.
-    pub(crate) fn charge<E: DecoderBound>(self, error: E) -> E {
-        match self {
-            Self::NonFinite => error,
-            Self::Overflow => error.decoder_bound(),
-        }
-    }
+pub(crate) fn is_unset(value: f64) -> bool {
+    value.abs() == UNSET_MAGNITUDE
 }
 
 pub(crate) trait DecoderBound {
     /// The refusal restated as a decoder bound.
     fn decoder_bound(self) -> Self;
-}
-
-/// Multiplies an archive coordinate by a unit scale and admits the product
-/// when it is finite.
-///
-/// A `MillimeterScale` is finite and greater than zero, so a finite input
-/// value fails only by overflow.
-pub(crate) fn scaled_coordinate(
-    value: f64,
-    scale: MillimeterScale,
-) -> Result<FiniteReal, Unscaled> {
-    FiniteReal::new(value * scale.value()).ok_or(if value.is_finite() {
-        Unscaled::Overflow
-    } else {
-        Unscaled::NonFinite
-    })
-}
-
-pub(crate) fn scaled_point(
-    value: [f64; 3],
-    scale: MillimeterScale,
-) -> Result<FinitePoint3, Unscaled> {
-    FinitePoint3::new(Point3::new(
-        value[0] * scale.value(),
-        value[1] * scale.value(),
-        value[2] * scale.value(),
-    ))
-    .ok_or(if value.iter().all(|value| value.is_finite()) {
-        Unscaled::Overflow
-    } else {
-        Unscaled::NonFinite
-    })
 }
 
 pub(crate) fn close_vector(left: Vector3, right: Vector3, tolerance: f64) -> bool {
@@ -207,6 +166,62 @@ pub(crate) fn anonymous_record<'a>(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     Ok((reader, chunk.next_offset(), major, minor))
+}
+
+impl DecoderBound for FramingError {
+    fn decoder_bound(self) -> Self {
+        match self {
+            Self::Structural { offset, message } => Self::Unsupported { offset, message },
+            Self::Unpositioned { message } => Self::Unbound { message },
+            other => other,
+        }
+    }
+}
+
+impl DecoderBound for GeometryError {
+    fn decoder_bound(self) -> Self {
+        match self {
+            Self::Malformed(error) => Self::Malformed(error.decoder_bound()),
+            other => other,
+        }
+    }
+}
+
+pub(crate) fn read_uuid_list(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+) -> Result<Vec<Uuid>, FramingError> {
+    let chunk = chunk_at(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        false,
+    )?;
+    if chunk.typecode != ANONYMOUS || chunk.short() {
+        return Err(FramingError::structural(
+            reader.position(),
+            "UUID list wrapper is invalid",
+        ));
+    }
+    let mut payload =
+        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
+    let version = (payload.i32()?, payload.i32()?);
+    if version.0 != 1 || version.1 < 0 {
+        return Err(FramingError::unsupported(
+            payload.position(),
+            "UUID list version is unsupported",
+        ));
+    }
+    let count = payload.i32()?;
+    let bytes = bounded_count(&payload, count, 16)?;
+    let mut values = Vec::new();
+    for _ in 0..bytes / 16 {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    reader.skip(chunk.next_offset() - reader.position())?;
+    Ok(values)
 }
 
 #[cfg(test)]

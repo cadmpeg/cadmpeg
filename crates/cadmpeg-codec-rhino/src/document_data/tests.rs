@@ -3,7 +3,7 @@ use super::{
     CLASS_USERDATA, SETTINGS_TABLE,
 };
 use crate::chunks::ArchiveVersion;
-use crate::objects::{ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
 use crate::test_support::test_dump::{
     anonymous_chunk, crc_chunk, long_chunk, metadata_record, push_f64, push_i32, short_chunk,
     utf16_bytes,
