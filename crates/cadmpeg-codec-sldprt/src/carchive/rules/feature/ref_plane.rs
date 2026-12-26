@@ -653,8 +653,14 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
     let plane = planes.find(|object| &*object.class == "moRefPlane_c");
-    if let Some(name) = plane.and_then(|plane| r.names.get(&plane.at).cloned()) {
-        r.plane_references.push(WalkedPlane { name, references });
+    let named = plane.and_then(|plane| Some((plane.at, r.names.get(&plane.at)?.clone())));
+    if let Some((at, name)) = named {
+        let number = r.feature_numbers.get(&at).copied();
+        r.plane_references.push(WalkedPlane {
+            name,
+            number,
+            references,
+        });
     }
     Ok(V::List(slots))
 }

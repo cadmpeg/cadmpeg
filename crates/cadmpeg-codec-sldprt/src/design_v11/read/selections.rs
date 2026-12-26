@@ -403,6 +403,20 @@ impl Read<'_> {
         exact.mirror_plane(&lane.id, &record.name)
     }
 
+    /// The references that place the plane object that the mirror `record` names.
+    pub(in crate::design_v11) fn mirror_plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let crate::carchive::reader::WalkedEntity::Datum(number) = self.mirror_plane(record)?
+        else {
+            return None;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        exact.numbered_plane(&lane.id, *number)
+    }
+
     pub(in crate::design_v11) fn flat_face(&self, record: &records::Feature) -> Option<&Vec<u32>> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.flat_face(&lane.id, &record.name).is_some())?;
