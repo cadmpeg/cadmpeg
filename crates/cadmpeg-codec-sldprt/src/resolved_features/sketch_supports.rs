@@ -41,10 +41,7 @@ pub(crate) fn sketch_supports(
             else {
                 continue;
             };
-            by_object
-                .entry(object)
-                .and_modify(|found| *found = None)
-                .or_insert(Some(feature.id.as_str()));
+            cadmpeg_core::decode::insert_unique(&mut by_object, object, feature.id.as_str());
         }
         for sketch in histories
             .iter()

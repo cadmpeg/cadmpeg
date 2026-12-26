@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::Angle;
 use self::bends::bend_faces;
 use super::{millimetres, option_key};
 use crate::extents::{named, slot};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
@@ -78,42 +78,42 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     for (function, name) in [(UNFOLD_FUNCTION, "unfold"), (REFOLD_FUNCTION, "refold")] {
-        for (entry, _, object, end) in
-            part_functions(cluster, types, listed, |name| name == function)
-        {
-            let kind = if function == UNFOLD_FUNCTION {
-                SheetMetalKind::Unfold {
-                    fixed: None,
-                    bends: None,
-                }
-            } else {
-                SheetMetalKind::Refold { bends: None }
-            };
-            losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
-                "the {name} of feature object {entry:#x} selects its bends by topology proxies \
-                 that are not read; its operands are not stated"
-            )));
-            let native_options = if function == UNFOLD_FUNCTION {
-                bend_options(cluster, types, &object, end)
-            } else {
-                NativeOptions::new()
-            };
-            let id = feature_id(entry);
-            if let Some(feature) = feature_indices
-                .get(&id)
-                .and_then(|&index| ir.design.features.get_mut(index))
-            {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                    kind,
-                    allowance: None,
-                    native_options,
-                    source_settings: NativeOptions::new(),
-                }));
-            }
-        }
+        project_part_functions(
+            cluster,
+            types,
+            listed,
+            |name| name == function,
+            ir,
+            losses,
+            |_, _, object, end, _, losses| {
+                losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
+                    "the {name} of feature object {:#x} selects its bends by topology proxies \
+                     that are not read; its operands are not stated",
+                    object.id
+                )));
+                let (kind, native_options) = if function == UNFOLD_FUNCTION {
+                    (
+                        SheetMetalKind::Unfold {
+                            fixed: None,
+                            bends: None,
+                        },
+                        bend_options(cluster, types, object, end),
+                    )
+                } else {
+                    (SheetMetalKind::Refold { bends: None }, NativeOptions::new())
+                };
+                Ok((
+                    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                        kind,
+                        allowance: None,
+                        native_options,
+                        source_settings: NativeOptions::new(),
+                    })),
+                    true,
+                ))
+            },
+        );
     }
 }
 
