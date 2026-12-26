@@ -309,6 +309,23 @@ impl<'a> Decoded<'a> {
         })
     }
 
+    /// The one value of the scalars that the feature `feature` holds under `name`, without a text
+    /// that shows it.
+    fn stored_dimension(&self, feature: &str, name: &str) -> Option<Typed> {
+        let scalars = self.named.get(&(feature, name))?;
+        let stated = scalars.iter().map(|scalar| scalar.stated?.parameter());
+        let stated = stated.collect::<Option<Vec<_>>>()?;
+        let stated = crate::sole::unanimous_by(stated, |own, other| same_parameter(*own, *other))?;
+        let (kind, value) = typed(stated)?;
+        let from_lane = |scalar: &NamedScalar| matches!(scalar.stated, Some(Statement::Assumed(_)));
+        Some(Typed {
+            kind,
+            value: Some(value),
+            assumed: scalars.iter().all(from_lane),
+            by_scalar: true,
+        })
+    }
+
     fn unclassed(
         &self,
         feature: &str,
@@ -1499,12 +1516,44 @@ fn with_bare_number(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading
     turns.flatten().unwrap_or(reading)
 }
 
+fn read(
+    entry: &Entry<'_>,
+    names: &ParameterNames,
+    readings: &Readings<'_>,
+    places: Option<u32>,
+) -> Reading {
+    let mut reading = read_text(entry, names, readings, places);
+    if entry.text.is_empty() && entry.owner.is_some() && !entry.added {
+        textless(entry, readings, &mut reading);
+    }
+    reading
+}
+
+/// Gives a dimension for which the history shows no text the value that its feature stores.
+fn textless(entry: &Entry<'_>, readings: &Readings<'_>, reading: &mut Reading) {
+    let stored = readings
+        .decoded
+        .stored_dimension(&entry.feature.id, entry.name.as_str());
+    let literal = stored.as_ref().and_then(|typed| {
+        let value = typed.value.as_ref()?;
+        stored_literal(&typed.kind, value, readings.length_unit)
+    });
+    if let (Some(typed), Some(literal)) = (stored, literal) {
+        reading.kind = typed.kind;
+        reading.expression = Expression::Neutral(Neutral(literal));
+        reading.value = typed.value;
+        reading.origin = Origin::Records;
+        reading.assumed = typed.assumed;
+        reading.unvalued = None;
+    }
+}
+
 /// The reading of `entry`. Keywords shows a length rounded to the document's
 /// length precision `places`, the number of decimal places its units table
 /// states (`docs/formats/sldprt.md`). A dimension in `readings.confirmed`
 /// takes its stored length where its display is that length at `places`;
 /// `None` leaves every dimension unrounded.
-fn read(
+fn read_text(
     entry: &Entry<'_>,
     names: &ParameterNames,
     readings: &Readings<'_>,
