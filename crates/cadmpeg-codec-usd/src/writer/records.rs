@@ -117,11 +117,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
-    let length = dot(a, a).sqrt();
-    (length.is_finite() && length > 0.0).then(|| a.map(|value| value / length))
-}
-
 fn reference(axis: UnitVector3) -> [f64; 3] {
     raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
 }
@@ -141,7 +136,7 @@ fn transform_point(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
 
 fn transform_direction(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
     let vector = transform.apply_vector(Vector3::new(value[0], value[1], value[2]))?;
-    unit([vector.get().x, vector.get().y, vector.get().z])
+    Some(raw(UnitVector3::normalized(vector.get())?.as_raw()))
 }
 
 fn place_frame(transform: &Transform, frame: &Frame) -> Option<Frame> {
