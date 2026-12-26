@@ -212,7 +212,7 @@ pub(crate) fn resolve_ids<'a, T: Copy>(
     arena: &str,
     entry_count: u64,
     records: impl Iterator<Item = (&'a str, T)>,
-    all_ids: impl Iterator<Item = &'a str> + Clone,
+    all_ids: &(impl Iterator<Item = &'a str> + Clone),
 ) -> Vec<Result<T, String>> {
     let (candidates, records): (Vec<Candidate>, Vec<T>) = records
         .map(|(id, record)| (Candidate::id(id), record))

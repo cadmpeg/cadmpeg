@@ -328,7 +328,7 @@ impl CadirDocument {
             &arena.target.dotted(),
             cadmpeg_core::decode::u64_from_index(arena.records.len()),
             indexed.clone(),
-            indexed.map(|(id, _)| id),
+            &indexed.map(|(id, _)| id),
         ) {
             match resolved {
                 Ok(record) => records.push(record),

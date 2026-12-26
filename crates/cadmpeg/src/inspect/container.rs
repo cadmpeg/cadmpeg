@@ -48,7 +48,7 @@ pub(in crate::inspect) enum Listing {
 
 /// One opened container.
 pub(super) enum Container<'a> {
-    Cfb(CompoundSnapshot<'a>),
+    Cfb(Box<CompoundSnapshot<'a>>),
     Zip(ArchiveSnapshot<'a>),
 }
 
@@ -65,7 +65,7 @@ pub(super) fn open<'a>(
 ) -> Result<Container<'a>> {
     match kind {
         ContainerKind::Cfb => CompoundSnapshot::new(ctx, root)
-            .map(Container::Cfb)
+            .map(|snapshot| Container::Cfb(Box::new(snapshot)))
             .context("reading the CFB directory"),
         ContainerKind::Zip => ArchiveSnapshot::new(ctx, root)
             .map(Container::Zip)

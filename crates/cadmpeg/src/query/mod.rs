@@ -321,7 +321,7 @@ pub(crate) struct CadirQueryArgs {
 
 enum Artifact {
     Report(Box<ReportProbe>),
-    Cadir(CadirProbe),
+    Cadir(Box<CadirProbe>),
     Sidecar(SidecarProbe),
 }
 
@@ -973,7 +973,9 @@ fn load_artifact(
 ) -> Result<Artifact, crate::application::refusal::ApplicationError> {
     match load::load_query_input(inputs, &args.file, &args.decode)? {
         load::QueryInput::Json(bytes) => detect(&bytes, &args.file),
-        load::QueryInput::Native(document) => CadirProbe::of(&document).map(Artifact::Cadir),
+        load::QueryInput::Native(document) => {
+            CadirProbe::of(&document).map(|cadir| Artifact::Cadir(Box::new(cadir)))
+        }
     }
     .map_err(crate::application::refusal::ApplicationError::from)
 }
@@ -1154,7 +1156,7 @@ fn parse_artifact<'de>(
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => parse_json(json)
-            .map(Artifact::Cadir)
+            .map(|cadir| Artifact::Cadir(Box::new(cadir)))
             .with_context(|| format!("parsing the CADIR document {path}")),
         ArtifactKind::Sidecar => parse_json(json)
             .map(Artifact::Sidecar)

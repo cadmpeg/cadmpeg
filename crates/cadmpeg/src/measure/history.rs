@@ -39,8 +39,7 @@ pub(super) struct MeasuredState {
     /// The timeline position of an evaluated state, as `query history`
     /// prints it; `None` for a configuration and for a tool evaluation.
     position: Option<String>,
-    #[serde(serialize_with = "serialize_status")]
-    status: Option<EvaluationStatus>,
+    status: StateStatus,
     /// The body counts of the document as loaded and of the installed
     /// state, where the state holds fewer bodies.
     #[serde(skip)]
@@ -57,7 +56,7 @@ impl MeasuredState {
             "state: {} {}{at} ({})",
             self.kind.as_str(),
             self.id,
-            status_name(self.status)
+            self.status.as_str()
         )
     }
 
@@ -72,13 +71,13 @@ impl MeasuredState {
     }
 
     pub(super) fn warning(&self) -> Option<String> {
-        if self.status == Some(EvaluationStatus::Current) {
+        if self.status == StateStatus::CURRENT {
             return None;
         }
         Some(format!(
             "warning: measured state {} has status {}; geometry may not reflect the selected state",
             self.id,
-            status_name(self.status)
+            self.status.as_str()
         ))
     }
 }
@@ -104,16 +103,22 @@ impl Serialize for StateKind {
     }
 }
 
-/// The name of a status, `none` where the scope holds no state.
-fn status_name(status: Option<EvaluationStatus>) -> &'static str {
-    status.map_or("none", EvaluationStatus::as_str)
+/// The status of the measured state, `none` where the scope holds no state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StateStatus(Option<EvaluationStatus>);
+
+impl StateStatus {
+    const CURRENT: Self = Self(Some(EvaluationStatus::Current));
+
+    fn as_str(self) -> &'static str {
+        self.0.map_or("none", EvaluationStatus::as_str)
+    }
 }
 
-fn serialize_status<S: serde::Serializer>(
-    status: &Option<EvaluationStatus>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(status_name(*status))
+impl Serialize for StateStatus {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
 }
 
 pub(super) fn select(
@@ -137,7 +142,7 @@ pub(super) fn select(
         None
     };
     if let Some(state) = &state {
-        if history.reject_stale && state.status != Some(EvaluationStatus::Current) {
+        if history.reject_stale && state.status != StateStatus::CURRENT {
             return Err(reject_selected(loaded, state));
         }
     }
@@ -172,7 +177,7 @@ fn evaluation_state(
             chosen.id.clone(),
             chosen.scope.clone(),
             chosen.configuration.clone(),
-            Some(chosen.status),
+            StateStatus(Some(chosen.status)),
             position,
         )
     };
@@ -498,7 +503,7 @@ fn measured_configuration(
         id: config.as_str().to_owned(),
         scope: scope.as_str().to_owned(),
         position: None,
-        status,
+        status: StateStatus(status),
         dropped: None,
     }
 }
@@ -541,7 +546,7 @@ fn reject_selected(loaded: &LoadedDocument, state: &MeasuredState) -> Applicatio
     let message = format!(
         "the measured state {} has status {}",
         state.id,
-        status_name(state.status)
+        state.status.as_str()
     );
     stale_refusal(loaded, message)
 }

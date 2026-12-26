@@ -469,7 +469,7 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<SelectOutcome> {
                 &requested,
                 entry_count,
                 matched.iter().map(|(id, raw)| (id.as_str(), *raw)),
-                all_ids.iter().map(String::as_str),
+                &all_ids.iter().map(String::as_str),
             );
             let (values, errors) =
                 read_matches(requests, resolved, &requested, &args.where_clauses)?;
