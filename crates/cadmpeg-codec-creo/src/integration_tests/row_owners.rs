@@ -51,3 +51,65 @@ fn scanning_infers_single_root_owners_without_charging_transfer_assumptions() {
     assert_eq!(stated.framing.solid_geometry_root, None);
     assert!(stated.surfaces.row_owners.is_empty());
 }
+
+#[test]
+fn stated_positional_owners_take_precedence_over_the_assumptions() {
+    let geomlists = b"\xe0\x01frst_geom_ptr\0\x0a\xe0\x01first_quilt_ptr\0\x46".to_vec();
+    let geometry = b"\xe0\x00srf_array\0\xf8\x02\
+\xe3\x0a\x22\x04\x01\x00\x00\xe3\x02\xe1\x63\x62\
+\xe3\x14\x22\x05\x01\x00\x00\xe3\x02\xe1\xf6\xf6\
+\xe0\x00qlt_array\0\xf3\xf8\x01\xf7\x33\xfb\xe3\
+\xe0\x01quilt_id\0\x46\xe0\x01data_type\0\x39\
+\xe0\x01feat_id\0\x05\xe0\x01first_geom_ptr\0\x14\
+\xe0\x01used_by_feat_id\0\xf6\xe0\x01next_quilt_ptr\0\x00"
+        .to_vec();
+    let scan = crate::container::scan_bytes_ok(build_prt(
+        "test",
+        &[("Geomlists", geomlists), ("ND:0:VisibGeom:0", geometry)],
+    ));
+    assert_eq!(scan.framing.solid_geometry_root, None);
+    assert_eq!(
+        scan.surfaces
+            .row_owners
+            .iter()
+            .map(|row| (row.surface_id, row.owner))
+            .collect::<Vec<_>>(),
+        [(10, SurfaceOwner::Body(99)), (20, SurfaceOwner::Unowned)]
+    );
+}
+
+#[test]
+fn a_quilt_list_reads_its_active_datum_links_from_the_file() {
+    let geomlists = b"\xe0\x01frst_geom_ptr\0\x0a\xe0\x01first_quilt_ptr\0\x46".to_vec();
+    let geometry = b"\xe0\x00srf_array\0\xf8\x03\
+\xe3\x0a\x22\x04\x01\x00\x00\xe3\x02\xe1\
+\xe3\x14\x22\x05\x01\x00\x6f\xe3\x02\xe1\
+\xe3\x6d\x22\x05\x01\x00\x00\xe3\x02\xe1\
+\xe0\x00qlt_array\0\xf3\xf8\x01\xf7\x33\xfb\xe3\
+\xe0\x01quilt_id\0\x46\xe0\x01data_type\0\x39\
+\xe0\x01feat_id\0\x05\xe0\x01first_geom_ptr\0\x14\
+\xe0\x01used_by_feat_id\0\xf6\xe0\x01next_quilt_ptr\0\x00"
+        .to_vec();
+    let datums = b"\xe0\x00srf_array\0\xf8\x01\xe3\x6f\x22\x05\x01\x01\x6d\xe3\x02\xe1".to_vec();
+    let scan = crate::container::scan_bytes_ok(build_prt(
+        "test",
+        &[
+            ("Geomlists", geomlists),
+            ("ActDatums", datums),
+            ("ND:0:VisibGeom:0", geometry),
+        ],
+    ));
+    assert_eq!(scan.surfaces.quilt_geometry_ids, [20, 109].into());
+    assert_eq!(
+        scan.surfaces
+            .row_owners
+            .iter()
+            .map(|row| (row.surface_id, row.owner))
+            .collect::<Vec<_>>(),
+        [
+            (10, SurfaceOwner::Body(10)),
+            (20, SurfaceOwner::Quilt(70)),
+            (109, SurfaceOwner::Quilt(70)),
+        ]
+    );
+}

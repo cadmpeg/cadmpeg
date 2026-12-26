@@ -778,14 +778,17 @@ identities to zero must contain the declared number of records.
 
 The ND single-root layout stores `Geomlists.frst_geom_ptr` in place of
 `n_bodies` and omits the surface-row owner fields. A positive root names its
-one solid. With a nonzero `first_quilt_ptr`, complete counted surface frames,
-unique surface identities, and a complete quilt-record walk, the following
-owner assumptions apply:
+one solid. With a nonzero `first_quilt_ptr`, a complete quilt-record walk, and
+no stated row owner, the following owner assumptions apply. Every `srf_array`
+label must open a counted frame whose count equals its rows, and each surface
+identity must be unique:
 
 - An unused quilt owns the visible rows reached through its `first_geom_ptr`
-  and `next_geom_ptr` links. A used quilt with the solid's root leaves those
-  rows with the solid. A repeated claim or a quilt claim on the solid root
-  prevents these assumptions.
+  and `next_geom_ptr` links. A link can pass through a unique `ActDatums` row
+  with a further link; that row joins the list parts and is not a member.
+  A datum row without a further link leaves the list incomplete. A used quilt with the solid's root leaves those
+  rows with the solid. A repeated claim, a repeated datum link, or a quilt
+  list that reaches the solid root prevents these assumptions.
 - A boundary-`00` row outside the unused quilt lists belongs to the solid.
   This assumption also covers rows past an unread target of the solid chain.
 - A boundary-`01` row belongs to its listed quilt. When a quilt surface list
@@ -797,7 +800,7 @@ owner assumptions apply:
 An unresolved row keeps its owner unread. These assumptions apply only when
 the solid root has one visible boundary-`00` row, every used quilt names that
 root, and every unused quilt has a positive surface root. The stored
-`n_bodies` and row owner fields take precedence. Each transferred face that
+`n_bodies` and row owner fields, named or positional, take precedence. Each transferred face that
 uses an assumed owner receives `topology.row-owners-inferred`; the note names
 the source row and its byte offset. Each excluded quilt or unowned face
 receives that note at topology transfer. Parsing alone charges no assumption.

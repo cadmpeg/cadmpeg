@@ -3106,6 +3106,21 @@ pub(crate) fn counted_row_bounds(payload: &[u8]) -> Vec<(SurfaceRow, usize)> {
     result
 }
 
+/// Whether every `srf_array` label opens a counted frame whose count equals
+/// its uniquely identified rows. A repeated identity in any frame fails.
+pub(crate) fn every_row_frame_is_complete(payload: &[u8]) -> bool {
+    let labels = cadmpeg_core::bytes::find_iter(payload, b"srf_array\0").count();
+    let frames = surface_array_frames(payload).collect::<Vec<_>>();
+    let rows = rows(payload);
+    frames.len() == labels
+        && frames.iter().all(|frame| {
+            rows.iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count()
+                == frame.count
+        })
+}
+
 pub(crate) fn complete_surface_array_bounds(payload: &[u8]) -> Vec<(usize, usize)> {
     complete_surface_array_bounds_for_rows(payload, &rows(payload))
 }

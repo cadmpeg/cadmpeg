@@ -3008,7 +3008,7 @@ pub(crate) fn scan_bytes<'a>(
             }
         }
     }
-    let inferred = if matches!(layout, Layout::Nd) {
+    let inferred = if matches!(layout, Layout::Nd) && surface_row_owners.is_empty() {
         sections
             .iter()
             .find(|section| section.section.name() == "Geomlists")
@@ -3017,7 +3017,12 @@ pub(crate) fn scan_bytes<'a>(
                     .iter()
                     .map(|section| section.region)
                     .collect();
-                surface::owners::unstated::infer(geomlists.region, &payloads, &surface_rows)
+                surface::owners::unstated::infer(
+                    geomlists.region,
+                    &payloads,
+                    &surface_rows,
+                    &active_datum_rows,
+                )
             })
     } else {
         None

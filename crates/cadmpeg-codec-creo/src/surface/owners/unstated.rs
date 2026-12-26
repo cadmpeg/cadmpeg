@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::unique_index;
+
 use super::{list_id_value, named_compact_value, SurfaceOwner, SurfaceRowOwner};
 use crate::psb::{self, token};
 use crate::surface::{BoundaryType, SurfaceRow};
@@ -130,6 +132,7 @@ pub(crate) fn infer(
     geomlists: &[u8],
     payloads: &[&[u8]],
     rows: &[SurfaceRow],
+    active_datum_rows: &[SurfaceRow],
 ) -> Option<InferredOwners> {
     cadmpeg_core::bytes::find(geomlists, b"n_bodies\0")
         .is_none()
@@ -143,6 +146,7 @@ pub(crate) fn infer(
         cadmpeg_core::bytes::find(payload, b"list_id\0")
             .is_none()
             .then_some(())?;
+        crate::surface::every_row_frame_is_complete(payload).then_some(())?;
         framed_count =
             framed_count.checked_add(crate::surface::counted_row_bounds(payload).len())?;
     }
@@ -152,6 +156,8 @@ pub(crate) fn infer(
         by_id.insert(row.id, row).is_none().then_some(())?;
     }
     (by_id.get(&root)?.boundary_type == BoundaryType::Code00).then_some(())?;
+    let datums = unique_index(active_datum_rows.iter().map(|row| (row.id, row)));
+    let mut bridges = BTreeSet::new();
     let mut quilt_of = BTreeMap::new();
     let mut open_features = BTreeMap::new();
     for quilt in quilt_records(payloads, head)? {
@@ -162,15 +168,27 @@ pub(crate) fn infer(
         (quilt.root != 0).then_some(())?;
         let mut next = quilt.root;
         while next != 0 {
-            let Some(row) = by_id.get(&next) else {
+            (next != root).then_some(())?;
+            if let Some(row) = by_id.get(&next) {
+                quilt_of.insert(next, quilt.id).is_none().then_some(())?;
+                next = row.next_surface;
+                continue;
+            }
+            // A datum row links two parts of a list. It cannot end the list.
+            let bridge = datums
+                .get(&next)
+                .copied()
+                .flatten()
+                .filter(|row| row.next_surface != 0);
+            let Some(bridge) = bridge else {
                 open_features
                     .entry(quilt.feature)
                     .and_modify(|entry| *entry = None)
                     .or_insert(Some(quilt.id));
                 break;
             };
-            (next != root && quilt_of.insert(next, quilt.id).is_none()).then_some(())?;
-            next = row.next_surface;
+            bridges.insert(next).then_some(())?;
+            next = bridge.next_surface;
         }
     }
     let mut owners = Vec::new();

@@ -45,7 +45,7 @@ fn quilts(first_root: u8, used: u8, second_root: u8, second_feature: u8) -> Vec<
 }
 
 fn owners(bytes: &[u8]) -> Option<Vec<(u32, SurfaceOwner)>> {
-    infer(&geomlists(), &[bytes], &rows(bytes)).map(|owners| {
+    infer(&geomlists(), &[bytes], &rows(bytes), &[]).map(|owners| {
         owners
             .rows
             .into_iter()
@@ -78,7 +78,7 @@ fn single_root_layout_separates_solid_quilt_and_construction_rows() {
             (42, SurfaceOwner::Unowned),
         ])
     );
-    let found = infer(&geomlists(), &[&bytes], &rows(&bytes)).expect("single root");
+    let found = infer(&geomlists(), &[&bytes], &rows(&bytes), &[]).expect("single root");
     assert_eq!(found.solid_root, 10);
     assert!(found.rows.iter().all(|owner| rows(&bytes)
         .iter()
@@ -86,10 +86,10 @@ fn single_root_layout_separates_solid_quilt_and_construction_rows() {
     let mut absent_root = geomlists();
     let root_at = b"\xe0\x01frst_geom_ptr\0".len();
     *absent_root.get_mut(root_at).expect("root") = 0;
-    assert!(infer(&absent_root, &[&bytes], &rows(&bytes)).is_none());
+    assert!(infer(&absent_root, &[&bytes], &rows(&bytes), &[]).is_none());
     let mut stated = geomlists();
     stated.extend_from_slice(b"\xe0\x01n_bodies\0\x02");
-    assert!(infer(&stated, &[&bytes], &rows(&bytes)).is_none());
+    assert!(infer(&stated, &[&bytes], &rows(&bytes), &[]).is_none());
     bytes.extend_from_slice(b"\xe0\x01list_id\0\x46");
     assert_eq!(owners(&bytes), None);
 }
@@ -171,4 +171,91 @@ fn an_open_quilt_list_requires_one_feature_match_for_boundary_one() {
     let mut conflicting = surfaces(&[(10, 4, 0, 0), (20, 5, 0xf6, 0)]);
     conflicting.extend(quilts(20, 0xf6, 29, 6));
     assert_eq!(owners(&conflicting), None);
+}
+
+#[test]
+fn a_quilt_list_continues_across_active_datum_rows() {
+    let mut bytes = surfaces(&[
+        (10, 4, 0, 0),
+        (20, 5, 0, 111),
+        (109, 5, 0, 0),
+        (30, 5, 1, 0),
+    ]);
+    bytes.extend(quilts(20, 0xf6, 109, 6));
+    let listed = |datum_next: u8| {
+        let datums = rows(&surfaces(&[(111, 5, 1, datum_next)]));
+        assert_eq!(datums.len(), 1);
+        infer(&geomlists(), &[&bytes], &rows(&bytes), &datums).map(|owners| {
+            owners
+                .rows
+                .into_iter()
+                .map(|row| (row.surface_id, row.owner))
+                .collect::<Vec<_>>()
+        })
+    };
+    // The second quilt names row 109 too, so a complete bridge is a repeated claim.
+    assert_eq!(listed(109), None);
+    // A bridge to the solid root contradicts the solid.
+    assert_eq!(listed(10), None);
+    // A bridge to itself is a cycle.
+    assert_eq!(listed(111), None);
+    // A datum row that ends the list leaves it open.
+    assert_eq!(
+        listed(0),
+        Some(vec![
+            (10, SurfaceOwner::Body(10)),
+            (20, SurfaceOwner::Quilt(70)),
+            (109, SurfaceOwner::Quilt(71)),
+            (30, SurfaceOwner::Quilt(70)),
+        ])
+    );
+
+    let mut bytes = surfaces(&[
+        (10, 4, 0, 0),
+        (20, 5, 0, 111),
+        (109, 5, 0, 0),
+        (30, 5, 1, 0),
+    ]);
+    bytes.extend(quilts(20, 0xf6, 29, 6));
+    let datums = rows(&surfaces(&[(111, 5, 1, 109)]));
+    let found = infer(&geomlists(), &[&bytes], &rows(&bytes), &datums).expect("bridged quilt");
+    assert_eq!(
+        found
+            .rows
+            .iter()
+            .map(|row| (row.surface_id, row.owner))
+            .collect::<Vec<_>>(),
+        [
+            (10, SurfaceOwner::Body(10)),
+            (20, SurfaceOwner::Quilt(70)),
+            (109, SurfaceOwner::Quilt(70)),
+        ]
+    );
+}
+
+#[test]
+fn every_surface_frame_must_be_complete_with_unique_rows() {
+    let complete = {
+        let mut bytes = surfaces(&[(10, 4, 0, 0), (20, 5, 0, 0)]);
+        bytes.extend(quilts(20, 0xf6, 29, 6));
+        bytes
+    };
+    assert!(owners(&complete).is_some());
+    let with_second = |frame: &[u8]| {
+        let mut bytes = complete.clone();
+        bytes.extend_from_slice(frame);
+        owners(&bytes)
+    };
+    assert!(with_second(&surfaces(&[(30, 6, 1, 0)])).is_some());
+    // A row that does not parse, a repeated identity, and an uncounted header.
+    let mut unread = surfaces(&[(30, 6, 1, 0)]);
+    let family = b"\xe0\x00srf_array\0\xf8\x01\xe3\x1e".len();
+    *unread.get_mut(family).expect("family byte") = 0x2b;
+    assert!(rows(&unread).is_empty());
+    assert_eq!(with_second(&unread), None);
+    assert_eq!(
+        with_second(&surfaces(&[(31, 6, 1, 0), (31, 6, 1, 0)])),
+        None
+    );
+    assert_eq!(with_second(b"\xe0\x00srf_array\0\xe1"), None);
 }
