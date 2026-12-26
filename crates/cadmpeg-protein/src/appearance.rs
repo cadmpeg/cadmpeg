@@ -85,10 +85,12 @@ pub fn appearance_catalog<'r, K>(
                 .then_with(|| left.asset_guid.cmp(&right.asset_guid))
         });
         let mut base_color = base_color_property(record).and_then(|id| color(record, id));
-        match opacity(record) {
+        match transparency(record) {
             Ok(None) => {}
-            Ok(Some(opacity)) => {
-                base_color = base_color.and_then(|color| color.with_alpha(opacity));
+            Ok(Some(transparency)) => {
+                base_color = base_color
+                    .and_then(|color| color.with_alpha(transparency))
+                    .map(Color::invert_alpha);
             }
             Err(InvalidTransparency) if base_color.is_some() => {
                 catalog.invalid_transparencies.push(record.guid.clone());
@@ -154,7 +156,7 @@ fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
 
 struct InvalidTransparency;
 
-fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
+fn transparency(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
     if record.schema != "GenericSchema" {
         return Ok(None);
     }
@@ -166,7 +168,7 @@ fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
         .and_then(PropertyValue::float_value)
         .map(FiniteReal::get)
         .filter(|transparency| (0.0..=1.0).contains(transparency))
-        .map(|transparency| Some(1.0 - transparency))
+        .map(Some)
         .ok_or(InvalidTransparency)
 }
 
@@ -312,7 +314,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
         real_world_scale_y: distances[3],
-        coordinates: None,
+        ..TextureMap2d::default()
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {

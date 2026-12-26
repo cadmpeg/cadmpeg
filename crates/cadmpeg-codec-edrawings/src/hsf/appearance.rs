@@ -715,14 +715,10 @@ fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> Res
         || layer_transmission(layers.sub, layers.sub_xml, false).is_some()
         || layer_transmission(layers.body, layers.body_xml, false).is_some();
 
-    let opacity = (1.0 - scope_transmission.unwrap_or(0.0)).clamp(0.0, 1.0);
     let base_color = rgb.and_then(|[r, g, b]| {
-        Color::new(
-            r.clamp(0.0, 1.0),
-            g.clamp(0.0, 1.0),
-            b.clamp(0.0, 1.0),
-            opacity,
-        )
+        let [r, g, b, transmission] =
+            [r, g, b, scope_transmission.unwrap_or(0.0)].map(|part| part.clamp(0.0, 1.0));
+        Color::new(r, g, b, transmission).map(Color::invert_alpha)
     });
 
     let mut properties = BTreeMap::new();
@@ -1605,20 +1601,8 @@ fn build_texture_mapping(
     notes: &mut BTreeMap<String, usize>,
 ) -> TextureMap2d {
     let mut mapping = TextureMap2d {
-        map_channel: None,
-        uvw_source: None,
-        u_offset: None,
-        v_offset: None,
-        u_scale: None,
-        v_scale: None,
-        rotation: None,
-        repeat_u: None,
-        repeat_v: None,
-        real_world_offset_x: None,
-        real_world_offset_y: None,
-        real_world_scale_x: None,
-        real_world_scale_y: None,
         coordinates: Some(cadmpeg_core::nonblank_const!("uv")),
+        ..TextureMap2d::default()
     };
     if let Some(m) = matrix {
         let [r0, r1, r2, r3, r4, r5, r6, r7, _, tx, ty, _] = m.map(f64::from);
