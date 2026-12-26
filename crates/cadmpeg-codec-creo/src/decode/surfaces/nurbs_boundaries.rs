@@ -14,8 +14,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::quadratic::{real_roots, Coefficient};
+use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
 
 const EPS_CUBIC_PARAM: f64 = 1.0e-11;

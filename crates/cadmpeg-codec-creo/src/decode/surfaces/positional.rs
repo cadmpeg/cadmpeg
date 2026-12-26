@@ -22,9 +22,9 @@ use super::super::feature_history::round::{
 };
 use super::super::native::annotate;
 use super::super::sweep::nurbs::{extruded_nurbs_surface, placed_tabulated_cylinder_directrix};
-use super::super::uniqueness::{exactly_one, UniqueById};
 use crate::decode::sketch_transfer::recipe::FeatureSchemaClasses;
 use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::uniqueness::{exactly_one, UniqueById};
 
 use super::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 
