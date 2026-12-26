@@ -126,7 +126,7 @@ pub(crate) fn measure(
             print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
         }
         if command.history.needs_design() {
-            require_design(&loaded, command.path)?;
+            require_depth(&loaded, command.path, DecodeDepth::Design)?;
         }
         let selected =
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
@@ -232,42 +232,24 @@ impl Session<'_> {
     }
 }
 
-fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().model {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Geometry,
-        DecodeDepth::Container,
-    ))
-}
-
-pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().design {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Design,
-        loaded.ir.scope().depth(),
-    ))
-}
-
-fn insufficient_depth(
+/// Refuses a document that does not hold a decode of `needed` depth.
+pub(crate) fn require_depth(
     loaded: &LoadedDocument,
     path: &Path,
     needed: DecodeDepth,
-    recorded: DecodeDepth,
-) -> ApplicationError {
-    ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
-        input: Some(path.display().to_string()),
-        depth: DepthReport { needed, recorded },
-        decode_report: loaded.reported_decode().cloned(),
-    })
-    .with_load(loaded)
+) -> Result<(), ApplicationError> {
+    let recorded = loaded.ir.scope().depth();
+    if recorded >= needed {
+        return Ok(());
+    }
+    Err(
+        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            input: Some(path.display().to_string()),
+            depth: DepthReport { needed, recorded },
+            decode_report: loaded.reported_decode().cloned(),
+        })
+        .with_load(loaded),
+    )
 }
 
 fn run(

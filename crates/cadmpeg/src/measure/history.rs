@@ -26,7 +26,9 @@ use serde::Serialize;
 use super::HistoryArgs;
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
-use crate::design_projection::{select_configuration, select_evaluation, select_scope};
+use crate::design_projection::{
+    position_text, select_configuration, select_evaluation, select_scope,
+};
 
 /// The state `measure` reports under `measure.state`.
 #[derive(Debug, Serialize)]
@@ -37,7 +39,8 @@ pub(super) struct MeasuredState {
     /// The timeline position of an evaluated state, as `query history`
     /// prints it; `None` for a configuration and for a tool evaluation.
     position: Option<String>,
-    status: StateStatus,
+    #[serde(serialize_with = "serialize_status")]
+    status: Option<EvaluationStatus>,
     /// The body counts of the document as loaded and of the installed
     /// state, where the state holds fewer bodies.
     #[serde(skip)]
@@ -54,7 +57,7 @@ impl MeasuredState {
             "state: {} {}{at} ({})",
             self.kind.as_str(),
             self.id,
-            self.status.as_str()
+            status_name(self.status)
         )
     }
 
@@ -69,13 +72,13 @@ impl MeasuredState {
     }
 
     pub(super) fn warning(&self) -> Option<String> {
-        if self.status == StateStatus::Current {
+        if self.status == Some(EvaluationStatus::Current) {
             return None;
         }
         Some(format!(
             "warning: measured state {} has status {}; geometry may not reflect the selected state",
             self.id,
-            self.status.as_str()
+            status_name(self.status)
         ))
     }
 }
@@ -101,37 +104,16 @@ impl Serialize for StateKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StateStatus {
-    Current,
-    Stale,
-    Failed,
-    None,
+/// The name of a status, `none` where the scope holds no state.
+fn status_name(status: Option<EvaluationStatus>) -> &'static str {
+    status.map_or("none", EvaluationStatus::as_str)
 }
 
-impl StateStatus {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Stale => "stale",
-            Self::Failed => "failed",
-            Self::None => "none",
-        }
-    }
-
-    const fn from_evaluation(status: EvaluationStatus) -> Self {
-        match status {
-            EvaluationStatus::Current => Self::Current,
-            EvaluationStatus::Stale => Self::Stale,
-            EvaluationStatus::Failed => Self::Failed,
-        }
-    }
-}
-
-impl Serialize for StateStatus {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
+fn serialize_status<S: serde::Serializer>(
+    status: &Option<EvaluationStatus>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(status_name(*status))
 }
 
 pub(super) fn select(
@@ -155,7 +137,7 @@ pub(super) fn select(
         None
     };
     if let Some(state) = &state {
-        if history.reject_stale && state.status != StateStatus::Current {
+        if history.reject_stale && state.status != Some(EvaluationStatus::Current) {
             return Err(reject_selected(loaded, state));
         }
     }
@@ -172,7 +154,7 @@ pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
             "warning: the current state of {} has status {}; the measured geometry may not \
              reflect the design; pass --reject-stale to refuse it",
             scope.definition,
-            StateStatus::from_evaluation(current.status).as_str()
+            current.status.as_str()
         ))
     })
 }
@@ -193,7 +175,7 @@ fn evaluation_state(
             chosen.id.clone(),
             chosen.scope.clone(),
             chosen.configuration.clone(),
-            StateStatus::from_evaluation(chosen.status),
+            Some(chosen.status),
             position,
         )
     };
@@ -225,14 +207,6 @@ fn evaluation_state(
     })
 }
 
-fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(Member::Feature(id)) => format!("after:{}", id.as_str()),
-        Position::After(Member::Container(id)) => format!("after:{}", id.as_str()),
-    }
-}
-
 struct ScopeView {
     already_active: bool,
     current_empty: bool,
@@ -240,7 +214,7 @@ struct ScopeView {
 }
 
 struct InstalledFallback {
-    status: StateStatus,
+    status: EvaluationStatus,
     poses: BTreeMap<OccurrencePath, Transform>,
 }
 
@@ -281,9 +255,14 @@ fn configuration_state(
     }
     loaded.ir.finalize();
     let status = match &fallback {
-        Some(fallback) => fallback.status,
-        None if view.current_empty => StateStatus::None,
-        None => aggregate(&current_statuses(&loaded.ir, &scope)?),
+        Some(fallback) => Some(fallback.status),
+        None if view.current_empty => None,
+        None => scope_record(&loaded.ir, &scope)?
+            .current
+            .iter()
+            .map(|current| current.status)
+            .max()
+            .or(Some(EvaluationStatus::Current)),
     };
     Ok(measured_configuration(&config, &scope, status))
 }
@@ -429,12 +408,7 @@ fn install_terminal_fallback(
                 && evaluation.of == Evaluated::State(terminal.clone())
                 && evaluation.content.is_some()
         })
-        .map(|evaluation| {
-            (
-                evaluation.id.clone(),
-                StateStatus::from_evaluation(evaluation.status),
-            )
-        });
+        .map(|evaluation| (evaluation.id.clone(), evaluation.status));
     let Some((id, status)) = matching else {
         return Ok(None);
     };
@@ -495,7 +469,7 @@ fn install_stored_fallback(
     let stored = stored_states(&loaded.ir, scope, config);
     let (id, status) = match stored.as_slice() {
         [] => return Ok(None),
-        [(id, status)] => (id, StateStatus::from_evaluation(*status)),
+        [(id, status)] => (id, *status),
         stored => {
             let listed = stored
                 .iter()
@@ -520,7 +494,7 @@ fn install_stored_fallback(
 fn measured_configuration(
     config: &ConfigurationId,
     scope: &ProductDefinitionId,
-    status: StateStatus,
+    status: Option<EvaluationStatus>,
 ) -> MeasuredState {
     MeasuredState {
         kind: StateKind::Configuration,
@@ -530,17 +504,6 @@ fn measured_configuration(
         status,
         dropped: None,
     }
-}
-
-fn current_statuses(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-) -> Result<Vec<EvaluationStatus>, ApplicationError> {
-    Ok(scope_record(ir, scope)?
-        .current
-        .iter()
-        .map(|current| current.status)
-        .collect())
 }
 
 fn stored_states(
@@ -561,25 +524,14 @@ fn stored_states(
         .collect()
 }
 
-fn aggregate(statuses: &[EvaluationStatus]) -> StateStatus {
-    if statuses.contains(&EvaluationStatus::Failed) {
-        StateStatus::Failed
-    } else if statuses.contains(&EvaluationStatus::Stale) {
-        StateStatus::Stale
-    } else {
-        StateStatus::Current
-    }
-}
-
 fn reject_current(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
     for scope in &loaded.ir.design.scopes {
         for current in &scope.current {
             if current.status != EvaluationStatus::Current {
-                let status = StateStatus::from_evaluation(current.status);
                 let message = format!(
                     "current state of {} has status {}",
                     scope.definition,
-                    status.as_str()
+                    current.status.as_str()
                 );
                 return Err(stale_refusal(loaded, message));
             }
@@ -592,7 +544,7 @@ fn reject_selected(loaded: &LoadedDocument, state: &MeasuredState) -> Applicatio
     let message = format!(
         "the measured state {} has status {}",
         state.id,
-        state.status.as_str()
+        status_name(state.status)
     );
     stale_refusal(loaded, message)
 }

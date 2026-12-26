@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
-use cadmpeg_core::decode::{DecodeDemand, InspectOptions};
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, InspectOptions};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -36,7 +36,7 @@ use crate::design_diff::{combine_verdicts, verdict_name, DesignDiff, DesignRepor
 use crate::edit::EditRequest;
 use crate::loader;
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
-use crate::measure::require_design;
+use crate::measure::require_depth;
 use crate::DecodeArgs;
 use cadmpeg_measure::compare::Verdict;
 use cadmpeg_registry::GeometryFindings;
@@ -804,8 +804,8 @@ pub(crate) fn diff(
             None => None,
         };
         let designed = if design {
-            require_design(&left, a.path)?;
-            require_design(&right, b.path)?;
+            require_depth(&left, a.path, DecodeDepth::Design)?;
+            require_depth(&right, b.path, DecodeDepth::Design)?;
             Some(DesignDiff::compare(&left.ir, &right.ir)?)
         } else {
             None

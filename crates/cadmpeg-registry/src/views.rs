@@ -9,7 +9,7 @@ use crate::disposition::ReadDisposition;
 use crate::registry::{
     canonical_format_name, catalog_of, registries, support, DialectEntry, RegistryLoadError,
 };
-use crate::{Format, InputCatalog};
+use crate::InputCatalog;
 
 /// What `cadmpeg inspect` knows about the dialect it matched.
 ///
@@ -50,15 +50,7 @@ pub struct FormatRow {
     pub extensions: &'static [&'static str],
 }
 
-impl FormatRow {
-    /// Whether this build writes the row's format.
-    pub fn write(&self) -> Result<bool, RegistryLoadError> {
-        Ok(Format::from_name(self.id.as_str())?.is_some())
-    }
-}
-
-/// The readable formats in this build, with their write capability, in catalog
-/// order.
+/// The readable formats in this build, in catalog order.
 #[must_use]
 pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
     inputs

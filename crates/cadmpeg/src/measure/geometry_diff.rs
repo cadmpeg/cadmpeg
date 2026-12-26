@@ -8,6 +8,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::loss::LossTaxonomy;
@@ -21,7 +22,7 @@ use cadmpeg_measure::{Selection, WorkProfile};
 use serde::Serialize;
 
 use super::render::name;
-use super::{input_summary, require_geometry, run, MeasureBody, Session};
+use super::{input_summary, require_depth, run, MeasureBody, Session};
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{ApplicationError, RefusalStage};
 use crate::digits::number;
@@ -83,7 +84,7 @@ impl GeometryDiff {
         };
         let measured =
             |loaded: &LoadedDocument, path: &Path| -> Result<MeasureReport, ApplicationError> {
-                require_geometry(loaded, path)?;
+                require_depth(loaded, path, DecodeDepth::Geometry)?;
                 let transferred = loaded
                     .decode_report()
                     .is_none_or(DecodeReport::geometry_transferred);
