@@ -26,6 +26,9 @@ use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
 
+/// The start of a counted UTF-16 string.
+const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -42,6 +45,13 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
+        // The value of a string parameter is a string, which no dimension holds.
+        if payload
+            .get(value_offset..)
+            .is_some_and(|value| value.starts_with(STRING_MARKER))
+        {
+            continue;
+        }
         let count = count_cell(payload, value_offset).filter(|&cell| {
             !(dimension_class_token(payload, name)
                 .is_some_and(|token| short_classes.contains(&token))
