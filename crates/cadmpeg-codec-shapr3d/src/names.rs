@@ -575,6 +575,8 @@ pub(crate) struct ReplayResult {
     pub(crate) instances_by_partition: BTreeMap<i64, Vec<i64>>,
     pub(crate) deleted_partitions: BTreeSet<i64>,
     pub(crate) removed_imports: BTreeSet<i64>,
+    /// `(partition_id, tag)` instances created by each step that were later consumed or removed.
+    pub(crate) consumed_by_step: BTreeMap<i64, Vec<(i64, i64)>>,
 }
 
 impl ReplayResult {
@@ -1166,6 +1168,21 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
     let mut instances: BTreeMap<i64, BodyInstance> = BTreeMap::new();
     let mut deleted_partitions: BTreeSet<i64> = BTreeSet::new();
     let mut removed_imports: BTreeSet<i64> = BTreeSet::new();
+    let mut first_creator: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut removed_instances: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+    let record_removed =
+        |tag: i64,
+         removed: BodyInstance,
+         first_creator: &BTreeMap<i64, i64>,
+         removed_imports: &mut BTreeSet<i64>,
+         removed_instances: &mut BTreeMap<i64, (i64, i64)>| {
+            if let Some(imp_id) = removed.import_body_id {
+                removed_imports.insert(imp_id);
+            }
+            if let Some(creator) = first_creator.get(&tag).copied().or(removed.created_by_step) {
+                removed_instances.insert(tag, (creator, removed.partition_id));
+            }
+        };
 
     for rec in &calls.records {
         let step_id = rec.key.node_id;
@@ -1182,12 +1199,17 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                     if mark == DELETED_MARK {
                         deleted_partitions.insert(pid);
                         if let Some(removed) = instances.remove(&pid) {
-                            if let Some(imp_id) = removed.import_body_id {
-                                removed_imports.insert(imp_id);
-                            }
+                            record_removed(
+                                pid,
+                                removed,
+                                &first_creator,
+                                &mut removed_imports,
+                                &mut removed_instances,
+                            );
                         }
                     } else {
                         deleted_partitions.remove(&pid);
+                        first_creator.entry(pid).or_insert(step_id);
                         let inst = instances.entry(pid).or_insert_with(|| BodyInstance {
                             tag: pid,
                             partition_id: pid,
@@ -1206,9 +1228,13 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                             if entry.consumed {
                                 deleted_partitions.insert(pid);
                                 if let Some(removed) = instances.remove(&pid) {
-                                    if let Some(imp_id) = removed.import_body_id {
-                                        removed_imports.insert(imp_id);
-                                    }
+                                    record_removed(
+                                        pid,
+                                        removed,
+                                        &first_creator,
+                                        &mut removed_imports,
+                                        &mut removed_instances,
+                                    );
                                 }
                                 continue;
                             }
@@ -1239,6 +1265,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                         .map(|nid| BTreeSet::from([nid]))
                         .unwrap_or_default();
                     deleted_partitions.remove(&created.partition_id);
+                    first_creator.entry(created.tag).or_insert(step_id);
                     instances.insert(
                         created.tag,
                         BodyInstance {
@@ -1291,14 +1318,19 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                     match touch.state {
                         TouchState::UsedUp => {
                             if let Some(removed) = instances.remove(&touch.tag) {
-                                if let Some(imp_id) = removed.import_body_id {
-                                    removed_imports.insert(imp_id);
-                                }
+                                record_removed(
+                                    touch.tag,
+                                    removed,
+                                    &first_creator,
+                                    &mut removed_imports,
+                                    &mut removed_instances,
+                                );
                             }
                             deleted_partitions.insert(touch.partition_id);
                         }
                         TouchState::Changed => {
                             deleted_partitions.remove(&touch.partition_id);
+                            first_creator.entry(touch.tag).or_insert(step_id);
                             let inst = instances.entry(touch.tag).or_insert_with(|| BodyInstance {
                                 tag: touch.tag,
                                 partition_id: touch.partition_id,
@@ -1317,6 +1349,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                         }
                         TouchState::Kept => {
                             deleted_partitions.remove(&touch.partition_id);
+                            first_creator.entry(touch.tag).or_insert(step_id);
                             instances.entry(touch.tag).or_insert_with(|| BodyInstance {
                                 tag: touch.tag,
                                 partition_id: touch.partition_id,
@@ -1344,6 +1377,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                                     )
                                     .map(|nid| BTreeSet::from([nid]))
                                     .unwrap_or_default();
+                                first_creator.entry(*tag).or_insert(step_id);
                                 instances.insert(
                                     *tag,
                                     BodyInstance {
@@ -1370,10 +1404,14 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                         }
                         PlacementOp::Remove { tag } => {
                             if let Some(removed) = instances.remove(tag) {
-                                if let Some(imp_id) = removed.import_body_id {
-                                    removed_imports.insert(imp_id);
-                                }
                                 deleted_partitions.insert(removed.partition_id);
+                                record_removed(
+                                    *tag,
+                                    removed,
+                                    &first_creator,
+                                    &mut removed_imports,
+                                    &mut removed_instances,
+                                );
                             }
                         }
                         PlacementOp::Unresolved => {
@@ -1384,6 +1422,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
 
                 for fork in &rec.forked {
                     deleted_partitions.remove(&fork.new_partition_id);
+                    first_creator.entry(fork.tag).or_insert(step_id);
                     if let Some(inst) = instances.get_mut(&fork.tag) {
                         inst.partition_id = fork.new_partition_id;
                         inst.copied_by = None;
@@ -1412,6 +1451,16 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
         }
     }
 
+    let mut consumed_by_step: BTreeMap<i64, Vec<(i64, i64)>> = BTreeMap::new();
+    for (tag, (creator, pid)) in removed_instances {
+        if !instances.contains_key(&tag) {
+            consumed_by_step
+                .entry(creator)
+                .or_default()
+                .push((pid, tag));
+        }
+    }
+
     let mut instances_by_partition: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     for (&tag, inst) in &instances {
         deleted_partitions.remove(&inst.partition_id);
@@ -1433,6 +1482,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
         instances_by_partition,
         deleted_partitions,
         removed_imports,
+        consumed_by_step,
     }
 }
 

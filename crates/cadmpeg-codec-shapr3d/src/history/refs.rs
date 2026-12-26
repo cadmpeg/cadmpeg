@@ -267,6 +267,13 @@ impl TopologyResolver {
                         crate::names::TouchState::Kept => {}
                     }
                 }
+                for &(pid, state) in &rec.partition_states {
+                    match state {
+                        crate::names::TouchState::UsedUp => used_up.push(pid),
+                        crate::names::TouchState::Changed => changed.push(pid),
+                        crate::names::TouchState::Kept => {}
+                    }
+                }
                 for entry in &rec.record_entries {
                     if entry.tags.len() == entry.name_ids.len() {
                         for (&tag, &name_id) in entry.tags.iter().zip(&entry.name_ids) {
@@ -274,7 +281,7 @@ impl TopologyResolver {
                             push_unique_pair(&mut name_tags, canon, (entry.partition_id, tag));
                         }
                     }
-                    if entry.mark == -1 {
+                    if entry.mark == -1 || entry.consumed {
                         used_up.push(entry.partition_id);
                     } else if entry.mark >= 0 {
                         changed.push(entry.partition_id);
@@ -1098,6 +1105,10 @@ pub(crate) fn load_active_partitions(
                 );
             }
         }
+    }
+    if !loaded_tier && db.has_table("Shapes") && db.table_has_rows("Shapes")? {
+        // Shapes workspaces do not emit HistoryImportedBodies entities.
+        loaded_tier = true;
     }
     if !loaded_tier
         && db.has_table("HistoryImportedBodies")

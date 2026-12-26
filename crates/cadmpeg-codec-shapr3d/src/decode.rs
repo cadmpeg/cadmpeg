@@ -98,6 +98,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     let mut shared_replay: Option<ReplayResult> = None;
                     let empty_names = HistoryNameTable::default();
                     let mut body_sources = Vec::new();
+                    let mut active_partitions: Option<history::refs::ActivePartitions> = None;
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         names_loaded = true;
                         shared_names = match HistoryNameTable::load(&db) {
@@ -137,10 +138,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 shared_names.as_ref().unwrap_or(&empty_names),
                             )
                         });
+                        let collect_history_topology = summary.has_history_tables
+                            && ctx.depth().scope().holds(ArenaClass::Design);
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
                             shared_replay.as_ref(),
+                            collect_history_topology,
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -148,6 +152,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         model_transferred = outcome.transferred;
                         scan_capped |= outcome.scan_capped;
                         body_sources = outcome.body_sources;
+                        if collect_history_topology {
+                            active_partitions = Some(history::refs::ActivePartitions {
+                                partitions: outcome.partition_topologies,
+                                imported_bodies: outcome.imported_bodies,
+                                scan_capped: false,
+                            });
+                        }
                     }
                     if model_transferred {
                         if let Some(root) = ir.state_root_definition(
@@ -269,11 +280,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                     let loaded = history::decode_into(
                                         &db,
                                         &summary.settings,
-                                        &history::HistoryInputs {
+                                        history::HistoryInputs {
                                             names,
                                             calls: shared_calls.as_ref(),
                                             replay: shared_replay.as_ref(),
                                             bodies_by_instance: &bodies_by_instance,
+                                            active_partitions,
                                         },
                                         &mut ir,
                                         &mut losses,

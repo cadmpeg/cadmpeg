@@ -21,6 +21,8 @@ use super::tree::StepNode;
 pub(crate) struct StepOutputs {
     /// Current live `(partition_id, tag)` instances created by each step node.
     pub(crate) created_by_step: BTreeMap<i64, Vec<(i64, i64)>>,
+    /// `(partition_id, tag)` instances created by each step node that were later consumed or deleted.
+    pub(crate) consumed_by_step: BTreeMap<i64, Vec<(i64, i64)>>,
     /// Current live `(partition_id, tag)` instances last modified by each step node.
     pub(crate) last_changed_by_step: BTreeMap<i64, Vec<(i64, i64)>>,
     /// Live non-copy `(partition_id, tag)` instances keyed by `ImportedBodyID`.
@@ -33,6 +35,7 @@ impl StepOutputs {
     /// Build exact step-to-body attribution from the shared call `replay`.
     pub(crate) fn from_replay(replay: &ReplayResult) -> Self {
         let mut out = Self {
+            consumed_by_step: replay.consumed_by_step.clone(),
             removed_imports: replay.removed_imports.clone(),
             ..Self::default()
         };
@@ -56,6 +59,21 @@ impl StepOutputs {
         out
     }
 
+    /// Return `"consumed"` or `"partially_consumed"` when outputs created by
+    /// `step_id` were consumed or deleted by later steps.
+    pub(crate) fn output_state_for_step(&self, step_id: i64) -> Option<&'static str> {
+        let consumed = self.consumed_by_step.get(&step_id).map_or(0, Vec::len);
+        if consumed == 0 {
+            return None;
+        }
+        let live = self.created_by_step.get(&step_id).map_or(0, Vec::len);
+        if live == 0 {
+            Some("consumed")
+        } else {
+            Some("partially_consumed")
+        }
+    }
+
     /// Resolve the live [`BodyId`] list attributed to `step_id` against
     /// `bodies_by_instance`.
     pub(crate) fn bodies_for_step(
@@ -66,26 +84,36 @@ impl StepOutputs {
         let Some(instances) = self.created_by_step.get(&step_id) else {
             return Vec::new();
         };
-        instances
-            .iter()
-            .filter_map(|key| bodies_by_instance.get(key).cloned())
-            .collect()
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for key in instances {
+            if let Some(body_id) = bodies_by_instance.get(key) {
+                if seen.insert(body_id.clone()) {
+                    out.push(body_id.clone());
+                }
+            }
+        }
+        out
     }
 
     /// Resolve the live [`BodyId`] list for a `MaterializeImportedBodies` step
-    /// given its ordered `ImportedBodyID` list.
+    /// given its ordered `ImportedBodyID` list, listing each body once in
+    /// first-seen order.
     pub(crate) fn imported_bodies(
         &self,
         imported_ids: &[u64],
         bodies_by_instance: &BTreeMap<(i64, i64), BodyId>,
     ) -> Vec<BodyId> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for &imp_id in imported_ids {
             if let Ok(key) = i64::try_from(imp_id) {
                 if let Some(instances) = self.import_instances.get(&key) {
                     for inst_key in instances {
                         if let Some(body_id) = bodies_by_instance.get(inst_key) {
-                            out.push(body_id.clone());
+                            if seen.insert(body_id.clone()) {
+                                out.push(body_id.clone());
+                            }
                         }
                     }
                 }
@@ -309,6 +337,7 @@ mod tests {
             from_tag: 1,
         });
         let mut r_del = mk_record(40, "Delete");
+        r_del.partition_states.push((400, TouchState::UsedUp));
         r_del.touched.push(CallTouched {
             tag: 4,
             partition_id: 400,
@@ -330,6 +359,13 @@ mod tests {
         assert!(replay.deleted_partitions.contains(&500));
         let outputs = StepOutputs::from_replay(&replay);
         assert_eq!(outputs.removed_imported_ids(&[9, 10, 11]), vec![11]);
+        assert_eq!(outputs.consumed_by_step.get(&5), Some(&vec![(400, 4)]));
+        assert_eq!(outputs.output_state_for_step(5), Some("consumed"));
+        assert_eq!(
+            outputs.output_state_for_step(10),
+            Some("partially_consumed")
+        );
+        assert_eq!(outputs.output_state_for_step(20), None);
 
         let b100_1 = test_body_id("b100t1");
         let b100_5 = test_body_id("b100t5");
@@ -344,8 +380,13 @@ mod tests {
             ((300, 3), b300.clone()),
         ]);
         assert_eq!(
-            outputs.imported_bodies(&[9, 10, 11], &map),
-            vec![b100_1, b100_5]
+            outputs.imported_bodies(&[9, 10, 9, 11], &map),
+            vec![b100_1.clone(), b100_5]
+        );
+        let shared_map = BTreeMap::from([((100, 1), b100_1.clone()), ((100, 5), b100_1.clone())]);
+        assert_eq!(
+            outputs.imported_bodies(&[10, 9, 10], &shared_map),
+            vec![b100_1]
         );
         assert_eq!(outputs.bodies_for_step(20, &map), vec![b200.clone()]);
         assert_eq!(

@@ -35,8 +35,9 @@ use self::dispatch::{decode_step, HistoryContext, OutputCtx};
 use self::expr::build_variable_scope;
 use self::ids::timeline_container_id;
 use self::outputs::StepOutputs;
-use self::refs::{load_active_partitions, TopologyResolver};
+use self::refs::{load_active_partitions, ActivePartitions, TopologyResolver};
 use self::tree::HistoryTree;
+use self::value::insert_native_option;
 
 /// Parameters bundling preloaded workspace tables passed into [`decode_into`].
 pub(crate) struct HistoryInputs<'a> {
@@ -44,6 +45,7 @@ pub(crate) struct HistoryInputs<'a> {
     pub(crate) calls: Option<&'a CallTable>,
     pub(crate) replay: Option<&'a ReplayResult>,
     pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
+    pub(crate) active_partitions: Option<ActivePartitions>,
 }
 
 /// Decode `HistoryTreeNodes` into CADIR design containers, parameters, and
@@ -53,7 +55,7 @@ pub(crate) struct HistoryInputs<'a> {
 pub(crate) fn decode_into(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
-    inputs: &HistoryInputs<'_>,
+    inputs: HistoryInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -100,7 +102,10 @@ pub(crate) fn decode_into(
     }
     let step_outputs = replay.map(StepOutputs::from_replay);
 
-    let active = load_active_partitions(db, replay)?;
+    let active = match inputs.active_partitions {
+        Some(prebuilt) => prebuilt,
+        None => load_active_partitions(db, replay)?,
+    };
     if names.scan_capped()
         || names.dedup_capped()
         || calls.is_some_and(|table| table.scan_capped)
@@ -144,6 +149,18 @@ pub(crate) fn decode_into(
             import_step_ids.insert(step.id);
         }
         let mut feature = decode_step(&mut ctx, step);
+        if let Some(state) = step_outputs
+            .as_ref()
+            .and_then(|out| out.output_state_for_step(step.id))
+        {
+            if let Some(native_options) = feature.definition.operation.native_options_mut() {
+                insert_native_option(
+                    native_options,
+                    "output_state",
+                    cadmpeg_ir::design::options::NativeOption::text(state),
+                );
+            }
+        }
         if let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation {
             if let Some(owner) = sketch_owners.get(sketch_id) {
                 if claimed_sketches.insert(sketch_id.clone()) {
