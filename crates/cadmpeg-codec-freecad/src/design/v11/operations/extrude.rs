@@ -17,8 +17,10 @@ use super::{
     face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
     Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
     InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
-    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
+    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3,
 };
+
+const EPS_OFFSET_PERPENDICULAR: f64 = 1e-9;
 
 pub(super) fn state(
     read: &ReadExtrude,
@@ -33,7 +35,7 @@ pub(super) fn state(
     }
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let travel = travel_direction(read, stating);
-    let against = travel.map(|travel| travel.scale(-1.0));
+    let against = travel.map(UnitVector3::reversed);
     let (span, first, second) = match &read.extent {
         ReadExtent::OneSided { side } => (
             Some(Span::one_side(side_limit(
@@ -154,9 +156,8 @@ fn stated_direction(
         } => {
             let normal = profile_normal(read, stating);
             let reverse = normal.and_then(|normal| {
-                let dot = Vector3::from(normal).dot(Vector3::from(*vector));
-                ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
-                    .then(|| stating.sense("Reversed", dot < 0.0))
+                ExtrudeDirection::reversal_against_normal(*vector, normal)
+                    .map(|reversed| stating.sense("Reversed", reversed))
             });
             if reverse.is_none() {
                 dropped.push("resolved extrusion direction");
@@ -199,13 +200,13 @@ fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVecto
     placed.or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
 }
 
-fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3> {
+fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVector3> {
     match &read.direction {
-        ReadDirection::ProfileNormal => profile_normal(read, stating).map(Vector3::from),
+        ReadDirection::ProfileNormal => profile_normal(read, stating),
         ReadDirection::ReversedProfileNormal => {
-            profile_normal(read, stating).map(|normal| Vector3::from(normal.reversed()))
+            profile_normal(read, stating).map(UnitVector3::reversed)
         }
-        ReadDirection::Explicit { vector, .. } => Some(Vector3::from(*vector)),
+        ReadDirection::Explicit { vector, .. } => Some(*vector),
     }
 }
 
@@ -213,7 +214,7 @@ fn offset_plane(
     mut plane: Construction<kinds::Plane>,
     offset: Length,
     name: &str,
-    travel: Option<Vector3>,
+    travel: Option<UnitVector3>,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
 ) -> Construction<kinds::Plane> {
@@ -223,14 +224,18 @@ fn offset_plane(
         .zip(travel)
         .and_then(|(value, travel)| {
             let normal = Vector3::from(value.normal);
-            let cosine = normal.dot(travel);
-            let facing = (cosine.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE;
-            let along = match (facing, cosine < 0.0) {
-                (true, false) => offset,
-                (true, true) => offset.negated(),
-                (false, _) if cosine.abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE => return None,
-                (false, _) => Length::new(offset.get() * cosine)?,
-            };
+            let (along, facing) =
+                match ExtrudeDirection::reversal_against_normal(travel, value.normal) {
+                    Some(false) => (offset, true),
+                    Some(true) => (offset.negated(), true),
+                    None => {
+                        let cosine = normal.dot(Vector3::from(travel));
+                        if cosine.abs() < EPS_OFFSET_PERPENDICULAR {
+                            return None;
+                        }
+                        (Length::new(offset.get() * cosine)?, false)
+                    }
+                };
             let origin = FinitePoint3::new(value.origin.get().translated(normal, along.get()))?;
             Some((
                 PlaneValue {
@@ -263,7 +268,7 @@ fn offset_plane(
 fn side_limit(
     side: &ReadSide,
     stating: &Stating<'_>,
-    travel: Option<Vector3>,
+    travel: Option<UnitVector3>,
     dropped: &mut Vec<&'static str>,
 ) -> Limit<Length> {
     let SideNames {

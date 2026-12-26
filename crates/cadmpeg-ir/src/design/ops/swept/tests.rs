@@ -86,3 +86,26 @@ fn a_fixed_direction_parallel_to_the_profile_normal_is_a_reversal() {
         );
     }
 }
+
+#[test]
+fn reversal_against_normal_accepts_the_profile_normal_cone() {
+    let unit =
+        |x, y, z| UnitVector3::normalized(crate::math::Vector3::new(x, y, z)).expect("unit vector");
+    let normal = UnitVector3::Z_AXIS;
+    assert_eq!(
+        ExtrudeDirection::reversal_against_normal(unit(0.0, 0.0, 1.0), normal),
+        Some(false)
+    );
+    assert_eq!(
+        ExtrudeDirection::reversal_against_normal(unit(1.0e-7, 0.0, 1.0), normal),
+        Some(false)
+    );
+    assert_eq!(
+        ExtrudeDirection::reversal_against_normal(unit(4.0e-5, 0.0, -1.0), normal),
+        Some(true)
+    );
+    assert_eq!(
+        ExtrudeDirection::reversal_against_normal(unit(5.0e-5, 0.0, 1.0), normal),
+        None
+    );
+}

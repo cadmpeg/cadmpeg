@@ -27,7 +27,6 @@ use crate::pmdc::PmDcReference;
 
 pub(in crate::feature) mod attachment;
 
-const EPS_TRAVEL_NORMAL: f64 = 1.0e-10;
 const INTERNAL_CM_TO_MM: f64 = 10.0;
 
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
@@ -251,7 +250,8 @@ pub(crate) fn operands<'a>(
         .refuse(PlateRefusal::Side)?;
     let travel = direction(slots[1]).refuse(PlateRefusal::Direction)?;
     require(
-        travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
+        cadmpeg_ir::design::ops::swept::ExtrudeDirection::reversal_against_normal(travel, normal)
+            .is_some(),
         PlateRefusal::TravelDirection,
     )?;
     let distance = length(slots[3])

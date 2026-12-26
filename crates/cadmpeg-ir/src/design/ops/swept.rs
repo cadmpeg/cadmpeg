@@ -31,7 +31,10 @@ use crate::scalar::{
 use crate::topology::Sense;
 use crate::units::UnitVector3;
 
-const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
+/// Maximum sine of the angle between a fixed extrusion travel vector and the
+/// profile plane normal for the travel to lower as [`ExtrudeDirection::ProfileNormal`].
+/// Matches `1 - |cos(theta)| <= 1e-9`.
+pub const PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from
 /// an origin.
@@ -137,12 +140,11 @@ impl Extrude {
                 direction,
                 lengths_along_normal: None | Some(Dimension::Literal(_)),
             }) => {
-                let sense = parallel::directions(
-                    normal?,
+                let reversed = ExtrudeDirection::reversal_against_normal(
                     *direction.built_from_value()?,
-                    EPS_PROFILE_NORMAL_SINE,
+                    normal?,
                 )?;
-                Some(Dimension::Literal(sense == Sense::Reversed))
+                Some(Dimension::Literal(reversed))
             }
         }
     }
@@ -220,6 +222,17 @@ pub enum ExtrudeDirection {
         )]
         lengths_along_normal: Option<Dimension<bool>>,
     },
+}
+
+impl ExtrudeDirection {
+    /// Whether a fixed 3D `travel` vector is parallel to `normal` within
+    /// [`PROFILE_NORMAL_SINE`]: `Some(false)` when aligned, `Some(true)` when
+    /// opposed, and `None` when oblique.
+    #[must_use]
+    pub fn reversal_against_normal(travel: UnitVector3, normal: UnitVector3) -> Option<bool> {
+        let sense = parallel::directions(normal, travel, PROFILE_NORMAL_SINE)?;
+        Some(sense == Sense::Reversed)
+    }
 }
 
 /// The plane an extrude's span is measured from. Editing an origin offset
