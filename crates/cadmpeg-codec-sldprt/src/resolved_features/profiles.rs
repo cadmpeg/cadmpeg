@@ -152,6 +152,8 @@ pub(crate) struct ExactProfiles {
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
     lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
     combine_words: HashMap<String, Vec<(usize, u32)>>,
+    /// What the walk of each lane read of the surface features.
+    surfaces: HashMap<String, crate::carchive::surface_words::WalkedSurfaces>,
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
     pub(crate) loose_parameters: Vec<(String, f64)>,
@@ -339,6 +341,52 @@ impl ExactProfiles {
         let first = lists.partition_point(|list| list.at < span.start);
         let last = lists.partition_point(|list| list.at < span.end);
         lists.get(first..last).unwrap_or_default()
+    }
+
+    /// Keep what the walk of the lane `lane` read of the surface features.
+    pub(crate) fn insert_surfaces(
+        &mut self,
+        lane: &str,
+        surfaces: crate::carchive::surface_words::WalkedSurfaces,
+    ) {
+        self.surfaces.insert(lane.to_owned(), surfaces);
+    }
+
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.surfaces.get(lane)?.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The one face move in `span` of the lane `lane`.
+    pub(crate) fn face_move(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        let moves = self.surfaces.get(lane)?.moves.iter();
+        let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
+        moves.next().filter(|_| moves.next().is_none())
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.surfaces.get(lane);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
