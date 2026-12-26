@@ -2101,3 +2101,45 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Autodesk Revit compound file identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Siemens JT (.jt, ISO 14306)
+# --------------------------------------------------------------------------
+# A JT file opens with an 80-byte ASCII version banner (`Version <major>.<minor>`),
+# byte-order flag (`0` little-endian or `1` big-endian), zero reserved word,
+# TOC offset (u32 below major 10, u64 at major 10 and later), and 16-byte LSG
+# segment GUID (`jt.md` §1). `dialect::classify`
+# (crates/cadmpeg-codec-jt/src/dialect.rs) is the codec's single construction
+# path for a `DialectMatch`.
+[format.jt]
+complete = false
+
+[[dialect]]
+id = "jt:v8"
+title = "Siemens JT 8.x file"
+discriminants = { header_major = "8", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets and pre-versioned LSG elements without per-class version fields"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v9"
+title = "Siemens JT 9.x (ISO 14306:2012) file"
+discriminants = { header_major = "9", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets, u16-versioned LSG elements, and Int32CDP2 topological dual-mesh shape LODs"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v10"
+title = "Siemens JT 10.x (ISO 14306:2017+) file"
+discriminants = { header_major = "10", header_bytes = "109", toc_entry_bytes = "32" }
+seam = "64-bit TOC offsets, u8-versioned LSG elements, and optional LZMA segment compression"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+# Mandatory `unknown` row. A valid JT file header whose major version is
+# outside {8, 9, 10}; decode returns UnsupportedDialect.
+id = "jt:unknown"
+unknown_kind = "refused-residual"
+title = "JT file with an unsupported major version"
+discriminants = { header_major = "other than 8, 9, or 10" }
+witness = "code:crates/cadmpeg-codec-jt/src/dialect.rs"

@@ -5,21 +5,31 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// One of the eight context buckets used by JT topological mesh lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(super) enum TopologyContext {
+pub enum TopologyContext {
+    /// Context 0.
     C0,
+    /// Context 1.
     C1,
+    /// Context 2.
     C2,
+    /// Context 3.
     C3,
+    /// Context 4.
     C4,
+    /// Context 5.
     C5,
+    /// Context 6.
     C6,
+    /// Context 7.
     C7,
 }
 
 impl TopologyContext {
-    pub(super) const ALL: [Self; 8] = [
+    /// All eight topology contexts in ascending order.
+    pub const ALL: [Self; 8] = [
         Self::C0,
         Self::C1,
         Self::C2,
@@ -63,16 +73,26 @@ impl From<TopologyContext> for u8 {
 /// Semantic lane carried by one compressed topology packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub(super) enum TopologyPacketRole {
+pub enum TopologyPacketRole {
+    /// Dual face-degree symbols for one context.
     FaceDegrees(TopologyContext),
+    /// Dual vertex valences.
     VertexValences,
+    /// Dual vertex group identifiers.
     VertexGroups,
+    /// Dual vertex flags.
     VertexFlags,
+    /// Low 30-bit face attribute masks for one context.
     FaceAttributeMasks(TopologyContext),
+    /// Bits 30..60 of context-7 face attribute masks.
     FaceAttributeMasks7Next30,
+    /// Bits 60..64 of context-7 face attribute masks.
     FaceAttributeMasks7Upper4,
+    /// One high-degree (> 64) face attribute mask lane by ordinal.
     HighDegreeFaceAttributeMasks(usize),
+    /// Active-list split-face offsets.
     SplitFaceSymbols,
+    /// Target vertex slot indices for split faces.
     SplitFacePositions,
 }
 

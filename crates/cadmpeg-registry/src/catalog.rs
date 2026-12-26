@@ -257,7 +257,8 @@ impl InputCatalog {
                             feature = "3dxml",
                             feature = "skp",
                             feature = "prc",
-                            feature = "rvt"
+                            feature = "rvt",
+                            feature = "jt"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -517,7 +518,8 @@ mod tests {
         feature = "skp",
         feature = "usd",
         feature = "vwx",
-        feature = "3dxml"
+        feature = "3dxml",
+        feature = "jt"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -719,6 +721,17 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "prc", &["prc", "pdf"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("prc")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "jt")]
+    #[test]
+    fn jt_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "jt", &["jt"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("jt")
             .expect("registry loads")
             .is_none());
     }

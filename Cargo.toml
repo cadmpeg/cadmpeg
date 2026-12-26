@@ -9,6 +9,7 @@ members = [
   "crates/cadmpeg-derive",
   "crates/cadmpeg-container",
   "crates/cadmpeg-ir",
+  "crates/cadmpeg-jt",
   "crates/cadmpeg-measure",
   "crates/cadmpeg-parasolid",
   "crates/cadmpeg-registry",
@@ -42,6 +43,7 @@ members = [
   "crates/cadmpeg-codec-rvt",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
+  "crates/cadmpeg-codec-jt",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -65,6 +67,7 @@ cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.17" }
 cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.17" }
 cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.17" }
 cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.17" }
+cadmpeg-jt = { path = "crates/cadmpeg-jt", version = "=0.7.17" }
 cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.17" }
 cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.17" }
 cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.17", default-features = false }
@@ -99,6 +102,7 @@ cadmpeg-codec-3dxml = { path = "crates/cadmpeg-codec-3dxml", version = "=0.7.17"
 cadmpeg-codec-skp = { path = "crates/cadmpeg-codec-skp", version = "=0.7.17" }
 cadmpeg-codec-prc = { path = "crates/cadmpeg-codec-prc", version = "=0.7.17" }
 cadmpeg-codec-rvt = { path = "crates/cadmpeg-codec-rvt", version = "=0.7.17" }
+cadmpeg-codec-jt = { path = "crates/cadmpeg-codec-jt", version = "=0.7.17" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -229,6 +233,9 @@ opt-level = 1
 # Parasolid framing and record scans run across SLDPRT, NX, and Solid Edge
 # decoders; opt-level 1 keeps scans fast while halving compile cost.
 [profile.dev.package.cadmpeg-parasolid]
+opt-level = 1
+
+[profile.dev.package.cadmpeg-jt]
 opt-level = 1
 
 # Measurement tests spend most of their time in this crate's quadrature;

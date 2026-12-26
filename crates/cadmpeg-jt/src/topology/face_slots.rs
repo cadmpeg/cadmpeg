@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Ordered vertex slot table for one dual face during topology reconstruction.
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
@@ -10,7 +13,7 @@ pub(super) struct FaceSlots {
 impl FaceSlots {
     pub(super) fn new(ctx: &DecodeContext<'_>, degree: usize) -> Result<Self, CodecError> {
         Ok(Self {
-            vertices: ctx.alloc_filled(degree, None, "nx JT face vertex slots")?,
+            vertices: ctx.alloc_filled(degree, None, "JT face vertex slots")?,
             empty: degree,
         })
     }

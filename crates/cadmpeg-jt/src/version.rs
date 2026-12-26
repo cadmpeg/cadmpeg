@@ -3,11 +3,13 @@
 
 use crate::layout::jt_document_header;
 
+/// Validated 80-byte JT file-header version field.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct JtVersionField(String);
+pub struct JtVersionField(String);
 
 impl JtVersionField {
-    pub(super) fn new(field: String) -> Result<Self, &'static str> {
+    /// Validates an 80-byte ASCII version string starting with `Version <major>.<minor>`.
+    pub fn new(field: String) -> Result<Self, &'static str> {
         if field.len() != jt_document_header::BYTE_ORDER
             || !field
                 .bytes()
@@ -33,7 +35,16 @@ impl JtVersionField {
         Ok(Self(field))
     }
 
-    pub(super) fn major(&self) -> u16 {
+    /// Parses an 80-byte slice into a validated [`JtVersionField`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, &'static str> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| "JtVersionField.version_field must be valid ASCII")?;
+        Self::new(text.to_owned())
+    }
+
+    /// Returns the parsed major version number.
+    #[must_use]
+    pub fn major(&self) -> u16 {
         decimal(
             self.0
                 .bytes()
@@ -43,7 +54,9 @@ impl JtVersionField {
         )
     }
 
-    pub(super) fn minor(&self) -> u16 {
+    /// Returns the parsed minor version number.
+    #[must_use]
+    pub fn minor(&self) -> u16 {
         decimal(
             self.0
                 .bytes()
@@ -53,12 +66,15 @@ impl JtVersionField {
         )
     }
 
-    #[cfg(test)]
-    pub(super) fn into_string(self) -> String {
+    /// Consumes the field and returns the exact 80-byte string.
+    #[must_use]
+    pub fn into_string(self) -> String {
         self.0
     }
 
-    pub(super) fn as_str(&self) -> &str {
+    /// Borrows the exact 80-byte string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -85,16 +101,40 @@ mod tests {
             assert_eq!((version.major(), version.minor()), expected);
             assert_eq!(version.into_string(), text);
         }
-        for text in [
-            "Version 65536.0",
-            "Version 9.-1",
-            "Version 9.x",
-            "Version 9.5.1",
-            "Version .5",
-            "9.5",
+        for (text, expected_err) in [
+            (
+                "Version 65536.0",
+                "JtVersionField.version_field major is not u16",
+            ),
+            (
+                "Version 9.-1",
+                "JtVersionField.version_field minor is not u16",
+            ),
+            (
+                "Version 9.x",
+                "JtVersionField.version_field minor is not u16",
+            ),
+            (
+                "Version 9.5.1",
+                "JtVersionField.version_field minor is not u16",
+            ),
+            (
+                "Version .5",
+                "JtVersionField.version_field major is not u16",
+            ),
+            (
+                "9.5",
+                "JtVersionField.version_field lacks its Version token",
+            ),
         ] {
-            assert!(JtVersionField::new(format!("{text:<80}")).is_err());
+            assert_eq!(
+                JtVersionField::new(format!("{text:<80}")),
+                Err(expected_err)
+            );
         }
-        assert!(JtVersionField::new("Version 9.5".into()).is_err());
+        assert_eq!(
+            JtVersionField::new("Version 9.5".into()),
+            Err("JtVersionField.version_field must contain 80 ASCII graphic or whitespace bytes")
+        );
     }
 }

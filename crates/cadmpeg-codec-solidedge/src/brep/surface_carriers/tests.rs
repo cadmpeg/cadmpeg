@@ -238,6 +238,12 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
         assert_eq!(read, subtype == b'E');
         if read {
             assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::SolidEdgeLossCode::SurfaceBlendSubtypeAssumed
+                    .note("")
+                    .code
+            );
             let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
                 &ctx,
                 &ir,
@@ -291,13 +297,7 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
         &mut losses,
         23
     ));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::SolidEdgeLossCode::SurfaceBlendSubtypeAssumed
-            .note("")
-            .code
-    );
+    assert!(losses.is_empty());
     let canal = ir
         .geometry
         .surfaces
