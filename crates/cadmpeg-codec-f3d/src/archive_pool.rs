@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::history_records::framing::{
 };
 
 /// Default soft memory budget for one [`HistoryArchivePool`].
-pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 256 << 20;
+pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 640 << 20;
 
 /// Logical identifier for one uncompressed history byte buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -134,7 +134,9 @@ impl PoolInner {
     }
 
     fn tick(&mut self) -> u64 {
-        self.clock = self.clock.saturating_add(1);
+        if let Some(next) = self.clock.checked_add(1) {
+            self.clock = next;
+        }
         self.clock
     }
 
@@ -143,7 +145,9 @@ impl PoolInner {
             return key;
         }
         let key = ArchiveKey::new(self.next_key);
-        self.next_key = self.next_key.saturating_add(1);
+        if let Some(next) = self.next_key.checked_add(1) {
+            self.next_key = next;
+        }
         self.identities.insert(identity.clone(), key);
         self.archives.insert(
             key,
@@ -167,7 +171,11 @@ impl PoolInner {
     ) {
         let budget = ledger.budget_bytes();
         // Tier 1: evict inactive raw byte buffers (LRU).
-        while ledger.live_bytes().saturating_add(needed) > budget {
+        while ledger
+            .live_bytes()
+            .checked_add(needed)
+            .is_none_or(|total| total > budget)
+        {
             let victim = self
                 .raw_buffers
                 .iter()
@@ -182,11 +190,17 @@ impl PoolInner {
             if let Some(slot) = self.raw_buffers.get_mut(&victim) {
                 slot.bytes = None;
                 slot.reservation.shrink(0);
-                self.tier1_evictions = self.tier1_evictions.saturating_add(1);
+                if let Some(next) = self.tier1_evictions.checked_add(1) {
+                    self.tier1_evictions = next;
+                }
             }
         }
         // Tier 2: evict inactive RawSabArchive metadata to EvictedArchiveReceipt (LRU).
-        while ledger.live_bytes().saturating_add(needed) > budget {
+        while ledger
+            .live_bytes()
+            .checked_add(needed)
+            .is_none_or(|total| total > budget)
+        {
             let victim = self
                 .archives
                 .iter()
@@ -210,7 +224,9 @@ impl PoolInner {
                 if let ArchiveState::Resident { archive, .. } = &slot.state {
                     let receipt = EvictedArchiveReceipt::from_archive(archive);
                     slot.state = ArchiveState::Evicted { receipt };
-                    self.tier2_evictions = self.tier2_evictions.saturating_add(1);
+                    if let Some(next) = self.tier2_evictions.checked_add(1) {
+                        self.tier2_evictions = next;
+                    }
                 }
             }
         }
@@ -348,7 +364,9 @@ impl HistoryArchivePool {
                     slot.pins += 1;
                     slot.last_used = stamp;
                     let bytes = Arc::clone(bytes);
-                    inner.raw_hits = inner.raw_hits.saturating_add(1);
+                    if let Some(next) = inner.raw_hits.checked_add(1) {
+                        inner.raw_hits = next;
+                    }
                     return Ok(RawBufferLease {
                         pool: Arc::clone(self),
                         key,
@@ -367,7 +385,9 @@ impl HistoryArchivePool {
                 slot.pins += 1;
                 slot.last_used = stamp;
                 let bytes = Arc::clone(bytes);
-                inner.raw_hits = inner.raw_hits.saturating_add(1);
+                if let Some(next) = inner.raw_hits.checked_add(1) {
+                    inner.raw_hits = next;
+                }
                 return Ok(RawBufferLease {
                     pool: Arc::clone(self),
                     key,
@@ -414,7 +434,9 @@ impl HistoryArchivePool {
     fn unpin_raw(&self, key: &RawBufferKey) {
         let mut inner = self.lock();
         if let Some(slot) = inner.raw_buffers.get_mut(key) {
-            slot.pins = slot.pins.saturating_sub(1);
+            if let Some(next) = slot.pins.checked_sub(1) {
+                slot.pins = next;
+            }
         }
     }
 
@@ -422,7 +444,9 @@ impl HistoryArchivePool {
         let mut inner = self.lock();
         if let Some(slot) = inner.archives.get_mut(&key) {
             if let ArchiveState::Resident { pins, .. } = &mut slot.state {
-                *pins = pins.saturating_sub(1);
+                if let Some(next) = pins.checked_sub(1) {
+                    *pins = next;
+                }
             }
         }
     }
@@ -454,7 +478,9 @@ impl HistoryArchivePool {
                         *pins += 1;
                         *last_used = stamp;
                         let archive = Arc::clone(archive);
-                        inner.archive_hits = inner.archive_hits.saturating_add(1);
+                        if let Some(next) = inner.archive_hits.checked_add(1) {
+                            inner.archive_hits = next;
+                        }
                         return Ok(PooledArchiveOutcome::Built(PooledArchiveLease {
                             pool: Arc::clone(self),
                             key,
@@ -525,7 +551,9 @@ impl HistoryArchivePool {
                         *pins += 1;
                         *last_used = stamp;
                         let archive = Arc::clone(archive);
-                        inner.archive_hits = inner.archive_hits.saturating_add(1);
+                        if let Some(next) = inner.archive_hits.checked_add(1) {
+                            inner.archive_hits = next;
+                        }
                         return Ok(Some(PooledArchiveLease {
                             pool: Arc::clone(self),
                             key,
@@ -599,7 +627,9 @@ impl HistoryArchivePool {
                             *pins += 1;
                             *last_used = stamp;
                             let archive = Arc::clone(archive);
-                            inner.archive_hits = inner.archive_hits.saturating_add(1);
+                            if let Some(next) = inner.archive_hits.checked_add(1) {
+                                inner.archive_hits = next;
+                            }
                             return PooledArchiveOutcome::Built(PooledArchiveLease {
                                 pool: Arc::clone(self),
                                 key,
@@ -636,7 +666,9 @@ impl HistoryArchivePool {
                     }
                 };
                 if was_evicted {
-                    inner.tier2_rebuilds = inner.tier2_rebuilds.saturating_add(1);
+                    if let Some(next) = inner.tier2_rebuilds.checked_add(1) {
+                        inner.tier2_rebuilds = next;
+                    }
                 }
                 if let Some(slot) = inner.archives.get_mut(&key) {
                     slot.state = ArchiveState::Resident {
