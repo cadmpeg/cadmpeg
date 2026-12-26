@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `DerivedContext` records: older derive operations (f3d.md §1.5, "An older
-//! derive operation is stored as one `DerivedContext` record").
+//! `DerivedContext` records and version `3` of the `ExternalDerived` record:
+//! older derive operations (f3d.md §1.5, "An older derive operation is stored
+//! as one `DerivedContext` record", and f3d-open-items.md, DR-4548).
 
 use std::collections::BTreeSet;
 
@@ -8,19 +9,24 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{
-    external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
+    external_element, results, ExternalDeriveVersion, BODY_TYPE, EXTERNAL_DERIVE_TYPE,
+    KIND as OPERATION_KIND, SKETCH_TYPE,
 };
+use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::layout::indexed_design_record_header;
+use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
-    DesignDerivedSource, DesignDerivedSourceKind, Wire, ZERO_GUID,
+    DesignDerivedListed, DesignDerivedSource, DesignDerivedSourceKind, Wire, ZERO_GUID,
 };
 
 /// The registered type of a derive operation of this form.
@@ -31,11 +37,35 @@ const KIND: &str = "DerivedContext";
 const REFERENCE_LEN: usize = 11;
 const TEXT_UNITS: std::ops::RangeInclusive<usize> = 1..=1024;
 
+/// The element types of the four lists that end an `ExternalDerived` record,
+/// `None` for a list that is empty.
+const OPERATION_LISTS: [Option<(&str, DesignDerivedSourceKind)>; 4] = [
+    Some((COMPONENT_GUID, DesignDerivedSourceKind::Component)),
+    None,
+    Some((JOINT_TYPE_GUID, DesignDerivedSourceKind::Joint)),
+    None,
+];
+
+/// The types of the source elements of component scopes.
+const COMPONENT_SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 1] = [(
+    OCCURRENCE_PLACEMENT_TYPE_GUID,
+    DesignDerivedSourceKind::Occurrence,
+)];
+
 /// The types of the source elements of a scope.
 const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
     (BODY_TYPE, DesignDerivedSourceKind::Body),
     (SKETCH_TYPE, DesignDerivedSourceKind::Sketch),
 ];
+
+/// The record type of a derive operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    /// A `DerivedContext` record.
+    Context(DerivedContextForm),
+    /// An `ExternalDerived` record of version `3`.
+    Operation,
+}
 
 /// Whether the identity `element` equals that of the root component element
 /// `root`. `None` where an identity is zero, and where the asset GUID and the
@@ -69,6 +99,31 @@ struct Element {
     record: u64,
     type_guid: String,
     identity: DesignDerivedIdentity,
+}
+
+/// The kind that `types` gives the type of `element`.
+fn kind_of(
+    element: &Element,
+    types: &[(&str, DesignDerivedSourceKind)],
+) -> Option<DesignDerivedSourceKind> {
+    types
+        .iter()
+        .find(|(guid, _)| element.type_guid.eq_ignore_ascii_case(guid))
+        .map(|(_, kind)| *kind)
+}
+
+fn source(
+    element: Element,
+    kind: DesignDerivedSourceKind,
+    root: Option<&Element>,
+) -> DesignDerivedSource {
+    let same = root.and_then(|root| matches(&element.identity, &root.identity));
+    DesignDerivedSource {
+        kind,
+        record_index: element.record,
+        matches_source_identity: same,
+        other_identity: (same != Some(true)).then_some(element.identity),
+    }
 }
 
 /// A reader of one frame that fails at the first byte off the grammar.
@@ -129,6 +184,16 @@ impl Fields<'_> {
         self.zeros(1).or_else(|| self.reference().map(drop))
     }
 
+    fn boolean(&mut self) -> Option<bool> {
+        let value = match self.frame.get(self.at)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        self.at += 1;
+        Some(value)
+    }
+
     /// A count of items that each take `least` bytes or more.
     fn count(&mut self, least: usize) -> Option<usize> {
         let count = u64::from(self.number()?);
@@ -185,6 +250,9 @@ struct Parsed {
     source_asset: Option<String>,
     source_version_urn: Option<String>,
     scopes: Vec<DesignDerivedContextScope>,
+    component_scopes: Vec<u32>,
+    component_sources: Vec<Vec<DesignDerivedSource>>,
+    listed_sources: Vec<DesignDerivedListed>,
 }
 
 /// Read the record `record_index` of the form `form` whose primary frame is
@@ -252,18 +320,8 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
                 continue;
             }
             let element = fields.element(form)?;
-            let (_, kind) = SOURCE_TYPES
-                .into_iter()
-                .find(|(guid, _)| element.type_guid.eq_ignore_ascii_case(guid))?;
-            let same = root
-                .as_ref()
-                .and_then(|root| matches(&element.identity, &root.identity));
-            sources.push(Some(DesignDerivedSource {
-                kind,
-                record_index: element.record,
-                matches_source_identity: same,
-                other_identity: (same != Some(true)).then_some(element.identity),
-            }));
+            let kind = kind_of(&element, &SOURCE_TYPES)?;
+            sources.push(Some(source(element, kind, root.as_ref())));
         }
         fields.reference()?;
         scopes.push(DesignDerivedContextScope {
@@ -312,6 +370,102 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
         source_version_urn,
         scopes,
+        component_scopes: Vec::new(),
+        component_sources: Vec::new(),
+        listed_sources: Vec::new(),
+    })
+}
+
+/// Read the `ExternalDerived` record `record_index` of version `3` in `frame`
+/// up to the ordinal that starts its feature item tail.
+fn parse_operation(frame: &[u8], record_index: u32) -> Option<Parsed> {
+    let (_, at) = results(frame, record_index)?;
+    let mut fields = Fields { frame, at };
+    if fields.boolean()? {
+        fields.zeros(4)?;
+    }
+    let asset = fields.guid()?;
+    let root = fields
+        .element(DerivedContextForm::Key)
+        .filter(|root| root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID))?;
+    let source_name = fields.text()?;
+    fields.reference()?;
+    fields.zeros(1)?;
+    let copies_bodies = fields.boolean()?;
+    let mut component_scopes = Vec::new();
+    for _ in 0..fields.count(REFERENCE_LEN)? {
+        component_scopes.push(fields.reference()?);
+    }
+    (component_scopes.is_empty() == copies_bodies).then_some(())?;
+    fields.zeros(4)?;
+    fields.reference()?;
+    fields.zeros(3)?;
+    fields.boolean()?;
+    fields.zeros(4)?;
+    let types = if copies_bodies {
+        &SOURCE_TYPES[..]
+    } else {
+        &COMPONENT_SOURCE_TYPES
+    };
+    let mut scopes = Vec::new();
+    let mut component_sources = Vec::new();
+    let entries = fields.count(1 + 4 + REFERENCE_LEN)?;
+    if entries == 0 {
+        return None;
+    }
+    for _ in 0..entries {
+        let scope = if copies_bodies {
+            Some(fields.reference()?)
+        } else {
+            fields.zeros(1)?;
+            None
+        };
+        let mut sources = Vec::new();
+        for _ in 0..fields.count(REFERENCE_LEN)? {
+            let element = fields.element(DerivedContextForm::Key)?;
+            let kind = kind_of(&element, types)?;
+            sources.push(source(element, kind, Some(&root)));
+        }
+        fields.reference()?;
+        if sources.is_empty() {
+            return None;
+        }
+        if let Some(scope_record_index) = scope {
+            scopes.push(DesignDerivedContextScope {
+                scope_record_index,
+                sources: sources.into_iter().map(Some).collect(),
+            });
+        } else {
+            component_sources.push(sources);
+        }
+    }
+    let mut listed_sources = Vec::new();
+    for listed in OPERATION_LISTS {
+        for _ in 0..fields.count(2 * REFERENCE_LEN)? {
+            let listed = listed?;
+            let element = fields.element(DerivedContextForm::Key)?;
+            let kind = kind_of(&element, &[listed])?;
+            listed_sources.push(DesignDerivedListed {
+                source: source(element, kind, Some(&root)),
+                local_record_index: fields.reference()?,
+            });
+        }
+    }
+    fields.zeros(4)?;
+    fields.literal(&3u32.to_le_bytes())?;
+    fields.guid()?;
+    fields.zeros(7)?;
+    fields.literal(&[0xFF; 4])?;
+    fields.text().filter(|kind| kind == OPERATION_KIND)?;
+    Some(Parsed {
+        ordinal: fields.number()?,
+        source_name,
+        source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
+        source_version_urn: None,
+        scopes,
+        component_scopes,
+        component_sources,
+        listed_sources,
     })
 }
 
@@ -332,11 +486,29 @@ fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
         .then(|| DerivedContextForm::new(version))?
 }
 
-/// Read every `DerivedContext` record of every Design stream. A record off
-/// the grammar stays unread, and its scopes keep their omitted source.
+/// The layout of the records of the type `row` in a segment whose base type
+/// selects `base`.
+fn layout(row: &SegmentTypeData, base: Option<DerivedContextForm>) -> Option<Layout> {
+    if let Some(version) = ExternalDeriveVersion::of(row) {
+        return (version == ExternalDeriveVersion::Three).then_some(Layout::Operation);
+    }
+    let context = row.module == DESIGN_MODULE_FUSION
+        && row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
+        && row.version == CONTEXT_VERSION
+        && row
+            .base_type_guid
+            .value()
+            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE));
+    base.filter(|_| context).map(Layout::Context)
+}
+
+/// Read every derive operation of these two layouts in every Design stream. A
+/// record off the grammar stays unread, and its scopes keep their omitted
+/// source.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignDerivedContext>, CodecError> {
     let mut out = Vec::new();
     for entry in scan
@@ -348,25 +520,16 @@ pub(crate) fn decode(
             continue;
         };
         let meta = scan.parsed_metastream(&entry.name)?;
+        let base = base_form(&meta.types);
         let rows = meta
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
-                    && row.version == CONTEXT_VERSION
-                    && row.module == DESIGN_MODULE_FUSION
-                    && row.base_type_guid.value().is_some_and(|base| {
-                        base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                    })
-            })
+            .filter_map(|(tag, row)| Some((tag, row, layout(row, base)?)))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             continue;
         }
-        let Some(form) = base_form(&meta.types) else {
-            continue;
-        };
         let Some(bulk_entry) = scan
             .entries
             .iter()
@@ -380,11 +543,14 @@ pub(crate) fn decode(
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
-        for (ordinal, row) in rows {
+        for (ordinal, row, layout) in rows {
             for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {
                 let context = records.record(entity, ordinal).and_then(|record| {
                     let record_index = u32::try_from(entity).ok()?;
-                    let parsed = parse(record.members, record_index, form)?;
+                    let parsed = match layout {
+                        Layout::Context(form) => parse(record.members, record_index, form),
+                        Layout::Operation => parse_operation(record.members, record_index),
+                    }?;
                     let byte_offset = u64::try_from(record.frame.start).ok()?;
                     DesignDerivedContext::try_from(Wire {
                         id: super::text::design_record_id(
@@ -392,6 +558,7 @@ pub(crate) fn decode(
                             ":design-derived-context#",
                             byte_offset,
                         ),
+                        external_derived: layout == Layout::Operation,
                         byte_offset,
                         record_index,
                         ordinal: parsed.ordinal,
@@ -399,11 +566,20 @@ pub(crate) fn decode(
                         source_asset: parsed.source_asset,
                         source_version_urn: parsed.source_version_urn,
                         scopes: parsed.scopes,
+                        component_scopes: parsed.component_scopes,
+                        component_sources: parsed.component_sources,
+                        listed_sources: parsed.listed_sources,
                     })
                     .ok()
                 });
                 if let Some(context) = context {
                     ctx.charge_entities(1, "F3D derived context")?;
+                    if layout == Layout::Operation {
+                        losses.push(F3dLossCode::HistoryExternalDeriveLayoutAssumed.note(format!(
+                            "derive record {}: version 3 of its type is read as the one that selects its layout, and the layout is assumed (DR-4548).",
+                            context.id
+                        )));
+                    }
                     out.push(context);
                 }
             }
@@ -413,4 +589,4 @@ pub(crate) fn decode(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
