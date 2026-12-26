@@ -629,25 +629,7 @@ fn decode_with_limits(
     // complete and before building the native arena. Records with trailing
     // pointer groups retain their tokens so unresolved pointer diagnostics keep
     // exact byte offsets.
-    {
-        let dir_types = directory::SeqIndex::from_pairs(
-            parse.directory.len(),
-            parse
-                .directory
-                .iter()
-                .map(|entry| (entry.sequence, entry.entity_type)),
-        );
-        for record in &mut parse.parameters {
-            if matches!(dir_types.get(record.directory_sequence), Some(126 | 128))
-                && !parse
-                    .trailing
-                    .analysis
-                    .contains_key(&record.directory_sequence)
-            {
-                record.clear_tokens();
-            }
-        }
-    }
+    clear_spline_tokens_after_projection(&parse.directory, &mut parse.parameters, &parse.trailing);
     let semantic_structure_admitted = (!ctx.container_only()).then_some(&projection);
     let native::NativeStoreResult {
         occurrence_expansion: product_occurrence_expansion,
@@ -1000,6 +982,29 @@ fn decode_with_limits(
         body,
         source_fidelity,
     })
+}
+
+fn clear_spline_tokens_after_projection(
+    directory: &[directory::DirectoryEntry],
+    parameters: &mut [parameter::ParameterRecord],
+    trailing: &parameter::TrailingPointers,
+) {
+    let dir_types = directory::SeqIndex::from_pairs(
+        directory.len(),
+        directory
+            .iter()
+            .map(|entry| (entry.sequence, entry.entity_type)),
+    );
+    for record in parameters {
+        if matches!(dir_types.get(record.directory_sequence), Some(126 | 128))
+            && matches!(
+                trailing.analysis.get(&record.directory_sequence),
+                None | Some(parameter::TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
+            )
+        {
+            record.clear_tokens();
+        }
+    }
 }
 
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {

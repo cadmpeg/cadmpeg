@@ -207,14 +207,12 @@ pub(super) fn local_nurbs_surface_foot(
             project_axis(v_periodic, v_start, v_end, v),
         )
     };
-    let mut patch = cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new();
+    let mut patch = cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(nurbs);
     let fetch_jet = |uv: (f64, f64),
                      span_hint: &mut Option<[usize; 2]>,
-                     patch: &mut cadmpeg_ir::eval::NurbsSurfaceSpanPatch| {
+                     patch: &mut cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'_>| {
         let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(
-                ctx, nurbs, uv.0, uv.1, span_hint, patch,
-            ),
+            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(ctx, patch, uv.0, uv.1, span_hint),
         )?
         else {
             return Ok::<_, CodecError>(None);
@@ -255,29 +253,15 @@ pub(super) fn local_nurbs_surface_foot(
         let near_settled = prev_move_norm < LOCAL_FOOT_SETTLED_MOVE_MM;
         let want_second = use_second && (!near_settled || force_second);
         force_second = false;
-        let mut iter0_second = None;
         let (mut p, mut du, mut dv, mut second) = if want_second {
             let Some(jet) = fetch_jet(uv, span_hint, &mut patch)? else {
                 return Ok(None);
             };
             jet
-        } else if iter == 0 {
-            let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(
-                    ctx, nurbs, uv.0, uv.1, span_hint, &mut patch,
-                ),
-            )?
-            else {
-                return Ok(None);
-            };
-            iter0_second = jet
-                .second
-                .map(|s| s.map(cadmpeg_ir::units::FiniteVector3::get));
-            (jet.point.get(), jet.du.get(), jet.dv.get(), None)
         } else {
             let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::nurbs_surface_partials_with_patch(
-                    ctx, nurbs, uv.0, uv.1, span_hint, &mut patch,
+                    ctx, &mut patch, uv.0, uv.1, span_hint,
                 ),
             )?
             else {
@@ -317,28 +301,7 @@ pub(super) fn local_nurbs_surface_foot(
         let gn_stalled = iter > 0 && !want_second && grad_sq > 0.25 * prev_grad_sq;
         if !want_second && (off_surface || gn_stalled) {
             use_second = true;
-            if iter == 0 {
-                if let Some(s) = iter0_second {
-                    second = Some(s);
-                } else if let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
-                        ctx, nurbs, uv.0, uv.1, span_hint,
-                    ),
-                )? {
-                    p = exact.point.get();
-                    du = exact.du.get();
-                    dv = exact.dv.get();
-                    second = Some([exact.duu.get(), exact.duv.get(), exact.dvv.get()]);
-                    r = p.vector_from(point);
-                    dist_sq = r.dot(r);
-                    gu = du.dot(r);
-                    gv = dv.dot(r);
-                    grad_sq = gu * gu + gv * gv;
-                    juu = du.dot(du);
-                    juv = du.dot(dv);
-                    jvv = dv.dot(dv);
-                }
-            } else if gn_stalled {
+            if iter == 0 || gn_stalled {
                 let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint, &mut patch)? else {
                     return Ok(None);
                 };
@@ -354,7 +317,7 @@ pub(super) fn local_nurbs_surface_foot(
                 juu = du.dot(du);
                 juv = du.dot(dv);
                 jvv = dv.dot(dv);
-                force_second = true;
+                force_second = gn_stalled;
             }
         }
         prev_dist_sq = prev_dist_sq.min(dist_sq);

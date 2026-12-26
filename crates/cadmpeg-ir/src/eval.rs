@@ -1693,7 +1693,7 @@ fn fast_curve_point<const RATIONAL: bool>(
     Some(finite_point(lanes.point))
 }
 
-fn fast_curve_point_and_tangent<const NEED_POINT: bool>(
+fn fast_curve_point_and_tangent(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -1707,18 +1707,16 @@ fn fast_curve_point_and_tangent<const NEED_POINT: bool>(
     let charged = scratch.admission.counted_work().is_some();
     match poles {
         CurvePoles::Rows(rows) => {
-            fast_nurbs::curve_first_rows_fast::<NEED_POINT>(degree, knots, rows, t, charged)
+            fast_nurbs::curve_first_rows_fast(degree, knots, rows, t, charged)
         }
         CurvePoles::Slice {
             points,
             weights: None,
-        } => {
-            fast_nurbs::curve_first_poly_slice_fast::<NEED_POINT>(degree, knots, points, t, charged)
-        }
+        } => fast_nurbs::curve_first_poly_slice_fast(degree, knots, points, t, charged),
         CurvePoles::Slice {
             points,
             weights: Some(weights),
-        } => fast_nurbs::curve_lanes_with::<1, true, NEED_POINT>(
+        } => fast_nurbs::curve_lanes::<1, true>(
             degree,
             knots,
             points.len(),
@@ -1859,7 +1857,7 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
     let foot = foot::curve_foot(&search, point, witness, |parameter| {
         let scratch = decode::Scratch::new(ctx);
         let poles = CurvePoles::Rows(curve.pole_rows());
-        if let Some(lanes) = fast_curve_point_and_tangent::<true>(
+        if let Some(lanes) = fast_curve_point_and_tangent(
             &scratch,
             curve.degree(),
             curve.knots(),
@@ -2083,7 +2081,7 @@ fn nurbs_curve_parameter_near_point_newton(
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
-            let fast = fast_curve_point_and_tangent::<true>(
+            let fast = fast_curve_point_and_tangent(
                 &scratch,
                 curve.degree(),
                 curve.knots(),
@@ -3360,37 +3358,42 @@ pub fn nurbs_surface_partials_with_hint<'ctx, 'arena: 'ctx>(
     })
 }
 
-/// Caller-owned span-local NURBS pole patch reused across consecutive surface
-/// evaluations on the same knot span.
-#[derive(Default)]
-pub struct NurbsSurfaceSpanPatch(Option<fast_nurbs::LocalSpanPatch>);
+/// Caller-owned span-local NURBS pole patch bound to a specific surface and
+/// reused across consecutive evaluations on the same knot span.
+pub struct NurbsSurfaceSpanPatch<'a> {
+    surface: &'a NurbsSurface,
+    patch: Option<fast_nurbs::LocalSpanPatch>,
+}
 
-impl NurbsSurfaceSpanPatch {
-    /// Create an empty span patch cache.
+impl<'a> NurbsSurfaceSpanPatch<'a> {
+    /// Create an empty span patch cache bound to `surface`.
     #[must_use]
-    pub const fn new() -> Self {
-        Self(None)
+    pub const fn new(surface: &'a NurbsSurface) -> Self {
+        Self {
+            surface,
+            patch: None,
+        }
     }
 }
 
 /// [`nurbs_surface_partials_with_hint`] additionally reusing a caller-owned
-/// [`NurbsSurfaceSpanPatch`] across Newton iterates on the same span.
+/// [`NurbsSurfaceSpanPatch`] bound to the surface across Newton iterates on the
+/// same span.
 pub fn nurbs_surface_partials_with_patch<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
-    surface: &NurbsSurface,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
     u_at: f64,
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
-    patch: &mut NurbsSurfaceSpanPatch,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
         nurbs_surface_first_order_with_patch(
             scratch,
-            surface,
+            patch.surface,
             u_at,
             v_at,
             span_hint,
-            Some(&mut patch.0),
+            Some(&mut patch.patch),
         )?
         .partials()
     })
@@ -3413,23 +3416,23 @@ pub fn nurbs_surface_foot_jet_with_hint<'ctx, 'arena: 'ctx>(
 }
 
 /// [`nurbs_surface_foot_jet_with_hint`] additionally reusing a caller-owned
-/// [`NurbsSurfaceSpanPatch`] across Newton iterates on the same span.
+/// [`NurbsSurfaceSpanPatch`] bound to the surface across Newton iterates on the
+/// same span.
 pub fn nurbs_surface_foot_jet_with_patch<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
-    surface: &NurbsSurface,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
     u_at: f64,
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
-    patch: &mut NurbsSurfaceSpanPatch,
 ) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
         nurbs_surface_foot_jet_local_with_patch(
             scratch,
-            surface,
+            patch.surface,
             u_at,
             v_at,
             span_hint,
-            Some(&mut patch.0),
+            Some(&mut patch.patch),
         )
     })
 }
@@ -3832,8 +3835,7 @@ fn nurbs_curve_poles_derivative_unsettled(
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
     if order == CurveDerivative::First {
-        if let Some(lanes) = fast_curve_point_and_tangent::<false>(scratch, degree, knots, poles, t)
-        {
+        if let Some(lanes) = fast_curve_point_and_tangent(scratch, degree, knots, poles, t) {
             if let Some((tangent, work)) = lanes.tangent {
                 if pay_at_once(scratch, lanes.point_work + work).is_some() {
                     return Ok(finite_vector(tangent));

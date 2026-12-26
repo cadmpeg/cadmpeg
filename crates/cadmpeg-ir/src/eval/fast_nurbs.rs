@@ -1800,22 +1800,12 @@ fn surface_first_cubic_patched(
         return match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
                 grid_lanes::<_, false, 1, 3, 2, CUBIC_SUPPORT, 2, false, SurfaceFirstLanes>(
-                    rows,
-                    surface.u_knots(),
-                    surface.v_knots(),
-                    &bases,
-                    charged,
-                    None,
+                    rows, &bases, charged, None,
                 )
             }
             NurbsPoleGrid::Rational { rows } => {
                 grid_lanes::<_, true, 1, 3, 2, CUBIC_SUPPORT, 2, false, SurfaceFirstLanes>(
-                    rows,
-                    surface.u_knots(),
-                    surface.v_knots(),
-                    &bases,
-                    charged,
-                    None,
+                    rows, &bases, charged, None,
                 )
             }
         };
@@ -1936,22 +1926,12 @@ fn surface_foot_jet_cubic_patched(
         return match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
                 grid_lanes_with::<_, false, 2, 6, 3, CUBIC_SUPPORT, 3, false, true, SurfaceJetLanes>(
-                    rows,
-                    surface.u_knots(),
-                    surface.v_knots(),
-                    &bases,
-                    charged,
-                    None,
+                    rows, &bases, charged, None,
                 )
             }
             NurbsPoleGrid::Rational { rows } => {
                 grid_lanes_with::<_, true, 2, 6, 3, CUBIC_SUPPORT, 3, false, true, SurfaceJetLanes>(
-                    rows,
-                    surface.u_knots(),
-                    surface.v_knots(),
-                    &bases,
-                    charged,
-                    None,
+                    rows, &bases, charged, None,
                 )
             }
         };
@@ -1995,16 +1975,30 @@ fn surface_foot_jet_cubic_patched(
         Partials::of::<false, 2>(&sums)
     };
     if !rational {
-        let patch = patch_slot.as_ref()?;
-        apply_polynomial_zero_second_patch(
-            &mut partials,
-            patch,
-            surface.u_knots(),
-            surface.v_knots(),
-            u_basis,
-            v_basis,
-            acceptance,
-        );
+        let zero_u_slopes = u_basis.degree == 0
+            || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
+        if zero_u_slopes {
+            partials.values[DUU] = [0.0; 3];
+            partials.scales[DUU] = [0.0; 3];
+        }
+        let zero_v_slopes = v_basis.degree == 0
+            || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
+        if zero_v_slopes {
+            partials.values[DVV] = [0.0; 3];
+            partials.scales[DVV] = [0.0; 3];
+        }
+        if u_basis.degree == 1 && v_basis.degree == 1 && zero_u_slopes && zero_v_slopes {
+            let patch = patch_slot.as_ref()?;
+            if quad_twist_is_zero(
+                patch.poles[0][0],
+                patch.poles[0][1],
+                patch.poles[1][0],
+                patch.poles[1][1],
+            ) {
+                partials.values[DUV] = [0.0; 3];
+                partials.scales[DUV] = [0.0; 3];
+            }
+        }
     }
     let point = accepted_point(reference, &partials, acceptance)?;
     let point_work = if charged {
@@ -2133,22 +2127,12 @@ fn surface_point_with_support<const N: usize, const LEVELS: usize, const WANT_CA
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
             grid_lanes::<_, false, 0, 1, 1, N, LEVELS, WANT_CACHE, SurfacePointLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
         NurbsPoleGrid::Rational { rows } => {
             grid_lanes::<_, true, 0, 1, 1, N, LEVELS, WANT_CACHE, SurfacePointLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
     }
@@ -2165,22 +2149,12 @@ fn surface_first_with_support<const N: usize>(
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
             grid_lanes::<_, false, 1, 3, 2, N, 2, false, SurfaceFirstLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
         NurbsPoleGrid::Rational { rows } => {
             grid_lanes::<_, true, 1, 3, 2, N, 2, false, SurfaceFirstLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
     }
@@ -2197,22 +2171,12 @@ fn surface_foot_jet_with_support<const N: usize>(
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
             grid_lanes_with::<_, false, 2, 6, 3, N, 3, false, true, SurfaceJetLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
         NurbsPoleGrid::Rational { rows } => {
             grid_lanes_with::<_, true, 2, 6, 3, N, 3, false, true, SurfaceJetLanes>(
-                rows,
-                surface.u_knots(),
-                surface.v_knots(),
-                &bases,
-                charged,
-                None,
+                rows, &bases, charged, None,
             )
         }
     }
@@ -2231,8 +2195,6 @@ fn surface_jet_with_support<const N: usize>(
         NurbsPoleGrid::Polynomial { rows } => {
             grid_lanes::<_, false, 2, 6, 3, N, 3, false, SurfaceJetLanes>(
                 rows,
-                surface.u_knots(),
-                surface.v_knots(),
                 &bases,
                 charged,
                 Some(basis_out),
@@ -2241,8 +2203,6 @@ fn surface_jet_with_support<const N: usize>(
         NurbsPoleGrid::Rational { rows } => {
             grid_lanes::<_, true, 2, 6, 3, N, 3, false, SurfaceJetLanes>(
                 rows,
-                surface.u_knots(),
-                surface.v_knots(),
                 &bases,
                 charged,
                 Some(basis_out),
@@ -2430,56 +2390,6 @@ fn two_sum_eq(a: f64, d: f64, b: f64, c: f64) -> bool {
     s0.is_finite() && s1.is_finite() && e0.is_finite() && e1.is_finite() && s0 == s1 && e0 == e1
 }
 
-#[inline]
-fn second_diff_knots_uniform(knots: &[f64], span: usize, degree: usize) -> bool {
-    let (Some(start), Some(end)) = (span.checked_sub(degree), span.checked_add(degree + 1)) else {
-        return false;
-    };
-    let Some(w) = knots.get(start..=end) else {
-        return false;
-    };
-    match degree {
-        2 => two_sum_eq(w[3], w[2], w[4], w[1]),
-        3 => {
-            (w[1] == w[2] && w[2] == w[3] && w[4] == w[5] && w[5] == w[6])
-                || (two_sum_eq(w[4], w[2], w[5], w[1])
-                    && two_sum_eq(w[5], w[3], w[6], w[2])
-                    && two_sum_eq(w[4], w[3], w[5], w[2]))
-        }
-        _ => false,
-    }
-}
-
-fn curve_second_is_zero(degree: usize, knots: &[f64], span: usize, points: &[[f64; 3]]) -> bool {
-    if !second_diff_knots_uniform(knots, span, degree) {
-        return false;
-    }
-    match degree {
-        2 if points.len() >= 3 => (0..3).all(|axis| {
-            two_sum_eq(
-                points[0][axis],
-                points[2][axis],
-                points[1][axis],
-                points[1][axis],
-            )
-        }),
-        3 if points.len() >= 4 => (0..3).all(|axis| {
-            two_sum_eq(
-                points[0][axis],
-                points[2][axis],
-                points[1][axis],
-                points[1][axis],
-            ) && two_sum_eq(
-                points[1][axis],
-                points[3][axis],
-                points[2][axis],
-                points[2][axis],
-            )
-        }),
-        _ => false,
-    }
-}
-
 fn quad_twist_is_zero(p00: [f64; 3], p01: [f64; 3], p10: [f64; 3], p11: [f64; 3]) -> bool {
     two_sum_eq(p00[0], p11[0], p01[0], p10[0])
         && two_sum_eq(p00[1], p11[1], p01[1], p10[1])
@@ -2505,204 +2415,6 @@ fn bilinear_twist_is_zero<P: GridPole>(rows: &[Vec<P>], first_pole: [usize; 2]) 
         [p10.x, p10.y, p10.z],
         [p11.x, p11.y, p11.z],
     )
-}
-
-fn grid_twist_is_zero<P: GridPole>(
-    rows: &[Vec<P>],
-    first_pole: [usize; 2],
-    u_degree: usize,
-    v_degree: usize,
-) -> bool {
-    if u_degree == 0 || v_degree == 0 {
-        return true;
-    }
-    let Some(active_rows) = rows.get(first_pole[0]..=first_pole[0] + u_degree) else {
-        return false;
-    };
-    let v0 = first_pole[1];
-    for a in 0..u_degree {
-        let (r0, r1) = (&active_rows[a], &active_rows[a + 1]);
-        if r0.len() <= v0 + v_degree || r1.len() <= v0 + v_degree {
-            return false;
-        }
-        for b in 0..v_degree {
-            let p00 = r0[v0 + b].point();
-            let p01 = r0[v0 + b + 1].point();
-            let p10 = r1[v0 + b].point();
-            let p11 = r1[v0 + b + 1].point();
-            if !quad_twist_is_zero(
-                [p00.x, p00.y, p00.z],
-                [p01.x, p01.y, p01.z],
-                [p10.x, p10.y, p10.z],
-                [p11.x, p11.y, p11.z],
-            ) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn grid_duu_is_zero<P: GridPole>(
-    rows: &[Vec<P>],
-    u_knots: &[f64],
-    first_pole: [usize; 2],
-    u_span: usize,
-    u_degree: usize,
-    v_degree: usize,
-) -> bool {
-    if !matches!(u_degree, 2 | 3) || !second_diff_knots_uniform(u_knots, u_span, u_degree) {
-        return false;
-    }
-    let Some(active_rows) = rows.get(first_pole[0]..=first_pole[0] + u_degree) else {
-        return false;
-    };
-    let v0 = first_pole[1];
-    for row in active_rows {
-        if row.len() <= v0 + v_degree {
-            return false;
-        }
-    }
-    for b in 0..=v_degree {
-        let p0 = active_rows[0][v0 + b].point();
-        let p1 = active_rows[1][v0 + b].point();
-        let p2 = active_rows[2][v0 + b].point();
-        if !two_sum_eq(p0.x, p2.x, p1.x, p1.x)
-            || !two_sum_eq(p0.y, p2.y, p1.y, p1.y)
-            || !two_sum_eq(p0.z, p2.z, p1.z, p1.z)
-        {
-            return false;
-        }
-        if u_degree == 3 {
-            let p3 = active_rows[3][v0 + b].point();
-            if !two_sum_eq(p1.x, p3.x, p2.x, p2.x)
-                || !two_sum_eq(p1.y, p3.y, p2.y, p2.y)
-                || !two_sum_eq(p1.z, p3.z, p2.z, p2.z)
-            {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn grid_dvv_is_zero<P: GridPole>(
-    rows: &[Vec<P>],
-    v_knots: &[f64],
-    first_pole: [usize; 2],
-    v_span: usize,
-    u_degree: usize,
-    v_degree: usize,
-) -> bool {
-    if !matches!(v_degree, 2 | 3) || !second_diff_knots_uniform(v_knots, v_span, v_degree) {
-        return false;
-    }
-    let Some(active_rows) = rows.get(first_pole[0]..=first_pole[0] + u_degree) else {
-        return false;
-    };
-    let v0 = first_pole[1];
-    for row in active_rows {
-        if row.len() <= v0 + v_degree {
-            return false;
-        }
-        let p0 = row[v0].point();
-        let p1 = row[v0 + 1].point();
-        let p2 = row[v0 + 2].point();
-        if !two_sum_eq(p0.x, p2.x, p1.x, p1.x)
-            || !two_sum_eq(p0.y, p2.y, p1.y, p1.y)
-            || !two_sum_eq(p0.z, p2.z, p1.z, p1.z)
-        {
-            return false;
-        }
-        if v_degree == 3 {
-            let p3 = row[v0 + 3].point();
-            if !two_sum_eq(p1.x, p3.x, p2.x, p2.x)
-                || !two_sum_eq(p1.y, p3.y, p2.y, p2.y)
-                || !two_sum_eq(p1.z, p3.z, p2.z, p2.z)
-            {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn apply_polynomial_zero_second_patch(
-    partials: &mut Partials<6>,
-    patch: &LocalSpanPatch,
-    u_knots: &[f64],
-    v_knots: &[f64],
-    u_basis: &AxisBasis<CUBIC_SUPPORT, 3>,
-    v_basis: &AxisBasis<CUBIC_SUPPORT, 3>,
-    acceptance: f64,
-) {
-    let zero_u_slopes = u_basis.degree == 0
-        || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
-    if zero_u_slopes
-        || (matches!(u_basis.degree, 2 | 3)
-            && !accepted(&[partials.values[DUU]], &[partials.scales[DUU]], acceptance)
-            && second_diff_knots_uniform(u_knots, u_basis.span, u_basis.degree)
-            && (0..=v_basis.degree).all(|b| {
-                let p0 = patch.poles[0][b];
-                let p1 = patch.poles[1][b];
-                let p2 = patch.poles[2][b];
-                (0..3).all(|axis| {
-                    two_sum_eq(p0[axis], p2[axis], p1[axis], p1[axis])
-                        && (u_basis.degree < 3
-                            || two_sum_eq(p1[axis], patch.poles[3][b][axis], p2[axis], p2[axis]))
-                })
-            }))
-    {
-        partials.values[DUU] = [0.0; 3];
-        partials.scales[DUU] = [0.0; 3];
-    }
-    let zero_v_slopes = v_basis.degree == 0
-        || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
-    if zero_v_slopes
-        || (matches!(v_basis.degree, 2 | 3)
-            && !accepted(&[partials.values[DVV]], &[partials.scales[DVV]], acceptance)
-            && second_diff_knots_uniform(v_knots, v_basis.span, v_basis.degree)
-            && (0..=u_basis.degree).all(|a| {
-                let p0 = patch.poles[a][0];
-                let p1 = patch.poles[a][1];
-                let p2 = patch.poles[a][2];
-                (0..3).all(|axis| {
-                    two_sum_eq(p0[axis], p2[axis], p1[axis], p1[axis])
-                        && (v_basis.degree < 3
-                            || two_sum_eq(p1[axis], patch.poles[a][3][axis], p2[axis], p2[axis]))
-                })
-            }))
-    {
-        partials.values[DVV] = [0.0; 3];
-        partials.scales[DVV] = [0.0; 3];
-    }
-    if u_basis.degree == 1 && v_basis.degree == 1 && zero_u_slopes && zero_v_slopes {
-        if quad_twist_is_zero(
-            patch.poles[0][0],
-            patch.poles[0][1],
-            patch.poles[1][0],
-            patch.poles[1][1],
-        ) {
-            partials.values[DUV] = [0.0; 3];
-            partials.scales[DUV] = [0.0; 3];
-        }
-    } else if u_basis.degree >= 1
-        && v_basis.degree >= 1
-        && !accepted(&[partials.values[DUV]], &[partials.scales[DUV]], acceptance)
-        && (0..u_basis.degree).all(|a| {
-            (0..v_basis.degree).all(|b| {
-                quad_twist_is_zero(
-                    patch.poles[a][b],
-                    patch.poles[a][b + 1],
-                    patch.poles[a + 1][b],
-                    patch.poles[a + 1][b + 1],
-                )
-            })
-        })
-    {
-        partials.values[DUV] = [0.0; 3];
-        partials.scales[DUV] = [0.0; 3];
-    }
 }
 
 /// Whether the rounding bounds of `vectors`, `scales` before the acceptance
@@ -2743,14 +2455,12 @@ fn grid_lanes<
     Out: GridOutput,
 >(
     rows: &[Vec<P>],
-    u_knots: &[f64],
-    v_knots: &[f64],
     bases: &[AxisBasis<N, LEVELS>; 2],
     charged: bool,
     basis_out: Option<&mut Option<FastBasisPair>>,
 ) -> Option<Out> {
     grid_lanes_with::<P, RATIONAL, ORDER, S, L, N, LEVELS, WANT_CACHE, false, Out>(
-        rows, u_knots, v_knots, bases, charged, basis_out,
+        rows, bases, charged, basis_out,
     )
 }
 
@@ -2768,8 +2478,6 @@ fn grid_lanes_with<
     Out: GridOutput,
 >(
     rows: &[Vec<P>],
-    u_knots: &[f64],
-    v_knots: &[f64],
     bases: &[AxisBasis<N, LEVELS>; 2],
     charged: bool,
     basis_out: Option<&mut Option<FastBasisPair>>,
@@ -2787,49 +2495,22 @@ fn grid_lanes_with<
     if !RATIONAL && ORDER >= 2 {
         let zero_u_slopes = u_basis.degree == 0
             || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
-        if zero_u_slopes
-            || (matches!(u_basis.degree, 2 | 3)
-                && !accepted(&[partials.values[DUU]], &[partials.scales[DUU]], acceptance)
-                && grid_duu_is_zero(
-                    rows,
-                    u_knots,
-                    first_pole,
-                    u_basis.span,
-                    u_basis.degree,
-                    v_basis.degree,
-                ))
-        {
+        if zero_u_slopes {
             partials.values[DUU] = [0.0; 3];
             partials.scales[DUU] = [0.0; 3];
         }
         let zero_v_slopes = v_basis.degree == 0
             || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
-        if zero_v_slopes
-            || (matches!(v_basis.degree, 2 | 3)
-                && !accepted(&[partials.values[DVV]], &[partials.scales[DVV]], acceptance)
-                && grid_dvv_is_zero(
-                    rows,
-                    v_knots,
-                    first_pole,
-                    v_basis.span,
-                    u_basis.degree,
-                    v_basis.degree,
-                ))
-        {
+        if zero_v_slopes {
             partials.values[DVV] = [0.0; 3];
             partials.scales[DVV] = [0.0; 3];
         }
-        let bilinear_zero_twist = u_basis.degree == 1
+        if u_basis.degree == 1
             && v_basis.degree == 1
             && zero_u_slopes
             && zero_v_slopes
-            && bilinear_twist_is_zero(rows, first_pole);
-        let higher_zero_twist = u_basis.degree >= 1
-            && v_basis.degree >= 1
-            && (u_basis.degree > 1 || v_basis.degree > 1)
-            && !accepted(&[partials.values[DUV]], &[partials.scales[DUV]], acceptance)
-            && grid_twist_is_zero(rows, first_pole, u_basis.degree, v_basis.degree);
-        if bilinear_zero_twist || higher_zero_twist {
+            && bilinear_twist_is_zero(rows, first_pole)
+        {
             partials.values[DUV] = [0.0; 3];
             partials.scales[DUV] = [0.0; 3];
         }
@@ -3305,13 +2986,10 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
             sums[2].magnitude[1],
             sums[2].magnitude[2],
         ];
-        if accepted(&[d2_vals], &[d2_scales], acceptance) {
-            d2_vals
-        } else if curve_second_is_zero(degree, knots, basis.span, &points[..support]) {
-            [0.0; 3]
-        } else {
+        if !accepted(&[d2_vals], &[d2_scales], acceptance) {
             return None;
         }
+        d2_vals
     };
     let second = FiniteReal::array(d2_vals)?;
     let sized = if support > 2 { support } else { 0 };
@@ -3345,7 +3023,7 @@ pub(super) fn curve_point_fast(
             2 => curve_point_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
             3 => curve_point_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
             _ => {
-                let lanes = curve_with_support::<0, INLINE_SUPPORT, false, 1, true>(
+                let lanes = curve_with_support::<0, INLINE_SUPPORT, false, 1>(
                     degree,
                     knots,
                     points.len(),
@@ -3362,7 +3040,7 @@ pub(super) fn curve_point_fast(
             2 => curve_point_slice_fixed::<_, 3, true>(points, knots, 2, t, charged),
             3 => curve_point_slice_fixed::<_, 4, true>(points, knots, 3, t, charged),
             _ => {
-                let lanes = curve_with_support::<0, INLINE_SUPPORT, true, 1, true>(
+                let lanes = curve_with_support::<0, INLINE_SUPPORT, true, 1>(
                     degree,
                     knots,
                     points.len(),
@@ -3735,15 +3413,10 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
     })
 }
 
-/// Fast slice-direct point + tangent (or tangent-only when `NEED_POINT == false`)
-/// evaluation over a contiguous pole slice for degrees `1..=3`.
+/// Fast slice-direct point + tangent evaluation over a contiguous pole slice
+/// for degrees `1..=3`.
 #[inline]
-fn curve_first_slice_fixed<
-    P: GridPole,
-    const SUP: usize,
-    const RATIONAL: bool,
-    const NEED_POINT: bool,
->(
+fn curve_first_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
     points: &[P],
     knots: &[f64],
     degree: usize,
@@ -3848,10 +3521,8 @@ fn curve_first_slice_fixed<
         } else {
             p_bound / weight.abs()
         };
-        if NEED_POINT {
-            point_values[axis] = reference[axis] + p_val;
-            point_scales[axis] = p_scale;
-        }
+        point_values[axis] = reference[axis] + p_val;
+        point_scales[axis] = p_scale;
         let d_num = sums[DU].sum[axis] - du_weight * p_val;
         let d_val = if unit { d_num } else { d_num / weight };
         let d_bound = sums[DU].magnitude[axis]
@@ -3865,23 +3536,16 @@ fn curve_first_slice_fixed<
             d_bound / weight.abs()
         };
     }
-    let point = if NEED_POINT {
-        if !accepted(&[point_values], &[point_scales], acceptance) {
-            return None;
-        }
-        FiniteReal::array(point_values)?
-    } else {
-        [FiniteReal::ZERO; 3]
-    };
+    if !accepted(&[point_values], &[point_scales], acceptance) {
+        return None;
+    }
+    let point = FiniteReal::array(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if accepted(&[du_values], &[du_scales], acceptance) {
         FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };
-    if !NEED_POINT && tangent.is_none() {
-        return None;
-    }
     Some(CurveLanes {
         point,
         point_work,
@@ -3889,10 +3553,10 @@ fn curve_first_slice_fixed<
     })
 }
 
-/// Fast slice-direct point + tangent (or tangent-only when `NEED_POINT == false`)
-/// over [`crate::geometry::nurbs::NurbsPoles3`].
+/// Fast slice-direct point + tangent evaluation over
+/// [`crate::geometry::nurbs::NurbsPoles3`].
 #[inline]
-pub(super) fn curve_first_rows_fast<const NEED_POINT: bool>(
+pub(super) fn curve_first_rows_fast(
     degree: usize,
     knots: &[f64],
     rows: &crate::geometry::nurbs::NurbsPoles3<FinitePoint3>,
@@ -3902,10 +3566,10 @@ pub(super) fn curve_first_rows_fast<const NEED_POINT: bool>(
     use crate::geometry::nurbs::NurbsPoles3;
     match rows {
         NurbsPoles3::Polynomial { points } => match degree {
-            1 => curve_first_slice_fixed::<_, 2, false, NEED_POINT>(points, knots, 1, t, charged),
-            2 => curve_first_slice_fixed::<_, 3, false, NEED_POINT>(points, knots, 2, t, charged),
-            3 => curve_first_slice_fixed::<_, 4, false, NEED_POINT>(points, knots, 3, t, charged),
-            _ => curve_with_support::<1, INLINE_SUPPORT, false, 2, NEED_POINT>(
+            1 => curve_first_slice_fixed::<_, 2, false>(points, knots, 1, t, charged),
+            2 => curve_first_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
+            3 => curve_first_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
+            _ => curve_with_support::<1, INLINE_SUPPORT, false, 2>(
                 degree,
                 knots,
                 points.len(),
@@ -3916,10 +3580,10 @@ pub(super) fn curve_first_rows_fast<const NEED_POINT: bool>(
             ),
         },
         NurbsPoles3::Rational { points } => match degree {
-            1 => curve_first_slice_fixed::<_, 2, true, NEED_POINT>(points, knots, 1, t, charged),
-            2 => curve_first_slice_fixed::<_, 3, true, NEED_POINT>(points, knots, 2, t, charged),
-            3 => curve_first_slice_fixed::<_, 4, true, NEED_POINT>(points, knots, 3, t, charged),
-            _ => curve_with_support::<1, INLINE_SUPPORT, true, 2, NEED_POINT>(
+            1 => curve_first_slice_fixed::<_, 2, true>(points, knots, 1, t, charged),
+            2 => curve_first_slice_fixed::<_, 3, true>(points, knots, 2, t, charged),
+            3 => curve_first_slice_fixed::<_, 4, true>(points, knots, 3, t, charged),
+            _ => curve_with_support::<1, INLINE_SUPPORT, true, 2>(
                 degree,
                 knots,
                 points.len(),
@@ -3932,10 +3596,10 @@ pub(super) fn curve_first_rows_fast<const NEED_POINT: bool>(
     }
 }
 
-/// Fast slice-direct point + tangent (or tangent-only when `NEED_POINT == false`)
-/// over polynomial `&[FinitePoint3]`.
+/// Fast slice-direct point + tangent evaluation over polynomial
+/// `&[FinitePoint3]`.
 #[inline]
-pub(super) fn curve_first_poly_slice_fast<const NEED_POINT: bool>(
+pub(super) fn curve_first_poly_slice_fast(
     degree: usize,
     knots: &[f64],
     points: &[FinitePoint3],
@@ -3943,10 +3607,10 @@ pub(super) fn curve_first_poly_slice_fast<const NEED_POINT: bool>(
     charged: bool,
 ) -> Option<CurveLanes> {
     match degree {
-        1 => curve_first_slice_fixed::<_, 2, false, NEED_POINT>(points, knots, 1, t, charged),
-        2 => curve_first_slice_fixed::<_, 3, false, NEED_POINT>(points, knots, 2, t, charged),
-        3 => curve_first_slice_fixed::<_, 4, false, NEED_POINT>(points, knots, 3, t, charged),
-        _ => curve_with_support::<1, INLINE_SUPPORT, false, 2, NEED_POINT>(
+        1 => curve_first_slice_fixed::<_, 2, false>(points, knots, 1, t, charged),
+        2 => curve_first_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
+        3 => curve_first_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
+        _ => curve_with_support::<1, INLINE_SUPPORT, false, 2>(
             degree,
             knots,
             points.len(),
@@ -3968,47 +3632,28 @@ pub(super) fn curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     t: f64,
     charged: bool,
 ) -> Option<CurveLanes> {
-    curve_lanes_with::<ORDER, RATIONAL, true>(degree, knots, count, pole, weight, t, charged)
-}
-
-#[inline]
-pub(super) fn curve_lanes_with<const ORDER: usize, const RATIONAL: bool, const NEED_POINT: bool>(
-    degree: usize,
-    knots: &[f64],
-    count: usize,
-    pole: impl Fn(usize) -> Option<FinitePoint3>,
-    weight: impl Fn(usize) -> Option<f64>,
-    t: f64,
-    charged: bool,
-) -> Option<CurveLanes> {
     if ORDER == 0 {
         if degree < CUBIC_SUPPORT {
-            curve_with_support::<0, CUBIC_SUPPORT, RATIONAL, 1, NEED_POINT>(
+            curve_with_support::<0, CUBIC_SUPPORT, RATIONAL, 1>(
                 degree, knots, count, pole, weight, t, charged,
             )
         } else {
-            curve_with_support::<0, INLINE_SUPPORT, RATIONAL, 1, NEED_POINT>(
+            curve_with_support::<0, INLINE_SUPPORT, RATIONAL, 1>(
                 degree, knots, count, pole, weight, t, charged,
             )
         }
     } else if degree < CUBIC_SUPPORT {
-        curve_with_support::<ORDER, CUBIC_SUPPORT, RATIONAL, 2, NEED_POINT>(
+        curve_with_support::<ORDER, CUBIC_SUPPORT, RATIONAL, 2>(
             degree, knots, count, pole, weight, t, charged,
         )
     } else {
-        curve_with_support::<ORDER, INLINE_SUPPORT, RATIONAL, 2, NEED_POINT>(
+        curve_with_support::<ORDER, INLINE_SUPPORT, RATIONAL, 2>(
             degree, knots, count, pole, weight, t, charged,
         )
     }
 }
 
-fn curve_with_support<
-    const ORDER: usize,
-    const N: usize,
-    const RATIONAL: bool,
-    const S: usize,
-    const NEED_POINT: bool,
->(
+fn curve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, const S: usize>(
     degree: usize,
     knots: &[f64],
     count: usize,
@@ -4148,23 +3793,16 @@ fn curve_with_support<
             };
         }
     }
-    let point = if NEED_POINT {
-        if !accepted(&[point_values], &[point_scales], acceptance) {
-            return None;
-        }
-        FiniteReal::array(point_values)?
-    } else {
-        [FiniteReal::ZERO; 3]
-    };
+    if !accepted(&[point_values], &[point_scales], acceptance) {
+        return None;
+    }
+    let point = FiniteReal::array(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if ORDER >= 1 && accepted(&[du_values], &[du_scales], acceptance) {
         FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };
-    if !NEED_POINT && tangent.is_none() {
-        return None;
-    }
     Some(CurveLanes {
         point,
         point_work,
@@ -4680,7 +4318,7 @@ mod h15c_tests {
                     let got = curve_point_fast(&curve, t, true);
                     let want = match curve.pole_rows() {
                         NurbsPoles3::Polynomial { points } => {
-                            curve_with_support::<0, CUBIC_SUPPORT, false, 1, true>(
+                            curve_with_support::<0, CUBIC_SUPPORT, false, 1>(
                                 degree,
                                 curve.knots(),
                                 points.len(),
@@ -4692,7 +4330,7 @@ mod h15c_tests {
                             .map(|l| (l.point, l.point_work))
                         }
                         NurbsPoles3::Rational { points } => {
-                            curve_with_support::<0, CUBIC_SUPPORT, true, 1, true>(
+                            curve_with_support::<0, CUBIC_SUPPORT, true, 1>(
                                 degree,
                                 curve.knots(),
                                 points.len(),

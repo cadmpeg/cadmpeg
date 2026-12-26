@@ -5928,10 +5928,20 @@ impl LinearCurveSpan {
         }
         let low = *knots.get(1)?;
         let high = *knots.get(2)?;
-        if !(low.is_finite() && high.is_finite() && low < high) {
+        let in_range = |value: f64| {
+            value == 0.0 || (SPAN_POWER_RANGE[0]..=SPAN_POWER_RANGE[1]).contains(&value.abs())
+        };
+        let width = high - low;
+        if !(low.is_finite()
+            && high.is_finite()
+            && in_range(low)
+            && in_range(high)
+            && width > 0.0
+            && in_range(width))
+        {
             return None;
         }
-        let scale = 1.0 / (high - low);
+        let scale = 1.0 / width;
         if !scale.is_normal() {
             return None;
         }
@@ -5959,6 +5969,7 @@ impl LinearCurveSpan {
                 && p_err.is_finite()
                 && d_err.is_finite()
                 && floor.is_finite())
+                || (delta[lane] != 0.0 && (tangent[lane] == 0.0 || p_err == 0.0 || d_err == 0.0))
             {
                 return None;
             }
@@ -6346,7 +6357,11 @@ pub(crate) fn nurbs_curve_points_and_tangents_batch_cached<const K: usize>(
         return Ok(None);
     }
     if let CurveSpanCache::Linear(linear) = cache {
-        if xs[0] < linear.low || xs[K - 1] > linear.high {
+        let in_domain = xs
+            .iter()
+            .all(|&t| t.is_finite() && t >= linear.low && t <= linear.high)
+            && (xs[K - 1] < linear.high || (xs[0] == xs[K - 1] && xs[0] == linear.high));
+        if !in_domain {
             return Ok(None);
         }
         let batch_work = K * 6;
@@ -6423,7 +6438,11 @@ pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
         return Ok(None);
     }
     if let CurveSpanCache::Linear(linear) = cache {
-        if xs[0] < linear.low || xs[K - 1] > linear.high {
+        let in_domain = xs
+            .iter()
+            .all(|&t| t.is_finite() && t >= linear.low && t <= linear.high)
+            && (xs[K - 1] < linear.high || (xs[0] == xs[K - 1] && xs[0] == linear.high));
+        if !in_domain {
             return Ok(None);
         }
         let batch_work = K * 6;
@@ -9311,6 +9330,83 @@ mod batch_curve_tests {
             assert_eq!(got.dv.y.to_bits(), want.dv.y.to_bits());
             assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
         }
+    }
+    #[test]
+    fn linear_curve_span_rejects_nan_bad_endpoints_and_extreme_knots() {
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::math::Point3;
+
+        let ir = crate::test_support::builders::Builder::new()
+            .finish(cadmpeg_ir::topology::BodyKind::Sheet);
+        let ctx = crate::test_support::builders::service_context();
+        let owners = crate::owners::Owners::new(&ir);
+        let pass = crate::budget::PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = crate::context::Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let placement = Placement::identity();
+
+        let unit = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        let cache = CurveSpanCache::for_nurbs(&unit);
+        assert!(matches!(cache, CurveSpanCache::Linear(_)));
+
+        let mut local = None;
+        for bad_xs in [
+            [f64::NAN, 0.5, 0.75],
+            [0.25, f64::NAN, 0.75],
+            [0.25, 0.5, f64::NAN],
+            [0.25, 1.5, 0.75],
+            [0.25, -0.1, 0.75],
+            [0.25, 0.5, 1.0],
+        ] {
+            let before = eval.work.slice().consumed();
+            assert!(
+                nurbs_curve_points_and_tangents_batch_cached(
+                    &eval, &unit, &bad_xs, placement, &cache, &mut local
+                )
+                .unwrap()
+                .is_none(),
+                "points_and_tangents must reject {bad_xs:?}"
+            );
+            assert!(
+                nurbs_curve_speeds_batch_cached(&eval, &unit, &bad_xs, placement, &cache)
+                    .unwrap()
+                    .is_none(),
+                "speeds must reject {bad_xs:?}"
+            );
+            assert_eq!(eval.work.slice().consumed(), before);
+        }
+
+        let extreme = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0e250, 1.0e250],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0e-100, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(LinearCurveSpan::try_from_single_linear(&extreme).is_none());
+        let extreme_cache = CurveSpanCache::for_nurbs(&extreme);
+        assert!(matches!(extreme_cache, CurveSpanCache::Single(_)));
+        assert!(nurbs_curve_speeds_batch_cached(
+            &eval,
+            &extreme,
+            &[0.0, 0.25e250, 0.5e250],
+            placement,
+            &extreme_cache
+        )
+        .unwrap()
+        .is_none());
     }
 }
 

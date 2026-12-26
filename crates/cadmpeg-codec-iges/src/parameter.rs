@@ -3461,7 +3461,7 @@ pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {
         "parameter_tokens={}",
         records
             .iter()
-            .map(|record| record.tokens.len())
+            .map(|record| record.token_count)
             .sum::<usize>()
     ));
     notes.push(format!(

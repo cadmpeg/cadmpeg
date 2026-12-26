@@ -138,10 +138,7 @@ enum Scope<'r> {
 impl Scope<'_> {
     fn runs(self, families: &[&str]) -> bool {
         match self {
-            Self::All => true,
-            Self::ErrorsOnly => families
-                .iter()
-                .any(|family| *family != "appearance_attributes"),
+            Self::All | Self::ErrorsOnly => true,
             Self::Route(route) | Self::Verdict(route) => {
                 families.iter().any(|family| route.lists_family(family))
             }

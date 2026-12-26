@@ -900,21 +900,11 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
             )
         };
         let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4, 3, true, SurfaceJetLanes>(
-            rows,
-            surface.u_knots(),
-            surface.v_knots(),
-            &bases,
-            true,
-            None,
+            rows, &bases, true, None,
         )
         .unwrap();
         let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4, 3, true, SurfaceJetLanes>(
-            rows,
-            surface.u_knots(),
-            surface.v_knots(),
-            &bases,
-            true,
-            None,
+            rows, &bases, true, None,
         )
         .unwrap();
         assert_eq!(read(polynomial), read(weighted));
