@@ -243,3 +243,65 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
     }));
     assert!(ctx.resource_refusal().is_none());
 }
+
+/// Only a length parameter outside the feature objects gives a length.
+#[test]
+fn a_configuration_stream_gives_its_loose_length_parameters() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+    use crate::test_support::carchive::declaration;
+    use crate::test_support::container::{make_block, outer_header};
+
+    let parameter = |class: &str, name: u8, value: f64| {
+        let mut bytes = declaration(class);
+        bytes.extend(NAME_MARKER);
+        bytes.extend([2, b'D', 0, name, 0]);
+        bytes.extend(SCALAR_HEADER);
+        bytes.extend(value.to_le_bytes());
+        bytes.push(0);
+        bytes
+    };
+    let mut stream = parameter("moLengthParameter_c", b'1', 0.01);
+    stream.extend(parameter("moScalerParameter_c", b'2', 0.5));
+    stream.extend(declaration("moEnvFolder_c"));
+    stream.extend(NAME_MARKER);
+    stream.extend([1, b'A', 0]);
+    stream.extend([0; 64]);
+    let mut bytes = outer_header();
+    bytes.extend(make_block(0x20, "Contents/Config-0", &stream));
+    let scan = scan(&bytes);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let read = super::configuration_parameters(&ctx, &scan).unwrap();
+    assert_eq!(read, [("D1".to_owned(), 0.01)]);
+}
+
+/// The search for a class map walks the stream, and a second walk would charge its objects again.
+#[test]
+fn a_configuration_stream_with_a_kept_walk_is_not_walked_again() {
+    let config = crate::test_support::carchive::inline_declaration("moPart_c");
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
+    let source = outer_header();
+    let scan = scan(&source);
+    let lane = crate::records::FeatureInputLane {
+        native_payload: config.clone().into(),
+        ..crate::test_support::history::bare_lane("lane")
+    };
+    let read = |kept: bool| {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        if kept {
+            exact.config_walks.insert(lane.id.clone(), None);
+        }
+        let lanes = std::slice::from_ref(&lane);
+        super::walk_config_lanes(
+            &ctx,
+            &scan,
+            lanes,
+            &mut exact,
+            &mut super::WalkedPatterns::default(),
+        )
+    };
+    assert!(read(true).is_ok());
+    assert!(read(false).is_err());
+}

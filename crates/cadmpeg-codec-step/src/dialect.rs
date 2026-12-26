@@ -38,8 +38,9 @@
 //!
 //! # Alternate encodings
 //!
-//! Three rows — Part 28 XML, the AP242 BO-Model XML sidecar, and the Part 26
-//! HDF5 encoding — are structural refusals below decode.
+//! Four rows — Part 28 XML, the AP242 BO-Model XML sidecar, the AP242 Domain
+//! Model XML, and the Part 26 HDF5 encoding — are structural refusals below
+//! decode.
 //! [`refuse_alternate_encoding`] returns [`CodecError::UnsupportedDialect`]
 //! before any exchange structure is read. The error carries the refused row's
 //! [`DialectMatch`] even though no decode report exists.
@@ -55,8 +56,8 @@ use std::collections::BTreeMap;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_E2, STEP_PART26_HDF5, STEP_PART28_XML,
-    STEP_UNKNOWN,
+    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E2,
+    STEP_PART26_HDF5, STEP_PART28_XML, STEP_UNKNOWN,
 };
 
 const DECLARED_FILE_SCHEMA_IDENTIFIER: &str = "file_schema_identifier";
@@ -83,17 +84,24 @@ pub(crate) enum StepDialect {
 enum AlternateEncoding {
     Part28Xml,
     Ap242BoModelXml,
+    Ap242DomainModelXml,
     Part26Hdf5,
 }
 
 impl AlternateEncoding {
     #[cfg(test)]
-    const ALL: [Self; 3] = [Self::Part28Xml, Self::Ap242BoModelXml, Self::Part26Hdf5];
+    const ALL: [Self; 4] = [
+        Self::Part28Xml,
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
+        Self::Part26Hdf5,
+    ];
 
     const fn id(self) -> DialectId {
         match self {
             Self::Part28Xml => STEP_PART28_XML,
             Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
+            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Part26Hdf5 => STEP_PART26_HDF5,
         }
     }
@@ -103,6 +111,7 @@ impl AlternateEncoding {
             Self::Part26Hdf5 => "STEP Part 26 binary/HDF5 encoding",
             Self::Part28Xml => "STEP Part 28 XML encoding",
             Self::Ap242BoModelXml => "AP242 BO-Model XML sidecar",
+            Self::Ap242DomainModelXml => "AP242 Domain Model XML encoding",
         }
     }
 
@@ -335,7 +344,7 @@ pub(crate) fn schema_edition_loss(
     )))
 }
 
-/// Refuses the three alternate encodings this codec identifies and does not
+/// Refuses the four alternate encodings this codec identifies and does not
 /// decode.
 ///
 /// Structural refusal below decode: it runs before the ISO-10303-21 magic test
@@ -361,6 +370,8 @@ pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> 
         AlternateEncoding::Part28Xml
     } else if crate::codec::is_ap242_bo_model_xml(bytes) {
         AlternateEncoding::Ap242BoModelXml
+    } else if crate::codec::is_ap242_domain_model_xml(bytes) {
+        AlternateEncoding::Ap242DomainModelXml
     } else {
         return Ok(());
     };

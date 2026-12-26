@@ -229,19 +229,36 @@ impl<'a> ParsedStreams<'a> {
         layout: &dyn FixedLayout,
         absent_limit: AbsentLimit,
     ) -> Result<Self, CodecError> {
-        let mut topology = prepare_topology_streams(streams)?;
-        let mut parsed = Vec::new();
+        Self::parse_reading_with_deltas(streams, layout, absent_limit, true)
+    }
+
+    pub(crate) fn parse_reading_with_deltas(
+        streams: &[XtStream<'a>],
+        layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
+        read_deltas: bool,
+    ) -> Result<Self, CodecError> {
+        let mut topology = if read_deltas {
+            Some(prepare_topology_streams(streams)?)
+        } else {
+            None
+        };
+        let mut parsed = Vec::with_capacity(streams.len());
         for (ordinal, stream) in streams.iter().enumerate() {
-            let source = topology[ordinal].source;
+            let (source, deltas) = match &mut topology {
+                Some(topology) => (topology[ordinal].source, topology[ordinal].deltas.take()),
+                None if stream.kind == XtKind::Deltas => (&[][..], None),
+                None => (stream.bytes, None),
+            };
             let view = match stream.kind {
                 XtKind::Deltas => {
-                    let graph = topology[ordinal]
-                        .deltas
-                        .as_ref()
-                        .and_then(DeltasRecords::unestablished_base)
-                        .map_or_else(Graph::default, |unestablished| {
-                            Graph::default().with_unestablished_base(unestablished)
-                        });
+                    let unestablished = match &deltas {
+                        Some(records) => records.unestablished_base(),
+                        None => DeltasRecords::header_unestablished_base(stream.bytes),
+                    };
+                    let graph = unestablished.map_or_else(Graph::default, |unestablished| {
+                        Graph::default().with_unestablished_base(unestablished)
+                    });
                     StreamView::without_geometry(source, graph)
                 }
                 XtKind::Preview => StreamView::without_geometry(source, Graph::default()),
@@ -249,10 +266,7 @@ impl<'a> ParsedStreams<'a> {
                     StreamView::parse_uniform(stream.bytes, stream.kind, layout, absent_limit)?
                 }
             };
-            parsed.push(StreamParse {
-                view,
-                deltas: topology[ordinal].deltas.take(),
-            });
+            parsed.push(StreamParse { view, deltas });
         }
         Ok(Self { streams: parsed })
     }

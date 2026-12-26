@@ -9,9 +9,9 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchPolygon,
-    SketchRelation,
+    AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPattern,
+    SketchPatternAxis, SketchPatternDirection, SketchPatternInstance, SketchPatternLayout,
+    SketchPolygon, SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
@@ -283,6 +283,22 @@ pub(super) fn parameter(kind: &Kind) -> Option<&ParameterId> {
         | Kind::CircularPattern { .. }
         | Kind::TextFrame { .. }
         | Kind::TextPath { .. } => None,
+    }
+}
+
+/// Give the angle of `statement` the sector that `kind` states.
+pub(super) fn state_sector(statement: &mut Statement<Planar>, kind: &Kind) {
+    let Kind::Angle {
+        sweep: Some(sweep), ..
+    } = kind
+    else {
+        return;
+    };
+    if let Statement::Relations(SketchRelation::Angle { sector, .. }, _) = statement {
+        *sector = Some(AngleSector::Directed {
+            second_reversed: sweep.second_reversed,
+            clockwise: sweep.clockwise,
+        });
     }
 }
 

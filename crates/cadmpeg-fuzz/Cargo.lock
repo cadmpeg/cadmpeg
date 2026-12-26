@@ -73,6 +73,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.17"
 dependencies = [
@@ -102,9 +112,18 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "encoding_rs",
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-dwg"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -126,6 +145,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-f3d-native",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-protein",
  "lzma-rs",
  "memchr",
@@ -143,6 +163,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "crc32fast",
  "flate2",
  "roxmltree",
@@ -158,6 +179,7 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "memchr",
  "serde",
  "serde_json",
@@ -191,6 +213,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-jt",
+]
+
+[[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.17"
 dependencies = [
@@ -198,6 +229,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-jt",
  "cadmpeg-parasolid",
  "flate2",
  "memchr",
@@ -205,6 +237,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
 ]
 
 [[package]]
@@ -225,6 +267,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "crc32fast",
  "flate2",
  "roxmltree",
@@ -232,6 +275,15 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "cadmpeg-codec-rvt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -250,7 +302,17 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -261,6 +323,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-parasolid",
  "crc32fast",
  "flate2",
@@ -279,6 +342,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "serde",
  "serde_json",
  "zip",
@@ -303,6 +367,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "hashbrown",
  "itoa",
  "serde",
@@ -318,10 +383,20 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-tessellate",
  "crc32fast",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
 ]
 
 [[package]]
@@ -331,6 +406,14 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+]
+
+[[package]]
+name = "cadmpeg-codec-zw3d"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -385,26 +468,34 @@ name = "cadmpeg-fuzz"
 version = "0.0.0"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dwg",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
+ "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
+ "cadmpeg-codec-zw3d",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -433,12 +524,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "lzma-rs",
+ "serde",
+]
+
+[[package]]
+name = "cadmpeg-lower"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-parasolid"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "serde",
  "serde_json",
 ]

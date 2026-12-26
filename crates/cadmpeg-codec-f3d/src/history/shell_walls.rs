@@ -7,6 +7,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
@@ -86,6 +87,29 @@ fn removed_face_selection(
     (!removed.is_empty() && removed.len() == distinct_members).then_some(removed)
 }
 
+/// The wall offset of a `Shell` whose walls on both sides are equal, in
+/// millimetres.
+fn wall_offset(stored: &DesignShellOperation) -> Option<f64> {
+    let inside = stored.thickness.get();
+    stored
+        .outside
+        .as_ref()
+        .is_none_or(|outside| outside.thickness.get().to_bits() == inside.to_bits())
+        .then_some(inside * MM_PER_CM)
+}
+
+/// The input faces that the transition of a `Shell` leaves without a wall, where
+/// they are as many as the distinct `members` of its group.
+pub(super) fn removed_faces(
+    stored: &DesignShellOperation,
+    members: &[u32],
+    transition: &AsmHistoricalTransition,
+    input: &AsmHistoricalTopology,
+    output: &AsmHistoricalTopology,
+) -> Option<Vec<i64>> {
+    removed_face_selection(members, wall_offset(stored)?, transition, input, output)
+}
+
 /// The role-`0x10` group, input state ID, and transition-derived removed face
 /// slots of one `Shell` scope, where its thickness and transition prove them.
 pub(crate) struct ShellWallSelection {
@@ -121,14 +145,9 @@ pub(super) fn prepare_shell_wall_selections(
         let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
             continue;
         };
-        let inside = stored.thickness.get();
-        if stored
-            .outside
-            .as_ref()
-            .is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits())
-        {
+        let Some(offset) = wall_offset(stored) else {
             continue;
-        }
+        };
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -172,7 +191,7 @@ pub(super) fn prepare_shell_wall_selections(
                 group_index,
                 previous_state_id: previous.state_id,
                 members,
-                offset: inside * MM_PER_CM,
+                offset,
             },
         ));
         entry_index += 1;
@@ -308,7 +327,7 @@ pub(crate) fn bind_shell_wall_selections(
 ) -> Vec<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(scopes, groups, scope_histories, histories);
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all,

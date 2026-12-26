@@ -121,6 +121,7 @@ pub(super) struct Decoded<'a> {
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
     pub(super) shown: HashSet<(&'a str, &'a str)>,
+    pub(super) loose: HashSet<(&'a str, &'a str)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -186,6 +187,7 @@ impl<'a> Decoded<'a> {
             named,
             numbered: HashSet::new(),
             shown: HashSet::new(),
+            loose: HashSet::new(),
         }
     }
 
@@ -664,6 +666,8 @@ pub(super) struct Readings<'a> {
     pub(super) length_places: Option<u32>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     pub(super) driven: HashSet<ParameterId>,
     pub(super) manager: HashMap<ParameterId, f64>,
@@ -684,6 +688,7 @@ impl<'a> Readings<'a> {
             length_places,
             bound: HashMap::new(),
             conic_ratio: HashSet::new(),
+            turns: HashSet::new(),
             measured: HashMap::new(),
             driven: HashSet::new(),
             manager,
@@ -1022,6 +1027,7 @@ impl<'a> Entries<'a> {
         let mut assumed = NamedCount::default();
         let mut numbered = NamedCount::default();
         let mut shown = NamedCount::default();
+        let mut loose = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1041,6 +1047,9 @@ impl<'a> Entries<'a> {
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
                     numbered.push(entry.id.as_str());
+                }
+                if reading.by_scalar && readings.decoded.loose.contains(&key) {
+                    loose.push(entry.id.as_str());
                 }
                 if reading.by_scalar && readings.decoded.shown.contains(&key) {
                     shown.push(entry.id.as_str());
@@ -1119,6 +1128,13 @@ impl<'a> Entries<'a> {
                  no record binds to a sketch. Its object number follows that of their sketch with \
                  no other history record between, and its value shows their display: {numbered}",
                 numbered.count()
+            )));
+        }
+        if !loose.is_empty() {
+            losses.push(SldprtLossCode::DesignLooseParameterAssumed.note(format!(
+                "{} dimensions that no feature object states take the parameter of their name in \
+                 Contents/Config-N, which names no feature: {loose}",
+                loose.count()
             )));
         }
         if !shown.is_empty() {
@@ -1447,7 +1463,20 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     if !readings.conic_ratio.contains(&entry.id) {
         return None;
     }
-    let number = conic_rho_number(entry.text)?;
+    dimensionless(conic_rho_number(entry.text)?)
+}
+
+/// The number of turns of a helix, which its text shows as a bare number, where no
+/// record gives the dimension a value.
+fn turns(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
+    if !readings.turns.contains(&entry.id) {
+        return None;
+    }
+    dimensionless(entry.text.trim().parse().ok()?)
+}
+
+/// The reading of a dimension that holds the bare real `number`.
+fn dimensionless(number: f64) -> Option<Reading> {
     Some(Reading {
         kind: ValueKind::Quantity(Quantity::REAL),
         expression: Expression::Neutral(Neutral(Node::literal(number, Unit::default())?)),
@@ -1461,8 +1490,13 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     })
 }
 
-fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
-    conic_ratio(entry, readings).unwrap_or(reading)
+/// `reading`, or the conic ratio or the turns of a helix when `entry` is one.
+fn with_bare_number(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
+    if let Some(ratio) = conic_ratio(entry, readings) {
+        return ratio;
+    }
+    let turns = reading.value.is_none().then(|| turns(entry, readings));
+    turns.flatten().unwrap_or(reading)
 }
 
 /// The reading of `entry`. Keywords shows a length rounded to the document's
@@ -1697,7 +1731,7 @@ fn read(
         if let Some((node, literal)) =
             displayed_literal(number, &kind, value.as_ref(), readings.length_unit)
         {
-            return with_conic_ratio(
+            return with_bare_number(
                 entry,
                 readings,
                 Reading {
@@ -1725,7 +1759,7 @@ fn read(
             unread.unwrap_or(Unvalued::Kind)
         },
     );
-    with_conic_ratio(
+    with_bare_number(
         entry,
         readings,
         Reading {

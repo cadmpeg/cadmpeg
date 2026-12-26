@@ -133,6 +133,10 @@ fn entities<'a, O: MemberOrder>(
     let mut sketch = None;
     let mut found = Vec::new();
     for pick in picks(selection) {
+        // The ends of a piece are not the ends of its curve.
+        if pick.domain.is_some() {
+            return None;
+        }
         let (in_sketch, id, curve) = match (&pick.context, &pick.target) {
             (None, PickTarget::SketchEntity(id)) => {
                 let entity = *index.sketch_entities.get(id.as_str())?;

@@ -17,7 +17,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::StreamName;
 
-use super::FastSet;
+use super::{FastMap, FastSet};
+use cadmpeg_core::parallelism::Schedule;
 
 /// Provenance tag for a source record or a synthetic procedural entity.
 #[derive(Debug)]
@@ -63,6 +64,112 @@ pub struct AnnotationRecord {
     pub derived_fields: Vec<&'static str>,
 }
 
+const ANNOTATE_SORT_THRESHOLD: usize = 4_096;
+const ANNOTATE_PARALLEL_SORT_THRESHOLD: usize = 16_384;
+
+#[inline]
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+fn slice_lcp(entries: &[(&AnnotationRecord, usize)]) -> usize {
+    let Some((first, _)) = entries.first() else {
+        return 0;
+    };
+    let mut prefix = first.id.as_str().as_bytes();
+    for (record, _) in &entries[1..] {
+        let len = common_prefix_len(prefix, record.id.as_str().as_bytes());
+        prefix = &prefix[..len];
+        if prefix.is_empty() {
+            break;
+        }
+    }
+    prefix.len()
+}
+
+fn merge_lcp_runs<'a>(
+    left: &[(&'a AnnotationRecord, usize)],
+    right: &[(&'a AnnotationRecord, usize)],
+) -> Vec<(&'a AnnotationRecord, usize)> {
+    let (Some(&(l_first, _)), Some(&(l_last, _))) = (left.first(), left.last()) else {
+        return right.to_vec();
+    };
+    let (Some(&(r_first, _)), Some(&(r_last, _))) = (right.first(), right.last()) else {
+        return left.to_vec();
+    };
+    let lcp = common_prefix_len(
+        l_first.id.as_str().as_bytes(),
+        l_last.id.as_str().as_bytes(),
+    );
+    let lcp = common_prefix_len(
+        &l_first.id.as_str().as_bytes()[..lcp],
+        r_first.id.as_str().as_bytes(),
+    );
+    let lcp = common_prefix_len(
+        &l_first.id.as_str().as_bytes()[..lcp],
+        r_last.id.as_str().as_bytes(),
+    );
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let (mut li, mut ri) = (0_usize, 0_usize);
+    while li < left.len() && ri < right.len() {
+        let l = left[li];
+        let r = right[ri];
+        let cmp = l.0.id.as_str().as_bytes()[lcp..]
+            .cmp(&r.0.id.as_str().as_bytes()[lcp..])
+            .then_with(|| l.1.cmp(&r.1));
+        if cmp.is_le() {
+            out.push(l);
+            li += 1;
+        } else {
+            out.push(r);
+            ri += 1;
+        }
+    }
+    out.extend_from_slice(&left[li..]);
+    out.extend_from_slice(&right[ri..]);
+    out
+}
+
+fn sort_records_lcp<'a>(entries: &mut Vec<(&'a AnnotationRecord, usize)>, workers: usize) {
+    if workers <= 1 || entries.len() < ANNOTATE_PARALLEL_SORT_THRESHOLD {
+        let lcp = slice_lcp(entries);
+        entries.sort_unstable_by(|a, b| {
+            a.0.id.as_str().as_bytes()[lcp..]
+                .cmp(&b.0.id.as_str().as_bytes()[lcp..])
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        return;
+    }
+    let chunk_count = workers.min(entries.len() / 2_048).max(1);
+    let chunk_len = entries.len().div_ceil(chunk_count);
+    let schedule = Schedule::at_once(workers);
+    let chunks: Vec<&mut [(&'a AnnotationRecord, usize)]> = entries.chunks_mut(chunk_len).collect();
+    let mut runs = schedule.map_owned(chunks, |chunk: &mut [(&'a AnnotationRecord, usize)]| {
+        let lcp = slice_lcp(chunk);
+        chunk.sort_unstable_by(|a, b| {
+            a.0.id.as_str().as_bytes()[lcp..]
+                .cmp(&b.0.id.as_str().as_bytes()[lcp..])
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        chunk.to_vec()
+    });
+    while runs.len() > 1 {
+        let odd = if runs.len() % 2 == 1 {
+            runs.pop()
+        } else {
+            None
+        };
+        let mut pairs = Vec::with_capacity(runs.len() / 2);
+        let mut rest = runs.into_iter();
+        while let (Some(left), Some(right)) = (rest.next(), rest.next()) {
+            pairs.push((left, right));
+        }
+        runs = schedule.map_owned(pairs, |(left, right)| merge_lcp_runs(&left, &right));
+        runs.extend(odd);
+    }
+    *entries = runs.pop().unwrap_or_default();
+}
+
 /// Adds `records` to `annotations`, each under the document stream name that
 /// `stream_name` gives to its kernel stream.
 ///
@@ -70,6 +177,35 @@ pub struct AnnotationRecord {
 ///
 /// The refusal of a derived field.
 pub fn annotate<'a>(
+    annotations: &mut AnnotationBuilder,
+    records: impl IntoIterator<Item = &'a AnnotationRecord>,
+    stream_name: impl Fn(&str) -> StreamName,
+) -> Result<(), CodecError> {
+    let iter = records.into_iter();
+    let (lower, upper) = iter.size_hint();
+    if upper.is_some_and(|max| max < ANNOTATE_SORT_THRESHOLD) {
+        return annotate_direct(annotations, iter, stream_name);
+    }
+    let mut entries: Vec<(&'a AnnotationRecord, usize)> = Vec::with_capacity(lower);
+    for (pos, record) in iter.enumerate() {
+        entries.push((record, pos));
+    }
+    if entries.len() < ANNOTATE_SORT_THRESHOLD {
+        return annotate_direct(
+            annotations,
+            entries.into_iter().map(|(record, _)| record),
+            stream_name,
+        );
+    }
+    annotate_sorted_with_workers(
+        annotations,
+        entries,
+        stream_name,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+fn annotate_direct<'a>(
     annotations: &mut AnnotationBuilder,
     records: impl IntoIterator<Item = &'a AnnotationRecord>,
     stream_name: impl Fn(&str) -> StreamName,
@@ -87,6 +223,42 @@ pub fn annotate<'a>(
         for field in &record.derived_fields {
             annotations.derived(&record.id, field)?;
         }
+    }
+    Ok(())
+}
+
+fn annotate_sorted_with_workers<'a>(
+    annotations: &mut AnnotationBuilder,
+    mut entries: Vec<(&'a AnnotationRecord, usize)>,
+    stream_name: impl Fn(&str) -> StreamName,
+    workers: usize,
+) -> Result<(), CodecError> {
+    sort_records_lcp(&mut entries, workers);
+    let mut streams: FastMap<&'a str, StreamHandle> = FastMap::default();
+    let mut idx = 0_usize;
+    while idx < entries.len() {
+        let id = entries[idx].0.id.as_str();
+        let mut end = idx + 1;
+        while end < entries.len() && entries[end].0.id.as_str() == id {
+            end += 1;
+        }
+        // Last occurrence wins for provenance note; derived fields union across all occurrences.
+        let last_record = entries[end - 1].0;
+        let stream = streams
+            .entry(last_record.stream.as_str())
+            .or_insert_with(|| StreamHandle::new(stream_name(&last_record.stream)));
+        annotations.note(
+            &last_record.id,
+            stream,
+            last_record.offset,
+            Some(last_record.tag.as_str()),
+        );
+        for &(record, _) in &entries[idx..end] {
+            for field in &record.derived_fields {
+                annotations.derived(&record.id, field)?;
+            }
+        }
+        idx = end;
     }
     Ok(())
 }

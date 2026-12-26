@@ -393,6 +393,22 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    /// Widens the tolerance of an admitted vertex to `gap`, in the source
+    /// length unit.
+    pub(super) fn widen_vertex(&self, vertex: &mut Vertex, gap: f64) -> Result<(), CodecError> {
+        let mut widened = cadmpeg_ir::scalar::PositiveLength::new(gap);
+        self.scale_tolerance(&mut widened)?;
+        if let Some(widened) = widened {
+            if vertex
+                .tolerance
+                .is_none_or(|stated| stated.get() < widened.get())
+            {
+                vertex.tolerance = Some(widened);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) -> Result<(), CodecError> {
         self.scale_tolerance(&mut face.tolerance)?;
         ir.geometry.faces.push(face);

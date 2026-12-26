@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
@@ -58,6 +59,14 @@ pub(crate) fn project(
         let is_construction = matches!(&entry.kind, Kind::Construction(_));
         let owner_record = creators.get(&entry.object).copied();
         let mut native_options = NativeOptions::new();
+        if let (Kind::Function(Some(function)) | Kind::Construction(Some(function)), Some(name)) = (
+            &entry.kind,
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function"),
+        ) {
+            if let Some(function) = NonBlankString::new(function.clone()) {
+                native_options.insert(name, NativeOption::Text(Dimension::Literal(function)));
+            }
+        }
         if let Some(record) = owner_record {
             if let Some(name) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-kind") {
                 native_options.insert(
@@ -156,6 +165,19 @@ mod tests {
         ir
     }
 
+    fn body_function(ir: &CadIr) -> Option<&str> {
+        let FeatureOperation::Stored { native_options, .. } =
+            &ir.design.features[0].definition.operation
+        else {
+            return None;
+        };
+        let name = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function").unwrap();
+        match native_options.get(&name) {
+            Some(NativeOption::Text(Dimension::Literal(function))) => Some(function.as_str()),
+            _ => None,
+        }
+    }
+
     fn with_owner<R>(owner_bytes: &[u8], f: impl FnOnce(&Cluster<'_>, &TypeTable) -> R) -> R {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object};
@@ -190,6 +212,7 @@ mod tests {
             project(cluster, types, &listed, &keys, &mut ir, &mut losses);
         });
         assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(body_function(&ir), Some(DIRECT_EDIT_FUNCTION));
         assert_eq!(ir.design.features[0].unstated, None);
         match &ir.design.features[0].definition.operation {
             FeatureOperation::Stored {
@@ -228,6 +251,7 @@ mod tests {
         with_owner(&owner, |cluster, types| {
             project(cluster, types, &listed, &keys, &mut ir, &mut losses);
         });
+        assert_eq!(body_function(&ir), Some(BODY_FEATURE_FUNCTION));
         assert!(matches!(
             &ir.design.features[0].definition.operation,
             FeatureOperation::Stored {

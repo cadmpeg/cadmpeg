@@ -353,16 +353,17 @@ impl<'a> Bundle<'a> {
             if path.strip_suffix("manifest.json").is_some() {
                 continue;
             }
-            let external_pin = self.json.get("manifest.json").and_then(|manifest| {
+            let external_pin = match self.json.get("manifest.json").and_then(|manifest| {
                 crate::reader::external::entries(manifest).find_map(|(entry, prefix)| {
                     path.strip_prefix(prefix)
                         .filter(|tail| tail.starts_with('/'))
                         .map(|_| entry.get("microversionId").and_then(Value::as_str))
                 })
-            });
-            if external_pin == Some(None) {
-                continue;
-            }
+            }) {
+                Some(Some(pin)) => Some(pin),
+                Some(None) => continue,
+                None => None,
+            };
             let owner = studios
                 .iter()
                 .filter(|(prefix, _)| path.starts_with(prefix.as_str()))
@@ -375,7 +376,7 @@ impl<'a> Bundle<'a> {
                         .map(String::as_str)
                 });
             let expected = match owner {
-                Some("") | None => external_pin.flatten().unwrap_or(expected),
+                Some("") | None => external_pin.unwrap_or(expected),
                 Some(folder) => match pins.get(folder) {
                     Some(mid) => mid.as_str(),
                     None => {

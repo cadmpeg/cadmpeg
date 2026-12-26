@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The reference graph of every `Topology` a walk of resolved states reads.
 //! Each record's references are read once, before the walk, and each id the
-//! records hold or reference gets a dense index: the record ids first, in id
-//! order, then the other ids. A state then holds a slot per index, and the
-//! records that reference an id are those of the graph's referrers of the id
-//! that the state holds.
+//! records hold or reference gets a dense index: the record ids first, in
+//! deterministic first-seen arena order, then the other ids. A state then holds
+//! a slot per index, and the records that reference an id are those of the
+//! graph's referrers of the id that the state holds.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -79,13 +79,18 @@ impl<'a> RefGraph<'a> {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut records = names.clone();
-        parallel_sort_dedup_strs(&mut records, workers);
-        let mut index = FlatStrMap::with_capacity(records.len());
-        for (at, &id) in (0_u32..).zip(&records) {
-            index.insert(id, at);
+        let mut records = Vec::with_capacity(names.len());
+        let mut index = FlatStrMap::with_capacity(names.len());
+        let mut own = Vec::with_capacity(names.len());
+        for &id in &names {
+            let next = index_u32(records.len())?;
+            let at = *index.entry_or_insert_with(id, || {
+                records.push(id);
+                next
+            });
+            own.push(at);
         }
-        let own = parallel_map_own(&names, &index, workers);
+        drop(names);
         let blocks = (0..located.len())
             .step_by(BLOCK)
             .map(|start| start..located.len().min(start + BLOCK))
@@ -242,92 +247,6 @@ impl<'a> RefGraph<'a> {
             .copied()
             .unwrap_or(false)
     }
-}
-
-fn parallel_sort_dedup_strs<'a>(records: &mut Vec<&'a str>, workers: usize) {
-    if workers <= 1 || records.len() < 8192 {
-        records.sort_unstable();
-        records.dedup();
-        return;
-    }
-    let chunk_count = workers.min(records.len() / 2048).max(1);
-    let chunk_len = records.len().div_ceil(chunk_count);
-    let schedule = Schedule::at_once(workers);
-    let chunks = records.chunks_mut(chunk_len).collect();
-    let mut runs = schedule.map_owned(chunks, |chunk: &mut [&'a str]| {
-        chunk.sort_unstable();
-        let mut run = chunk.to_vec();
-        run.dedup();
-        run
-    });
-    while runs.len() > 1 {
-        let odd = if runs.len() % 2 == 1 {
-            runs.pop()
-        } else {
-            None
-        };
-        let mut pairs = Vec::with_capacity(runs.len() / 2);
-        let mut rest = runs.into_iter();
-        while let (Some(left), Some(right)) = (rest.next(), rest.next()) {
-            pairs.push((left, right));
-        }
-        runs = schedule.map_owned(pairs, |(left, right)| merge_dedup_strs(&left, &right));
-        runs.extend(odd);
-    }
-    *records = runs.pop().unwrap_or_default();
-}
-
-fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).take_while(|(x, y)| x == y).count()
-}
-
-fn merge_dedup_strs<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
-    let (Some(&l_first), Some(&l_last)) = (left.first(), left.last()) else {
-        return right.to_vec();
-    };
-    let (Some(&r_first), Some(&r_last)) = (right.first(), right.last()) else {
-        return left.to_vec();
-    };
-    let lcp = common_prefix_len(l_first.as_bytes(), l_last.as_bytes());
-    let lcp = common_prefix_len(&l_first.as_bytes()[..lcp], r_first.as_bytes());
-    let lcp = common_prefix_len(&l_first.as_bytes()[..lcp], r_last.as_bytes());
-    let mut out = Vec::with_capacity(left.len() + right.len());
-    let (mut li, mut ri) = (0_usize, 0_usize);
-    while li < left.len() && ri < right.len() {
-        let next = match left[li].as_bytes()[lcp..].cmp(&right[ri].as_bytes()[lcp..]) {
-            std::cmp::Ordering::Less => {
-                let val = left[li];
-                li += 1;
-                val
-            }
-            std::cmp::Ordering::Greater => {
-                let val = right[ri];
-                ri += 1;
-                val
-            }
-            std::cmp::Ordering::Equal => {
-                let val = left[li];
-                li += 1;
-                ri += 1;
-                val
-            }
-        };
-        debug_assert_ne!(out.last().copied(), Some(next));
-        out.push(next);
-    }
-    out.extend_from_slice(&left[li..]);
-    out.extend_from_slice(&right[ri..]);
-    out
-}
-
-fn parallel_map_own(names: &[&str], index: &FlatStrMap<'_, u32>, workers: usize) -> Vec<u32> {
-    let mut own = Vec::with_capacity(names.len());
-    own.extend(
-        Schedule::at_once(workers)
-            .when(names.len() >= 8192)
-            .map_chunks(names, 4096, |id| index.get(id).copied().unwrap_or(0)),
-    );
-    own
 }
 
 fn build_csr_referrers(
@@ -566,5 +485,75 @@ impl Drop for Marks {
                 spare.push(words);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RefGraph;
+    use crate::document::Topology;
+    use crate::ids::PointId;
+    use crate::math::Point3;
+    use crate::topology::Point;
+    use crate::units::FinitePoint3;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    fn make_point(id: &str, x: f64) -> Point {
+        Point::new(
+            PointId::mint(id).unwrap(),
+            FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap(),
+            None,
+        )
+    }
+
+    #[test]
+    fn ref_graph_sort_free_dedup_is_deterministic_across_parallelism_and_duplicates() {
+        let mut first = Topology::default();
+        let mut second = Topology::default();
+        for idx in (0..64).rev() {
+            let id = format!("test:brep/shared_prefix/brep:point#{idx:04}");
+            first.points.push(make_point(&id, f64::from(idx)));
+            if idx % 3 == 0 {
+                second.points.push(make_point(&id, f64::from(idx) + 0.5));
+            }
+        }
+        second.points.push(make_point(
+            "test:brep/shared_prefix/brep:point#9999",
+            9999.0,
+        ));
+
+        let build = || {
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+            let graph = RefGraph::new(&ctx, [&first, &second], None).unwrap();
+            let names: Vec<String> = (0..u32::try_from(graph.record_count()).unwrap())
+                .map(|id| graph.name(id).to_owned())
+                .collect();
+            let own: Vec<u32> = (0..u32::try_from(first.points.len() + second.points.len())
+                .unwrap())
+                .map(|slot| graph.own(slot))
+                .collect();
+            (names, own)
+        };
+
+        let serial = cadmpeg_core::parallelism::serially(build);
+        let parallel = build();
+        assert_eq!(serial, parallel);
+        // 64 unique from first + 1 unique from second = 65 unique records, preserving first-seen order.
+        assert_eq!(serial.0.len(), 65);
+        assert_eq!(serial.0[0], "test:brep/shared_prefix/brep:point#0063");
+        assert_eq!(serial.0[64], "test:brep/shared_prefix/brep:point#9999");
+        // Duplicate entries in second map to the exact same dense id as in first.
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+        let graph = RefGraph::new(&ctx, [&first, &second], None).unwrap();
+        for (i, pt) in second.points.iter().enumerate() {
+            let slot = u32::try_from(first.points.len() + i).unwrap();
+            let id = graph.id(pt.id.as_str()).unwrap();
+            assert_eq!(graph.own(slot), id);
+            assert_eq!(graph.record_name(id), Some(pt.id.as_str()));
+        }
     }
 }

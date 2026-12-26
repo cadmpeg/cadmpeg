@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Complete fillet and chamfer sets whose members share their candidate edges.
+//! Complete fillet and chamfer sets whose members keep several candidate edges.
 
 use super::blend_spine::{
     blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, EdgeRows,
@@ -16,12 +16,14 @@ use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::design::edge_resolve::{
-    first_side_pair_note, first_side_shared_edges, resolved_edge_operand,
+    first_side_pair_note, first_side_shared_edges, member_edge_readings, resolved_edge_operand,
+    treated_pieces_note,
 };
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
@@ -37,12 +39,19 @@ pub(crate) struct ReplacedEdges {
     /// The edges that two supports of a blend or a bevel share along it and
     /// that no blend or bevel replaces.
     passed: BTreeSet<i64>,
+    /// The edges that two kept supports of a blend or a bevel share across it,
+    /// where no blend or bevel replaces them and every new face beside them is
+    /// read.
+    crossed: BTreeSet<i64>,
+    /// The deleted edges of the faces beside a new face whose supports are not
+    /// all read, where no blend or bevel replaces them.
+    open: BTreeSet<i64>,
 }
 
 impl ReplacedEdges {
     /// Whether the new faces allow that a set of `size` treats `edge`.
     fn allows(&self, edge: i64, size: TreatmentSize) -> bool {
-        if self.passed.contains(&edge) {
+        if self.passed.contains(&edge) || self.open.contains(&edge) {
             return false;
         }
         let TreatmentSize::Radius(radius) = size else {
@@ -53,6 +62,23 @@ impl ReplacedEdges {
             .filter(|(replaced, _)| *replaced == edge)
             .filter_map(|(_, blend)| *blend)
             .all(|blend| (blend - radius).abs() <= FILLET_BLEND_RADIUS_TOLERANCE)
+    }
+
+    /// Those of the edges `candidates` of one member that a set of `size`
+    /// treats. `None` where the new faces leave a candidate open.
+    fn treated(&self, candidates: &[i64], size: TreatmentSize) -> Option<BTreeSet<i64>> {
+        let mut treated = BTreeSet::new();
+        for &edge in candidates {
+            if self.replaced.iter().any(|(replaced, _)| *replaced == edge) {
+                if !self.allows(edge, size) {
+                    return None;
+                }
+                treated.insert(edge);
+            } else if !self.crossed.contains(&edge) {
+                return None;
+            }
+        }
+        (!treated.is_empty()).then_some(treated)
     }
 }
 
@@ -135,13 +161,72 @@ impl StripRows<'_> {
     }
 }
 
+/// Each edge of an input face that is absent from the output together with its
+/// surface, with these faces.
+fn removed_face_edges(
+    transition: &AsmHistoricalTransition,
+    input: &AsmHistoricalTopology,
+    output: &AsmHistoricalTopology,
+    input_boundaries: &BoundaryEdges,
+) -> FastMap<i64, Vec<i64>> {
+    let carriers = unique_face_carriers(input);
+    let used = output
+        .face_surfaces
+        .iter()
+        .map(|row| row.carrier)
+        .collect::<FastSet<_>>();
+    let mut edges = FastMap::<i64, Vec<i64>>::default();
+    for &face in &transition.topology.faces.deleted {
+        let carrier = carriers.get(&face).copied().flatten();
+        if carrier.is_none_or(|carrier| used.contains(&carrier)) {
+            continue;
+        }
+        for &edge in input_boundaries.get(face).unwrap_or_default() {
+            edges.entry(edge).or_default().push(face);
+        }
+    }
+    edges
+}
+
+/// The input edges of the kept faces beside the new face with `boundary`.
+///
+/// `None` where an edge of the new face has no other face, and where a face
+/// beside it is neither a face of the input nor on a new surface.
+fn edges_beside<'a>(
+    face: i64,
+    boundary: &[i64],
+    owners: &FastMap<i64, Vec<i64>>,
+    on_new_surface: &FastSet<i64>,
+    input_boundaries: &'a BoundaryEdges,
+) -> Option<Vec<&'a [i64]>> {
+    let mut beside = Vec::new();
+    for edge in boundary {
+        let others = owners.get(edge)?.iter().filter(|other| **other != face);
+        let before = beside.len();
+        for other in others {
+            beside.push(if on_new_surface.contains(other) {
+                &[][..]
+            } else {
+                input_boundaries.get(*other)?
+            });
+        }
+        if beside.len() == before {
+            return None;
+        }
+    }
+    Some(beside)
+}
+
 /// Read the edges that the new faces of a transition replace.
 ///
 /// A blend or a bevel replaces the deleted edge that two of its supports share
 /// along it. Where they share several, it replaces the one beside which it
-/// runs longest, and of edges with one length the nearest. An edge beside a new face that the rows do not read is
-/// neither replaced nor passed.
-/// `None` where the supports of a new face are not all read.
+/// runs longest, and of edges with one length the nearest. A new face that
+/// bounds an edge of a removed face took the place of that face there, so the
+/// removed face is a support too, for the edge that the new face replaces. An
+/// edge beside a new face that the rows do not read is neither replaced nor
+/// passed.
+/// `None` where a face beside a new face is not read.
 pub(super) fn replaced_edges(
     transition: &AsmHistoricalTransition,
     input: &AsmHistoricalTopology,
@@ -179,36 +264,69 @@ pub(super) fn replaced_edges(
         input,
         &output_boundaries,
     );
-    let read = faces
-        .iter()
-        .filter(|(.., complete)| *complete)
-        .map(|(face, ..)| *face)
-        .collect::<FastSet<_>>();
+    let on_new_surface = faces.iter().map(|(face, ..)| *face).collect::<FastSet<_>>();
     let carriers = unique_face_carriers(output);
     let kept = input.surfaces.iter().copied().collect::<FastSet<_>>();
     let mut inserted = transition.topology.faces.inserted.iter();
-    let every_support_read = inserted.all(|face| {
+    let every_surface_read = inserted.all(|face| {
         let carrier = carriers.get(face).copied().flatten();
-        read.contains(face) || carrier.is_some_and(|carrier| kept.contains(&carrier))
+        on_new_surface.contains(face) || carrier.is_some_and(|carrier| kept.contains(&carrier))
     });
-    if !every_support_read {
+    if !every_surface_read {
         return None;
     }
-    for (face, carrier, supports, _) in &faces {
-        let shared = shared_support_edges(supports, &input_boundaries)
-            .map(|(_, edge)| edge)
-            .filter(|edge| deleted.contains(edge))
+    let removed = removed_face_edges(transition, input, output, &input_boundaries);
+    if faces.iter().any(|(.., complete)| !complete) {
+        let mut owners = FastMap::<i64, Vec<i64>>::default();
+        for (face, boundary) in output_boundaries.iter() {
+            for &edge in boundary {
+                owners.entry(edge).or_default().push(face);
+            }
+        }
+        for (face, ..) in faces.iter().filter(|(.., complete)| !complete) {
+            let boundary = output_boundaries.get(*face)?;
+            let beside =
+                edges_beside(*face, boundary, &owners, &on_new_surface, &input_boundaries)?;
+            let beside = beside.into_iter().flatten().copied();
+            found
+                .open
+                .extend(beside.filter(|edge| deleted.contains(edge)));
+        }
+        let between_removed = removed.iter().filter(|(_, faces)| faces.len() > 1);
+        found.open.extend(
+            between_removed
+                .map(|(edge, _)| *edge)
+                .filter(|edge| deleted.contains(edge)),
+        );
+    }
+    for (face, carrier, kept_supports, _) in faces.iter().filter(|(.., complete)| *complete) {
+        let boundary = output_boundaries.get(*face)?;
+        let deleted_between = |supports: &[i64]| {
+            shared_support_edges(supports, &input_boundaries)
+                .map(|(_, edge)| edge)
+                .filter(|edge| deleted.contains(edge))
+                .collect::<BTreeSet<_>>()
+        };
+        let removed_supports = boundary
+            .iter()
+            .filter_map(|edge| removed.get(edge))
+            .flatten()
+            .copied()
             .collect::<BTreeSet<_>>();
+        let replaces_face = !removed_supports.is_empty();
+        let kept_shared = deleted_between(kept_supports);
+        let mut supports = removed_supports;
+        supports.extend(kept_supports);
+        let shared = deleted_between(&supports.into_iter().collect::<Vec<_>>());
         let strip = spines.get(carrier).copied().map(Strip::Blend).or_else(|| {
             let (origin, normal) = planes.get(carrier).copied().flatten()?;
             Some(Strip::Bevel { origin, normal })
         });
         let read = strip.and_then(|strip| {
             let along = rows.along(strip, &shared)?;
-            if along.len() < 2 {
+            if along.is_empty() || (along.len() == 1 && !replaces_face) {
                 return Some((along.clone(), along));
             }
-            let boundary = output_boundaries.get(*face)?;
             let beside = match strip {
                 Strip::Blend(BlendSpine::Line { .. }) => {
                     let axis = axes.get(carrier)?;
@@ -222,12 +340,14 @@ pub(super) fn replaced_edges(
                     })?
                 }
             };
-            Some((beside, along))
+            (!replaces_face || !beside.is_empty()).then_some((beside, along))
         });
         let Some((beside, along)) = read else {
             unread.extend(shared);
             continue;
         };
+        let across = kept_shared.iter().filter(|edge| !along.contains(edge));
+        found.crossed.extend(across);
         found.passed.extend(along);
         if let [edge] = beside.as_slice() {
             let radius = match strip {
@@ -239,8 +359,14 @@ pub(super) fn replaced_edges(
     }
     for (edge, _) in &found.replaced {
         found.passed.remove(edge);
+        found.crossed.remove(edge);
+        found.open.remove(edge);
     }
     found.passed.retain(|edge| !unread.contains(edge));
+    let (passed, open) = (&found.passed, &found.open);
+    found
+        .crossed
+        .retain(|edge| !unread.contains(edge) && !passed.contains(edge) && !open.contains(edge));
     Some(found)
 }
 
@@ -252,6 +378,9 @@ pub(super) fn replaced_edges(
 /// of its transition pass one of the edges or replace it at another radius,
 /// where another set of the feature holds one of them, and where its
 /// transition is not read.
+///
+/// The only open set of a feature whose members have other candidates takes the
+/// ones that the new faces replace, see [`treated_edges`].
 pub(crate) fn complete(
     treatments: &mut [Treatment<'_>],
     operands: &[DesignEdgeOperand],
@@ -266,12 +395,26 @@ pub(crate) fn complete(
         ) else {
             continue;
         };
+        let open = |set: &&TreatmentSet<'_>| set.edges.complete().is_none();
+        let sole_open = treatment.sets.iter().filter(open).count() == 1;
         let covered = treatment
             .sets
             .iter()
             .map(|set| {
-                covered_edges(set, state_id, operands, identities)
-                    .filter(|edges| edges.iter().all(|edge| replaced.allows(*edge, set.size)))
+                let covered = covered_edges(set, state_id, operands, identities)
+                    .filter(|edges| edges.iter().all(|edge| replaced.allows(*edge, set.size)));
+                let note: SetNote = if covered.is_some() {
+                    first_side_pair_note
+                } else {
+                    treated_pieces_note
+                };
+                let edges = match covered {
+                    None if sole_open => {
+                        treated_edges(set, state_id, operands, identities, replaced)
+                    }
+                    covered => covered,
+                };
+                edges.map(|edges| (edges, note))
             })
             .collect::<Vec<_>>();
         let held = treatment
@@ -279,12 +422,14 @@ pub(crate) fn complete(
             .iter()
             .zip(&covered)
             .map(|(set, covered)| match (covered, &set.edges) {
-                (Some(edges), _) | (None, GroupEdges::State { slots: edges, .. }) => edges.clone(),
+                (Some((edges, _)), _) | (None, GroupEdges::State { slots: edges, .. }) => {
+                    edges.clone()
+                }
                 (None, _) => Vec::new(),
             })
             .collect::<Vec<_>>();
         for (index, (set, covered)) in treatment.sets.iter_mut().zip(covered).enumerate() {
-            let (Some(group), Some(edges)) = (set.group, covered) else {
+            let (Some(group), Some((edges, note))) = (set.group, covered) else {
                 continue;
             };
             let shared = held.iter().enumerate().any(|(other, slots)| {
@@ -294,8 +439,91 @@ pub(crate) fn complete(
                 continue;
             }
             set.edges = GroupEdges::state(state_id, edges).assumed();
-            losses.push(first_side_pair_note(group));
+            losses.push(note(group));
         }
+    }
+}
+
+/// The loss of a completed set.
+type SetNote = fn(&DesignConstructionOperandGroup) -> LossNote;
+
+/// The members of an open set and the edges that it states so far.
+struct OpenSet<'a> {
+    stated: &'a [i64],
+    members: Vec<&'a DesignEdgeOperand>,
+    identities: Vec<&'a DesignEdgeIdentityOperand>,
+}
+
+impl<'a> OpenSet<'a> {
+    fn read(
+        set: &'a TreatmentSet<'_>,
+        state_id: i64,
+        operands: &'a [DesignEdgeOperand],
+        identities: &'a [DesignEdgeIdentityOperand],
+    ) -> Option<Self> {
+        let group = replaceable(set)?;
+        let stated = match &set.edges {
+            GroupEdges::State {
+                state_id: stated,
+                slots,
+                ..
+            } if *stated == state_id => slots.as_slice(),
+            GroupEdges::Unread => &[],
+            _ => return None,
+        };
+        let stream = native_stream(&group.id);
+        let mut records = BTreeSet::new();
+        let mut members = Vec::new();
+        for member in group.members() {
+            let mut matches = operands.iter().filter(|operand| {
+                operand.record_index() == member.value
+                    && operand.scope_record_index == group.scope_record_index
+                    && native_stream(&operand.id) == stream
+            });
+            let operand = matches.next().filter(|_| matches.next().is_none())?;
+            if !records.insert(member.value) {
+                return None;
+            }
+            members.push(operand);
+        }
+        let identities = identities
+            .iter()
+            .filter(|identity| {
+                identity.scope_record_index == group.scope_record_index
+                    && identity.group_record_index == group.record_index
+                    && native_stream(&identity.id) == stream
+            })
+            .collect();
+        Some(Self {
+            stated,
+            members,
+            identities,
+        })
+    }
+
+    /// Whether `edges` hold every edge that the set states or that a persistent
+    /// identity of a member names, and no identity names another edge than the
+    /// recipe of its member.
+    fn agrees_with(&self, edges: &[i64]) -> bool {
+        let contradicted = self.members.iter().any(|operand| {
+            resolved_edge_operand(operand).is_some_and(|recipe| {
+                self.identities
+                    .iter()
+                    .filter(|identity| identity.record_index() == operand.record_index())
+                    .any(|identity| {
+                        let slots = &identity.resolved_edge_slots;
+                        identity
+                            .resolved_edge_slot
+                            .is_some_and(|slot| slot != recipe)
+                            || (!slots.is_empty() && !slots.contains(&recipe))
+                    })
+            })
+        });
+        let named = self.identities.iter().flat_map(|identity| {
+            let sole = identity.resolved_edge_slot.iter();
+            sole.chain(&identity.resolved_edge_slots)
+        });
+        !contradicted && named.chain(self.stated).all(|slot| edges.contains(slot))
     }
 }
 
@@ -307,65 +535,46 @@ fn covered_edges(
     operands: &[DesignEdgeOperand],
     identities: &[DesignEdgeIdentityOperand],
 ) -> Option<Vec<i64>> {
-    let group = replaceable(set)?;
-    let stated = match &set.edges {
-        GroupEdges::State {
-            state_id: stated,
-            slots,
-            ..
-        } if *stated == state_id => slots.as_slice(),
-        GroupEdges::Unread => &[],
-        _ => return None,
-    };
-    let stream = native_stream(&group.id);
-    let mut records = BTreeSet::new();
-    let mut members = Vec::new();
-    for member in group.members() {
-        let mut matches = operands.iter().filter(|operand| {
-            operand.record_index() == member.value
-                && operand.scope_record_index == group.scope_record_index
-                && native_stream(&operand.id) == stream
-        });
-        let operand = matches.next().filter(|_| matches.next().is_none())?;
-        if !records.insert(member.value) {
+    let open = OpenSet::read(set, state_id, operands, identities)?;
+    let edges = first_side_shared_edges(&open.members)?;
+    open.agrees_with(&edges).then_some(edges)
+}
+
+/// The edges of an open set in which a member keeps several candidates: of each
+/// such member the candidates that the new faces replace, of each other member
+/// its edge.
+///
+/// `None` where the readings of a recipe give a member other treated edges,
+/// where a candidate is neither replaced nor crossed, where two members have
+/// one edge, and where no member has several candidates.
+fn treated_edges(
+    set: &TreatmentSet<'_>,
+    state_id: i64,
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+    replaced: &ReplacedEdges,
+) -> Option<Vec<i64>> {
+    let open = OpenSet::read(set, state_id, operands, identities)?;
+    let mut edges = Vec::new();
+    let mut several = false;
+    for operand in &open.members {
+        if let Some(edge) = resolved_edge_operand(operand) {
+            edges.push(edge);
+            continue;
+        }
+        let readings = member_edge_readings(operand);
+        several |= readings.iter().any(|candidates| candidates.len() > 1);
+        let mut treated = readings
+            .iter()
+            .map(|candidates| replaced.treated(candidates, set.size));
+        let first = treated.next()??;
+        if treated.any(|other| other.as_ref() != Some(&first)) {
             return None;
         }
-        members.push(operand);
+        edges.extend(first);
     }
-    let edges = first_side_shared_edges(&members)?;
-    let identities = identities
-        .iter()
-        .filter(|identity| {
-            identity.scope_record_index == group.scope_record_index
-                && identity.group_record_index == group.record_index
-                && native_stream(&identity.id) == stream
-        })
-        .collect::<Vec<_>>();
-    let contradicted = members.iter().any(|operand| {
-        resolved_edge_operand(operand).is_some_and(|recipe| {
-            identities
-                .iter()
-                .filter(|identity| identity.record_index() == operand.record_index())
-                .any(|identity| {
-                    let slots = &identity.resolved_edge_slots;
-                    identity
-                        .resolved_edge_slot
-                        .is_some_and(|slot| slot != recipe)
-                        || (!slots.is_empty() && !slots.contains(&recipe))
-                })
-        })
-    });
-    if contradicted {
-        return None;
-    }
-    let named = identities.iter().flat_map(|identity| {
-        let sole = identity.resolved_edge_slot.iter();
-        sole.chain(&identity.resolved_edge_slots)
-    });
-    named
-        .chain(stated)
-        .all(|slot| edges.contains(slot))
-        .then_some(edges)
+    let distinct = edges.iter().collect::<BTreeSet<_>>();
+    (several && distinct.len() == edges.len() && open.agrees_with(&edges)).then_some(edges)
 }
 
 #[cfg(test)]

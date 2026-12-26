@@ -34,7 +34,6 @@ use crate::pmi_words;
 
 use super::decode_text;
 use super::geometry::GeometryData;
-use super::topology::TopologyData;
 use super::StageOutcome;
 
 mod annotations;
@@ -43,11 +42,14 @@ mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
+mod notes;
 mod presentations;
+mod qualifications;
 mod zones;
 
 use annotations::{AnnotationDraft, Annotations};
-use aspects::{unresolved, Aspects};
+use aspects::unresolved;
+pub(super) use aspects::Aspects;
 use dimensions::Sides;
 pub(super) use frames::place_on_drawings;
 pub(super) use presentations::settle_strokes;
@@ -77,12 +79,14 @@ fn collect_pmi_references(
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
-    topology: &TopologyData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    prototypes: &BTreeMap<u64, ProductDefinitionId>,
+    aspects: &mut Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
-    if !exchange.has_entity_matching(is_pmi_entity_name) {
+    let notes = notes::properties(exchange);
+    if notes.is_empty() && !exchange.has_entity_matching(is_pmi_entity_name) {
         return Ok(StageOutcome {
             value: Outcome::default(),
             claims: Claims::default(),
@@ -95,7 +99,6 @@ pub(super) fn decode(
     let mut annotations = Annotations::default();
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
-    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -270,9 +273,11 @@ pub(super) fn decode(
         typed.extend(datum_records);
     }
 
+    let qualifications = qualifications::by_measure(exchange);
     let statements = dimensions::StatementReader {
         exchange,
         geometry,
+        qualifications: &qualifications,
         typed: &mut typed,
         losses: &mut losses,
     }
@@ -419,7 +424,7 @@ pub(super) fn decode(
         if name_is_kind && definition.dimension == kind {
             name = None;
         }
-        let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
+        let dimension_targets = dimension_targets(id, record, aspects, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
             let path = match dimensions::path(record) {
@@ -709,8 +714,12 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
-        let magnitude = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
+        let magnitude = reference_values
+            .get(2)
+            .map(|value| measure(value, exchange, &mut measurements, ctx))
+            .transpose()?
+            .flatten()
+            .and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
         let stated = reference_values
             .get(2)
             .is_some_and(|value| !matches!(value, Value::Omitted));
@@ -773,7 +782,7 @@ pub(super) fn decode(
                 datum_system_parameter(record)?,
                 exchange,
                 &annotations,
-                &aspects,
+                aspects,
             )?;
             typed.extend(records);
             let system = PmiId::from(ids::presentation(kind!("datum-system"), id));
@@ -792,7 +801,7 @@ pub(super) fn decode(
             record,
             products,
             &annotations,
-            &mut aspects,
+            aspects,
             &mut losses,
             ctx,
         )?;
@@ -866,10 +875,19 @@ pub(super) fn decode(
         geometry,
         ir,
         &annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         ctx,
     )?);
+    notes::Reader {
+        exchange,
+        by_shape: products,
+        by_definition: prototypes,
+        aspects,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(notes, ir, &mut annotations, ctx)?;
     let hidden = hidden_presentation_annotation_ids(exchange, ctx)?;
     let presentations = presentations::read(
         presentations::Source {
@@ -880,15 +898,24 @@ pub(super) fn decode(
         },
         ir,
         &mut annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         &mut losses,
         ctx,
     )?;
     for (id, statements) in &statements {
         statements.apply_format(*id, ir, &mut typed, &mut losses);
+        statements.claim_qualifications(&qualifications, &mut typed);
     }
-    let (claims, aspect_losses) = aspects.finish();
+    qualifications::state(
+        &qualifications,
+        exchange,
+        &annotations,
+        ir,
+        &mut typed,
+        &mut losses,
+    );
+    let (claims, aspect_losses) = aspects.take_outcome();
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
@@ -1500,10 +1527,13 @@ fn datum_modifier(
                 return Ok(None);
             };
             let word = partial.parameters.first().and_then(ValueExt::enumeration);
-            let measure_id = partial.parameters.get(1).and_then(ValueExt::reference);
-            let value = match measure_id {
-                Some(id) => measure(&Value::Reference(id), exchange, measurements, ctx)?,
-                None => None,
+            let stated = partial.parameters.get(1);
+            let measure_id = stated.and_then(ValueExt::reference);
+            let value = match stated {
+                Some(value @ (Value::Reference(_) | Value::Typed(..))) => {
+                    measure(value, exchange, measurements, ctx)?
+                }
+                _ => None,
             };
             let modifier = word.and_then(|word| pmi_words::valued_datum_modifier(word, value));
             if matches!(modifier, None | Some(DatumModifier::Native(_))) {
@@ -1513,6 +1543,11 @@ fn datum_modifier(
             } else {
                 typed.insert(*id);
                 typed.extend(measure_id);
+                if measure_id.is_none() {
+                    measurements.losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                        "DATUM_REFERENCE_MODIFIER_WITH_VALUE #{id} states a length without a unit; the document length scale was used"
+                    )));
+                }
             }
             Ok(modifier)
         }
@@ -2318,20 +2353,6 @@ fn measure_context<'a>(
     }
 }
 
-fn first_measure<'a>(
-    values: impl IntoIterator<Item = &'a Value>,
-    exchange: &Exchange,
-    measurements: &mut MeasureContext<'_>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<PmiValue>, CodecError> {
-    for value in values {
-        if let Some(measured) = measure(value, exchange, measurements, ctx)? {
-            return Ok(Some(measured));
-        }
-    }
-    Ok(None)
-}
-
 fn measure(
     value: &Value,
     exchange: &Exchange,
@@ -2393,6 +2414,12 @@ fn measure_inner(
                     break;
                 }
             }
+            let unit = record
+                .partials
+                .iter()
+                .flat_map(|partial| &partial.parameters)
+                .filter_map(Value::reference)
+                .find_map(|unit| Some((unit, unit_quantity(exchange.records().get(unit)?)?)));
             let quantity = quantity.unwrap_or_else(|| {
                 if record
                     .partials
@@ -2407,21 +2434,10 @@ fn measure_inner(
                 {
                     PmiQuantity::Angle
                 } else {
-                    PmiQuantity::Ratio
+                    unit.map_or(PmiQuantity::Ratio, |(_, quantity)| quantity)
                 }
             });
-            let unit = record
-                .partials
-                .iter()
-                .flat_map(|partial| &partial.parameters)
-                .filter_map(Value::reference)
-                .find(|unit| {
-                    exchange.records().get(*unit).is_some_and(|record| {
-                        record.partials.iter().any(|partial| {
-                            matches!(partial.name.as_str(), "LENGTH_UNIT" | "PLANE_ANGLE_UNIT")
-                        })
-                    })
-                });
+            let unit = unit.map(|(unit, _)| unit);
             let scale = match quantity {
                 PmiQuantity::Length => {
                     let resolved = match unit {
@@ -2494,6 +2510,17 @@ fn measure_inner(
         }
         _ => None,
     })
+}
+
+/// The quantity of a length or plane angle unit.
+fn unit_quantity(unit: &RawRecord) -> Option<PmiQuantity> {
+    if unit.partial("LENGTH_UNIT").is_some() {
+        Some(PmiQuantity::Length)
+    } else if unit.partial("PLANE_ANGLE_UNIT").is_some() {
+        Some(PmiQuantity::Angle)
+    } else {
+        None
+    }
 }
 
 fn measure_quantity(

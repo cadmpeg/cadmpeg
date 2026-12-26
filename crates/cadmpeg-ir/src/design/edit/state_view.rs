@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
-use super::states::State;
+use super::states::{ExtentLocalToGlobal, State};
+pub use super::states::{GlobalRowHandle, TopologyArena};
 use super::EditError;
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
@@ -29,22 +30,43 @@ pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 
 /// A stored state with its base and deltas composed (§5.4, §5.5), whose
 /// records may borrow the document's current geometry.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ResolvedStateView<'a> {
     pub(super) records: Cow<'a, Topology>,
+    pub(super) local_to_global: ExtentLocalToGlobal,
     pub(super) state: State,
     pub(super) owners: BTreeMap<BodyId, ProductDefinitionId>,
     pub(super) members: BTreeMap<OccurrenceId, ProductDefinitionId>,
+}
+
+impl PartialEq for ResolvedStateView<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.records == other.records
+            && self.state == other.state
+            && self.owners == other.owners
+            && self.members == other.members
+    }
 }
 
 /// A resolved state that owns its records.
 pub type ResolvedState = ResolvedStateView<'static>;
 
 impl<'a> ResolvedStateView<'a> {
+    #[cfg(test)]
     fn new(
         ir: &CadIr,
         scope: &ProductDefinitionId,
         records: Cow<'a, Topology>,
+        state: State,
+    ) -> Self {
+        Self::new_projected(ir, scope, records, ExtentLocalToGlobal::Unavailable, state)
+    }
+
+    fn new_projected(
+        ir: &CadIr,
+        scope: &ProductDefinitionId,
+        records: Cow<'a, Topology>,
+        local_to_global: ExtentLocalToGlobal,
         state: State,
     ) -> Self {
         let spanned = ir.spanned_definitions(scope);
@@ -55,7 +77,7 @@ impl<'a> ResolvedStateView<'a> {
             .filter(|definition| spanned.contains(definition.id.as_str()))
             .flat_map(|definition| definition.occurrences.iter())
             .collect();
-        Self::new_with(
+        let mut view = Self::new_with(
             records,
             state,
             scope,
@@ -65,7 +87,9 @@ impl<'a> ResolvedStateView<'a> {
                 crate::products::owner(&ir.model.product_definitions, occurrence)
                     .map(|definition| &definition.id)
             },
-        )
+        );
+        view.local_to_global = local_to_global;
+        view
     }
 
     pub(super) fn new_with<'r>(
@@ -103,6 +127,7 @@ impl<'a> ResolvedStateView<'a> {
             .collect();
         Self {
             records,
+            local_to_global: ExtentLocalToGlobal::Unavailable,
             state,
             owners,
             members,
@@ -119,6 +144,29 @@ impl<'a> ResolvedStateView<'a> {
     #[must_use]
     pub fn records(&self) -> &Topology {
         &self.records
+    }
+
+    /// Projects a local record index inside `self.records()` back to its
+    /// [`GlobalRowHandle`] inside `&CadIr::geometry`.
+    ///
+    /// Valid for both whole and partial current-state extents; returns `None`
+    /// if `local_index` is out of bounds or if this view is a composed
+    /// evaluation state rather than a direct current-state extent.
+    #[must_use]
+    pub fn local_to_global(
+        &self,
+        arena: TopologyArena,
+        local_index: usize,
+    ) -> Option<GlobalRowHandle> {
+        self.local_to_global
+            .project(&self.records, arena, local_index)
+    }
+
+    /// Whether this view is a whole current-state extent borrowing every
+    /// record of `&CadIr::geometry`.
+    #[must_use]
+    pub fn is_whole_extent(&self) -> bool {
+        self.local_to_global.is_whole()
     }
 
     /// The name entries of the state.
@@ -249,8 +297,14 @@ impl CadIr {
                 at: at.clone(),
             }
         })?;
-        let (records, state) = self.extent_parts(scope, current)?;
-        Ok(ResolvedStateView::new(self, scope, records, state))
+        let extent = self.extent_parts_projected(scope, current)?;
+        Ok(ResolvedStateView::new_projected(
+            self,
+            scope,
+            extent.records,
+            extent.local_to_global,
+            extent.state,
+        ))
     }
 
     /// Returns a session that resolves stored evaluation states over this

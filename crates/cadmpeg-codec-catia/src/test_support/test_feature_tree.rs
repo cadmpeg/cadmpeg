@@ -6,6 +6,7 @@ use crate::test_support::test_object_graph::{
     catalog_stream, entity_table_record_with_definition_and_value, inline_object_graph_record,
     object_graph_from_records, object_graph_record, value_block_stream,
 };
+use crate::test_support::test_product::linked_identity;
 
 /// Zero-based catalog ordinals, so each compact tag is `ordinal + 0x34`.
 pub(crate) const CATALOG: [&str; 15] = [
@@ -261,6 +262,8 @@ pub(crate) enum Named {
     Roster(Vec<u8>),
     Member(u8, u32),
     FieldOf(u8, &'static str),
+    /// The persistent identity of an entity of another document.
+    Linked(u32),
 }
 
 impl NamedEntity {
@@ -309,6 +312,11 @@ impl NamedEntity {
 
     pub(crate) fn field_of(mut self, field: &'static str, entity_id: u8, of: &'static str) -> Self {
         self.fields.push((field, Named::FieldOf(entity_id, of)));
+        self
+    }
+
+    pub(crate) fn linked(mut self, field: &'static str, entity_id: u32) -> Self {
+        self.fields.push((field, Named::Linked(entity_id)));
         self
     }
 
@@ -382,6 +390,9 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
                 }
                 Named::FieldOf(entity_id, of) => {
                     payload.extend([0xfd, 0x81 + entity_id, names.token(of)]);
+                }
+                Named::Linked(entity_id) => {
+                    payload.extend(linked_identity([7; 16], *entity_id, 0));
                 }
                 Named::Roster(members) => {
                     payload.push(0x81 + u8::try_from(members.len()).expect("member count"));

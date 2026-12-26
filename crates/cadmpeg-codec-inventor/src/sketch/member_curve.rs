@@ -9,11 +9,16 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
-use super::spline::verify_endpoint_points;
+use super::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use super::stored_curve::{stored_curve, width, StoredCurve};
 use super::{PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload};
 use crate::pmdc::{content_header, reference_list, PmDcReferenceList};
 use crate::reader::Cursor;
+
+pub(crate) mod referent;
+
+pub(super) use referent::resolve_referents;
+use referent::Referent;
 
 pub(super) const TYPE: [u8; 16] = [
     0x46, 0x73, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1, 0xfb, 0xb0,
@@ -23,20 +28,23 @@ const KIND_CURVE: u32 = 4;
 const KIND_REFERENCE: u32 = 5;
 const LIST_MARKER: u32 = 0x3000_0002;
 
-/// A planar curve member. The curve rule that selects a neutral curve from the
-/// stored values is not resolved, so the record stays native.
+/// A planar curve member.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MemberCurveRecord {
     pub(crate) points: PmDcReferenceList,
     pub(crate) auxiliary: Vec<PmDcReferenceList>,
     state: u32,
     body: MemberCurveBody,
+    /// The curve that a reference body names. The native record states the key.
+    #[serde(skip)]
+    referent: Option<Referent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "body", rename_all = "snake_case")]
 enum MemberCurveBody {
-    /// Body kind 5: one u32 value and no curve lanes.
+    /// Body kind 5: the entity key of a spline curve record in the kernel
+    /// carrier of the segment.
     Reference { value: u32 },
     /// Body kind 4: one curve.
     Curve(Box<StoredCurve<[FiniteReal; 2]>>),
@@ -105,6 +113,7 @@ pub(crate) fn parse(
                     auxiliary: Vec::new(),
                     state,
                     body: MemberCurveBody::Reference { value },
+                    referent: None,
                 }),
             },
         });
@@ -139,6 +148,7 @@ pub(crate) fn parse(
                 auxiliary,
                 state,
                 body,
+                referent: None,
             }),
         },
     })
@@ -164,7 +174,15 @@ impl MemberCurveRecord {
         };
         let nurbs = curve.domain_curve().ok()?;
         let poles = [*curve.poles.first()?, *curve.poles.last()?];
-        verify_endpoint_points(entity, [*first, *last], poles, nurbs.periodic(), entities).ok()?;
+        verify_endpoint_points(
+            entity,
+            [*first, *last],
+            poles,
+            nurbs.periodic(),
+            EPS_SPLINE_END_ON_POLE_CM,
+            entities,
+        )
+        .ok()?;
         Some(nurbs)
     }
 
@@ -182,7 +200,7 @@ impl MemberCurveRecord {
     pub(super) fn native_reason(&self) -> &'static str {
         match &self.body {
             MemberCurveBody::Reference { .. } => {
-                "curve is stored as a reference value whose referent is unresolved"
+                "the kernel carrier has no planar curve with the stored key that ends at the stored points"
             }
             MemberCurveBody::Curve(curve)
                 if !curve.weights.is_empty() && curve.weights.len() != curve.poles.len() =>
@@ -207,6 +225,7 @@ pub(crate) fn resolved_curve(
         return None;
     };
     data.clamped_polynomial_curve(entity, entities)
+        .or_else(|| data.referenced_curve(entity, entities))
 }
 
 pub(super) fn native_reason(

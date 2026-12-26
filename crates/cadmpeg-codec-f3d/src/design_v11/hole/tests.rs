@@ -9,7 +9,8 @@ use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::hole::{
-    DesignHoleEdge, DesignHoleExtent, DesignHoleStandard,
+    DesignHoleEdge, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleStandard,
+    DesignPlacementFace,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -291,6 +292,14 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
         picks(hole(&stated).start.as_ref().unwrap())[0].target,
         datum(&work_plane(73))
     );
+    let mut away = work_plane(75);
+    away.work_plane_frame_mut().unwrap().work_plane_entity = Some(72);
+    let away =
+        plane_point_document(72, None, [work_plane(74), away], [plane_row(META, 72)]).stated();
+    assert_eq!(
+        picks(hole(&away).start.as_ref().unwrap())[0].target,
+        datum(&work_plane(75))
+    );
     let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
     assert!(origin.complete(), "{:?}", origin.losses);
     assert_eq!(
@@ -337,6 +346,36 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
     let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
     faced.records.design_face_operands.push(face());
     assert_eq!(names(hole(&faced.stated()).start.as_ref().unwrap()), [70]);
+}
+
+#[test]
+fn an_older_hole_charges_only_its_travel_along_the_normal() {
+    for (word, control, z, assumed) in [
+        (None, 0, -1.0, false),
+        (None, 1, 1.0, true),
+        (Some(located(HOLE_TAP_SIMPLE)), 1, 1.0, false),
+    ] {
+        let stated = document(DesignHoleExtent {
+            leading_word: word,
+            direction_control: Some(located(control)),
+            ..extent()
+        })
+        .stated();
+        assert!(!stated.lost("the drilling direction"));
+        let held = hole(&stated);
+        assert_eq!(
+            held.direction,
+            Some(Construction::new(
+                Vec::new(),
+                UnitVector3::normalized(Vector3::new(0.0, 0.0, z))
+            ))
+        );
+        assert!(held.native_options.is_empty());
+        assert_eq!(
+            stated.noted(F3dLossCode::HoleDirectionControlAssumed),
+            assumed
+        );
+    }
 }
 
 #[test]
@@ -1168,6 +1207,13 @@ fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
     let unreferenced = build(39, None);
     assert!(unreferenced.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
     assert_eq!(hole(&unreferenced).extent, hole(&to_plane).extent);
+    let away = build(37, Some(37));
+    assert!(!away.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert_eq!(hole(&away).extent, hole(&to_plane).extent);
+    assert!(matches!(
+        hole(&build(39, Some(37))).extent,
+        Some(Limit::ToGeometry { .. })
+    ));
     let Some(Limit::ToPlane(plane)) = &hole(&to_plane).extent else {
         panic!("expected a plane: {:?}", hole(&to_plane).extent)
     };
@@ -1461,13 +1507,19 @@ fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     }
 }
 
-fn selecting_document(placement: Option<(i64, bool)>) -> Document {
+const PLACED: DesignPlacementFace = DesignPlacementFace {
+    slot: 3,
+    drilled: false,
+    replaced: false,
+};
+
+fn selecting_document(placement: Option<DesignPlacementFace>) -> Document {
     let mut scope = hole_scope(extent());
     let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
         panic!("hole scope")
     };
     let construction = slot.point.as_mut().unwrap();
-    let mut selection = cadmpeg_core::json!({
+    let selection = cadmpeg_core::json!({
             "record_index": 100, "byte_offset": 0, "class_tag": "333",
             "asset_id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "asset_id_offset": 0,
             "context_id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", "context_id_offset": 0,
@@ -1475,20 +1527,37 @@ fn selecting_document(placement: Option<(i64, bool)>) -> Document {
             "primary_identity": 18044, "primary_identity_offset": 0,
             "next_record_index": 104, "next_byte_offset": 0
     });
-    if let Some((slot, drilled)) = placement {
-        selection["placement_face"] = cadmpeg_core::json!({"slot": slot, "drilled": drilled});
-    }
-    construction.face_selection = Some(json::from_value(selection).unwrap());
+    let mut selection: DesignHoleFaceSelection = json::from_value(selection).unwrap();
+    selection.placement_face = placement;
+    construction.face_selection = Some(selection);
     Document::new([scope])
 }
 
 #[test]
 fn a_start_face_that_only_the_placement_selects_is_noted() {
-    for drilled in [false, true] {
-        let placed = selecting_document(Some((3, drilled))).stated();
-        assert_eq!(placed.noted(F3dLossCode::HoleStartFaceAssumed), !drilled);
+    let note = |placement| {
+        let placed = selecting_document(Some(placement)).stated();
         assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
-    }
+        let code = F3dLossCode::HoleStartFaceAssumed.kind();
+        let mut notes = placed.losses.iter().filter(|loss| loss.code == code);
+        let note = notes.next().map(|loss| loss.message.clone());
+        assert!(notes.next().is_none());
+        note
+    };
+    assert_eq!(
+        note(DesignPlacementFace {
+            drilled: true,
+            ..PLACED
+        }),
+        None
+    );
+    let updated = note(PLACED).unwrap();
+    let replaced = note(DesignPlacementFace {
+        replaced: true,
+        ..PLACED
+    })
+    .unwrap();
+    assert_ne!(updated, replaced);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
@@ -1497,7 +1566,7 @@ fn sketch_selecting_document(identity: u64) -> Document {
     use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
-    let mut document = selecting_document(Some((3, false)));
+    let mut document = selecting_document(Some(PLACED));
     document
         .records
         .design_sketch_placements

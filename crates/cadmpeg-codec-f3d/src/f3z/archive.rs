@@ -158,7 +158,7 @@ pub(super) struct ArchiveSession {
     pub(super) losses: Vec<LossNote>,
     lineage: std::sync::Arc<LineageMembers>,
     pub(super) given_up: Vec<GivenUpPart>,
-    pub(super) history_pool: std::sync::Arc<crate::history::archive_pool::HistoryArchivePool>,
+    pub(super) history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 #[derive(Default)]
@@ -236,6 +236,7 @@ impl ArchiveSession {
             path,
             workers,
             std::sync::Arc::clone(&self.history_pool),
+            true,
         )?;
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
@@ -261,6 +262,7 @@ impl ArchiveSession {
                 path,
                 workers,
                 std::sync::Arc::clone(&self.history_pool),
+                false,
             )?;
             work(local, &scan)
         })

@@ -18,6 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::sketch_measure;
 use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::Tolerances;
@@ -178,6 +179,8 @@ enum Shape {
     Circle,
     /// `true` when the stored first radius is strictly smaller than the second.
     Ellipse(bool),
+    /// A projected element whose curve has no reading.
+    Unread,
 }
 
 #[derive(Clone)]
@@ -235,6 +238,10 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 };
                 Some((*native_ref, (*id, shape)))
             })
+            .chain(sketch.projections.iter().filter_map(|element| {
+                let unread = (&element.id, Shape::Unread);
+                (element.curve.is_none()).then_some((element.native_ref.as_str(), unread))
+            }))
             .collect::<HashMap<_, _>>();
         let mut seen = HashSet::new();
         let mut members = Vec::new();
@@ -468,6 +475,13 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 let along = DistanceAxis::Along(axis.operand());
                 line_length(ctx, &mut self.points, line, along, value)?
             }
+            (DISTANCE, [first, second], Some(value))
+                if [first, second]
+                    .map(|it| it.shape())
+                    .contains(&Shape::Circle) =>
+            {
+                self.circle_distance([first, second], value)
+            }
             _ => relation(stored.kind, &operands, value, sector),
         };
         let Some(relation) = relation else {
@@ -494,6 +508,61 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         )
         .map_or(Recorded::Unstated, Recorded::One))
     }
+
+    /// The distance of two operands of which one or both are circles. The value
+    /// can also reach the far side of a circle, which an aligned distance does
+    /// not state, so it transfers only where it is the shortest distance.
+    fn circle_distance(
+        &self,
+        operands: [&Member<'_>; 2],
+        value: f64,
+    ) -> Option<SketchRelation<Planar>> {
+        let [first, second] = operands.map(|operand| match operand {
+            Member::Curve(id, _) => sketch_measure::Shape::of_planar(self.points.curve(id)?),
+            Member::Frame(principal) => sketch_measure::Shape::of_frame(*principal),
+        });
+        let shortest = shortest_distance(first?, second?)?;
+        let linear = Tolerances::default().linear.get();
+        ((shortest - value).abs() <= linear).then_some(())?;
+        let [a, b] = operands.map(Member::operand);
+        Some(SketchRelation::Distance {
+            a,
+            b,
+            along: Some(DistanceAxis::Aligned),
+            doubled: None,
+            value: Dimension::Literal(Length::new(value)?),
+        })
+    }
+}
+
+/// The shortest distance between two complete circles, or between a complete
+/// circle and a point or an unbounded line.
+fn shortest_distance(first: sketch_measure::Shape, second: sketch_measure::Shape) -> Option<f64> {
+    use sketch_measure::Shape::{Circle, Line, Point};
+    Some(match (first, second) {
+        (Point(point), Circle { center, radius, .. })
+        | (Circle { center, radius, .. }, Point(point)) => ((point - center).norm() - radius).abs(),
+        (Line(line), Circle { center, radius, .. })
+        | (Circle { center, radius, .. }, Line(line)) => (line.distance(center) - radius).max(0.0),
+        (
+            Circle {
+                center: first,
+                radius: first_radius,
+                ..
+            },
+            Circle {
+                center: second,
+                radius: second_radius,
+                ..
+            },
+        ) => {
+            let apart = (first - second).norm();
+            let outside = apart - (first_radius + second_radius);
+            let inside = (first_radius - second_radius).abs() - apart;
+            outside.max(inside).max(0.0)
+        }
+        _ => return None,
+    })
 }
 
 /// The fields of a curve that select its points. An arc whose sense is

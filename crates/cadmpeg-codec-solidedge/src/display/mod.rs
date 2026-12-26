@@ -2,9 +2,10 @@
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{decimal_number, NonBlankString};
 use cadmpeg_core::CodecError;
@@ -20,14 +21,14 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
-use crate::body_records;
+use crate::body_records::OwnedBody;
 use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::packed;
-use crate::psm::{Cluster, TypeTable};
 
 pub(crate) mod cache;
 pub(crate) mod library;
+pub(crate) mod owners;
 
 const LIBRARY_PREFIX: &str = "Display/Styles/Library";
 const DEFAULT_STYLES_PATH: &str = "Display/Styles/DefaultStyles";
@@ -52,6 +53,35 @@ pub(crate) struct Targets<'a> {
     pub(crate) face_node_ids: &'a BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
     pub(crate) design_bodies: &'a [BodyId],
     pub(crate) root_definition: &'a ProductDefinitionId,
+    pub(crate) owned_bodies: &'a BTreeMap<u32, OwnedBody>,
+    /// The face style that the material of the design bodies names.
+    pub(crate) material_face_style: Option<&'a str>,
+}
+
+/// What [`attach`] binds, and the display meshes whose stated owner is no
+/// decoded body.
+#[derive(Debug, Default)]
+pub(crate) struct Attached {
+    pub(crate) summary: Summary,
+    pub(crate) unowned: Vec<UnownedMesh>,
+}
+
+#[derive(Debug)]
+pub(crate) struct UnownedMesh {
+    pub(crate) tessellation: TessellationId,
+    /// The cache level that stores the mesh.
+    pub(crate) level: String,
+    /// The one body identifier that every face of the mesh states.
+    pub(crate) owner: Option<u32>,
+}
+
+/// A body bound to a style of `DefaultStyles`.
+struct DefaultBinding {
+    body: BodyId,
+    label: &'static str,
+    unresolved_key: Option<u32>,
+    /// Whether the material of the body names another face style.
+    disputed: bool,
 }
 
 struct StyleState {
@@ -62,6 +92,10 @@ struct StyleState {
     assumed_inline_count: usize,
     missing_style_keys: usize,
     summary: Summary,
+    /// The bodies with a display cache, and whether a cache states a style
+    /// key that its faces inherit from the body.
+    cached_bodies: BTreeMap<BodyId, bool>,
+    unowned: Vec<UnownedMesh>,
 }
 
 impl StyleState {
@@ -107,16 +141,17 @@ impl StyleState {
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    psm: Option<(&Cluster<'_>, &TypeTable)>,
     targets: &Targets<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<Summary, CodecError> {
+) -> Result<Attached, CodecError> {
     let library = read_libraries(ctx, member, losses)?;
     let default_styles = read_default_styles(ctx, member, losses)?;
-    let explicit_styles = psm
-        .map(|(cluster, types)| body_records::body_styles(cluster, types))
-        .unwrap_or_default();
+    let explicit_styles = targets
+        .owned_bodies
+        .iter()
+        .filter(|(_, body)| body.style != 0)
+        .map(|(id, body)| (*id, body.style));
     let design_set: BTreeSet<&BodyId> = targets.design_bodies.iter().collect();
     let mut state = StyleState {
         library,
@@ -126,7 +161,10 @@ pub(crate) fn attach(
         assumed_inline_count: 0,
         missing_style_keys: 0,
         summary: Summary::default(),
+        cached_bodies: BTreeMap::new(),
+        unowned: Vec::new(),
     };
+    let mut default_bindings: Vec<DefaultBinding> = Vec::new();
     let mut bound_bodies: BTreeSet<BodyId> = BTreeSet::new();
     let mut unresolved_explicit_bodies: BTreeMap<BodyId, u32> = BTreeMap::new();
 
@@ -191,21 +229,18 @@ pub(crate) fn attach(
                 )?;
                 state.summary.bound_bodies += 1;
                 state.summary.bindings_emitted += 1;
-                let message = match unresolved_explicit_bodies.get(&body_id) {
-                    Some(style_key) => format!(
-                        "body {} stores explicit owner style {style_key:#010x}, which did not \
-                         resolve to a library appearance; bound the {label} style from \
-                         DefaultStyles",
-                        body_id.as_str()
-                    ),
-                    None => format!(
-                        "body {} stores no explicit owner style (style word 0 or no parsed owner \
-                         body record); bound the {label} style from DefaultStyles, which may \
-                         differ if an appearance override lives in an unread record",
-                        body_id.as_str()
-                    ),
-                };
-                losses.push(SolidEdgeLossCode::DisplayBodyStyleAssumed.note(message));
+                default_bindings.push(DefaultBinding {
+                    label,
+                    unresolved_key: unresolved_explicit_bodies.get(&body_id).copied(),
+                    disputed: design_set.contains(&body_id)
+                        && targets.material_face_style.is_some_and(|stated| {
+                            state
+                                .library
+                                .get(&key)
+                                .is_none_or(|(_, style)| style.name != stated)
+                        }),
+                    body: body_id,
+                });
             }
         }
     }
@@ -222,6 +257,37 @@ pub(crate) fn attach(
             losses,
         )?;
     }
+    let unstyled: BTreeSet<&BodyId> = targets
+        .owned_bodies
+        .iter()
+        .filter(|(_, body)| body.style == 0)
+        .filter_map(|(id, _)| targets.body_keys.get(id))
+        .collect();
+    for binding in default_bindings {
+        let DefaultBinding {
+            body,
+            label,
+            unresolved_key,
+            disputed,
+        } = binding;
+        let reason = if let Some(key) = unresolved_key {
+            format!("its explicit owner style {key:#010x} did not resolve to a library appearance")
+        } else if !unstyled.contains(&body) {
+            "no owner body record states its style".to_owned()
+        } else if disputed {
+            "its material names another face style".to_owned()
+        } else {
+            match state.cached_bodies.get(&body) {
+                Some(false) => continue,
+                Some(true) => "its display cache states an inherited body style".to_owned(),
+                None => "no display cache confirms that it has no own style".to_owned(),
+            }
+        };
+        losses.push(SolidEdgeLossCode::DisplayBodyStyleAssumed.note(format!(
+            "body {} is bound to the {label} style of DefaultStyles: {reason}",
+            body.as_str()
+        )));
+    }
     if state.assumed_inline_count > 0 {
         losses.push(SolidEdgeLossCode::DisplayFaceStyleAssumed.note(format!(
             "{} face style word(s) with prefix 0x4006 were absent from the style library and \
@@ -231,12 +297,15 @@ pub(crate) fn attach(
     }
     if state.missing_style_keys > 0 {
         losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "{} style key reference(s) did not resolve in the style library",
+            "{} style key reference(s) name no record or conflicting records of the style library",
             state.missing_style_keys
         )));
     }
 
-    Ok(state.summary)
+    Ok(Attached {
+        summary: state.summary,
+        unowned: state.unowned,
+    })
 }
 
 fn read_libraries(
@@ -258,7 +327,8 @@ fn read_libraries(
         .collect();
     library_paths.sort_by_key(|(index, _, _)| *index);
 
-    let mut style_map: BTreeMap<u32, (String, library::StyleRecord)> = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut styles = HashMap::new();
     for (_, rel, entry) in library_paths {
         let Some(packed_stream) = open_and_unpack(ctx, member, entry, &rel, losses)? else {
             continue;
@@ -273,11 +343,18 @@ fn read_libraries(
                 continue;
             }
         };
-        for (key, style) in library::index_face_styles(records) {
-            style_map.entry(key).or_insert_with(|| (rel.clone(), style));
+        for style in records
+            .into_iter()
+            .filter(library::StyleRecord::is_face_style)
+        {
+            paths.entry(style.key).or_insert_with(|| rel.clone());
+            insert_consistent(&mut styles, style.key, style);
         }
     }
-    Ok(style_map)
+    Ok(paths
+        .into_iter()
+        .filter_map(|(key, path)| Some((key, (path, styles.remove(&key)??))))
+        .collect())
 }
 
 fn read_default_styles(
@@ -502,15 +579,13 @@ fn attach_cache(
         )));
         return Ok(());
     };
-    let matched_body = if level.all_have_owner_id && level.owner_ids.len() == 1 {
-        level
-            .owner_ids
-            .iter()
-            .next()
-            .and_then(|only| targets.body_keys.get(only).cloned())
-    } else {
-        None
-    };
+    let owner = (level.all_have_owner_id && level.owner_ids.len() == 1)
+        .then(|| level.owner_ids.first().copied())
+        .flatten();
+    let matched_body = owner.and_then(|owner| targets.body_keys.get(&owner).cloned());
+    if let Some(body) = &matched_body {
+        *state.cached_bodies.entry(body.clone()).or_default() |= level.inherits_body_style;
+    }
 
     let mut triangle_groups = Vec::with_capacity(level.grouped.len());
     let mut bound_faces = BTreeSet::new();
@@ -544,12 +619,7 @@ fn attach_cache(
             definition: targets.root_definition.clone(),
         },
     };
-    if matched_body.is_none() {
-        losses.push(SolidEdgeLossCode::DisplayMeshFaceUnbound.note(format!(
-            "display cache level {label} could not be bound to a decoded B-rep body; emitted as \
-             a display mesh"
-        )));
-    } else if unbound_faces > 0 {
+    if matched_body.is_some() && unbound_faces > 0 {
         losses.push(SolidEdgeLossCode::DisplayMeshFaceUnbound.note(format!(
             "display cache level {label} left {unbound_faces} face group(s) unbound to B-rep faces"
         )));
@@ -605,6 +675,13 @@ fn attach_cache(
     }
     ctx.charge_entities(1, "admit Solid Edge display tessellation")?;
     ir.model.tessellations.push(tess);
+    if matched_body.is_none() {
+        state.unowned.push(UnownedMesh {
+            tessellation: tess_id.clone(),
+            level: label.clone(),
+            owner,
+        });
+    }
 
     for (source_id, bound_face, style_word) in group_links {
         let Some(sw) = style_word else {
@@ -768,6 +845,20 @@ fn build_appearance(id: AppearanceId, style: &library::StyleRecord) -> Option<Ap
         if let Some(real) = FiniteReal::new(f64::from(value)) {
             if let Some(key) = NonBlankString::new(name) {
                 properties.insert(key, real);
+            }
+        }
+    }
+    for (channel, rgba) in [
+        ("ambient", style.colors[0]),
+        ("specular", style.colors[2]),
+        ("secondary", style.colors[3]),
+        ("emission", style.colors[4]),
+    ] {
+        for (component, value) in ["r", "g", "b", "a"].into_iter().zip(rgba) {
+            if let Some(real) = FiniteReal::new(f64::from(value)) {
+                if let Some(key) = NonBlankString::new(format!("{channel}.{component}")) {
+                    properties.insert(key, real);
+                }
             }
         }
     }
@@ -936,6 +1027,7 @@ mod tests {
             cache::SyntheticFace {
                 face_num: 10,
                 owner_id: Some(1),
+                inherited: None,
                 style_word: Some(0x4006_f887),
                 format: cache::VERTEX_FORMAT_UV,
                 overstate: true,
@@ -943,6 +1035,7 @@ mod tests {
             cache::SyntheticFace {
                 face_num: 20,
                 owner_id: Some(1),
+                inherited: None,
                 style_word: Some(0x8000_0007),
                 format: cache::VERTEX_FORMAT_COLOR,
                 overstate: false,
@@ -950,6 +1043,7 @@ mod tests {
             cache::SyntheticFace {
                 face_num: 30,
                 owner_id: Some(1),
+                inherited: None,
                 style_word: Some(0x8000_0099),
                 format: cache::VERTEX_FORMAT_COLOR,
                 overstate: false,
@@ -1010,6 +1104,7 @@ mod tests {
         let level_plain = cache::synthetic_level(&[cache::SyntheticFace {
             face_num: 10,
             owner_id: Some(1),
+            inherited: None,
             style_word: Some(0x4006_2887),
             format: cache::VERTEX_FORMAT_UV,
             overstate: false,
@@ -1043,5 +1138,64 @@ mod tests {
             .losses
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::DisplayFaceStyleAssumed.note("").code));
+    }
+
+    #[test]
+    fn non_diffuse_style_colors_are_transferred_to_appearance_properties() {
+        let lib_plain =
+            library::synthetic_face_style(0x8000_0007, "Paint", [0.8, 0.2, 0.1, 1.0], 0.0);
+        let streams = vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            (
+                "Display/Styles/Library0",
+                packed::encode_packed_stored(&lib_plain),
+            ),
+            (
+                "Display/Styles/DefaultStyles",
+                default_styles_bytes(0x8000_0007, 0x8000_0007),
+            ),
+        ];
+        let decoded = test_support::decode(test_support::document(&streams));
+        let props = &decoded.ir().model.appearances[0].properties;
+        for (key, expected) in [
+            ("ambient.r", 0.1_f64),
+            ("specular.r", 0.9_f64),
+            ("secondary.r", 0.4_f64),
+            ("emission.r", 0.0_f64),
+        ] {
+            let value = props.iter().find(|(k, _)| k.as_str() == key).map_or_else(
+                || panic!("missing appearance property {key}"),
+                |(_, v)| v.get(),
+            );
+            assert!((value - expected).abs() < 1e-5, "{key}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_style_key_with_conflicting_records_binds_no_appearance() {
+        let style = |name, color| library::synthetic_face_style(0x8000_0007, name, color, 0.0);
+        let red = style("Red", [0.9, 0.1, 0.1, 1.0]);
+        let blue = style("Blue", [0.1, 0.1, 0.9, 1.0]);
+        for (first, second) in [
+            ([red.clone(), blue.clone()].concat(), red.clone()),
+            (red, blue),
+        ] {
+            let decoded = test_support::decode(test_support::document(&[
+                ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+                (
+                    "Display/Styles/Library0",
+                    packed::encode_packed_stored(&first),
+                ),
+                (
+                    "Display/Styles/Library1",
+                    packed::encode_packed_stored(&second),
+                ),
+                (
+                    "Display/Styles/DefaultStyles",
+                    default_styles_bytes(0x8000_0007, 0x8000_0007),
+                ),
+            ]));
+            assert!(decoded.ir().model.appearances.is_empty());
+        }
     }
 }

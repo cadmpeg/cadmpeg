@@ -12,10 +12,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
+    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Operand, Planar, Sketch,
     SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
@@ -78,7 +78,7 @@ pub(super) fn project(
         facts,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
-        rollback_stated: false,
+        in_work_stated: false,
         restated: BTreeSet::new(),
         features: Vec::new(),
         containers: Vec::new(),
@@ -131,9 +131,9 @@ pub(super) fn project(
             )));
         }
         match tree.current {
-            Evidence::Read(current) if !stated.rollback_stated => {
+            Evidence::Read(current) if !stated.in_work_stated => {
                 stated.charges.rollbacks.push(format!(
-                    "the in-work object, entity {current}, is no member of a stated body and is no stated body"
+                    "the in-work object, entity {current}, is no member of a stated body and is no stated body or set"
                 ));
             }
             Evidence::Unread => stated.charges.rollbacks.push(format!(
@@ -484,7 +484,7 @@ struct Statements<'c, 'l, 'n> {
     hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
     current: Option<u32>,
     tools: Option<&'l BooleanTools<'l>>,
-    rollback_stated: bool,
+    in_work_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,
     containers: Vec<Container>,
@@ -509,6 +509,8 @@ impl Statements<'_, '_, '_> {
             SetKind::Body => None,
         };
         if let Some(kind) = kind {
+            // A set in work builds each of its members, so no rollback states it.
+            self.in_work_stated |= Some(set.container.entity_id) == self.current;
             let mut members = BTreeSet::new();
             for item in &set.members {
                 let place = Place::Unordered {
@@ -584,7 +586,7 @@ impl Statements<'_, '_, '_> {
                     .map_or(Rollback::End, Rollback::Before)
             })
         };
-        self.rollback_stated |= rollback.is_some();
+        self.in_work_stated |= rollback.is_some();
         self.push_body(id, set.name, members, rollback)
     }
 
@@ -726,9 +728,6 @@ impl Statements<'_, '_, '_> {
         if record.unread_entities {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
-        if record.unstated_constraints {
-            self.charges.constraints.push(record.id.as_str().to_owned());
-        }
         let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
         for spline in &record.splines {
             for (index, fit) in spline.fits.iter().enumerate() {
@@ -764,6 +763,7 @@ impl Statements<'_, '_, '_> {
             )
         });
         let mut projections = Vec::with_capacity(record.projections.len());
+        let mut unstated = BTreeSet::new();
         for element in &record.projections {
             let source = element
                 .source
@@ -771,7 +771,10 @@ impl Statements<'_, '_, '_> {
             let source = match source {
                 Some(source) => reach.picks(&[Pick::Record(source.clone())])?,
                 None if element.curve.is_some() => selections::unread(place.anchor()),
-                None => continue,
+                None => {
+                    unstated.insert(&element.id);
+                    continue;
+                }
             };
             let derivation = Derivation {
                 mode: element.mode.clone(),
@@ -821,11 +824,16 @@ impl Statements<'_, '_, '_> {
                 .iter()
                 .map(|spline| spline.id.as_str().to_owned()),
         );
+        let mut unstated_constraints = record.unstated_constraints;
         for constraint in self
             .constraint_records
             .iter()
             .filter(|constraint| constraint.sketch == record.id)
         {
+            if names_one_of(&constraint.relation, &unstated) {
+                unstated_constraints = true;
+                continue;
+            }
             self.ctx
                 .charge_entities(1, "project a CATIA sketch constraint")?;
             if matches!(constraint.relation, SketchRelation::Fixed { .. }) {
@@ -834,6 +842,9 @@ impl Statements<'_, '_, '_> {
                     .push(constraint.id.as_str().to_owned());
             }
             self.constraints.push(sketches::constraint(constraint));
+        }
+        if unstated_constraints {
+            self.charges.constraints.push(record.id.as_str().to_owned());
         }
         Ok(())
     }
@@ -910,6 +921,20 @@ impl Statements<'_, '_, '_> {
         }
         self.features.push(built);
         Ok(Member::Feature(id))
+    }
+}
+
+/// Whether a relation that can relate an element without a curve relates one of
+/// `entities`.
+fn names_one_of(relation: &SketchRelation<Planar>, entities: &BTreeSet<&SketchEntityId>) -> bool {
+    let named = |operand: &Operand<Planar>| match operand {
+        Operand::Entity(id) => entities.contains(id),
+        Operand::Frame(_) | Operand::Model(_) => false,
+    };
+    match relation {
+        SketchRelation::Coincident { a, b } => named(a) || named(b),
+        SketchRelation::Fixed { of } => named(of),
+        _ => false,
     }
 }
 

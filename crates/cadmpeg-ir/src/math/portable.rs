@@ -124,7 +124,14 @@ impl Portable for f64 {
         libm::pow(self, exponent)
     }
 
+    #[inline]
     fn portable_hypot(self, other: f64) -> f64 {
+        if other == 0.0 && self.is_finite() {
+            return self.abs();
+        }
+        if self == 0.0 && other.is_finite() {
+            return other.abs();
+        }
         libm::hypot(self, other)
     }
 }
@@ -168,5 +175,41 @@ mod tests {
         let (sine, cosine) = FRAC_PI_4.portable_sin_cos();
         assert_eq!(sine.to_bits(), FRAC_PI_4.portable_sin().to_bits());
         assert_eq!(cosine.to_bits(), FRAC_PI_4.portable_cos().to_bits());
+    }
+
+    #[test]
+    fn portable_hypot_matches_libm_bit_exact_on_zeros_subnormals_and_nonfinite() {
+        let samples = [
+            0.0_f64,
+            -0.0_f64,
+            1.0,
+            -1.0,
+            3.0,
+            -4.5,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::MAX,
+            -f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        for &a in &samples {
+            for &b in &samples {
+                let got = a.portable_hypot(b);
+                let want = libm::hypot(a, b);
+                if want.is_nan() {
+                    assert!(got.is_nan(), "expected NaN for ({a:?}, {b:?}), got {got:?}");
+                } else {
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "hypot mismatch for ({a:?}, {b:?}): got={got:?} want={want:?}"
+                    );
+                }
+            }
+        }
     }
 }

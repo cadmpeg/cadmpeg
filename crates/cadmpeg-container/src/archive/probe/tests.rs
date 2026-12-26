@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ZIP64 footer boundaries and non-structural signatures in comments.
 
-use super::read;
 use crate::{
     layout::{end_record, zip64_end, zip64_locator},
     ArchiveSnapshot,
@@ -67,7 +66,7 @@ fn zip64_end_record_with_maximum_comment_keeps_the_directory_namespace() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-        let image = read(&ctx, &mut Cursor::new(&bytes))
+        let image = ArchiveSnapshot::detection_image(&ctx, &mut Cursor::new(&bytes))
             .expect("probe")
             .expect("namespace image");
         assert!(ArchiveSnapshot::contains_matching_name(
@@ -106,7 +105,7 @@ fn an_end_signature_inside_an_opaque_comment_does_not_select_payload_bytes() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-    let image = read(&ctx, &mut Cursor::new(&bytes))
+    let image = ArchiveSnapshot::detection_image(&ctx, &mut Cursor::new(&bytes))
         .expect("probe")
         .expect("namespace image");
     assert!(image.len() < 1024);
@@ -176,7 +175,7 @@ fn a_false_comment_directory_is_framed_before_its_declared_bytes_are_acquired() 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-        let image = read(&ctx, &mut Cursor::new(&bytes))
+        let image = ArchiveSnapshot::detection_image(&ctx, &mut Cursor::new(&bytes))
             .expect("invalid comment declaration is skipped before allocation")
             .expect("directory");
         assert!(image.len() < 1024);
@@ -216,7 +215,7 @@ fn signed_directory_detection_handles_included_and_excluded_signature_sizes() {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
             let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
-            let image = read(&ctx, &mut Cursor::new(&bytes))
+            let image = ArchiveSnapshot::detection_image(&ctx, &mut Cursor::new(&bytes))
                 .expect("probe")
                 .expect("signed directory");
             assert!(ArchiveSnapshot::contains_matching_name(
@@ -348,8 +347,91 @@ fn nested_zip64_locators_search_for_end_records_once() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
-    assert!(read(&ctx, &mut Cursor::new(bytes))
-        .expect("probe")
-        .is_none());
+    assert!(
+        ArchiveSnapshot::detection_image(&ctx, &mut Cursor::new(bytes))
+            .expect("probe")
+            .is_none()
+    );
     ctx.finish_session().expect("session");
+}
+
+#[test]
+fn members_are_matched_by_name_and_first_expanded_bytes() {
+    use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry};
+    const DEFLATE: u16 = 8;
+    const ZSTD: u16 = 93;
+    let long = vec![b'l'; 9000];
+    let bytes = archive(&[
+        RawEntry::stored("stored.txt", b"stored text"),
+        RawEntry::compressed(
+            "folder/packed.txt",
+            DEFLATE,
+            &deflate_stored_block(b"packed text"),
+            b"packed text",
+        ),
+        RawEntry::stored("long.txt", &long),
+        RawEntry::stored("locked.txt", b"locked text").with_flags(1),
+        RawEntry::compressed("frame.txt", ZSTD, b"frame", b"frame text"),
+        RawEntry::compressed("broken.txt", DEFLATE, b"\xff\xff\xff", b"broken text"),
+        RawEntry::stored("empty.txt", b""),
+    ]);
+    let expected: [(&str, Option<&[u8]>); 7] = [
+        ("stored.txt", Some(b"stored text")),
+        ("folder/packed.txt", Some(b"packed text")),
+        ("long.txt", Some(&long[..crate::compression::PROBE_BYTES])),
+        ("locked.txt", None),
+        ("frame.txt", None),
+        ("broken.txt", None),
+        ("empty.txt", Some(b"")),
+    ];
+    for prefix in [0, 123] {
+        let mut source = vec![b'x'; prefix];
+        source.extend_from_slice(&bytes);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
+        let mut cursor = Cursor::new(&source);
+        cursor.set_position(7);
+        let mut seen = Vec::new();
+        let matched = ArchiveSnapshot::source_has_member(&ctx, &mut cursor, |name, start| {
+            seen.push((name.to_owned(), start.map(<[u8]>::to_vec)));
+            false
+        })
+        .expect("members");
+        assert!(!matched);
+        assert_eq!(cursor.position(), 7);
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(name, start)| ((*name).to_owned(), start.map(<[u8]>::to_vec)))
+            .collect();
+        assert_eq!(seen, expected, "prefix of {prefix} bytes");
+        assert!(
+            ArchiveSnapshot::source_has_member(&ctx, &mut cursor, |name, _| {
+                name == "stored.txt"
+            })
+            .expect("members")
+        );
+    }
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+    let snapshot = ArchiveSnapshot::new(&ctx, root).expect("snapshot");
+    for (name, start) in expected {
+        let entry = snapshot.entry(name).expect("declared member");
+        let actual = snapshot.member_start(&ctx, entry).expect("member start");
+        assert_eq!(actual.as_deref(), start, "{name}");
+    }
+}
+
+#[test]
+fn a_source_without_a_directory_has_no_members() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
+    let truncated = b"PK\x03\x04 no directory";
+    assert!(
+        !ArchiveSnapshot::source_has_member(&ctx, &mut Cursor::new(truncated), |_, _| true)
+            .expect("no members")
+    );
 }

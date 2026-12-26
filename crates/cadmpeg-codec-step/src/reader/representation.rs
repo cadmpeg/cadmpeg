@@ -39,6 +39,48 @@ pub(super) fn single_item(exchange: &Exchange, representation: u64) -> Option<(u
     Some((item, exchange.records().get(item)?))
 }
 
+/// The value of a representation item: after the name in a simple instance,
+/// and in the partial `partial` or a literal partial of a complex one.
+pub(super) fn item_value<'a>(
+    record: &'a RawRecord,
+    partial: &str,
+    literals: &[&str],
+) -> Option<&'a Value> {
+    let own = record.partial(partial)?;
+    if record.partials.len() == 1 {
+        return match own.parameters.as_slice() {
+            [_, value] => Some(value),
+            _ => None,
+        };
+    }
+    if let [value] = own.parameters.as_slice() {
+        return Some(value);
+    }
+    literals.iter().find_map(
+        |literal| match record.partial(literal)?.parameters.as_slice() {
+            [value] => Some(value),
+            _ => None,
+        },
+    )
+}
+
+/// The `PROPERTY_DEFINITION_REPRESENTATION`s of each property, each with the
+/// representation that it names.
+pub(super) fn of_properties(exchange: &Exchange) -> BTreeMap<u64, Vec<(u64, Option<u64>)>> {
+    let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
+    for (relation, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
+        let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
+            continue;
+        };
+        if let Some(property) = partial.parameters.first().and_then(ValueExt::reference) {
+            let representation = partial.parameters.get(1).and_then(ValueExt::reference);
+            let rows = relations.entry(property).or_default();
+            rows.push((relation, representation));
+        }
+    }
+    relations
+}
+
 pub(super) fn is_representation_name(name: &str) -> bool {
     name == "REPRESENTATION"
         || name.ends_with("_REPRESENTATION")

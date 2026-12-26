@@ -1,14 +1,36 @@
 # IronCAD open items
 
-### DR-1063. Kernel record roles in the record tree
+### DR-5236. Slots of the sweep definition without a known meaning
 
-**Question.** Which part, feature, or result body does each kernel record of `Brep Data` hold, and how does `Shape Data` refer to it?
+**Question.** What do the slots `3`, `4`, `11`, `13`, `14`, `16`, `38`, `42`, `54`, `62`, `75`, and `78` of table 13 store?
 
-**Known.** The `Brep Data` payload is a tree of length-prefixed nodes and kernel records (`ironcad.md` §3). The root node holds a sequence of pairs, each a child node followed by a record, then twelve empty nodes. The child node of a pair holds one or more groups of a 16-byte node (which holds one empty node) and a record; a child node with several groups ends with one empty node. A pair can also be a node that holds further pairs and no trailing empty nodes. The record inside a child node and the record that follows the child node hold different Parasolid or ACIS streams of the same kernel. A scene with one block part holds one pair.
+**Known.** Table 13 of a sweep holds the lengths and the draft angle of an extrusion, the angle of a revolution, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slots `3`, `11`, `13`, `14`, `16`, `38`, `42`, and `54` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands. Its kernel record is retained with `ironcad/body.feature-shape-retained`.
 
-The two ACIS streams of a one-block pair hold the same closed body. The body of the record inside the child node has box corners `(0, 0, 0)` and `(10, 5, 2)` cm and no transform. The body of the record that follows the child node has vertices from `(-5, -2.5, 1.2424559257230936e-27)` to `(5, 2.5, 2)` cm and an identity transform. A one-cylinder pair stores the same relation: corners `(0, 0, 0)` and `(5, 5, 5)` cm inside the child node, and corners `(-2.5, -2.5, 0)` and `(2.5, 2.5, 5)` cm after it. A part whose child node holds three groups is followed by one record. An assembly is a node that holds two pairs. A one-box Parasolid pair stores the same relation: corners `(0, 0, 0)` and `(0.05, 0.04, 0.025)` m inside the child node, and corners `(-0.025, -0.02, 0)` and `(0.025, 0.02, 0.025)` m after it. In a part whose child node holds three groups, the three inner records hold a 50 × 40 × 25 mm block, a cylinder of height 50 mm, and a cylinder of diameter 24 mm and height 40 mm. The record after that node holds one body of ten faces: seven planes, two cylinders, and one torus. `Shape Data` stores one matrix for each feature (`ironcad.md` §5). Its translation is the offset from the body of the feature record to the part frame: a 50 × 40 × 25 mm block feature whose body spans `(0, 0, 0)` to `(0.05, 0.04, 0.025)` m stores the identity rotation and the translation `(-0.025, -0.02, 0)` m, and a hole feature stores the rows `(1, 0, 0)`, `(0, 0, -1)`, and `(0, 1, 0)`. The decoder reads the record that follows a child node as the part result in the part frame and transfers its body. It reads each record inside a child node as a feature shape of that part, retains the kernel record, and charges `ironcad/body.feature-shape-retained`.
+**Need.** Save one extruded block, then save it again after a blend of the start face, after a chamfer of the end face, and after a shell. Compare table 13 and the kernel record of the shape after each change.
 
-**Need.** Save a part with one block feature, then the same part after a second block is added, then after a hole is added. Compare the record trees and the `Shape Data` object graph to bind each record to a feature or to the part result.
+### DR-5236A. Edges and form of an edge treatment
+
+**Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
+
+**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). An edge treatment has no kernel record. The decoder states the sizes and no edge.
+
+**Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
+
+### DR-5236C. Shapes whose stored definition does not give their kernel record
+
+**Question.** Which item gives the face where a sweep end of the kind `2` ends, what do the items of kind `30` and `32` store, and does a nested part that is not the first shape add or remove material?
+
+**Known.** After table 13, a sweep stores the kind of each end (`ironcad.md` §6.2). With the kind `2`, the kernel record ends at a face of the part and not at the stored length. Lists of `u32` words that can name faces follow the two kinds. A shape with an item of kind `32` has a kernel record with other faces than its sweep. A shape with an item of kind `30` comes after two profiles, and its kernel record joins them. A nested part stores its placement and no word for the boolean. The decoder types none of these shapes. It retains the kernel records of the sweeps and of the shapes with an item of kind `30` with `ironcad/body.feature-shape-retained`.
+
+**Need.** Save a block with a hole up to an inclined face, then move that face. Save a block, then the block after a shell. Save a loft between two squares. Save a part in a part that cuts it, then the same part after the sense is changed. Compare the items of each shape with its kernel record.
+
+### DR-5236D. Shapes of a version `0x11` scene
+
+**Question.** Where does a version `0x11` scene store the solid of a shape?
+
+**Known.** `Shape Contents` of version `0x88` lists the shapes of a part with the item kinds of `ironcad.md` §6.2, and their parameter tables have the marker `-2` and store lengths in centimetres. The part item embeds the ACIS SAT stream of the part result. No item of a shape holds a SAT stream or an offset of one, so no stored solid confirms the sweep. The decoder does not read these shapes.
+
+**Need.** Save a version `0x11` scene with one block, then with a second block that overlaps the first one and changes its faces. Compare the items of the two shapes with the faces of the part result.
 
 ### DR-1262. Other forms of the `Preview` bitmap
 
@@ -74,10 +96,15 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save a multi-part legacy scene, delete all but one part, and re-save to confirm whether any other stream flags record the active end offset.
 
-### DR-4065C. Additional compound streams (`Facet Data`, `Contents`, `Vba`, `apc`)
+### DR-4065C. Unread legacy streams and VBA host values
 
-**Question.** What do the `Facet Data`, `Contents`, `Vba`, and `apc` compound entries store when populated?
+**Question.** What do the `Facet Data` and `Contents` streams store when they are not empty? What do the unknown host values of the VBA project mean, and which values do the host records take in a project with macros, a signature, or controls?
 
-**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, a 4-byte `Vba` stream, and an `apc` storage holding a VBA project (`apc/The VBA Project/...`); each non-empty unread stream is reported as `ironcad/scene.decode-pending`.
+**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, and a VBA project (`ironcad.md` §1.8). The decoder reads a project without macro source. It leaves two host parts unread:
 
-**Need.** Save a legacy scene with display facets only or a populated macro project, and compare the payloads of `Facet Data`, `Contents`, `Vba`, and `apc`.
+- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value.
+- `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16.
+
+Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
+
+**Need.** Save a legacy scene with display facets only, and compare the payloads of `Facet Data` and `Contents`. Save one legacy scene without a macro, with one macro module, with a signed project, and with a control on the scene, and compare the host streams of `apc/The VBA Project`. Save the same scene twice in one session and once in a new session, and compare record `0x01CC` and the prefixes in `Host Project Items`.

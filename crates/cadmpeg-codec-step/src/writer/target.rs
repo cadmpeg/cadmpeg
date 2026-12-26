@@ -17,6 +17,8 @@ use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::StepCodec;
 
+use super::placement::placed_bodies;
+
 /// Resolve the request against the source and synthesize the selected
 /// schema in the encode's session `context`.
 ///
@@ -38,12 +40,13 @@ pub(crate) fn plan(
     );
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
-    let recovered = recover_tolerant_edges_overlay(input.ir, context)?;
+    let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
+    let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
         let outcome = write_step_outcome_overlay_sink(
-            input.ir,
+            &placed,
             &mut sink,
             schema,
             &codec.options,
@@ -53,7 +56,7 @@ pub(crate) fn plan(
         (outcome, Some(sink.finish()))
     } else {
         let outcome = write_step_outcome_overlay(
-            input.ir,
+            &placed,
             &mut bytes,
             schema,
             &codec.options,
@@ -63,6 +66,7 @@ pub(crate) fn plan(
         (outcome, None)
     };
     let mut losses = outcome.losses;
+    losses.extend(placement_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -374,7 +378,7 @@ fn check_replaced_agreements_on(
 
 pub(crate) struct EdgeRecoveryOverlayPlan {
     pub(crate) overlay: EdgeRecoveryOverlay,
-    pub(crate) sampled: cadmpeg_ir::codec::write::edge_recovery::SampledRecovery,
+    pub(crate) sampled: cadmpeg_lower::edge_recovery::SampledRecovery,
 }
 
 pub(crate) fn recover_tolerant_edges_overlay(
@@ -409,8 +413,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     if candidate_ordinals.is_empty() {
         let mut empty = cadmpeg_ir::CadIr::empty();
         empty.tolerances = ir.tolerances;
-        let recovered =
-            cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&empty, context)?;
+        let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&empty, context)?;
         return Ok(EdgeRecoveryOverlayPlan {
             overlay: EdgeRecoveryOverlay {
                 recovered_edges: HashSet::new(),
@@ -559,7 +562,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     }
 
     let initial_curve_len = subset.geometry.curves.len();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&subset, context)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&subset, context)?;
     let mut recovered_edges = recovered.recovered_edges;
     let mut sampled = recovered.sampled;
     if recovered_edges.is_empty() {
@@ -622,22 +625,18 @@ pub(crate) fn recover_tolerant_edges_overlay(
 pub(crate) fn recover_tolerant_edges<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     context: &DecodeContext<'_>,
-) -> Result<
-    cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery<'a>,
-    cadmpeg_core::decode::ResourceLimit,
-> {
+) -> Result<cadmpeg_lower::edge_recovery::EdgeRecovery<'a>, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::topology::EdgeCarrier;
 
     let prep = prepare_tolerant_edges(ir);
     if prep.replaced.is_empty() {
-        return cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, context);
+        return cadmpeg_lower::edge_recovery::recover_edge_curves(ir, context);
     }
     let mut working = ir.clone();
     for ordinal in &prep.replaced {
         working.geometry.edges[*ordinal].carrier = EdgeCarrier::Free;
     }
-    let recovered =
-        cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&working, context)?;
     let mut recovered_edges = recovered.recovered_edges;
     let mut sampled = recovered.sampled;
     let mut document = recovered.document.into_owned();
@@ -652,7 +651,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
         context,
     )?;
     sampled.retain(|edge| recovered_edges.contains(edge));
-    Ok(cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery {
+    Ok(cadmpeg_lower::edge_recovery::EdgeRecovery {
         document: std::borrow::Cow::Owned(document),
         recovered_edges,
         sampled,
@@ -689,8 +688,8 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         attributes: Dropped,
         pmi: ap242(schema.supports_semantic_pmi()),
         presentation_layers: Written,
-        physical_materials: Omitted,
-        mass_properties: Omitted,
+        physical_materials: Reported,
+        mass_properties: Reported,
         rigid_bodies: Omitted,
         colliders: Omitted,
         articulations: Omitted,

@@ -668,6 +668,13 @@ fn decode_container<'a>(
     namespace.set_arena(ctx, "pm_dc_model_roots", &design_inventory.model_roots)?;
     namespace.set_arena(ctx, "design_record_issues", &design_inventory.issues)?;
     namespace.set_arena(ctx, "pm_dc_sketches", &sketch_inventory.sketches)?;
+    if !sketch_inventory.block_definitions.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_sketch_block_definitions",
+            &sketch_inventory.block_definitions,
+        )?;
+    }
     if !spatial_inventory.records.is_empty() {
         namespace.set_arena(ctx, "pm_dc_spatial_sketches", &spatial_inventory.records)?;
     }
@@ -1572,7 +1579,10 @@ fn decode_container<'a>(
             &projected_operations,
             &feature_inventory,
         ));
-        losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::retained_control_losses(
+            read,
+            &unresolved.whole_edge_joints,
+        ));
         losses.extend(crate::feature::sheet_metal::relief_form_losses(
             &feature_inventory,
             read,
@@ -1754,7 +1764,10 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
         ));
-        losses.extend(crate::sketch::curve::native_losses_of(&sketch_inventory));
+        losses.extend(crate::sketch::curve::native_losses_of(
+            &sketch_inventory,
+            (delivered >= DecodeDepth::Design).then_some(&unresolved.stated_sketch_records),
+        ));
         losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
@@ -2093,6 +2106,10 @@ fn decode_container<'a>(
         (
             crate::coverage::PM_DC_SKETCHES,
             sketch_inventory.sketches.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SKETCH_BLOCK_DEFINITIONS,
+            sketch_inventory.block_definitions.len(),
         ),
         (
             crate::coverage::PM_DC_SPATIAL_SKETCHES,
@@ -2529,11 +2546,13 @@ struct UnresolvedDesign {
     assembly_face_constraints: usize,
     paired_associations: usize,
     native_spline_points: usize,
+    stated_sketch_records: std::collections::HashSet<String>,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     refused_surface_lofts: std::collections::HashSet<String>,
+    whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2581,6 +2600,7 @@ fn project_design(
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
     crate::sketch::exclude_face_placed(&mut sketches, sketch, &design.assembly.face_placements)?;
+    crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
@@ -2643,11 +2663,13 @@ fn project_design(
             assembly_face_constraints: sketches.assembly_face_constraints,
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
+            stated_sketch_records: std::mem::take(&mut sketches.stated_records),
             extrusion_losses: features.extrusion_losses,
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
             refused_surface_lofts: features.refused_surface_lofts,
+            whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
             bend_part_losses: features.bend_part_losses,

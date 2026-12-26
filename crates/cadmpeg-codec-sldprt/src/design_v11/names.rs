@@ -33,7 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::unique_entries;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -61,7 +61,6 @@ pub(in crate::design_v11) mod class {
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     pub(super) const SURFACE: u32 = 36;
-    pub(super) const WIZARD_HOLE: u32 = 49;
 }
 
 #[derive(Clone, Copy)]
@@ -94,12 +93,6 @@ impl<'a> Persistent<'a> {
     }
 }
 
-enum Producer {
-    Feature(FeatureId),
-    Node,
-    Ambiguous,
-}
-
 pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
     record.properties.get("Copies")?.trim().parse().ok()
 }
@@ -110,11 +103,16 @@ pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
 enum Copies {
     MirrorPattern,
     MirrorBody,
-    Linear { second: bool },
+    Linear {
+        second: bool,
+    },
     Circular,
     Steps,
     Offsets,
     Pieces,
+    /// The faces that a cut by a surface leaves. The word of their hop stays native.
+    Remains,
+    Bulges,
 }
 
 impl Copies {
@@ -131,6 +129,8 @@ impl Copies {
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             "moSplit_c" => Self::Pieces,
+            "moSurfCut_c" => Self::Remains,
+            "moDome_c" => Self::Bulges,
             _ => return None,
         })
     }
@@ -157,7 +157,7 @@ pub(super) struct Names<'a> {
     wrapped: &'a [NativeIdentity<FaceId>],
     faces: FaceLists<'a>,
     bodies: IdValues<'a>,
-    producers: HashMap<u32, Producer>,
+    producers: HashMap<u32, FeatureId>,
     copies: HashMap<u32, Copies>,
     linked: HashSet<u32>,
     generators: HashMap<(u32, u32), SketchEntityId>,
@@ -169,26 +169,17 @@ impl<'a> Names<'a> {
         histories: &[FeatureHistory],
         features: &HashMap<String, FeatureId>,
     ) -> Self {
-        let mut producers = HashMap::new();
-        for record in histories.iter().flat_map(|history| &history.features) {
-            let Some(source) = record.source_value() else {
-                continue;
-            };
-            let producer = features
-                .get(&record.id)
-                .map_or(Producer::Node, |feature| Producer::Feature(feature.clone()));
-            producers
-                .entry(source)
-                .and_modify(|joined| *joined = Producer::Ambiguous)
-                .or_insert(producer);
-        }
         let records = histories.iter().flat_map(|history| &history.features);
-        let copies = unique_index(
-            records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
-        )
-        .into_iter()
-        .filter_map(|(source, copies)| Some((source, copies??)))
-        .collect();
+        let records: HashMap<_, _> =
+            unique_entries(records.filter_map(|record| Some((record.source_value()?, record))));
+        let producers = records
+            .iter()
+            .filter_map(|(&source, record)| Some((source, features.get(&record.id)?.clone())))
+            .collect();
+        let copies = records
+            .into_iter()
+            .filter_map(|(source, record)| Some((source, Copies::of(record)?)))
+            .collect();
         let linked = histories.iter().flat_map(|history| &history.features);
         let linked = linked
             .filter(|record| {
@@ -249,20 +240,16 @@ impl<'a> Names<'a> {
     }
 
     pub(super) fn producer_feature(&self, source: u32) -> Option<&FeatureId> {
-        match self.producers.get(&source)? {
-            Producer::Feature(feature) => Some(feature),
-            Producer::Node | Producer::Ambiguous => None,
-        }
+        self.producers.get(&source)
     }
 
     pub(super) fn wizard_hole_faces(&self, feature: &FeatureId) -> HashSet<&'a FaceId> {
         self.identities
             .iter()
             .filter(|identity| match identity.values.as_slice() {
-                &[class::WIZARD_HOLE, producer, ..] => matches!(
-                    self.producers.get(&producer),
-                    Some(Producer::Feature(made)) if made == feature
-                ),
+                &[code::WIZARD_HOLE, producer, ..] => {
+                    self.producers.get(&producer) == Some(feature)
+                }
                 _ => false,
             })
             .map(|identity| &identity.target)
@@ -328,10 +315,7 @@ impl<'a> Names<'a> {
         bodies
             .filter_map(|body| {
                 let source = modifiers.get(body.as_str())?;
-                match self.producers.get(source)? {
-                    Producer::Feature(feature) => Some((body, feature)),
-                    Producer::Node | Producer::Ambiguous => None,
-                }
+                Some((body, self.producers.get(source)?))
             })
             .filter(|modifier| !named.contains(modifier))
             .collect()
@@ -400,9 +384,7 @@ impl<'a> Names<'a> {
         let &[code, producer, _, 0, ref fields @ ..] = list else {
             return None;
         };
-        let Some(Producer::Feature(feature)) = self.producers.get(&producer) else {
-            return None;
-        };
+        let feature = self.producers.get(&producer)?;
         depends(feature).then_some(())?;
         if let Some(words) = wrapper_words(code) {
             if self.linked.contains(&producer) {
@@ -425,13 +407,28 @@ impl<'a> Names<'a> {
                 });
             }
             let copies = *self.copies.get(&producer)?;
-            if copies == Copies::Offsets {
-                return (code == code::SHELL).then(|| TopoName::Generated {
+            let changes = match copies {
+                Copies::Offsets => Some((code::SHELL, None)),
+                Copies::Bulges => {
+                    let code = code::INDIRECT;
+                    let role = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string());
+                    Some((code, role.map(GenerationRole::Other)))
+                }
+                _ => None,
+            };
+            if let Some((made, role)) = changes {
+                return (code == made).then(|| TopoName::Generated {
                     kind: NameKind::Face,
                     feature: feature.clone(),
-                    role: None,
+                    role,
                     generator: Some(Generator::Entity(of)),
                     index: None,
+                });
+            }
+            if copies == Copies::Remains {
+                return (code == code::COPY).then(|| TopoName::Modified {
+                    feature: feature.clone(),
+                    from: of,
                 });
             }
             if copies == Copies::Pieces {
@@ -588,7 +585,7 @@ mod tests {
                 .map(|(face, values)| (face, vec![values]))
                 .collect(),
             bodies: HashMap::new(),
-            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+            producers: HashMap::from([(45, feature.clone())]),
             copies: HashMap::new(),
             linked: HashSet::new(),
             generators: HashMap::new(),
@@ -620,7 +617,7 @@ mod tests {
             (Copies::Pieces, 59, &[], None),
         ] {
             let mut names = names(&feature, Vec::new());
-            let producer = Producer::Feature(copier.clone());
+            let producer = copier.clone();
             names.producers.insert(46, producer);
             names.copies.insert(46, copies);
             let list = wrapped(code, words);
@@ -636,12 +633,26 @@ mod tests {
             assert_eq!(names.face(&list, |made| *made == copier), None);
         }
         let mut names = names(&feature, Vec::new());
-        names.producers.insert(46, Producer::Feature(copier));
+        names.producers.insert(46, copier);
         assert_eq!(names.face(&wrapped(65, &[]), |_| true), None);
         names.copies.insert(46, Copies::Offsets);
         assert!(matches!(
             names.face(&wrapped(65, &[]), |_| true),
             Some(TopoName::Generated { role: None, index: None, generator: Some(Generator::Entity(from)), .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Remains);
+        assert_eq!(names.face(&wrapped(65, &[]), |_| true), None);
+        assert!(matches!(
+            names.face(&wrapped(53, &[2]), |_| true),
+            Some(TopoName::Modified { from, .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Bulges);
+        assert_eq!(names.face(&wrapped(65, &[]), |_| true), None);
+        assert!(matches!(
+            names.face(&wrapped(56, &[]), |_| true),
+            Some(TopoName::Generated { role: Some(_), index: None, generator: Some(Generator::Entity(from)), .. })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
         names.copies.insert(46, Copies::Pieces);
@@ -657,9 +668,7 @@ mod tests {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
         let mirror = mint::<FeatureId>("synthetic:test:feature#mirror");
         let mut names = names(&feature, Vec::new());
-        names
-            .producers
-            .insert(46, Producer::Feature(mirror.clone()));
+        names.producers.insert(46, mirror.clone());
         names.copies.insert(46, Copies::MirrorPattern);
         let of = [74, 45, 3, 0, 5];
         let copy = |word: u32| [&[132, 46, 7, 0, word][..], &of].concat();
@@ -692,9 +701,7 @@ mod tests {
         let deriver = mint::<FeatureId>("synthetic:test:feature#deriver");
         let of = [74, 45, 3, 0, 5];
         let mut names = names(&feature, Vec::new());
-        names
-            .producers
-            .insert(46, Producer::Feature(deriver.clone()));
+        names.producers.insert(46, deriver.clone());
         for code in [55, 62, 109] {
             let list = [&[code, 46, 7, 0, 3][..], &of].concat();
             let Some(TopoName::Generated {
@@ -750,7 +757,7 @@ mod tests {
                 wrapped: &[],
                 faces: HashMap::from([(ir.geometry.faces[0].id.as_str(), lists)]),
                 bodies: HashMap::new(),
-                producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+                producers: HashMap::from([(45, feature.clone())]),
                 copies: HashMap::new(),
                 linked: HashSet::new(),
                 generators: HashMap::new(),
@@ -771,7 +778,7 @@ mod tests {
             wrapped: &[],
             faces: HashMap::new(),
             bodies: HashMap::new(),
-            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+            producers: HashMap::from([(45, feature.clone())]),
             copies: HashMap::new(),
             linked: HashSet::new(),
             generators: HashMap::new(),
@@ -798,7 +805,7 @@ mod tests {
                 (ir.geometry.faces[1].id.as_str(), vec![b.as_slice()]),
             ]),
             bodies: HashMap::new(),
-            producers: HashMap::from([(45, Producer::Feature(feature))]),
+            producers: HashMap::from([(45, feature)]),
             copies: HashMap::new(),
             linked: HashSet::new(),
             generators: HashMap::from([((45, 5), entity.clone())]),

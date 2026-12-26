@@ -50,18 +50,25 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::pmi::{
+    DimensionDisplay as PmiDimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
+    PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget, Presentation, PresentationForm,
+    TextStyle,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, NonzeroVector, UnitVector3};
 
 use crate::autograph::Autograph;
 use crate::equation;
 use crate::history::{
-    Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation, Parameter,
-    ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
+    Constraint, Curve, DimensionAnnotation, End, Feature as HistoryFeature, Frame, History,
+    Operation, Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support,
+    Vec2, Vec3,
 };
 use crate::loft_shape;
 use crate::loss::AlibreLossCode;
@@ -340,7 +347,6 @@ struct Projection<'a> {
     parameter_by_name: BTreeMap<&'a str, usize>,
     owners: BTreeMap<usize, usize>,
     diameters: std::collections::BTreeSet<usize>,
-    annotations: BTreeMap<usize, Vec<&'a crate::history::DimensionAnnotation>>,
     history: &'a History,
     features: Vec<FeatureId>,
     parameters: Vec<ParameterId>,
@@ -1317,26 +1323,6 @@ impl Projection<'_> {
             .get(&at)
             .map(|&feature| ParameterOwner::Feature(self.features[feature].clone()));
         let diameter = self.diameters.contains(&at);
-        let annotations = self
-            .annotations
-            .get(&at)
-            .into_iter()
-            .flatten()
-            .map(|annotation| {
-                let mut values = vec![NativeOption::Frame(frame_value(&annotation.plane)?)];
-                for point in annotation.points {
-                    values.push(NativeOption::Point(point3([point[0], point[1], 0.0])?));
-                }
-                Ok(NativeOption::List(values))
-            })
-            .collect::<Result<Vec<_>, CodecError>>()?;
-        let mut native_options = NativeOptions::new();
-        if !annotations.is_empty() {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("alibre:dimension-placements"),
-                NativeOption::List(annotations),
-            );
-        }
         let mut stated = design_parameter(
             parameter,
             self.parameters[at].clone(),
@@ -1346,9 +1332,69 @@ impl Projection<'_> {
             self.history.display_units,
         )?;
         stated.display = diameter.then_some(DimensionDisplay::Diameter);
-        stated.native_options = native_options;
         Ok(stated)
     }
+
+    /// The dimension at `record` and the presentation that draws it. A plane
+    /// that is no right-handed frame gives the dimension alone, with a note.
+    fn dimension_annotation(
+        &self,
+        record: u32,
+        stored: &DimensionAnnotation,
+        notes: &mut Vec<LossNote>,
+    ) -> Result<Vec<PmiAnnotation>, CodecError> {
+        let Frame { x, y, .. } = stored.plane;
+        let mut value = PmiDimension::new(PmiDimensionKind::Linear);
+        value.nominal = stored.length.map(|_| self.dimension(stored.parameter));
+        value.measured = Some(MeasuredIn::Model);
+        value.along = stored
+            .direction
+            .and_then(|[u, v]| NonzeroVector::new(std::array::from_fn(|at| u * x[at] + v * y[at])))
+            .map(MeasuredAlong::Direction);
+        let id: PmiId = mint("dimension", record)?;
+        let dimension = PmiAnnotation::new(
+            id.clone(),
+            vec![PmiTarget::Feature {
+                feature: self.features[stored.feature].clone(),
+            }
+            .into()],
+            PmiDefinition::Dimension(value),
+        );
+        let Some(plane) = plane_transform(&stored.plane) else {
+            notes.push(AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
+                "the plane of dimension #{record} is not a right-handed frame, so its placement is not stated"
+            )));
+            return Ok(vec![dimension]);
+        };
+        let [first, second, line] = stored.points;
+        let mut shown = Presentation::new(None, Some(Placement::plane(plane)), vec![id]);
+        shown.form = Some(PresentationForm::Dimension(PmiDimensionDisplay {
+            number_format: None,
+            negated: None,
+            line_directions: None,
+            anchors: vec![planar(first)?, planar(second)?],
+            line_at: Some(planar(line)?),
+        }));
+        shown.text_style = stored.font.clone().map(|family| TextStyle {
+            height: None,
+            font_family: Some(family),
+        });
+        let presentation = PmiAnnotation::new(
+            mint("dimension-presentation", record)?,
+            Vec::new(),
+            PmiDefinition::Presentation(shown),
+        );
+        Ok(vec![dimension, presentation])
+    }
+}
+
+fn plane_transform(frame: &Frame) -> Option<Transform> {
+    let row = |at: usize| [frame.x[at], frame.y[at], frame.z[at], frame.origin[at]];
+    Transform::affine([row(0), row(1), row(2)]).filter(Transform::is_proper_rigid)
+}
+
+fn planar(value: Vec2) -> Result<FiniteVector<2>, CodecError> {
+    FiniteVector::new(value).ok_or_else(|| invalid("a dimension point is not finite"))
 }
 
 fn parameter_uses(operation: &Operation, mut add: impl FnMut(usize, bool)) {
@@ -1443,13 +1489,6 @@ pub(crate) fn project(
             }
         }
     }
-    notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        match (history.display_units.length, history.display_units.angle) {
-            (Some(_), Some(_)) => "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
-            (Some(_), None) => "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-            (None, _) => "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
-        },
-    ));
     let mut owners = BTreeMap::new();
     let mut diameters = std::collections::BTreeSet::new();
     for (index, feature) in history.features.iter().enumerate() {
@@ -1459,13 +1498,6 @@ pub(crate) fn project(
                 diameters.insert(at);
             }
         });
-    }
-    let mut annotations = BTreeMap::new();
-    for annotation in &history.dimension_annotations {
-        annotations
-            .entry(annotation.parameter)
-            .or_insert_with(Vec::new)
-            .push(annotation);
     }
     let mut projection = Projection {
         parameter_by_name: history
@@ -1477,7 +1509,6 @@ pub(crate) fn project(
             .collect(),
         owners,
         diameters,
-        annotations,
         history,
         features: Vec::new(),
         parameters: Vec::new(),
@@ -1669,6 +1700,11 @@ pub(crate) fn project(
         parameters.push(projection.parameter(at, parameter, expression)?);
     }
     let rule = projection.sheet_metal_rule(definition, &mut notes)?;
+    let mut dimensions = Vec::new();
+    for (record, dimension) in &history.dimension_annotations {
+        ctx.charge_entities(2, "project Alibre dimension records")?;
+        dimensions.extend(projection.dimension_annotation(*record, dimension, &mut notes)?);
+    }
     let timeline: ContainerId = mint("container", "timeline")?;
     let members = features
         .iter()
@@ -1711,6 +1747,7 @@ pub(crate) fn project(
     ir.design.parameters.extend(parameters);
     ir.design.sheet_metal_rules.extend(rule);
     ir.design.features.extend(features);
+    ir.model.pmi.extend(dimensions);
     if let Some(selections) = &projection.selections {
         let mut names = ir.design.names.entries().clone();
         names.extend(selections.entries());

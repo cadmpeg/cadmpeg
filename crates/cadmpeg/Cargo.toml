@@ -42,7 +42,15 @@ default = [
   "onshape",
   "solidcraft",
   "shapr3d",
+  "vwx",
+  "skp",
+  "prc",
+  "rvt",
+  "dwg",
+  "zw3d",
   "xt",
+  "3dxml",
+  "jt",
 ]
 #
 # Each id forwards to the same feature of `cadmpeg-registry`, which owns the
@@ -68,7 +76,15 @@ onshape = ["cadmpeg-registry/onshape", "step"]
 usd = ["cadmpeg-registry/usd"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
+vwx = ["cadmpeg-registry/vwx"]
+skp = ["cadmpeg-registry/skp"]
+prc = ["cadmpeg-registry/prc"]
+rvt = ["cadmpeg-registry/rvt"]
+dwg = ["cadmpeg-registry/dwg"]
+zw3d = ["cadmpeg-registry/zw3d"]
 xt = ["cadmpeg-registry/xt"]
+3dxml = ["cadmpeg-registry/3dxml"]
+jt = ["cadmpeg-registry/jt"]
 
 [dependencies]
 cadmpeg-core.workspace = true

@@ -162,6 +162,10 @@ fn string_records_write_the_generic_canonical_text() {
         StringValue::Bytes {
             bytes: vec![0xff, 0x00, 0x41].into(),
         },
+        StringValue::EucJp {
+            text: "\u{30c6} \"q\"".to_owned(),
+            bytes: vec![0xa5, 0xc6, b' ', b'"', b'q', b'"'].into(),
+        },
     ];
     for value in &values {
         let record = value_record::<Type3Code>(value.clone());

@@ -460,7 +460,7 @@ fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
     })
 }
 
-fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
+pub(super) fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
     let seeds = if stated.seeds.is_empty() {
         PatternSeeds::Bodies {
             bodies: selections::own_body(reach.place)?,
@@ -473,8 +473,10 @@ fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecE
         }
     };
     let directed = |directed: &DirectedRun| {
+        let mut direction = on(&directed.direction, reach)?;
+        direction.resolved = directed.measured.or(direction.resolved);
         Ok::<_, CodecError>(LinearRun {
-            direction: on(&directed.direction, reach)?,
+            direction,
             run: directed.run.clone(),
         })
     };

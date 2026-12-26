@@ -73,24 +73,80 @@ fn relation(stated: &Stated) -> Option<Relation> {
     let DatumElement::Points(points) = &datum.element else {
         panic!("points")
     };
-    let role = points[0].inputs[0].role.clone();
-    role.map(|role| role.relation)
+    points
+        .first()?
+        .inputs
+        .first()?
+        .role
+        .as_ref()
+        .map(|role| role.relation.clone())
+}
+
+#[test]
+fn rule_one_places_the_point_on_its_vertex() {
+    let document = work_point(1, vec![Some(vertex())]);
+    let stored = document.records.design_parameter_scopes.first().unwrap();
+    assert_eq!(
+        stored
+            .work_point_construction()
+            .unwrap()
+            .rule
+            .reference_type(),
+        1
+    );
+    let stated = document.stated();
+    assert_eq!(relation(&stated), Some(Relation::Coincident));
+    assert!(!stated.noted(F3dLossCode::FeatureDesignOperandOmitted));
+    assert!(!stated.marked);
+
+    let FeatureOperation::Datum(datum) = &stated.operation else {
+        panic!("a datum")
+    };
+    let DatumElement::Points(points) = &datum.element else {
+        panic!("points")
+    };
+    let [point] = points.as_slice() else {
+        panic!("one point")
+    };
+    let [input] = point.inputs.as_slice() else {
+        panic!("one input")
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("a selection")
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("named picks")
+    };
+    let [pick] = members.as_slice() else {
+        panic!("one pick")
+    };
+    assert_eq!(
+        pick.native.as_ref().unwrap().value,
+        NativeNameValue::Integers(vec![42])
+    );
 }
 
 #[test]
 fn a_rule_without_a_known_meaning_is_named() {
     for (rule, carriers) in [
+        (1, vec![]),
         (1, vec![None]),
         (1, vec![Some(vertex()), Some(vertex())]),
+        (1, vec![Some(vertex()), None]),
+        (
+            1,
+            vec![Some(DesignWorkPointInputCarrier::EdgeRecipe {
+                operand_id: format!("{STREAM}:construction-recipe#42"),
+            })],
+        ),
         (99, vec![Some(vertex())]),
     ] {
         let stated = work_point(rule, carriers).stated();
         assert_eq!(relation(&stated), None, "rule {rule}");
         assert!(stated.marked, "rule {rule}");
         assert!(
-            stated.lost(&format!("the rule {rule} that constructs the point")),
-            "{:?}",
-            stated.losses
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            "rule {rule}"
         );
     }
 }

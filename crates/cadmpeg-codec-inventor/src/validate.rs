@@ -128,6 +128,7 @@ const ARENAS: &[&str] = &[
 const OPTIONAL_ARENAS: &[&str] = &[
     "component_instances",
     "database_references",
+    "pm_dc_sketch_block_definitions",
     "pm_dc_spatial_sketches",
     "pm_dc_spatial_sketch_arcs",
     "pm_dc_spatial_sketch_constraints",
@@ -488,6 +489,29 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
             ]);
             references.extend(sketch.entities.references());
             if let Some(list) = &sketch.auxiliary {
+                references.extend(list.references());
+            }
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "sketch-block-definition",
+        &data.pm_dc_sketch_block_definitions,
+        |definition, references| {
+            references.extend([
+                definition.header.next,
+                definition.header.context,
+                definition.transform,
+                definition.direction,
+                definition.insertion,
+            ]);
+            for list in [
+                &definition.entities,
+                &definition.auxiliary,
+                &definition.instances,
+            ] {
                 references.extend(list.references());
             }
         },
@@ -1407,6 +1431,7 @@ struct NativeData {
     pm_dc_model_roots: Vec<crate::design::scope::PmDcModelRoot>,
     design_record_issues: Vec<RecordIssue>,
     pm_dc_sketches: Vec<PmDcSketch>,
+    pm_dc_sketch_block_definitions: Vec<crate::sketch::block::PmDcBlockDefinition>,
     pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
     pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
     pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
@@ -1506,6 +1531,8 @@ impl NativeData {
             pm_dc_model_roots: namespace.arena_as_for_decode(ctx, "pm_dc_model_roots")?,
             design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
             pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
+            pm_dc_sketch_block_definitions: namespace
+                .arena_as_for_decode(ctx, "pm_dc_sketch_block_definitions")?,
             pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
             pm_dc_spatial_sketch_arcs: namespace
                 .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
@@ -2605,6 +2632,7 @@ impl NativeData {
             pm_dc_model_roots: Vec::new(),
             design_record_issues: Vec::new(),
             pm_dc_sketches: Vec::new(),
+            pm_dc_sketch_block_definitions: Vec::new(),
             pm_dc_sketch_entities: Vec::new(),
             pm_dc_sketch_constraints: Vec::new(),
             pm_dc_transforms: Vec::new(),

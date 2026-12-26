@@ -143,6 +143,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -212,6 +213,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context) | Self::Write(context) => Some(context),
@@ -225,6 +227,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn nesting_context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context)
@@ -250,6 +253,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn independent_cost<R>(
         self,
         cost: Option<usize>,
@@ -265,6 +269,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -274,6 +279,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn counted_work(self) -> Option<usize> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -283,6 +289,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work_allowance(self) -> usize {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {

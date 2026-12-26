@@ -1,0 +1,1365 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bounded decode of standalone Siemens JT (`.jt`, ISO 14306) files into
+//! [`cadmpeg_ir::document::CadIr`].
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::dialect::{Admission, DialectLayers};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
+use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal, UnitBinary32};
+use cadmpeg_ir::tessellation::{
+    ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
+};
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::Exactness;
+use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
+use cadmpeg_jt::container::{
+    format_guid_hex, inflate_segment_payload, parse_file_header, parse_segment_header, parse_toc,
+    ByteOrder, JtCompressionEnvelope, JtFileHeader, JtSegmentType, COMPRESSION_ENVELOPE_LEN,
+    SEGMENT_HEADER_LEN,
+};
+use cadmpeg_jt::elements::{
+    parse_base_node_body, parse_element_sequence, parse_element_sequence_lenient,
+    parse_jt10_group_data, parse_jt10_instance_node_body, parse_jt8_base_node_body,
+    parse_jt8_geometric_transform_body, parse_jt8_group_data, parse_jt8_instance_node_body,
+    parse_jt8_late_loaded_property_atom_body, parse_jt8_material_body,
+    parse_jt8_partition_node_body, parse_jt9_geometric_transform_body, parse_jt9_group_data,
+    parse_jt9_instance_node_body, parse_jt9_late_loaded_property_atom_body,
+    parse_jt9_material_body, parse_jt9_partition_node_body, parse_jt9_tri_strip_shape_node_body,
+    parse_jt_string_property_atom_any_flags, parse_property_table, read_object_ids,
+    JtMaterialVersion, JtTransformMatrix, ParsedJtElement, ParsedLateLoadedProperty,
+    GEOMETRIC_TRANSFORM_TYPE, GROUP_NODE_TYPE, INSTANCE_NODE_TYPE, LATE_LOADED_PROPERTY_ATOM_TYPE,
+    LOD_NODE_TYPE, MATERIAL_ATTRIBUTE_TYPE, META_DATA_NODE_TYPE, PARTITION_NODE_TYPE,
+    PART_NODE_TYPE, RANGE_LOD_NODE_TYPE, SHAPE_IMPLEMENTATION_KEY, STRING_PROPERTY_ATOM_TYPE,
+    TRI_STRIP_LOD_TYPE, TRI_STRIP_SHAPE_NODE_TYPE,
+};
+use cadmpeg_jt::mesh::decode_jt9_tri_strip_mesh;
+use cadmpeg_jt::packets::{ArithmeticWorkBound, MAX_ARITHMETIC_WORK};
+
+use crate::dialect::classify;
+use crate::loss::JtLossCode;
+
+// resource-cap: MAX_JT_SCENE_VISITS = 4
+const MAX_JT_SCENE_VISITS: usize = 1 << 16;
+
+const DEFAULT_MM_PER_UNIT: f64 = 1000.0;
+
+#[derive(Clone, Copy)]
+struct SegmentSlice {
+    ordinal: u32,
+    segment_id: [u8; 16],
+    segment_type: u32,
+    segment_offset: u64,
+    payload_start: usize,
+    payload_end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LsgNodeKind {
+    Group,
+    Partition,
+    Instance,
+    Lod,
+    TriStripShape,
+}
+
+#[derive(Clone)]
+struct LsgNode {
+    object_id: u32,
+    flags: u32,
+    attribute_ids: Vec<u32>,
+    children: Vec<u32>,
+    external_file: Option<String>,
+    kind: LsgNodeKind,
+}
+
+#[derive(Clone, Copy)]
+struct ParsedTransformAttr {
+    state_flags: u8,
+    matrix: JtTransformMatrix,
+}
+
+#[derive(Clone, Copy)]
+struct ParsedMaterialAttr {
+    state_flags: u8,
+    field_inhibit_flags: u32,
+    version: JtMaterialVersion,
+    data_flags: u16,
+    diffuse: [UnitBinary32; 4],
+}
+
+#[derive(Clone)]
+struct WalkState {
+    placement: Transform,
+    final_transform: bool,
+    diffuse: [Option<UnitBinary32>; 4],
+    override_vertex_colors: Option<bool>,
+    final_material: bool,
+    node_path: Vec<u32>,
+    instance_path: Vec<String>,
+}
+
+impl WalkState {
+    fn root() -> Self {
+        Self {
+            placement: Transform::identity(),
+            final_transform: false,
+            diffuse: [None; 4],
+            override_vertex_colors: None,
+            final_material: false,
+            node_path: Vec::new(),
+            instance_path: Vec::new(),
+        }
+    }
+
+    fn apply_material(&mut self, attr: &ParsedMaterialAttr) {
+        const LEGACY_DIFFUSE: u32 = 1 << 1;
+        const OVERRIDE_VERTEX_COLORS: u32 = 1 << 5;
+        const DIFFUSE_RGB: u32 = 1 << 7;
+        const DIFFUSE_ALPHA: u32 = 1 << 8;
+        if attr.state_flags & 0x04 != 0 || self.final_material && attr.state_flags & 0x02 == 0 {
+            return;
+        }
+        let rgb_inhibited = match attr.version {
+            JtMaterialVersion::One => attr.field_inhibit_flags & LEGACY_DIFFUSE != 0,
+            JtMaterialVersion::Two(_) => attr.field_inhibit_flags & DIFFUSE_RGB != 0,
+        };
+        let alpha_inhibited = match attr.version {
+            JtMaterialVersion::One => attr.field_inhibit_flags & LEGACY_DIFFUSE != 0,
+            JtMaterialVersion::Two(_) => attr.field_inhibit_flags & DIFFUSE_ALPHA != 0,
+        };
+        if !rgb_inhibited {
+            for (target, component) in self.diffuse[..3].iter_mut().zip(attr.diffuse) {
+                *target = Some(component);
+            }
+        }
+        if !alpha_inhibited {
+            self.diffuse[3] = Some(attr.diffuse[3]);
+        }
+        if attr.field_inhibit_flags & OVERRIDE_VERTEX_COLORS == 0 {
+            self.override_vertex_colors = Some(attr.data_flags & 0x20 != 0);
+        }
+        self.final_material |= attr.state_flags & 0x01 != 0;
+    }
+
+    fn effective_color(&self) -> Option<Color> {
+        Some(Color::from_unit_binary32([
+            self.diffuse[0]?,
+            self.diffuse[1]?,
+            self.diffuse[2]?,
+            self.diffuse[3]?,
+        ]))
+    }
+}
+
+pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    let bytes = root.window();
+    let Some(header) = parse_file_header(bytes) else {
+        return Err(CodecError::WrongFormat("not a Siemens JT file".to_owned()));
+    };
+    let dialect = classify(&header.version);
+    if matches!(dialect.admission(), Admission::Refused) {
+        return Err(CodecError::UnsupportedDialect {
+            dialects: Box::new(DialectLayers::of(dialect)),
+            message: format!(
+                "JT major version {} is outside the supported JT 8, 9, and 10 range",
+                header.version.major()
+            ),
+        });
+    }
+    let Some(toc) = parse_toc(ctx, bytes, &header)? else {
+        return Err(CodecError::malformed(
+            "JT file header has a missing or out-of-bounds table of contents",
+        ));
+    };
+
+    let mut attributes = BTreeMap::new();
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("jt_version"),
+        format!("{}.{}", header.version.major(), header.version.minor()),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("byte_order"),
+        header.byte_order.label().to_owned(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("lsg_segment_id"),
+        format_guid_hex(&header.lsg_segment_id),
+    );
+
+    let mut ir = CadIr::decoded(SourceMeta::classified(
+        DialectLayers::of(dialect),
+        attributes,
+    ));
+    let mut losses = Vec::new();
+    let mut annotations = AnnotationBuilder::default();
+
+    let mut segments = Vec::new();
+    let mut seen_segments = BTreeSet::new();
+    let mut duplicate_count = 0usize;
+    for entry in &toc.entries {
+        let dedup_key = (
+            entry.segment_id,
+            entry.segment_offset,
+            entry.segment_byte_len,
+        );
+        if !seen_segments.insert(dedup_key) {
+            duplicate_count += 1;
+            continue;
+        }
+        let seg_start = usize::try_from(entry.segment_offset)
+            .map_err(|_| CodecError::malformed("JT segment offset exceeds address space"))?;
+        let seg_len = cadmpeg_core::decode::index_from_u32(entry.segment_byte_len);
+        let seg_end = seg_start
+            .checked_add(seg_len)
+            .ok_or_else(|| CodecError::malformed("JT segment span overflows"))?;
+        let Some(seg_bytes) = bytes.get(seg_start..seg_end) else {
+            return Err(CodecError::malformed("JT segment extends past end of file"));
+        };
+        let Some(seg_hdr) = parse_segment_header(seg_bytes, header.byte_order) else {
+            return Err(CodecError::malformed("JT segment header is truncated"));
+        };
+        let toc_type = entry.segment_type(header.byte_order);
+        if seg_hdr.segment_id != entry.segment_id
+            || seg_hdr.segment_type != toc_type
+            || seg_hdr.segment_byte_len != entry.segment_byte_len
+        {
+            losses.push(JtLossCode::ContainerSegmentHeaderMismatch.note(format!(
+                "TOC entry {} disagreed with the 24-byte header of segment {} at offset {}.",
+                entry.ordinal,
+                format_guid_hex(&entry.segment_id),
+                entry.segment_offset
+            )));
+            continue;
+        }
+        segments.push(SegmentSlice {
+            ordinal: entry.ordinal,
+            segment_id: seg_hdr.segment_id,
+            segment_type: seg_hdr.segment_type,
+            segment_offset: entry.segment_offset,
+            payload_start: seg_start + SEGMENT_HEADER_LEN,
+            payload_end: seg_end,
+        });
+    }
+    if duplicate_count > 0 {
+        losses.push(JtLossCode::ContainerDuplicateTocEntry.note(format!(
+            "Skipped {duplicate_count} duplicate table-of-contents entries addressing already-indexed JT segments."
+        )));
+    }
+
+    let mut geometry_transferred = false;
+    if !ctx.container_only() {
+        geometry_transferred = decode_document(
+            ctx,
+            root,
+            &header,
+            &segments,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+        )?;
+        ir.state_root_definition(ctx, definition_id(0)?, ExternalDocument::default())?;
+    }
+
+    let source_fidelity =
+        SourceFidelity::with_annotations(annotations.build(), Sha256Digest::digest(bytes));
+    Ok(Decoded {
+        ir,
+        body: {
+            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            body.losses = losses;
+            body
+        },
+        source_fidelity,
+    })
+}
+
+fn decode_document(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    header: &JtFileHeader,
+    segments: &[SegmentSlice],
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
+) -> Result<bool, CodecError> {
+    if header.byte_order == ByteOrder::Big {
+        losses.push(JtLossCode::SourceBigEndianPartial.note(format!(
+            "JT {}.{} file uses big-endian byte order; header and {} table-of-contents segments were framed, \
+             but big-endian inner element bodies are not yet decoded.",
+            header.version.major(),
+            header.version.minor(),
+            segments.len()
+        )));
+        return Ok(false);
+    }
+
+    // Report non-LSG, non-shape segments truthfully.
+    let mut xt_brep_count = 0usize;
+    let mut unread_segments = BTreeMap::<&'static str, usize>::new();
+    for seg in segments {
+        let kind = JtSegmentType::from_raw(seg.segment_type);
+        match kind {
+            JtSegmentType::LogicalSceneGraph
+            | JtSegmentType::Shape
+            | JtSegmentType::ShapeLod(_) => {}
+            JtSegmentType::XtBrep => xt_brep_count += 1,
+            other => {
+                *unread_segments.entry(other.slug()).or_insert(0) += 1;
+            }
+        }
+    }
+    if xt_brep_count > 0 {
+        losses.push(JtLossCode::ContainerXtBrepUndecoded.note(format!(
+            "{xt_brep_count} XT B-Rep (type 17) segment(s) were not decoded into exact B-rep geometry."
+        )));
+    }
+    for (slug, count) in unread_segments {
+        losses.push(
+            JtLossCode::ContainerSegmentUndecoded
+                .note(format!("{count} JT `{slug}` segment(s) were not decoded.")),
+        );
+    }
+
+    let lsg_segment = segments
+        .iter()
+        .find(|seg| seg.segment_id == header.lsg_segment_id && seg.segment_type == 1)
+        .or_else(|| segments.iter().find(|seg| seg.segment_type == 1));
+    let Some(lsg_segment) = lsg_segment else {
+        losses.push(JtLossCode::SceneLsgMissing.note(
+            "No readable type-1 logical scene-graph segment was present in the JT table of contents.",
+        ));
+        return Ok(false);
+    };
+
+    let Some(lsg_bytes) = read_segment_payload(ctx, root, header.byte_order, lsg_segment, losses)?
+    else {
+        return Ok(false);
+    };
+    let Some((lsg_elements, lsg_end)) = parse_element_sequence(&lsg_bytes) else {
+        losses.push(JtLossCode::SceneLsgMalformed.note(
+            "Logical scene-graph segment did not frame a valid end-terminated element sequence.",
+        ));
+        return Ok(false);
+    };
+
+    // Parse property atoms and property table following the LSG end marker.
+    let mut string_props = BTreeMap::<u32, String>::new();
+    let mut late_loaded_props = BTreeMap::<u32, ParsedLateLoadedProperty>::new();
+    let mut element_props = BTreeMap::<u32, Vec<(u32, u32)>>::new();
+    let tail = &lsg_bytes[lsg_end..];
+    if !tail.is_empty() {
+        if let Some((prop_atoms, prop_table_offset)) = parse_element_sequence(tail) {
+            for atom in &prop_atoms {
+                let body = &tail[atom.body.clone()];
+                if atom.object_type_id == STRING_PROPERTY_ATOM_TYPE && atom.object_base_type == 5 {
+                    if let Some(value) =
+                        parse_jt_string_property_atom_any_flags(ctx, body, header.version.major())?
+                    {
+                        string_props.insert(atom.object_id, value);
+                    }
+                } else if atom.object_type_id == LATE_LOADED_PROPERTY_ATOM_TYPE
+                    && atom.object_base_type == 8
+                {
+                    let parsed = if header.version.major() < 9 {
+                        parse_jt8_late_loaded_property_atom_body(body)
+                    } else {
+                        parse_jt9_late_loaded_property_atom_body(body)
+                    };
+                    if let Some(prop) = parsed {
+                        late_loaded_props.insert(atom.object_id, prop);
+                    }
+                }
+            }
+            if let Some(table) = parse_property_table(ctx, &tail[prop_table_offset..])? {
+                for entry in table.entries {
+                    element_props.insert(entry.element_object_id, entry.pairs);
+                }
+            } else {
+                losses
+                    .push(JtLossCode::SceneLsgMalformed.note(
+                        "Logical scene-graph trailing property table did not parse cleanly.",
+                    ));
+            }
+        } else {
+            losses.push(JtLossCode::SceneLsgMalformed.note(
+                "Logical scene-graph property-atom sequence after the scene end marker was malformed.",
+            ));
+        }
+    }
+
+    let (mm_per_unit, unit_system) = detect_document_units(&string_props, &element_props, losses);
+    if header.version.major() != 9 {
+        losses.push(JtLossCode::SourceVersionPartial.note(format!(
+            "JT {}.{} scene-graph structure is decoded, while JT 9 topological tri-strip mesh decoding applies to JT 9 shape LODs.",
+            header.version.major(),
+            header.version.minor()
+        )));
+    }
+
+    let mut nodes = BTreeMap::<u32, LsgNode>::new();
+    let mut transforms = HashMap::<u32, ParsedTransformAttr>::new();
+    let mut materials = HashMap::<u32, ParsedMaterialAttr>::new();
+    let mut undecoded_elements = 0usize;
+    let mut invalid_transforms = 0usize;
+    let mut invalid_materials = 0usize;
+
+    for element in &lsg_elements {
+        let body = &lsg_bytes[element.body.clone()];
+        if element.object_base_type == 3 {
+            if element.object_type_id == GEOMETRIC_TRANSFORM_TYPE {
+                let parsed = if header.version.major() < 9 {
+                    parse_jt8_geometric_transform_body(body)
+                } else {
+                    parse_jt9_geometric_transform_body(body)
+                };
+                if let Some((state_flags, _, _, matrix)) = parsed {
+                    transforms.insert(
+                        element.object_id,
+                        ParsedTransformAttr {
+                            state_flags,
+                            matrix,
+                        },
+                    );
+                } else {
+                    invalid_transforms += 1;
+                }
+            } else if element.object_type_id == MATERIAL_ATTRIBUTE_TYPE {
+                let parsed = if header.version.major() < 9 {
+                    parse_jt8_material_body(body)
+                } else {
+                    parse_jt9_material_body(body)
+                };
+                if let Some((state_flags, field_inhibit_flags, version, data_flags, colors, _)) =
+                    parsed
+                {
+                    materials.insert(
+                        element.object_id,
+                        ParsedMaterialAttr {
+                            state_flags,
+                            field_inhibit_flags,
+                            version,
+                            data_flags,
+                            diffuse: colors[1],
+                        },
+                    );
+                } else {
+                    invalid_materials += 1;
+                }
+            } else {
+                undecoded_elements += 1;
+            }
+            continue;
+        }
+        if element.object_base_type > 2 {
+            undecoded_elements += 1;
+            continue;
+        }
+        if let Some(node) = parse_lsg_node(ctx, element, body, header.version.major())? {
+            nodes.insert(node.object_id, node);
+        } else {
+            undecoded_elements += 1;
+        }
+    }
+
+    if invalid_transforms > 0 {
+        losses.push(JtLossCode::SceneTransformInvalid.note(format!(
+            "{invalid_transforms} JT geometric transform attribute(s) failed validation and were ignored."
+        )));
+    }
+    if invalid_materials > 0 {
+        losses.push(JtLossCode::SceneMaterialInvalid.note(format!(
+            "{invalid_materials} JT material attribute(s) failed validation and were ignored."
+        )));
+    }
+    if undecoded_elements > 0 {
+        losses.push(JtLossCode::SceneElementUndecoded.note(format!(
+            "{undecoded_elements} logical scene-graph element(s) were not projected."
+        )));
+    }
+
+    // Build shape-node -> (segment_id, segment_type, payload_object_id) map via JT_LLPROP_SHAPEIMPL.
+    let mut shape_bindings = HashMap::<u32, ParsedLateLoadedProperty>::new();
+    for (&elem_id, pairs) in &element_props {
+        for &(key_id, val_id) in pairs {
+            if string_props.get(&key_id).map(String::as_str) == Some(SHAPE_IMPLEMENTATION_KEY) {
+                if let Some(&prop) = late_loaded_props.get(&val_id) {
+                    shape_bindings.insert(elem_id, prop);
+                }
+            }
+        }
+    }
+
+    // Build node name lookup from property table (`JT_PROP_NAME` or `JT_PROP_SIMP_NAME`).
+    let node_names = collect_node_names(&string_props, &element_props);
+
+    // Locate root nodes (nodes with no incoming parent edge).
+    let mut has_parent = BTreeSet::new();
+    for node in nodes.values() {
+        for &child in &node.children {
+            has_parent.insert(child);
+        }
+    }
+    let root_ids: Vec<u32> = nodes
+        .keys()
+        .copied()
+        .filter(|id| !has_parent.contains(id))
+        .collect();
+
+    // Prepare root ProductDefinition.
+    let root_def_id = definition_id(0)?;
+    let mut root_def = ProductDefinition::root(root_def_id.clone(), ExternalDocument::default());
+    root_def.units = unit_system;
+    if let Some(&first_root) = root_ids.first() {
+        if let Some(name) = node_names.get(&first_root) {
+            root_def.source_name = Some(name.clone());
+        } else if let Some(file_name) = nodes
+            .get(&first_root)
+            .and_then(|n| n.external_file.as_ref())
+        {
+            root_def.source_name = Some(file_name.clone());
+        }
+    }
+
+    let mut segments_by_id = HashMap::<[u8; 16], &SegmentSlice>::new();
+    for seg in segments {
+        segments_by_id.entry(seg.segment_id).or_insert(seg);
+    }
+
+    let mut walk_ctx = SceneWalkContext {
+        ctx,
+        bytes: root.window(),
+        header,
+        nodes: &nodes,
+        transforms: &transforms,
+        materials: &materials,
+        shape_bindings: &shape_bindings,
+        node_names: &node_names,
+        segments_by_id: &segments_by_id,
+        mm_per_unit,
+        visits: WorkBudget::new(MAX_JT_SCENE_VISITS),
+        work_bound: ArithmeticWorkBound::default(),
+        ir,
+        annotations,
+        root_def: &mut root_def,
+        external_defs: BTreeMap::new(),
+        next_def_ordinal: 1,
+        next_occ_ordinal: 0,
+        omitted_coarser_lods: 0,
+        cycles_detected: 0,
+        external_partitions: 0,
+        undecoded_shapes: 0,
+        emitted_tessellations: 0,
+    };
+
+    for root_id in root_ids {
+        let mut visiting = BTreeSet::new();
+        walk_ctx.walk(root_id, WalkState::root(), true, &mut visiting)?;
+    }
+
+    let omitted_coarser_lods = walk_ctx.omitted_coarser_lods;
+    let cycles_detected = walk_ctx.cycles_detected;
+    let walk_exhausted = walk_ctx.visits.exhausted();
+    let external_partitions = walk_ctx.external_partitions;
+    let undecoded_shapes = walk_ctx.undecoded_shapes;
+    let arithmetic_bounded = walk_ctx.work_bound.reached();
+    let emitted_tessellations = walk_ctx.emitted_tessellations;
+
+    if root_def.occurrences.is_empty() {
+        root_def.kind = Some(ProductDefinitionKind::Part);
+    } else {
+        root_def.kind = Some(ProductDefinitionKind::Assembly);
+    }
+    ctx.charge_entities(1, "JT root product definition")?;
+    ir.model.product_definitions.insert(0, root_def);
+
+    if omitted_coarser_lods > 0 {
+        losses.push(JtLossCode::SceneCoarserLodOmitted.note(format!(
+            "Selected the finest child of each LOD node and omitted {omitted_coarser_lods} coarser alternate LOD branch(es)."
+        )));
+    }
+    if cycles_detected > 0 {
+        losses.push(JtLossCode::SceneGraphCycle.note(format!(
+            "Stopped {cycles_detected} cyclic edge(s) in the JT logical scene graph."
+        )));
+    }
+    if walk_exhausted {
+        losses.push(JtLossCode::SceneWalkBounded.note(format!(
+            "Logical scene-graph traversal reached its visit bound of {MAX_JT_SCENE_VISITS}; remaining branches were skipped."
+        )));
+    }
+    if external_partitions > 0 {
+        losses.push(JtLossCode::SceneExternalPartitionUnresolved.note(format!(
+            "{external_partitions} external JT partition reference(s) were recorded as Storage::External links without loading external files."
+        )));
+    }
+    if arithmetic_bounded {
+        losses.push(JtLossCode::GeometryArithmeticLaneBounded.note(format!(
+            "An arithmetic-coded Int32CDP2 lane exceeded its work bound of {MAX_ARITHMETIC_WORK} lookups."
+        )));
+    }
+    if undecoded_shapes > 0 {
+        losses.push(JtLossCode::GeometryShapeLodUndecoded.note(format!(
+            "{undecoded_shapes} shape-LOD reference(s) did not decode to a mesh."
+        )));
+    }
+    if emitted_tessellations > 0 {
+        losses.push(JtLossCode::GeometryTessellationOnly.note(format!(
+            "Decoded {emitted_tessellations} tessellated mesh(es) without exact B-rep solids."
+        )));
+    }
+
+    Ok(emitted_tessellations > 0 || !ir.model.occurrences.is_empty())
+}
+
+struct SceneWalkContext<'a, 'ctx> {
+    ctx: &'ctx DecodeContext<'ctx>,
+    bytes: &'a [u8],
+    header: &'a JtFileHeader,
+    nodes: &'a BTreeMap<u32, LsgNode>,
+    transforms: &'a HashMap<u32, ParsedTransformAttr>,
+    materials: &'a HashMap<u32, ParsedMaterialAttr>,
+    shape_bindings: &'a HashMap<u32, ParsedLateLoadedProperty>,
+    node_names: &'a HashMap<u32, String>,
+    segments_by_id: &'a HashMap<[u8; 16], &'a SegmentSlice>,
+    mm_per_unit: f64,
+    visits: WorkBudget,
+    work_bound: ArithmeticWorkBound,
+    ir: &'a mut CadIr,
+    annotations: &'a mut AnnotationBuilder,
+    root_def: &'a mut ProductDefinition,
+    external_defs: BTreeMap<String, ProductDefinitionId>,
+    next_def_ordinal: u32,
+    next_occ_ordinal: u32,
+    omitted_coarser_lods: usize,
+    cycles_detected: usize,
+    external_partitions: usize,
+    undecoded_shapes: usize,
+    emitted_tessellations: usize,
+}
+
+impl SceneWalkContext<'_, '_> {
+    fn walk(
+        &mut self,
+        object_id: u32,
+        mut state: WalkState,
+        is_root_level: bool,
+        visiting: &mut BTreeSet<u32>,
+    ) -> Result<(), CodecError> {
+        let _depth = self.ctx.enter_nested("walk JT logical scene graph")?;
+        if !self.visits.charge() {
+            return Ok(());
+        }
+        let Some(node) = self.nodes.get(&object_id) else {
+            return Ok(());
+        };
+        if node.flags & 1 != 0 {
+            return Ok(());
+        }
+        if !visiting.insert(object_id) {
+            self.cycles_detected += 1;
+            return Ok(());
+        }
+
+        for &attr_id in &node.attribute_ids {
+            if let Some(transform) = self.transforms.get(&attr_id) {
+                if transform.state_flags & 0x04 == 0
+                    && (!state.final_transform || transform.state_flags & 0x02 != 0)
+                {
+                    if let Some(local) = transform.matrix.placement() {
+                        if let Ok(composed) = state.placement.compose(local) {
+                            state.placement = composed;
+                            state.final_transform |= transform.state_flags & 0x01 != 0;
+                        }
+                    }
+                }
+            }
+            if let Some(material) = self.materials.get(&attr_id) {
+                state.apply_material(material);
+            }
+        }
+
+        if node.kind == LsgNodeKind::Instance {
+            state.instance_path.push(format!("jt:instance#{object_id}"));
+        }
+        state.node_path.push(object_id);
+
+        // External partition node (childless non-root partition with filename).
+        if !is_root_level && node.kind == LsgNodeKind::Partition && node.children.is_empty() {
+            if let Some(file_name) = &node.external_file {
+                self.emit_external_occurrence(object_id, file_name, &state)?;
+                visiting.remove(&object_id);
+                return Ok(());
+            }
+        }
+
+        if node.kind == LsgNodeKind::TriStripShape {
+            self.emit_tri_strip_shape(object_id, &state)?;
+            visiting.remove(&object_id);
+            return Ok(());
+        }
+
+        if node.kind == LsgNodeKind::Lod {
+            if let Some(&finest) = node.children.first() {
+                if node.children.len() > 1 {
+                    self.omitted_coarser_lods += node.children.len() - 1;
+                }
+                self.walk(finest, state, false, visiting)?;
+            }
+            visiting.remove(&object_id);
+            return Ok(());
+        }
+
+        for &child in &node.children {
+            self.walk(child, state.clone(), false, visiting)?;
+        }
+
+        visiting.remove(&object_id);
+        Ok(())
+    }
+
+    fn emit_external_occurrence(
+        &mut self,
+        object_id: u32,
+        file_name: &str,
+        state: &WalkState,
+    ) -> Result<(), CodecError> {
+        let def_id = if let Some(existing) = self.external_defs.get(file_name) {
+            existing.clone()
+        } else {
+            let ordinal = self.next_def_ordinal;
+            self.next_def_ordinal = self
+                .next_def_ordinal
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT product definition ordinal overflow"))?;
+            let id = definition_id(ordinal)?;
+            let mut def = ProductDefinition::new(
+                id.clone(),
+                Storage::External(ExternalDocument::path(file_name)),
+            );
+            def.kind = Some(ProductDefinitionKind::Part);
+            def.source_name = Some(file_name.to_owned());
+            self.ctx
+                .charge_entities(1, "JT external product definition")?;
+            self.ir.model.product_definitions.push(def);
+            self.external_defs.insert(file_name.to_owned(), id.clone());
+            self.external_partitions += 1;
+            id
+        };
+
+        let occ_ordinal = self.next_occ_ordinal;
+        self.next_occ_ordinal = self
+            .next_occ_ordinal
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("JT occurrence ordinal overflow"))?;
+        let occ_id = occurrence_id(occ_ordinal)?;
+        let placement = PositiveReal::new(self.mm_per_unit)
+            .and_then(|scale| state.placement.scaled_translation(scale));
+        let mut occurrence = Occurrence::new(occ_id.clone(), def_id, placement);
+        if let Some(name) = self.node_names.get(&object_id) {
+            occurrence.name = Some(name.clone());
+        } else {
+            occurrence.name = Some(file_name.to_owned());
+        }
+        self.ctx.charge_entities(1, "JT external occurrence")?;
+        self.root_def.occurrences.push(occ_id);
+        self.ir.model.occurrences.push(occurrence);
+        Ok(())
+    }
+
+    fn emit_tri_strip_shape(
+        &mut self,
+        shape_object_id: u32,
+        state: &WalkState,
+    ) -> Result<(), CodecError> {
+        let Some(binding) = self.shape_bindings.get(&shape_object_id) else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let Some(seg) = self.segments_by_id.get(&binding.segment_id) else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        if self.header.version.major() != 9 {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        }
+        let payload = &self.bytes[seg.payload_start..seg.payload_end];
+        let Some((elements, _)) = parse_element_sequence_lenient(payload, self.header.byte_order)
+        else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let target = elements
+            .iter()
+            .find(|e| {
+                e.object_type_id == TRI_STRIP_LOD_TYPE && e.object_id == binding.payload_object_id
+            })
+            .or_else(|| {
+                elements
+                    .iter()
+                    .find(|e| e.object_type_id == TRI_STRIP_LOD_TYPE)
+            });
+        let Some(element) = target else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let lod_body = &payload[element.body.clone()];
+        let Some(decoded_mesh) = decode_jt9_tri_strip_mesh(self.ctx, &self.work_bound, lod_body)?
+        else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+
+        let mut rendered = Vec::new();
+        for polygon in &decoded_mesh.polygons {
+            if polygon.group < 0 {
+                continue;
+            }
+            let Ok(corners): Result<&[(u32, Option<u32>); 3], _> =
+                polygon.corners.as_slice().try_into()
+            else {
+                self.undecoded_shapes += 1;
+                return Ok(());
+            };
+            rendered.push((
+                corners.map(|(vertex, _)| vertex),
+                corners.map(|(_, attr)| attr),
+            ));
+        }
+        if rendered.is_empty() {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        }
+
+        let Some(placement) = PositiveReal::new(self.mm_per_unit)
+            .and_then(|scale| state.placement.scaled_translation(scale))
+        else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let mm_per_unit = self.mm_per_unit;
+        let convert_point = |index: u32| -> Option<FinitePoint3> {
+            let [x, y, z] = *decoded_mesh.points_m.get(usize::try_from(index).ok()?)?;
+            FinitePoint3::new(Point3::new(
+                f64::from(x.get()) * mm_per_unit,
+                f64::from(y.get()) * mm_per_unit,
+                f64::from(z.get()) * mm_per_unit,
+            ))
+        };
+
+        let has_vertex_attributes = decoded_mesh.normals.is_some()
+            || decoded_mesh.colors.is_some()
+            || !decoded_mesh.texture_channels.is_empty()
+            || decoded_mesh.vertex_flags.is_some();
+
+        let (vertices, triangles, normal_vectors, channels) = if has_vertex_attributes {
+            let mut vertices = Vec::new();
+            let mut triangles = Vec::new();
+            let mut normal_vectors = decoded_mesh.normals.as_ref().map(|_| Vec::new());
+            let mut color_data = Vec::new();
+            let mut tex_counts = Vec::new();
+            for ch in &decoded_mesh.texture_channels {
+                let Some(first) = ch.values.first() else {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                };
+                let count = first.len();
+                if !(1..=4).contains(&count) || !ch.values.iter().all(|v| v.len() == count) {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                }
+                tex_counts.push(count);
+            }
+            let mut tex_data: Vec<Vec<u8>> = tex_counts.iter().map(|_| Vec::new()).collect();
+            let mut flag_data = Vec::new();
+
+            for (tri, attrs) in rendered {
+                let Ok(base) = u32::try_from(vertices.len()) else {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                };
+                for (coord_idx, attr_opt) in tri.into_iter().zip(attrs) {
+                    let Some(pt) = convert_point(coord_idx) else {
+                        self.undecoded_shapes += 1;
+                        return Ok(());
+                    };
+                    vertices.push(pt);
+                    let Some(attr_idx) = attr_opt.and_then(|a| usize::try_from(a).ok()) else {
+                        self.undecoded_shapes += 1;
+                        return Ok(());
+                    };
+                    if let (Some(normals), Some(out)) =
+                        (decoded_mesh.normals.as_ref(), normal_vectors.as_mut())
+                    {
+                        let Some(n) = normals.get(attr_idx) else {
+                            self.undecoded_shapes += 1;
+                            return Ok(());
+                        };
+                        let [nx, ny, nz] = n.map(FiniteReal::from);
+                        out.push(FiniteVector3::from_components(nx, ny, nz));
+                    }
+                    if let Some(colors) = decoded_mesh.colors.as_ref() {
+                        let Some(c) = colors.get(attr_idx) else {
+                            self.undecoded_shapes += 1;
+                            return Ok(());
+                        };
+                        for comp in c {
+                            color_data.extend_from_slice(&comp.get().to_le_bytes());
+                        }
+                    }
+                    for (ch, data) in decoded_mesh.texture_channels.iter().zip(&mut tex_data) {
+                        let Some(vals) = ch.values.get(attr_idx) else {
+                            self.undecoded_shapes += 1;
+                            return Ok(());
+                        };
+                        for comp in vals {
+                            data.extend_from_slice(&comp.get().to_le_bytes());
+                        }
+                    }
+                    if let Some(vflags) = decoded_mesh.vertex_flags.as_ref() {
+                        let Some(f) = vflags.get(attr_idx) else {
+                            self.undecoded_shapes += 1;
+                            return Ok(());
+                        };
+                        flag_data.extend_from_slice(&f.to_le_bytes());
+                    }
+                }
+                let (Some(b1), Some(b2)) = (base.checked_add(1), base.checked_add(2)) else {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                };
+                triangles.push([base, b1, b2]);
+            }
+
+            let mut channels = Vec::new();
+            if decoded_mesh.colors.is_some() {
+                if let Some(kind) = jt_channel_kind(&format!(
+                    "color-binding-{}",
+                    (decoded_mesh.vertex_bindings >> 4) & 0x3
+                )) {
+                    if let Ok(ch) = TessellationChannel::new(
+                        ChannelAddressing::Vertex {},
+                        16,
+                        kind,
+                        None,
+                        color_data,
+                    ) {
+                        channels.push(ch);
+                    }
+                }
+            }
+            for (((ch, comp_count), data), ordinal) in decoded_mesh
+                .texture_channels
+                .iter()
+                .zip(tex_counts)
+                .zip(tex_data)
+                .zip(0u32..)
+            {
+                if let (Some(item_size), Some(kind)) = (
+                    comp_count
+                        .checked_mul(4)
+                        .and_then(|n| u32::try_from(n).ok()),
+                    jt_channel_kind(&format!(
+                        "texture-{ordinal}-channel-{}-binding-{}",
+                        ch.channel, ch.binding_nibble
+                    )),
+                ) {
+                    if let Ok(tc) = TessellationChannel::new(
+                        ChannelAddressing::Vertex {},
+                        item_size,
+                        kind,
+                        None,
+                        data,
+                    ) {
+                        channels.push(tc);
+                    }
+                }
+            }
+            if decoded_mesh.vertex_flags.is_some() {
+                if let Ok(tc) = TessellationChannel::new(
+                    ChannelAddressing::Vertex {},
+                    4,
+                    cadmpeg_ir::codec_name!("jt:vertex-flags"),
+                    None,
+                    flag_data,
+                ) {
+                    channels.push(tc);
+                }
+            }
+            (vertices, triangles, normal_vectors, channels)
+        } else {
+            let mut vertices = Vec::with_capacity(decoded_mesh.points_m.len());
+            for idx in 0..decoded_mesh.points_m.len() {
+                let Ok(idx_u32) = u32::try_from(idx) else {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                };
+                let Some(pt) = convert_point(idx_u32) else {
+                    self.undecoded_shapes += 1;
+                    return Ok(());
+                };
+                vertices.push(pt);
+            }
+            let triangles = rendered.into_iter().map(|(tri, _)| tri).collect();
+            (vertices, triangles, None, Vec::new())
+        };
+
+        let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
+            + triangles.len() * std::mem::size_of::<[u32; 3]>()
+            + normal_vectors
+                .as_ref()
+                .map_or(0, |n| n.len() * std::mem::size_of::<FiniteVector3>())
+            + channels.iter().map(|c| c.data().len()).sum::<usize>();
+        self.ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(lane_bytes),
+            "retain JT tessellation",
+        )?;
+
+        let node_path = state
+            .node_path
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("-");
+        let tess_id = TessellationId::mint(format!(
+            "jt:model:tessellation#{}-{}-path-{node_path}",
+            seg.ordinal, element.object_id
+        ))
+        .map_err(|error| CodecError::malformed(format_args!("jt tessellation id: {error}")))?;
+
+        let mesh = TessellationMesh::from_checked_list_lanes(vertices, triangles, normal_vectors)
+            .map_err(|error| {
+            CodecError::malformed(format_args!("jt tessellation mesh: {error}"))
+        })?;
+        let tessellation = Tessellation::from_parts(tess_id.clone(), mesh, channels)
+            .map_err(|error| CodecError::malformed(format_args!("jt tessellation: {error}")))?;
+        let Some(tessellation) = tessellation.placed(placement).ok() else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let Some(object_id_str) = NonBlankString::new(format!("jt:shape-node#{shape_object_id}"))
+        else {
+            self.undecoded_shapes += 1;
+            return Ok(());
+        };
+        let tessellation = tessellation.with_source_object(Some(SourceObjectAssociation {
+            geometry_role: None,
+            format: cadmpeg_ir::codec_id!("jt"),
+            object_id: object_id_str,
+            instance_path: state.instance_path.clone(),
+        }));
+
+        let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("jt:container"));
+        let source_offset = seg.segment_offset
+            + cadmpeg_core::decode::u64_from_index(SEGMENT_HEADER_LEN + element.offset);
+        self.annotations.note(
+            &tess_id,
+            &annotation_stream,
+            source_offset,
+            Some("JT_TESSELLATION"),
+        );
+        self.annotations.exactness(&tess_id, Exactness::Derived);
+
+        if decoded_mesh.colors.is_none() || state.override_vertex_colors == Some(true) {
+            if let Some(color) = state.effective_color() {
+                attach_tessellation_color(
+                    self.ctx,
+                    self.ir,
+                    self.annotations,
+                    &annotation_stream,
+                    &tess_id,
+                    source_offset,
+                    color,
+                )?;
+            }
+        }
+
+        self.ctx.charge_entities(1, "JT tessellation")?;
+        self.ir.model.tessellations.push(tessellation);
+        self.emitted_tessellations += 1;
+        Ok(())
+    }
+}
+
+fn attach_tessellation_color(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    stream: &StreamHandle,
+    tess_id: &TessellationId,
+    source_offset: u64,
+    color: Color,
+) -> Result<(), CodecError> {
+    let key = tess_id
+        .as_str()
+        .split_once('#')
+        .map(|(_, key)| key)
+        .ok_or_else(|| CodecError::malformed("JT tessellation id lacks key"))?;
+    let app_id = AppearanceId::mint(format!("jt:model:appearance#{key}"))
+        .map_err(|error| CodecError::malformed(format_args!("jt appearance: {error}")))?;
+    let binding_id = AppearanceBindingId::mint(format!("jt:model:appearance-binding#{key}"))
+        .map_err(|error| CodecError::malformed(format_args!("jt appearance binding: {error}")))?;
+    annotations.note(&app_id, stream, source_offset, Some("JT_MATERIAL"));
+    annotations.note(&binding_id, stream, source_offset, Some("JT_MATERIAL"));
+    ctx.charge_entities(2, "JT material appearance and binding")?;
+    ir.model.appearances.push(Appearance {
+        base_color: Some(color),
+        ..Appearance::new(app_id.clone())
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        binding_id,
+        AppearanceTarget::Tessellation(tess_id.clone()),
+        app_id,
+    ));
+    Ok(())
+}
+
+fn parse_lsg_node(
+    ctx: &DecodeContext<'_>,
+    element: &ParsedJtElement,
+    body: &[u8],
+    format_major: u16,
+) -> Result<Option<LsgNode>, CodecError> {
+    let (flags, attr_bytes, family) = if format_major < 9 {
+        let Some((flags, attrs, family)) = parse_jt8_base_node_body(body) else {
+            return Ok(None);
+        };
+        (flags, attrs, family)
+    } else {
+        let Some((_ver, flags, attrs, family)) = parse_base_node_body(body, format_major) else {
+            return Ok(None);
+        };
+        (flags, attrs, family)
+    };
+    let attribute_ids = read_object_ids(attr_bytes);
+
+    let kind = if element.object_type_id == PARTITION_NODE_TYPE {
+        LsgNodeKind::Partition
+    } else if element.object_type_id == INSTANCE_NODE_TYPE {
+        LsgNodeKind::Instance
+    } else if element.object_type_id == RANGE_LOD_NODE_TYPE
+        || element.object_type_id == LOD_NODE_TYPE
+    {
+        LsgNodeKind::Lod
+    } else if element.object_type_id == TRI_STRIP_SHAPE_NODE_TYPE {
+        LsgNodeKind::TriStripShape
+    } else {
+        LsgNodeKind::Group
+    };
+
+    let mut children = Vec::new();
+    let mut external_file = None;
+
+    match kind {
+        LsgNodeKind::Partition => {
+            let parsed = match format_major {
+                ..=8 => parse_jt8_partition_node_body(ctx, body)?,
+                9 => parse_jt9_partition_node_body(ctx, body)?,
+                _ => None,
+            };
+            if let Some(partition) = parsed {
+                children = partition.child_object_ids;
+                external_file = Some(partition.file_name);
+            } else if let Some(child_ids) = parse_group_children(family, format_major) {
+                children = child_ids;
+            }
+        }
+        LsgNodeKind::Instance => {
+            let child = match format_major {
+                ..=8 => parse_jt8_instance_node_body(body),
+                9 => parse_jt9_instance_node_body(body).map(|(_, id)| id),
+                _ => parse_jt10_instance_node_body(body).map(|(_, id)| id),
+            };
+            if let Some(child_id) = child {
+                children.push(child_id);
+            }
+        }
+        LsgNodeKind::TriStripShape => {
+            if format_major == 9 && parse_jt9_tri_strip_shape_node_body(body).is_none() {
+                return Ok(None);
+            }
+        }
+        LsgNodeKind::Lod => {
+            if let Some(child_ids) = parse_group_children(family, format_major) {
+                children = child_ids;
+            }
+        }
+        LsgNodeKind::Group => {
+            if element.object_base_type == 1
+                || element.object_type_id == GROUP_NODE_TYPE
+                || element.object_type_id == PART_NODE_TYPE
+                || element.object_type_id == META_DATA_NODE_TYPE
+            {
+                if let Some(child_ids) = parse_group_children(family, format_major) {
+                    children = child_ids;
+                }
+            }
+        }
+    }
+
+    Ok(Some(LsgNode {
+        object_id: element.object_id,
+        flags,
+        attribute_ids,
+        children,
+        external_file,
+        kind,
+    }))
+}
+
+fn parse_group_children(family: &[u8], format_major: u16) -> Option<Vec<u32>> {
+    let child_bytes = match format_major {
+        ..=8 => parse_jt8_group_data(family).map(|(c, _)| c)?,
+        9 => parse_jt9_group_data(family).map(|(_, c, _)| c)?,
+        _ => parse_jt10_group_data(family).map(|(_, c, _)| c)?,
+    };
+    Some(read_object_ids(child_bytes))
+}
+
+fn read_segment_payload(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    byte_order: ByteOrder,
+    seg: &SegmentSlice,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    let payload = &root.window()[seg.payload_start..seg.payload_end];
+    let seg_type = JtSegmentType::from_raw(seg.segment_type);
+    if !seg_type.supports_envelope_compression() {
+        return Ok(Some(payload.to_vec()));
+    }
+    match JtCompressionEnvelope::parse_payload(payload, byte_order) {
+        Ok(Some(env)) => {
+            let compressed_start = seg
+                .payload_start
+                .checked_add(COMPRESSION_ENVELOPE_LEN)
+                .ok_or_else(|| CodecError::malformed("JT compressed payload offset overflow"))?;
+            let Some(compressed_view) = root.child(compressed_start, seg.payload_end) else {
+                return Ok(None);
+            };
+            match inflate_segment_payload(ctx, compressed_view, env.algorithm) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                Err(error) => {
+                    losses.push(JtLossCode::ContainerSegmentDecompressFailed.note(format!(
+                        "Segment {} ({}) failed decompression: {error}.",
+                        seg.ordinal,
+                        seg_type.slug()
+                    )));
+                    Ok(None)
+                }
+            }
+        }
+        Ok(None) => Ok(Some(payload.to_vec())),
+        Err(reason) => {
+            losses.push(
+                JtLossCode::ContainerSegmentCompressionUnsupported.note(format!(
+                    "Segment {} ({}) has an unsupported compression envelope: {reason}.",
+                    seg.ordinal,
+                    seg_type.slug()
+                )),
+            );
+            Ok(None)
+        }
+    }
+}
+
+fn detect_document_units(
+    string_props: &BTreeMap<u32, String>,
+    element_props: &BTreeMap<u32, Vec<(u32, u32)>>,
+    losses: &mut Vec<LossNote>,
+) -> (f64, Option<UnitSystem>) {
+    let unit_from_label = |label: &str| -> Option<(f64, UnitSymbol)> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "millimeters" | "millimetres" | "mm" => Some((1.0, UnitSymbol::Mm)),
+            "centimeters" | "centimetres" | "cm" => Some((10.0, UnitSymbol::Cm)),
+            "meters" | "metres" | "m" => Some((1000.0, UnitSymbol::M)),
+            "inches" | "inch" | "in" => Some((25.4, UnitSymbol::In)),
+            "feet" | "foot" | "ft" => Some((304.8, UnitSymbol::Ft)),
+            "micrometers" | "micrometres" | "um" => Some((0.001, UnitSymbol::Um)),
+            _ => None,
+        }
+    };
+    for pairs in element_props.values() {
+        for &(key_id, val_id) in pairs {
+            if let Some(key) = string_props.get(&key_id) {
+                let key_upper = key.trim().to_ascii_uppercase();
+                if matches!(
+                    key_upper.as_str(),
+                    "JT_PROP_MEASUREMENT_UNITS" | "JT_PROP_UNITS" | "UNITS"
+                ) {
+                    if let Some((scale, length)) =
+                        string_props.get(&val_id).and_then(|v| unit_from_label(v))
+                    {
+                        return (
+                            scale,
+                            Some(UnitSystem {
+                                length,
+                                angle: None,
+                                mass: None,
+                                time: None,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    losses.push(JtLossCode::DocumentUnitsAssumed.note(
+        "The JT file did not declare measurement units in its scene-graph property table; metres (1000 mm/m) were assumed.",
+    ));
+    (DEFAULT_MM_PER_UNIT, None)
+}
+
+fn collect_node_names(
+    string_props: &BTreeMap<u32, String>,
+    element_props: &BTreeMap<u32, Vec<(u32, u32)>>,
+) -> HashMap<u32, String> {
+    let mut names = HashMap::new();
+    for (&elem_id, pairs) in element_props {
+        for &(key_id, val_id) in pairs {
+            if let Some(key) = string_props.get(&key_id) {
+                if matches!(key.as_str(), "JT_PROP_NAME" | "JT_PROP_SIMP_NAME") {
+                    if let Some(val) = string_props.get(&val_id) {
+                        if !val.trim().is_empty() {
+                            names.entry(elem_id).or_insert_with(|| val.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("jt"), name)
+}
+
+fn definition_id(ordinal: u32) -> Result<ProductDefinitionId, CodecError> {
+    ProductDefinitionId::mint(format!("jt:model:product#{ordinal}"))
+        .map_err(|error| CodecError::malformed(format_args!("jt definition id: {error}")))
+}
+
+fn occurrence_id(ordinal: u32) -> Result<OccurrenceId, CodecError> {
+    OccurrenceId::mint(format!("jt:model:occurrence#{ordinal}"))
+        .map_err(|error| CodecError::malformed(format_args!("jt occurrence id: {error}")))
+}

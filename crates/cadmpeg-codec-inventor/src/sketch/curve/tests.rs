@@ -238,6 +238,9 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             directions: Vec::new(),
             constraints: vec![constraint],
             text_members: Vec::new(),
+            patterns: Vec::new(),
+            block_definitions: Vec::new(),
+            block_folders: Vec::new(),
             issues: Vec::new(),
         };
         let losses = relation_losses(&inventory);

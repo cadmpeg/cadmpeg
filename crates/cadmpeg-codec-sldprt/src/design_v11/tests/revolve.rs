@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -484,6 +484,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     let (parameters, _, _) = entries.parameters(
         &definition,
         &super::super::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded: super::super::parameters::Decoded::new(
                 &part.read.parameters,
                 &[],
@@ -1210,4 +1211,70 @@ fn an_inherited_partial_revolve_keeps_profile_axis_boolean_and_angle() {
     assert!(matches!(revolve.span, Some(Span::Between { .. })));
     assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
     assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+}
+
+/// The end condition `4` of a revolution's object turns the profile up to the
+/// face that the end names. The feature then stores no angle.
+#[test]
+fn a_revolve_without_an_angle_ends_at_the_face_of_its_end() {
+    use crate::carchive::reader::WalkedEntity;
+
+    let face_unread = "the face at which a revolve ends";
+    let turn = || sensed(about_y(), TurnSense::Stored);
+    let side = || WalkedEntity::Face(vec![74, 5, 1, 0, 3]);
+    let edge = WalkedEntity::Edge(vec![vec![74, 5, 1, 0, 3], vec![74, 5, 1, 0, 4]]);
+    for (condition, face, turn, unread) in [
+        (4, Some(side()), turn(), None),
+        (4, Some(WalkedEntity::Datum(2)), turn(), None),
+        // An axis is no end.
+        (4, Some(WalkedEntity::Datum(5)), turn(), Some(face_unread)),
+        (4, None, turn(), Some(face_unread)),
+        (4, Some(edge), turn(), Some(face_unread)),
+        (
+            4,
+            Some(side()),
+            about_y(),
+            Some("the sense of a partial turn"),
+        ),
+        (0, Some(side()), turn(), Some("the angle of a revolve")),
+    ] {
+        let part = part("", &rectangle(10.0), vec![turn]);
+        let lane = &part.native.feature_input_lanes[0];
+        let name = lane.names.iter().find(|name| name.value == "Revolve1");
+        let at = usize::try_from(name.unwrap().offset).unwrap();
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        exact.insert_turn_ends(&lane.id, vec![(at, condition)]);
+        exact.insert_turn_faces(&lane.id, vec![(at, face.clone())]);
+        let mut objects = part.objects();
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) =
+            typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+        let feature = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("a revolve")
+        };
+        let end = match &revolve.span {
+            Some(Span::Between { end, .. }) => Some(end.as_ref()),
+            _ => None,
+        };
+        let plane = matches!(face, Some(WalkedEntity::Datum(_)));
+        let fits = match (condition, unread) {
+            (4, None) if plane => matches!(end, Some(Limit::ToPlane(_))),
+            (4, None) => {
+                let named = |target: &SetSelection| matches!(target.picks, Picks::Named(_));
+                matches!(end, Some(Limit::ToGeometry { target, .. }) if named(target))
+            }
+            (4, Some(clause)) if clause == face_unread => {
+                let unread = |target: &SetSelection| target.picks == Picks::Unread;
+                matches!(end, Some(Limit::ToGeometry { target, .. }) if unread(target))
+            }
+            (4, Some(_)) => end.is_none(),
+            _ => matches!(end, Some(Limit::Unread)),
+        };
+        assert!(fits, "{end:?}");
+        let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread);
+        let states = |clause| note.is_some_and(|note| note.message.contains(clause));
+        assert_eq!(unread.map(states), unread.map(|_| true));
+        assert!(unread == Some(face_unread) || !states(face_unread));
+    }
 }

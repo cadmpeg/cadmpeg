@@ -11,7 +11,9 @@ use crate::test_support::extrusion::{group, new_body, prologue};
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#80";
 const GROUP: &str = "f3d:Design/BulkStream.dat:group#90";

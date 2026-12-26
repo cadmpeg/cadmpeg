@@ -37,6 +37,8 @@ pub(crate) struct ParsedLevel {
     pub(crate) grouped: FaceGroups,
     pub(crate) owner_ids: BTreeSet<u32>,
     pub(crate) all_have_owner_id: bool,
+    /// Whether a face states the style key that it inherits from its body.
+    pub(crate) inherits_body_style: bool,
     pub(crate) overstated_faces: usize,
     pub(crate) color_lane_faces: usize,
     pub(crate) skipped_strips: usize,
@@ -102,6 +104,7 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
         grouped: BTreeMap::new(),
         owner_ids: BTreeSet::new(),
         all_have_owner_id: true,
+        inherits_body_style: false,
         overstated_faces: 0,
         color_lane_faces: 0,
         skipped_strips: 0,
@@ -168,6 +171,7 @@ fn parse_face(
             ((sw != 0).then_some(sw), Some(oid))
         }
         69 => {
+            out.inherits_body_style |= read_u32(bytes, payload_start + 8)? != 0;
             let sw = read_u32(bytes, payload_start + 12)?;
             let oid = read_u32(bytes, payload_start + 16)?;
             ((sw != 0).then_some(sw), Some(oid))
@@ -445,6 +449,8 @@ fn read_f64(bytes: &[u8], at: usize) -> Result<f64, String> {
 pub(crate) struct SyntheticFace {
     pub(crate) face_num: u32,
     pub(crate) owner_id: Option<u32>,
+    /// The body style key of a 69-byte header, which needs `style_word`.
+    pub(crate) inherited: Option<u32>,
     pub(crate) style_word: Option<u32>,
     pub(crate) format: u8,
     pub(crate) overstate: bool,
@@ -457,6 +463,7 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         let SyntheticFace {
             face_num,
             owner_id,
+            inherited,
             style_word,
             format,
             overstate,
@@ -464,6 +471,7 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         let mver = u8::from(overstate);
         let f1 = if overstate { FLAG_EXTRA_U32 } else { 0u8 };
         let hdr_size = match (owner_id, style_word) {
+            (Some(_), Some(_)) if inherited.is_some() => 69u32,
             (None, None) => 57u32,
             (Some(_), None) => 61u32,
             (Some(_), Some(_)) => 65u32,
@@ -473,6 +481,9 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
         out.extend_from_slice(&hdr_size.to_le_bytes());
         out.extend_from_slice(&FACE_HDR_TAG.to_le_bytes());
         out.extend_from_slice(&face_num.to_le_bytes());
+        if let Some(key) = inherited {
+            out.extend_from_slice(&key.to_le_bytes());
+        }
         if let Some(style) = style_word {
             out.extend_from_slice(&style.to_le_bytes());
         }

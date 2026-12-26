@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{assert_resolution_bracket, decode};
+use crate::loss::IgesLossCode;
+use crate::test_support::{
+    assert_lossless, assert_single_loss, assert_valid_model, code_count, decode, mentions,
+};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::ResourceDimension;
@@ -14,34 +17,248 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::test_drawing_and_trimming::{
     explicit_multi_pcurve_loop_file_with_first_edge, reversed_face_use_multi_pcurve_loop_file,
 };
-use crate::test_support::test_owned::explicit_void_solid_file;
+use crate::test_support::test_owned::{explicit_void_solid_file, owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
-    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
-    explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
-    two_solids_of_one_shell_file,
+    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_extended,
+    explicit_tetrahedron_solid_file_with_options, explicit_tetrahedron_solid_file_with_transform,
+    explicit_vertex_loop_file_with_outer_flag, two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
 
+/// `bytes` with the parameter text `from` replaced by `to`.
+fn with_parameters(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+    let width = from.len().max(to.len());
+    let padded = format!("{from:<width$}");
+    let start = bytes
+        .windows(padded.len())
+        .position(|window| window == padded.as_bytes())
+        .expect("the parameter text");
+    bytes[start..start + padded.len()].copy_from_slice(format!("{to:<width$}").as_bytes());
+    bytes
+}
+
+fn vertex_tolerances(ir: &CadIr) -> Vec<f64> {
+    ir.geometry
+        .vertices
+        .iter()
+        .filter_map(|vertex| vertex.tolerance)
+        .map(cadmpeg_ir::scalar::PositiveLength::get)
+        .collect()
+}
+
+const ENDPOINTS_DISAGREE: &str = "edge curve endpoints disagree with the vertex-list points";
+
 #[test]
-fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
-    for (end_x, decoded) in [("1.000999", true), ("1.001001", false)] {
-        let edge = format!("110,0,0,0,{end_x},0,0;");
-        let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(&edge));
-        let holds_carrier = result
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .any(|body| body.id.as_str() == "iges:model:body#D27");
-        assert_resolution_bracket(
-            &result,
-            holds_carrier,
-            "edge curve endpoints disagree with the vertex-list points",
-            decoded,
-            end_x,
+fn a_vertex_apart_from_its_edge_curve_takes_the_distance_as_its_tolerance() {
+    for (end_x, tolerance) in [
+        ("1.000999", None),
+        ("1.001001", Some(0.001_001)),
+        ("1.05", Some(0.05)),
+    ] {
+        let result = decode(with_parameters(
+            explicit_tetrahedron_solid_file(),
+            "110,0,0,0,1,0,0;",
+            &format!("110,0,0,0,{end_x},0,0;"),
+        ));
+        let tolerances = vertex_tolerances(result.ir());
+        match tolerance {
+            Some(tolerance) => {
+                assert_single_loss(&result, IgesLossCode::EdgeVertexDisagrees);
+                assert_eq!(tolerances.len(), 1, "{end_x}");
+                assert!((tolerances[0] - tolerance).abs() < EPS_EDGE_ENDPOINT_MATCH);
+            }
+            None => {
+                assert_lossless(&result);
+                assert!(tolerances.is_empty(), "{end_x}");
+            }
+        }
+        assert_eq!(result.ir().geometry.faces.len(), 4, "{end_x}");
+        assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_vertex_apart_from_its_edge_curve_keeps_the_parameter_curves_of_the_loop() {
+    let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(
+        "110,0,0,0,1.05,0,0;",
+    ));
+    assert_single_loss(&result, IgesLossCode::EdgeVertexDisagrees);
+    assert_eq!(vertex_tolerances(result.ir()).len(), 1);
+    assert_eq!(result.ir().geometry.pcurves.len(), 2);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn closed_shell_loops_about_the_face_use_normals_are_read_so() {
+    let stated = decode(explicit_tetrahedron_solid_file());
+    let first_support_flipped = with_parameters(
+        explicit_tetrahedron_solid_file(),
+        "123,0,0,-1;",
+        "123,0,0,1;",
+    );
+    let result = decode(with_parameters(
+        first_support_flipped,
+        "514,4,45,1,47,1,49,1,51,1;",
+        "514,4,45,0,47,1,49,1,51,1;",
+    ));
+
+    assert_single_loss(&result, IgesLossCode::LoopOrientationAssumed);
+    assert_valid_model(result.ir());
+    let (stated, read) = (&stated.ir().geometry, &result.ir().geometry);
+    assert_eq!(read.coedges, stated.coedges);
+    assert_eq!(read.loops, stated.loops);
+    let senses = read.faces.iter().map(|face| face.sense).collect::<Vec<_>>();
+    assert_eq!(
+        senses,
+        [
+            Sense::Reversed,
+            Sense::Forward,
+            Sense::Forward,
+            Sense::Forward
+        ]
+    );
+}
+
+/// The tetrahedron solid with the normals of its first `count` supports turned
+/// into the solid. Its face uses keep the sense they had.
+fn tetrahedron_with_turned_supports(count: usize) -> Vec<u8> {
+    [
+        ("123,0,0,-1;", "123,0,0,1;"),
+        ("123,0,-1,0;", "123,0,1,0;"),
+        ("123,-1,0,0;", "123,1,0,0;"),
+    ]
+    .into_iter()
+    .take(count)
+    .fold(explicit_tetrahedron_solid_file(), |bytes, (from, to)| {
+        with_parameters(bytes, from, to)
+    })
+}
+
+/// The first face of the tetrahedron, in the plane z = 0, lies on an offset by 1
+/// against z whose indicator is zero. Its vertices are on the offset of a
+/// support at z = 1 and not on that of a support at z = 0.5.
+#[test]
+fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
+    for (height, assumed) in [("1", 0), ("0.5", 1)] {
+        let file = explicit_tetrahedron_solid_file_extended(
+            false,
+            false,
+            vec![
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SUPPORT",
+                    "00010000",
+                    format!("128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,{height},0,1,{height},1,0,{height},1,1,{height},0,1,0,1;"),
+                ),
+                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
+            ],
         );
+        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::OffsetSideAssumed),
+            assumed,
+            "{:#?}",
+            result.report().losses
+        );
+        if assumed == 0 {
+            assert_eq!(result.ir().geometry.faces.len(), 4);
+            assert_lossless(&result);
+            assert_valid_model(result.ir());
+        }
+    }
+}
+
+fn face_senses(ir: &CadIr) -> Vec<Sense> {
+    ir.geometry.faces.iter().map(|face| face.sense).collect()
+}
+
+#[test]
+fn a_face_sense_that_contradicts_its_loop_in_a_closed_shell_is_reversed() {
+    let stated = decode(explicit_tetrahedron_solid_file());
+    let result = decode(tetrahedron_with_turned_supports(1));
+
+    assert_single_loss(&result, IgesLossCode::FaceSenseAssumed);
+    assert!(mentions(result.report(), "1 face uses of a closed shell"));
+    assert_eq!(
+        face_senses(result.ir()),
+        [
+            Sense::Reversed,
+            Sense::Forward,
+            Sense::Forward,
+            Sense::Forward
+        ]
+    );
+    assert_eq!(
+        result.ir().geometry.coedges,
+        stated.ir().geometry.coedges,
+        "the loops keep their traversal"
+    );
+    assert_outer_loops_counterclockwise_about_oriented_normal(result.ir());
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn face_senses_stay_as_stated_where_the_loops_have_no_majority() {
+    for turned in [2, 3] {
+        let result = decode(tetrahedron_with_turned_supports(turned));
+        assert_lossless(&result);
+        assert_eq!(face_senses(result.ir()), [Sense::Forward; 4], "{turned}");
+        assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_vertex_tolerance_that_covers_an_edge_is_refused() {
+    for (end_x, decoded) in [("1.4", true), ("2.01", false)] {
+        let result = decode(with_parameters(
+            explicit_tetrahedron_solid_file(),
+            "110,0,0,0,1,0,0;",
+            &format!("110,0,0,0,{end_x},0,0;"),
+        ));
+        assert_eq!(!result.ir().geometry.faces.is_empty(), decoded, "{end_x}");
+        assert_eq!(
+            mentions(result.report(), ENDPOINTS_DISAGREE),
+            !decoded,
+            "{end_x}"
+        );
+        assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_vertex_tolerance_that_covers_the_middle_of_a_closed_edge_is_refused() {
+    for (vertex_x, decoded) in [("1.05", true), ("-0.1", false)] {
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "LOCATION", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "NORMAL", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(190, 0, "SURFACE", "00010000", "190,1,3;"),
+            OwnedTestEntity::new(100, 0, "CIRCLE", "00010000", "100,0,0,0,1,0,1,0;"),
+            OwnedTestEntity::new(
+                502,
+                1,
+                "VERTICES",
+                "00010000",
+                format!("502,1,{vertex_x},0,0;"),
+            ),
+            OwnedTestEntity::new(504, 1, "EDGES", "00010001", "504,1,7,9,1,9,1;"),
+            OwnedTestEntity::new(508, 1, "LOOP", "00010000", "508,1,0,11,1,1,0;"),
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,5,1,1,13;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,15,1;"),
+        ]));
+        assert_eq!(
+            !result.ir().geometry.faces.is_empty(),
+            decoded,
+            "{vertex_x}"
+        );
+        assert_eq!(
+            mentions(result.report(), ENDPOINTS_DISAGREE),
+            !decoded,
+            "{vertex_x}"
+        );
+        assert_valid_model(result.ir());
     }
 }
 

@@ -2210,6 +2210,34 @@ Spec §2 · layout: byte offsets · size: 29 B
 | 3 | 24 | `origin` | `f64[3]` | little | spec | Three finite f64 LE values at +3 store the origin in metres |
 | 27 | 2 | `terminator` | `u16` | little | spec | The final u16 token is nonzero |
 
+## `coordinate_system_numerical_frame`
+
+Spec §2 · layout: byte offsets · size: 366 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 7 | `header_zeros` | `bytes[7]` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 7 | 1 | `schema` | `u8` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` |
+| 8 | 4 | `object_id` | `u32` | little | spec | +8 stores the feature object ID as u32 LE |
+| 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | and +12 stores four zero bytes · value `[0, 0, 0, 0]` |
+| 259 | 24 | `origin` | `f64[3]` | little | spec | Name-end +259 stores three finite f64 LE values as the origin in metres |
+| 283 | 4 | `form_word` | `u32` | little | spec | +283 stores u32 LE `4` · value `4` |
+| 287 | 12 | `zero_before_axes` | `bytes[12]` | little | spec | +287 stores twelve zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 299 | 2 | `x_axis_ordinal` | `u16` | little | spec | +299 stores u16 LE `1` · value `1` |
+| 301 | 2 | `y_axis_ordinal` | `u16` | little | spec | +301 stores u16 LE `2` · value `2` |
+| 303 | 7 | `zero_before_repeated_origin` | `bytes[7]` | little | spec | and +303 stores seven zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 310 | 24 | `repeated_origin` | `f64[3]` | little | spec | Name-end +310 repeats the three finite f64 LE origin values in metres |
+| 334 | 4 | `translation_flag` | `u32` | little | spec | Name-end +334 stores a u32 LE translation flag (`0` or `1`) |
+| 338 | 4 | `rotation_flag` | `u32` | little | spec | +338 stores a u32 LE rotation flag (`0` or `1`) |
+| 342 | 24 | `rotation_angles` | `f64[3]` | little | spec | and +342 stores three finite f64 LE rotation angles `(rx, ry, rz)` in radians |
+
+Unstated regions:
+
+- `16..259` (243 B): Feature block metadata, timestamps, and flags between the object ID header and the solved numerical origin.
+
 ## `constructed_reference_plane_fixed_frame`
 
 Spec §2 · layout: byte offsets · size: 97 B
@@ -2622,6 +2650,30 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
 | 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
+
+## `body_move_transform`
+
+Spec §2 · layout: byte offsets · size: 204 B
+
+Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/body_move.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/direct_edits.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | nine little-endian f64 of a 3 by 3 rotation |
+| 72 | 8 | `words` | `u32[2]` | little | spec | two little-endian u32, the first `1` for the identity |
+| 80 | 24 | `shift` | `f64[3]` | little | spec | the whole translation at +80 |
+| 104 | 8 | `unit` | `f64` | little | spec | f64 `1.0` at +104 · value `1.0` |
+| 112 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes at +112 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 120 | 24 | `center` | `f64[3]` | little | spec | the center of the bodies at +120 |
+| 144 | 4 | `zero` | `bytes[4]` | little | spec | four zero bytes at +144 · value `[0, 0, 0, 0]` |
+| 148 | 24 | `angles` | `f64[3]` | little | spec | three angles in radians at +148 |
+| 172 | 24 | `delta` | `f64[3]` | little | spec | the stated translation at +172 |
+| 196 | 4 | `copy` | `u32` | little | spec | a little-endian u32 at +196 |
+| 200 | 4 | `copies` | `u32` | little | spec | the little-endian u32 count of the copies at +200 |
 
 ## `revolution_turn_block`
 
@@ -4740,6 +4792,19 @@ Parsed by:
 | 4 | 4 | `form` | `u32` | little | spec | the form, a little-endian u32 at +4 |
 | 8 | 4 | `form_word` | `u32` | little | spec | the form word, a little-endian u32 at +8 |
 
+## `wrap_values`
+
+Spec §2.3 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/wrap.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | a marker, a little-endian u32 `1` at +0 · value `1` |
+| 4 | 8 | `depth` | `f64` | little | spec | its depth as a little-endian f64 in metres at +4 |
+| 12 | 1 | `kind` | `u8` | little | spec | a byte for its kind at +12 |
+
 ## `sweep_wire_contact`
 
 Spec §2 · layout: byte offsets · size: 62 B
@@ -5471,6 +5536,120 @@ Unstated regions:
 - `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
 - `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
 
+## `corner_relief_round_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 30 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 34 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 38 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 42 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 54 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..30` (14 B): No reader checks these bytes (EV-247).
+- `46..54` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_round_parameters_long`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 32 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 36 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 40 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 44 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 56 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..32` (16 B): No reader checks these bytes (EV-247).
+- `48..56` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_square_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 78 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `1` · value `1` |
+| 38 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 42 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 46 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 50 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `3` |
+| 62 | 8 | `width` | `f64` | little | spec | the width in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..38` (22 B): No reader checks these bytes (EV-247).
+- `54..62` (8 B): The meaning of the f64 is open (EV-247).
+- `70..78` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_tear_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 46 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `3` · value `3` |
+| 22 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 26 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 30 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 34 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..22` (6 B): No reader checks these bytes (EV-247).
+- `38..46` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_bend_component`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `component_tag` | `u16` | little | spec | the class tag of the unit component |
+| 2 | 2 | `form` | `u16` | little | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes · value `2` |
+| 6 | 39 | `zeros_first` | `bytes[39]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 45 | 16 | `ff_run` | `bytes[16]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 61 | 20 | `zeros_second` | `bytes[20]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 81 | 4 | `version` | `u32` | little | spec | the u32 version number |
+| 85 | 4 | `feature` | `u32` | little | spec | the u32 object identifier of the bend |
+
+Unstated regions:
+
+- `4..6` (2 B): The flag word of the unit component; the reader does not check it.
+- `89..93` (4 B): The time stamp of the bend; the reader does not check it.
+
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
@@ -6120,8 +6299,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `angle` | `f64` | little | spec | Radians. |
 | 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
-| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
-| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 16 | 8 | `first_length` | `f64` | little | spec | Metres. Equal to the second length where the first flag is 1. |
+| 24 | 8 | `radius` | `f64` | little | spec | Metres. |
 | 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
 | 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
 | 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
@@ -6754,6 +6933,53 @@ Parsed by:
 | 0 | 1 | `flag` | `u8` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
 | 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
 | 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+
+## `held_line`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 100 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `run` | `bytes[12]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 16 | 4 | `version` | `u32` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 32 | 4 | `minus_one` | `bytes[4]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line · value `[255, 255, 255, 255]` |
+| 36 | 8 | `tail_zeros` | `bytes[8]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+| 44 | 56 | `line` | `f64[7]` | little | spec | The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line |
+
+## `held_line_short`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 96 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `run` | `bytes[12]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 12 | 4 | `zero` | `u32` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 16 | 4 | `version` | `u32` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 20 | 20 | `zeros` | `bytes[20]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+| 40 | 56 | `line` | `f64[7]` | little | spec | A short form writes twenty zero bytes after the version and then the line |
+
+## `held_line_old`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 88 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `run` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 8 | 4 | `zero` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 16 | 16 | `zeros` | `bytes[16]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+| 32 | 56 | `line` | `f64[7]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
 
 ## Not tabulated
 

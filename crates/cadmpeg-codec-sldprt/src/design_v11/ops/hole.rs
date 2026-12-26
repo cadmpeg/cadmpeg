@@ -292,6 +292,8 @@ impl<'a> Reader<'a> {
         Some(
             if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
                 Drilled::Undrilled
+            } else if context.read.drilled_points(self.record) == points {
+                Drilled::Referenced
             } else {
                 Drilled::Unsure
             },
@@ -724,6 +726,10 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     reader.out.free_positions.push(reader.feature.id.clone());
                     chosen = Some(reader.selection(points));
                 }
+                Some(Drilled::Referenced) => {
+                    let feature = reader.feature.id.clone();
+                    reader.out.referenced_positions.push(feature);
+                }
                 Some(Drilled::Unsure) => {
                     reader.unread("which points of the position sketch are holes");
                 }
@@ -1066,6 +1072,8 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
 enum Drilled {
     Undrilled,
     Free(Picks<cadmpeg_ir::design::selection::Ordered>),
+    /// References name faces of the hole at as many points as the sketch has.
+    Referenced,
     Unsure,
 }
 
@@ -1330,6 +1338,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     });
     let face = one
         .and_then(|face| reader.faces(std::slice::from_ref(face)))
+        .or_else(|| {
+            let named = context.read.walked_components(reader.record)?;
+            let mut faces = named.into_iter().filter(|entity| entity.names_face());
+            let face = faces.next()?;
+            let sole = faces.all(|other| other == face);
+            let face = super::picks::named(std::iter::once(reader.entity(face)))?;
+            sole.then(|| reader.selection(face))
+        })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
     FeatureOperation::Thread(Box::new(Thread {
         face,

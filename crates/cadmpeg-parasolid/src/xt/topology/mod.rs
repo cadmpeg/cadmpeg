@@ -357,6 +357,7 @@ impl Node {
                 | NodeKind::Edge
                 | NodeKind::Vertex
                 | NodeKind::Region
+                | NodeKind::Point
         )
         .then(|| self.u32_at(4))
         .flatten()
@@ -881,8 +882,9 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
-    /// Whether the record states a scale, which the sweep does not apply.
-    pub scale_stated: bool,
+    /// Stated scale in metres, which the sweep does not apply. `None` where
+    /// the record stores the null real.
+    pub scale: Option<f64>,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -897,8 +899,11 @@ pub struct SpunSurface {
     pub(crate) base: [f64; 3],
     /// Unit spin-axis direction.
     pub axis: SumSquaresUnitVector3,
-    /// Whether the angular limit fields are all null.
+    /// Whether the limit fields are all null.
     pub full_revolution: bool,
+    /// Distinct bounds of the profile parameter, in the source curve units.
+    /// Both are finite in millimetres too.
+    pub profile_range: Option<[f64; 2]>,
     pub(crate) pos: usize,
 }
 
@@ -1099,7 +1104,17 @@ fn is_null_real(value: f64) -> bool {
     value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
 }
 
-/// Whether the limits of a `SPUN_SURF` select a full revolution: the first
+/// The profile bounds that a `SPUN_SURF` states with `start_param` and
+/// `end_param`: none where one is null or not finite, or where both are the
+/// same.
+fn spun_profile_range(bounds: [f64; 2]) -> Option<[f64; 2]> {
+    let usable =
+        |value: f64| !is_null_real(value) && (value * crate::precision::MM_PER_METRE).is_finite();
+    let [start, end] = bounds;
+    (usable(start) && usable(end) && (end - start).abs() > 0.0).then_some(bounds)
+}
+
+/// Whether a `SPUN_SURF` has null limits: the first
 /// components of `start` and `end`, then `start_param` and `end_param`.
 #[must_use]
 pub fn is_full_revolution(limits: [f64; 4]) -> bool {
@@ -1146,7 +1161,7 @@ impl Graph {
                     xmt: node.xmt(),
                     section,
                     direction,
-                    scale_stated: !is_null_real(scale),
+                    scale: (!is_null_real(scale)).then_some(scale),
                     pos: node.pos(),
                 })
             })
@@ -1177,6 +1192,7 @@ impl Graph {
                     base,
                     axis,
                     full_revolution: is_full_revolution(limits),
+                    profile_range: spun_profile_range([limits[2], limits[3]]),
                     pos: node.pos(),
                 })
             })
@@ -1285,10 +1301,7 @@ impl Graph {
                 continue;
             };
 
-            candidates
-                .entry((role, node.xmt()))
-                .and_modify(|candidate| *candidate = None)
-                .or_insert(Some(node));
+            cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
         for target in self
@@ -1376,10 +1389,11 @@ impl Graph {
                 .and_then(Node::edge_fields)
                 .and_then(|edge| edge.curve)
             {
-                self.edge_by_curve
-                    .entry(u32::from(curve))
-                    .and_modify(|edge| *edge = None)
-                    .or_insert(Some(key.1));
+                cadmpeg_core::decode::insert_unique(
+                    &mut self.edge_by_curve,
+                    u32::from(curve),
+                    key.1,
+                );
             }
         }
         self.vertex_xmts.clear();
@@ -1628,17 +1642,11 @@ impl Graph {
     }
 
     fn select_unique_candidates(mut candidates: Vec<NodeCandidate>) -> Vec<NodeCandidate> {
-        let mut by_key = BTreeMap::<(NodeKind, u32), Option<NodeCandidate>>::new();
-        for &node in &candidates {
-            match by_key.entry((node.kind, node.xmt())) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(node));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
+        let by_key = cadmpeg_core::decode::unique_btree_index(
+            candidates
+                .iter()
+                .map(|&node| ((node.kind, node.xmt()), node)),
+        );
         let mut selected = 0;
         for candidate in by_key.into_values().flatten() {
             candidates[selected] = candidate;
@@ -1778,7 +1786,8 @@ impl Graph {
         matches.next().is_none().then_some(xmt)
     }
 
-    pub(crate) fn referenced_curve_xmts(&self) -> BTreeSet<u32> {
+    /// The curves that the edges, the fins and the blend spines name.
+    pub(crate) fn carried_curve_xmts(&self) -> BTreeSet<u32> {
         let mut references = BTreeSet::new();
         for reference in self
             .of_kind(NodeKind::Edge)
@@ -1815,6 +1824,13 @@ impl Graph {
                 references.insert(spine);
             }
         }
+        references
+    }
+
+    /// The curves of [`Self::carried_curve_xmts`] and the bases of the trimmed
+    /// curves and the surface curves.
+    pub(crate) fn referenced_curve_xmts(&self) -> BTreeSet<u32> {
+        let mut references = self.carried_curve_xmts();
         for node in self.of_kind(NodeKind::TrimmedCurve) {
             if let Some(reference) = node
                 .compact_tail_references::<1>()
@@ -2302,6 +2318,40 @@ impl Graph {
                     partner.edge == fields.edge && self_closed(other, &partner)
                 })
             })
+    }
+
+    pub(crate) fn closed_wire_ring_edge(&self, fin_xmt: u32) -> bool {
+        let standalone = |fields: &FinFields| {
+            fields.vertex.is_none()
+                && fields.loop_xmt.is_none()
+                && fields.forward.is_none()
+                && fields.backward.is_none()
+        };
+        let Some(fields) = self.fin_fields_of(fin_xmt) else {
+            return false;
+        };
+        if !standalone(&fields) {
+            return false;
+        }
+        let Some(edge) = fields.edge else {
+            return false;
+        };
+        let Some(other_xmt) = fields
+            .other
+            .map(u32::from)
+            .filter(|other| *other != fin_xmt)
+        else {
+            return false;
+        };
+        self.fin_fields_of(other_xmt).is_some_and(|partner| {
+            standalone(&partner)
+                && partner.other.map(u32::from) == Some(fin_xmt)
+                && partner.edge == Some(edge)
+                && matches!(
+                    (fields.sense, partner.sense),
+                    (Sense::Forward, Sense::Reversed) | (Sense::Reversed, Sense::Forward)
+                )
+        })
     }
 
     pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {

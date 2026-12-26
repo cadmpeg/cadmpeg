@@ -9,6 +9,7 @@ mod standalone_profiles;
 mod edges;
 mod embedded_documents;
 
+mod body_owners;
 mod body_targets;
 mod family_assemblies;
 
@@ -412,6 +413,36 @@ fn an_older_entry_states_the_role_that_the_role_string_omits() {
 }
 
 #[test]
+fn a_body_with_conflicting_entries_states_no_display() {
+    use crate::loss::SolidEdgeLossCode::BodyDisplayUnread;
+    let read = |second: &str| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        let entries = [
+            test_support::body_entry(0x0030_0803, 1, 7, "Body_A"),
+            test_support::body_entry(0x0030_0803, 1, 7, second),
+        ];
+        test_support::decode(test_support::document(&[
+            ("PARASOLID/STREAM0.P_B", partition),
+            ("PartsLiteData", entries.concat()),
+        ]))
+    };
+    let repeated = read("Body_A");
+    assert!(!charged(&repeated, BodyDisplayUnread));
+    assert_eq!(
+        repeated.ir().geometry.bodies[0].name.as_deref(),
+        Some("Body_A")
+    );
+    let conflicting = read("Body_B");
+    assert!(charged(&conflicting, BodyDisplayUnread));
+    assert!(conflicting.ir().geometry.bodies[0].name.is_none());
+    assert!(conflicting.ir().geometry.bodies[0].visible.is_none());
+}
+
+#[test]
 fn unreadable_partition_preserves_another_partition() {
     let bytes =
         test_support::with_partitions(&[b"broken".to_vec(), test_support::sphere_partition()]);
@@ -522,7 +553,7 @@ fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists(
 
 #[test]
 fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
-    let partition = sphere_partition_of_schema(*b"14006");
+    let partition = sphere_partition_of_schema(*b"18006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = test_support::decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -532,7 +563,7 @@ fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
         .iter()
         .filter(|loss| {
             loss.message
-                .contains("unsupported Parasolid schema SCH_999_14006 in partition header")
+                .contains("unsupported Parasolid schema SCH_999_18006 in partition header")
         })
         .collect();
     let [given_up] = header.as_slice() else {

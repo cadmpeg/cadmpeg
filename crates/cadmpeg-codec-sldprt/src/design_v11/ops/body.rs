@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -223,11 +224,28 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             reader.unread("the kind of a split line");
         }
         let children = read.children(reader.record);
-        let child = match children[..] {
-            [sketch] => reader.sketch(&sketch.id),
+        let sole = match children[..] {
+            [sketch] => Some(sketch),
             _ => None,
         };
+        let child = sole.and_then(|sketch| reader.sketch(&sketch.id));
         let sketch = child.or_else(|| reader.sketch(tool?.as_deref()?));
+        // A 3D sketch is no planar sketch of the design, so its curves are the tool.
+        let spatial = sole.filter(|_| sketch.is_none()).and_then(|sketch| {
+            let (_, feature) = reader.preceding(sketch.source_value()?)?;
+            let mut sketches = reader.context.spatial.iter();
+            let sketch = sketches.find(|spatial| spatial.sketch.owner == *feature)?;
+            let curves = sketch.entities.iter().filter(|entity| {
+                let point = matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(SpatialCurve::Point(_))
+                );
+                !point && entity.construction != Some(true)
+            });
+            let curves = curves.map(|curve| PickTarget::SpatialSketchEntity(curve.id.clone()));
+            let picks = named(curves.map(|curve| Some(Picked::new(curve))))?;
+            Some(reader.selection(picks))
+        });
         match walked.map(|line| line.form) {
             Some(WalkedSplitForm::Projection {
                 one_way: Some(one_way),
@@ -246,7 +264,15 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             let direction = ProjectionDirection::SketchNormal;
             SplitMethod::Project(Box::new(direction))
         });
-        (sketch.map(geometry), method)
+        let method = method.or_else(|| {
+            // No plane of the sketch gives a direction.
+            let direction = cadmpeg_core::nonblank_literal!("sldprt:spatial_sketch_projection");
+            let direction = ProjectionDirection::Native(direction);
+            spatial
+                .is_some()
+                .then(|| SplitMethod::Project(Box::new(direction)))
+        });
+        (sketch.or(spatial).map(geometry), method)
     };
     let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
     let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));
@@ -502,6 +528,23 @@ fn scale_center(record: &records::Feature) -> Option<Locus> {
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
+    let stored = reader.body_selection().cloned();
+    let scale = classify(reader.record) == Some(FeatureClass::Scale);
+    let motion = reader.context.read.body_motion(reader.record);
+    if let Some(motion) = motion.filter(|_| !scale) {
+        let (transformation, mode) = super::body_move::motion(&mut reader, motion);
+        let stated = body_copies(reader.record);
+        if stated.is_some_and(|stated| stated != motion.copies.unwrap_or(0)) {
+            reader.configuration_conflict();
+        }
+        return FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            bodies: reader.bodies(stored.as_ref()),
+            transformation,
+            mode: Some(mode),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     let mode = match body_copies(reader.record) {
         Some(0) => Some(TransformMode::Move),
         Some(count) => {
@@ -517,8 +560,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None => None,
     };
-    let stored = reader.body_selection().cloned();
-    let step = if classify(reader.record) == Some(FeatureClass::Scale) {
+    let step = if scale {
         let center = scale_center(reader.record);
         match &center {
             None => reader.unread("the center of a scale"),

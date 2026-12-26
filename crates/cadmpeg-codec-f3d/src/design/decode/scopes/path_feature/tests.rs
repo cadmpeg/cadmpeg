@@ -76,6 +76,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                         offset: 1_148_853,
                     }
                 ),
+                chain_selection: None,
                 solid_flag: None,
             }
         )
@@ -132,7 +133,7 @@ fn a_standard_two_lane_sweep_reads_its_lanes_between_null_references() {
         Some((2, u64_from_index(operation + controls::ORIENTATION)))
     );
     for edit in [
-        (4, 0),
+        (4, 2),
         (5, 2),
         (controls::AGAINST_REFERENCE + 1, 91),
         (controls::AGAINST_RAIL_NULL, 1),

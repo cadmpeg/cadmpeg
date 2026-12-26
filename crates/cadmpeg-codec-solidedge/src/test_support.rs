@@ -1420,7 +1420,9 @@ fn slotted_document(
                 direction,
                 length,
             } => {
-                let mut bytes = proxy_geometry_prefix();
+                let mut bytes = 1_u32.to_le_bytes().to_vec();
+                bytes.extend_from_slice(&[0_u8; 5]);
+                bytes.extend(proxy_geometry_prefix());
                 bytes.push(3);
                 for value in start.iter().chain(direction.iter()) {
                     bytes.extend_from_slice(&value.to_le_bytes());
@@ -1444,6 +1446,9 @@ fn slotted_document(
                         bytes.extend_from_slice(&value.to_le_bytes());
                     }
                 }
+                if !edges.is_empty() {
+                    bytes[1..5].copy_from_slice(&u32::try_from(edges.len()).unwrap().to_le_bytes());
+                }
                 Some(Object {
                     id,
                     form: 19,
@@ -1451,12 +1456,17 @@ fn slotted_document(
                     body: bytes,
                 })
             }
-            Dress::Spline { poles, knots } => Some(Object {
-                id,
-                form: 19,
-                flags: 0,
-                body: spline_edge_record(0, poles, knots),
-            }),
+            Dress::Spline { poles, knots } => {
+                let mut body = 1_u32.to_le_bytes().to_vec();
+                body.extend_from_slice(&[0_u8; 5]);
+                body.extend(spline_edge_record(0, poles, knots));
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body,
+                })
+            }
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1553,12 +1563,12 @@ pub(crate) use assembly::{
     assembly_document, assembly_document_with_list, assembly_document_with_names,
     assembly_document_with_relation_classes, assembly_document_with_relations,
     assembly_document_with_structure, assembly_document_with_table, assembly_pattern_document,
-    assembly_pattern_document_named, assembly_with_embedded_document, assembly_with_embedded_files,
-    document_of, family_document, family_document_with_streams, family_info, link_stream,
-    member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
-    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
-    words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec, OccurrenceSpec,
-    RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document_named, assembly_streams, assembly_with_embedded_document,
+    assembly_with_embedded_files, document_of, family_document, family_document_with_streams,
+    family_info, link_stream, member_table, member_table_of, member_table_with_replacements,
+    plane_pick_bytes, relation_list_body, structure_entry, structure_items, structure_node,
+    structure_stream, words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec,
+    OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
@@ -1667,12 +1677,12 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 
 mod partitions;
 pub(crate) use partitions::{
-    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    general_acorn_and_wire_partition, intersection_swept_support_partition, older_body_entry,
-    role_partition, role_partition_with_identifier, solid_with_cavity_partition, sphere_partition,
-    spun_partition, swept_ring_partition, two_solid_regions_partition, two_sphere_bodies_partition,
-    uncarried_ring_partition, uncarried_swept_ring_partition, wire_members_partition,
-    AcornVertexCase,
+    body_entry, carrier_partition, construction_tolerant_partition, cube_partition, disc_partition,
+    edge_sp_partition, general_acorn_and_wire_partition, intersection_swept_support_partition,
+    older_body_entry, role_partition, role_partition_with_identifier, solid_with_cavity_partition,
+    sphere_partition, spun_partition, swept_ring_partition, two_solid_regions_partition,
+    two_sphere_bodies_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
+    wire_members_partition, AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
@@ -1771,6 +1781,23 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     }
     bytes.extend(15_u32.to_le_bytes());
     bytes
+}
+
+/// The object cluster of a document whose one object is a `CLSID_JMPartOwner`
+/// with these body records.
+pub(crate) fn owner_streams(records: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)> {
+    let (cluster, map) = cluster_and_map(&[Object {
+        id: 50,
+        form: 0,
+        flags: 0,
+        body: part_owner_bodies(1, records)[8..].to_vec(),
+    }]);
+    vec![
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&["CLSID_JMPartOwner"], &[])),
+    ]
 }
 
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {

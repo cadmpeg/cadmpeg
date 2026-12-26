@@ -11,6 +11,7 @@ use cadmpeg_ir::geometry::{
     parallel, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
@@ -62,10 +63,25 @@ pub(in super::super) fn analytic_curve_branches(
         .collect()
 }
 
+fn line_passes_within(geometry: &CurveGeometry, points: [[f64; 3]; 2], distance: f64) -> bool {
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = geometry else {
+        return false;
+    };
+    let origin = line.origin().get();
+    let direction = *line.direction().as_raw();
+    points.map(Point3::from).into_iter().all(|point| {
+        let along = point.vector_from(origin).dot(direction);
+        point.distance(origin.translated(direction, along)) <= distance
+    })
+}
+
+/// `spread` is the larger spread of the stored images of the two endpoints,
+/// where only the stated accuracy places an endpoint.
 fn resolve_carrier_intersection_curve(
     first: CarrierEquation,
     second: CarrierEquation,
     points: Option<[[f64; 3]; 2]>,
+    spread: Option<f64>,
     allow_unresolved_endpoint_witness: bool,
 ) -> std::option::Option<(cadmpeg_ir::geometry::CurveGeometry, &'static str)> {
     let (geometry, tag) = carrier_intersection_curve(first, second)?;
@@ -82,10 +98,14 @@ fn resolve_carrier_intersection_curve(
     };
     let selected = selected.or_else(|| {
         (tag == "plane_intersection_line"
-            && (points.is_none() || allow_unresolved_endpoint_witness))
-            .then_some(())
-            .filter(|()| candidates.len() == 1)
-            .map(|()| 0)
+            && (points.is_none()
+                || allow_unresolved_endpoint_witness
+                || points
+                    .zip(spread)
+                    .is_some_and(|(points, spread)| line_passes_within(&geometry, points, spread))))
+        .then_some(())
+        .filter(|()| candidates.len() == 1)
+        .map(|()| 0)
     });
     selected.and_then(|index| candidates.into_iter().nth(index))
 }
@@ -435,6 +455,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
     let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
     let SolvedTopologicalVertices {
         points: solved_vertices,
+        spreads,
         endpoint_evidence,
         ..
     } = solve_topological_vertices(
@@ -529,6 +550,12 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             ];
             Some(points)
         })();
+        let spread = edge_vertices.get(&row.id).and_then(|vertices| {
+            vertices
+                .iter()
+                .filter_map(|vertex| spreads.get(&vertex.get()).copied())
+                .reduce(f64::max)
+        });
         let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
         let curve_id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         let allow_unresolved_endpoint_witness = endpoint_evidence
@@ -539,6 +566,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             first,
             second,
             points,
+            spread,
             allow_unresolved_endpoint_witness,
         )
         .or_else(|| {
@@ -1936,13 +1964,19 @@ mod tests {
         });
         let off_candidate = [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
 
+        assert!(resolve_carrier_intersection_curve(
+            first,
+            second,
+            Some(off_candidate),
+            None,
+            false
+        )
+        .is_none());
         assert!(
-            resolve_carrier_intersection_curve(first, second, Some(off_candidate), false).is_none()
+            resolve_carrier_intersection_curve(first, second, Some(off_candidate), None, true)
+                .is_some()
         );
-        assert!(
-            resolve_carrier_intersection_curve(first, second, Some(off_candidate), true).is_some()
-        );
-        assert!(resolve_carrier_intersection_curve(first, second, None, false).is_some());
+        assert!(resolve_carrier_intersection_curve(first, second, None, None, false).is_some());
     }
 
     #[test]
@@ -2531,5 +2565,30 @@ mod tests {
         })
         .expect("transfer nurbs isolines");
         assert_eq!(transferred.ids.len(), 3);
+    }
+
+    #[test]
+    fn a_plane_intersection_line_passes_within_the_spread_of_a_stated_endpoint() {
+        let plane = |normal| {
+            CarrierEquation::Plane(PlaneEquation {
+                origin: [0.0; 3],
+                normal,
+            })
+        };
+        let resolved = |spread| {
+            resolve_carrier_intersection_curve(
+                plane([0.0, 1.0, 0.0]),
+                plane([0.0, 0.0, 1.0]),
+                Some([[0.0; 3], [8.0, 0.25, 0.0]]),
+                spread,
+                false,
+            )
+        };
+        assert!(resolved(None).is_none());
+        assert!(resolved(Some(0.249)).is_none());
+        assert!(matches!(
+            resolved(Some(0.25)),
+            Some((CurveGeometry::Solved(SolvedCurveGeometry::Line(_)), _))
+        ));
     }
 }

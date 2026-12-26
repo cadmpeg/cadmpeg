@@ -160,7 +160,7 @@ fn single_path<'a>(
 struct Partition<'a> {
     segments: Vec<Segment<'a>>,
     interior: Vec<&'a DesignConstructionOperandGroup>,
-    unnamed: usize,
+    unnamed: Vec<u32>,
 }
 
 impl Partition<'_> {
@@ -178,16 +178,20 @@ impl Partition<'_> {
                 )),
             );
         }
+        let interior = self
+            .interior
+            .iter()
+            .map(|group| group.record_index)
+            .collect::<Vec<_>>();
         losses.push(
             F3dLossCode::SurfacePatchInteriorConstraintAssumed.note(format!(
-                "SurfacePatch {} projects its {} interior groups as interior constraints that the patch passes through.",
-                scope.id,
-                self.interior.len()
+                "SurfacePatch {} projects its interior groups {interior:?} as interior constraints that the patch passes through.",
+                scope.id
             )),
         );
-        if self.unnamed > 0 {
+        if !self.unnamed.is_empty() {
             losses.push(F3dLossCode::SurfacePatchUnnamedGroupsAssumedInactive.note(format!(
-                "SurfacePatch {} has {} interior-role groups outside its interior list; they are treated as inactive.",
+                "SurfacePatch {} has the interior-role groups {:?} outside its interior list; they are treated as inactive.",
                 scope.id, self.unnamed
             )));
         }
@@ -297,7 +301,7 @@ fn partition<'a>(
         };
         interior.push(group);
     }
-    let mut unnamed = 0;
+    let mut unnamed = Vec::new();
     for group in groups.iter().filter(|group| {
         group.role() == DesignOperandRole::ROLE_0X21
             && !selection.interior_groups.contains(&group.record_index)
@@ -305,7 +309,7 @@ fn partition<'a>(
         if !interior_run(&mut claims, group) {
             return Ok(None);
         }
-        unnamed += 1;
+        unnamed.push(group.record_index);
     }
     let tool = scope
         .reference_members()

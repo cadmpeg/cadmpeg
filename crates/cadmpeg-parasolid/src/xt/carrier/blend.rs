@@ -4526,36 +4526,70 @@ pub(crate) fn blend_contact_offset_matches(
         && (actual - expected).abs() <= 64.0 * f64::EPSILON * scale
 }
 
+pub(crate) enum OffsetStep<'a, Id: ?Sized, T> {
+    Base(T),
+    Offset { support: &'a Id, distance: f64 },
+    Stop,
+}
+
+pub(crate) fn walk_offset_lineage<'a, Id: ?Sized, T, E>(
+    start: &'a Id,
+    max_steps: usize,
+    mut step: impl FnMut(&'a Id) -> Result<OffsetStep<'a, Id, T>, E>,
+) -> Result<Option<(T, f64)>, E> {
+    let mut current = start;
+    let mut distance = 0.0_f64;
+    for _ in 0..max_steps {
+        match step(current)? {
+            OffsetStep::Base(base) => return Ok(distance.is_finite().then_some((base, distance))),
+            OffsetStep::Offset {
+                support,
+                distance: delta,
+            } => {
+                distance += delta;
+                if !distance.is_finite() {
+                    return Ok(None);
+                }
+                current = support;
+            }
+            OffsetStep::Stop => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 fn surface_offset_lineage_with_index<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
     surface: &'a SurfaceId,
     depth: usize,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Option<(&'a SurfaceId, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    let _depth = ctx.enter_nested_limit("surface offset lineage depth")?;
-    if depth >= 32 {
+    let Some(max_steps) = 32_usize.checked_sub(depth) else {
         return Ok(None);
-    }
-    if index
-        .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let Some(procedural) =
-        index.procedural_surface_for_surface(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(Some((surface, 0.0)));
     };
-    let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
-        return Ok(Some((surface, 0.0)));
-    };
-    let support = definition_payload.support();
-    let distance = definition_payload.distance().get();
-    Ok(
-        surface_offset_lineage_with_index(index, support, depth + 1, ctx)?
-            .map(|(base, accumulated)| (base, accumulated + distance)),
-    )
+    let mut guards = Vec::new();
+    walk_offset_lineage(surface, max_steps, |current| {
+        guards.push(ctx.enter_nested_limit("surface offset lineage depth")?);
+        if index
+            .surfaces(current.as_str(), cadmpeg_ir::index::StandardIndex)
+            .is_none()
+        {
+            return Ok(OffsetStep::Stop);
+        }
+        let Some(procedural) = index
+            .procedural_surface_for_surface(current.as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            return Ok(OffsetStep::Base(current));
+        };
+        let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition()
+        else {
+            return Ok(OffsetStep::Base(current));
+        };
+        Ok(OffsetStep::Offset {
+            support: definition_payload.support(),
+            distance: definition_payload.distance().get(),
+        })
+    })
 }
 
 pub(super) struct CircularBlendDefinition<'a> {

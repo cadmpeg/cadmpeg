@@ -76,6 +76,7 @@ pub(crate) fn cluster_table(cids: &[u32]) -> Vec<u8> {
     out
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum RecordValue {
     Word(u32, u32),
     Real(f64),

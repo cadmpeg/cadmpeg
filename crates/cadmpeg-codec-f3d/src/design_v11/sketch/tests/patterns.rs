@@ -23,7 +23,7 @@ fn patterned(
     let parameters = parameters.iter().collect::<Vec<_>>();
     let unordered = BTreeSet::new();
     let mut scope = scope(&model, &unordered, &parameters);
-    scope.records = Box::leak(Box::new(Records::new(&model, stated)));
+    scope.records = Box::leak(Box::new(Records::new(&model, stated, &mut Vec::new())));
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = Sketches::default();
     let mut losses = Vec::new();

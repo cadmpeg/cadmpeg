@@ -178,9 +178,14 @@ fn changed_after_with_cache(
 ) -> bool {
     let mut states = history.states().iter();
     let current = states.find(|state| state.state_id == current).unwrap();
+    let unique_history = histories
+        .iter()
+        .filter(|item| item.id == history.id)
+        .count()
+        == 1;
     changed_after_with_store(
         history,
-        histories,
+        unique_history,
         (previous, current),
         body,
         work,

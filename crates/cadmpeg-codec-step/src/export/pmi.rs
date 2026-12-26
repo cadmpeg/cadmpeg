@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
@@ -23,6 +24,7 @@ use crate::writer::{refs, string, Emitter, Ref};
 mod aspects;
 mod dimensions;
 mod measures;
+mod notes;
 mod presentations;
 mod tolerances;
 
@@ -78,8 +80,11 @@ struct Writer<'b, 'a> {
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
+    /// The parameters that a nominal can bind.
+    parameters: HashMap<&'a str, &'a DesignParameter>,
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
+    text_property: Option<Ref>,
     drawn: Vec<DrawingPlacement<'a>>,
 }
 
@@ -97,13 +102,28 @@ impl<'a> Builder<'a> {
         let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
             let schema = self.schema.file_schema();
-            self.loss(
-                StepLossCode::PmiAnnotationNotWritten,
-                format!(
-                    "{count} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
-                    listed(all())
-                ),
-            );
+            let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
+                matches!(annotation.definition, PmiDefinition::Note { .. })
+            });
+            if !others.is_empty() {
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "{} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
+                        others.len(),
+                        listed(others.iter().map(|annotation| annotation.id.as_str()))
+                    ),
+                );
+            }
+            for note in notes {
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "the note {} was not written to STEP; {schema} does not carry semantic text, which requires an AP242 edition target",
+                        note.id
+                    ),
+                );
+            }
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
@@ -136,6 +156,10 @@ impl<'a> Builder<'a> {
             let faces = surfaces.entry(face.surface.as_str()).or_default();
             faces.push(face.id.clone());
         }
+        let parameters = ir.design.parameters.iter();
+        let parameters = parameters
+            .map(|parameter| (parameter.id.as_str(), parameter))
+            .collect();
         let mut writer = Writer {
             b: self,
             context,
@@ -148,8 +172,10 @@ impl<'a> Builder<'a> {
             formats: HashMap::new(),
             formatted: HashMap::new(),
             surfaces,
+            parameters,
             assumed: HashSet::new(),
             systems: HashSet::new(),
+            text_property: None,
             drawn: Vec::new(),
         };
         writer.annotations(ir, drawings);
@@ -254,6 +280,11 @@ impl<'a> Writer<'_, 'a> {
         }
         for annotation in all {
             self.composite(annotation);
+        }
+        for annotation in all {
+            if let PmiDefinition::Note { text } = &annotation.definition {
+                self.semantic_text(annotation, text);
+            }
         }
         self.presentations(all, drawings);
         for annotation in all {

@@ -164,9 +164,14 @@ fn a_pcurve_past_a_support_bound_by_less_than_the_resolution_is_kept() {
 
 #[test]
 fn a_pcurve_past_a_support_bound_by_the_resolution_leaves_the_domain() {
-    for (preference, faces) in [(2, 1), (3, 0)] {
+    for preference in 0..=3 {
         let result = passing_the_lower_bound(preference, "0.1978");
-        assert_eq!(result.ir().geometry.faces.len(), faces);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        let coedge = crate::test_support::test_lookups::coedge_by_id(
+            result.ir(),
+            "iges:model:coedge#D9:0:0",
+        );
+        assert!(coedge.pcurves.is_empty());
         assert!(
             reported_count(
                 result.report(),
@@ -298,7 +303,7 @@ fn pcurve_with_nine_decimal_rounding_at_steep_support_bound_is_admitted_and_larg
 }
 
 #[test]
-fn degraded_type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_curve() {
+fn type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_curve() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
     let bytes = owned_test_file(&[
@@ -322,7 +327,7 @@ fn degraded_type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_cu
         OwnedTestEntity::new(110, 0, "P2", "00010500", "110,9,1,0,9,9,0;"),
         OwnedTestEntity::new(110, 0, "P3", "00010500", "110,1,9,0,9,9,0;"),
         OwnedTestEntity::new(110, 0, "P4", "00010500", "110,1,9,0,1,1,0;"),
-        // D21: Degraded 2D Type 102 composite curve (still charges CompositeCarrierDegraded)
+        // D21: 2D Type 102 composite curve whose children join once P3 is reversed
         OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,13,15,17,19;"),
         // D23: Type 142 (PREF=0: both representations required)
         OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,21,11,0;"),
@@ -337,8 +342,12 @@ fn degraded_type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_cu
         result.report().losses
     );
     assert_eq!(
-        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        reported_count(result.report(), IgesLossCode::CompositeChildSenseAssumed),
         1
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        0
     );
     assert_eq!(
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
@@ -440,7 +449,7 @@ fn linear_pcurve_with_scientific_notation_half_ulp_rounding_is_admitted_on_steep
 }
 
 #[test]
-fn degraded_type102_model_curve_pairs_with_clean_type102_pcurve() {
+fn type102_model_curve_with_reversed_child_pairs_with_clean_type102_pcurve() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
     let bytes = owned_test_file(&[
@@ -452,12 +461,12 @@ fn degraded_type102_model_curve_pairs_with_clean_type102_pcurve() {
             "00010000",
             "128,1,1,1,1,0,0,1,0,0,0,0,10,10,0,0,10,10,1,1,1,1,0,0,0,10,0,0,0,10,0,10,10,0,0,10,0,10;",
         ),
-        // D3..D9: 3D segments with M3 serialized reversed (1,9)->(9,9), making Type 102 degraded
+        // D3..D9: 3D segments with M3 serialized reversed (1,9)->(9,9)
         OwnedTestEntity::new(110, 0, "M1", "00010000", "110,1,1,0,9,1,0;"),
         OwnedTestEntity::new(110, 0, "M2", "00010000", "110,9,1,0,9,9,0;"),
         OwnedTestEntity::new(110, 0, "M3", "00010000", "110,1,9,0,9,9,0;"),
         OwnedTestEntity::new(110, 0, "M4", "00010000", "110,1,9,0,1,1,0;"),
-        // D11: Degraded 3D Type 102 composite curve (charges CompositeCarrierDegraded)
+        // D11: 3D Type 102 composite curve whose children join once M3 is reversed
         OwnedTestEntity::new(102, 0, "MC", "00010000", "102,4,3,5,7,9;"),
         // D13..D19: Clean head-to-tail 2D pcurve rectangle [1,9]x[1,9]
         OwnedTestEntity::new(110, 0, "P1", "00010500", "110,1,1,0,9,1,0;"),
@@ -479,8 +488,12 @@ fn degraded_type102_model_curve_pairs_with_clean_type102_pcurve() {
         result.report().losses
     );
     assert_eq!(
-        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        reported_count(result.report(), IgesLossCode::CompositeChildSenseAssumed),
         1
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        0
     );
     assert_eq!(
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),

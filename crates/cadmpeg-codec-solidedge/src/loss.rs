@@ -11,6 +11,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     ContainerClusterTableAssumed,
+    ContainerStreamsUndecoded,
     DrawingSheetFramingAssumed,
     DrawingSheetReferenceUnresolved,
     DrawingSheetPrefixUnread,
@@ -161,7 +162,6 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyVisibilityUnread,
     AssemblyVisibilityFormAssumed,
     AssemblyPatternUnread,
-    AssemblyPatternCopyExcluded,
     SheetMetalRuleUnread,
     SheetMetalBendMethodUnread,
     SheetMetalBendValueUnstated,
@@ -246,6 +246,7 @@ pub(crate) enum SolidEdgeLossCode {
     DisplayMeshVertexColorUnread,
     DisplayMeshFaceUnbound,
     DisplayMeshSizeOverstated,
+    FeatureNotAppliedAssumed,
 }
 }
 
@@ -383,6 +384,10 @@ impl SolidEdgeLossCode {
             Self::ContainerClusterTableAssumed => (
                 "container.cluster-table-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ContainerStreamsUndecoded => (
+                "container.streams-undecoded",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FamilyReplacementAssumed => {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -734,10 +739,6 @@ impl SolidEdgeLossCode {
             Self::AssemblyPatternUnread => {
                 ("assembly.pattern-unread", LossTaxonomy::RecordNotTyped)
             }
-            Self::AssemblyPatternCopyExcluded => (
-                "assembly.pattern-copy-excluded",
-                LossTaxonomy::RecordNotTyped,
-            ),
             Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
             Self::SheetMetalBendMethodUnread => (
                 "sheet-metal.bend-method-unread",
@@ -1036,6 +1037,10 @@ impl SolidEdgeLossCode {
             ),
             Self::DisplayMeshSizeOverstated => (
                 "display.mesh-size-overstated",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureNotAppliedAssumed => (
+                "feature.not-applied-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
         };

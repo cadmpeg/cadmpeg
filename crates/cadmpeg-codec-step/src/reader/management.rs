@@ -40,13 +40,13 @@ const PERSON_ASSIGNMENTS: [&str; 2] = [
 const PRODUCT_CATEGORIES: [&str; 2] = ["PRODUCT_RELATED_PRODUCT_CATEGORY", "PRODUCT_TYPE"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Target {
-    step: u64,
-    definition: ProductDefinitionId,
+pub(super) struct Target {
+    pub(super) step: u64,
+    pub(super) definition: ProductDefinitionId,
     classification: Option<u64>,
 }
 
-type Targets = BTreeSet<Target>;
+pub(super) type Targets = BTreeSet<Target>;
 
 #[derive(Default)]
 struct Statement {
@@ -77,6 +77,7 @@ struct Reader<'a, 'ctx> {
 pub(super) fn decode(
     exchange: &Exchange,
     product: &ProductData,
+    withheld: &BTreeSet<u64>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
     admitted_ir_entities: &mut u64,
@@ -89,6 +90,7 @@ pub(super) fn decode(
         claims: Claims::default(),
     };
     let mut targets = product_targets(exchange, product);
+    targets.extend(withheld.iter().map(|id| (*id, Targets::new())));
     reader.contexts(&targets)?;
     reader.categories(&targets)?;
 
@@ -179,7 +181,10 @@ fn simple_any<'a, const N: usize>(record: &'a RawRecord, names: &[&str]) -> Opti
         .and_then(|_| record.parameters().try_into().ok())
 }
 
-fn product_targets(exchange: &Exchange, product: &ProductData) -> BTreeMap<u64, Targets> {
+pub(super) fn product_targets(
+    exchange: &Exchange,
+    product: &ProductData,
+) -> BTreeMap<u64, Targets> {
     let mut targets = BTreeMap::<u64, Targets>::new();
     let mut products = BTreeMap::new();
     for (formation, record) in exchange.entities_any(PRODUCT_DEFINITION_FORMATION_TYPES) {

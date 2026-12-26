@@ -133,6 +133,11 @@ fn each_angle_of_a_two_line_bend_stands_with_its_line() {
     let stated = two_line_bend(&references, owners, agreeing);
     assert!(stated.complete());
     assert!(!stated.noted(F3dLossCode::BendLineOwnerOrderAssumed));
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::BendStationaryRoleAssumed,
+        "group 110 "
+    ));
     let SheetMetalKind::Bend { line, angle, .. } = &sheet(&stated).kind else {
         panic!("expected a bend")
     };

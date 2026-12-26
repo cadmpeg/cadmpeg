@@ -1399,3 +1399,47 @@ fn a_line_length_can_be_measured_along_an_axis() {
     native(&decode_constraint(diagonal(), 37, &[A, ORIGIN], Some(3.0)));
     native(&decode_constraint(diagonal(), 37, &[H, A], Some(3.0)));
 }
+
+/// A distance to a circle transfers where its value is the shortest distance.
+/// A value that reaches the far side or the center of a circle stays native.
+#[test]
+fn a_distance_to_a_circle_is_the_shortest_distance() {
+    let bore = || circle(0.0, 0.0, 2.0);
+    let level = |v: f64| line([-1.0, v], [1.0, 0.0], 1.0);
+    for (first, second, shortest, others) in [
+        (point(5.0, 0.0), bore(), 3.0, [7.0, 5.0]),
+        (bore(), point(0.5, 0.0), 1.5, [2.5, 0.5]),
+        (level(5.0), bore(), 3.0, [7.0, 5.0]),
+        (bore(), circle(6.0, 0.0, 1.0), 3.0, [9.0, 6.0]),
+        (bore(), circle(0.0, 0.0, 3.5), 1.5, [5.5, 0.0]),
+    ] {
+        let decode = |value| {
+            let curves = vec![first.clone(), second.clone()];
+            decode_constraint(curves, 33, &[A, B], Some(value))
+        };
+        let result = decode(shortest);
+        let SketchRelation::Distance {
+            along: Some(DistanceAxis::Aligned),
+            doubled: None,
+            value: Dimension::Literal(value),
+            ..
+        } = stated(&result)
+        else {
+            panic!("an aligned distance");
+        };
+        assert_eq!(value.get(), shortest);
+        for other in others {
+            native(&decode(other));
+        }
+    }
+    let to_axis = decode_constraint(vec![circle(0.0, 5.0, 2.0)], 33, &[A, H], Some(3.0));
+    assert!(matches!(
+        stated(&to_axis),
+        SketchRelation::Distance {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    ));
+    let oval = vec![ellipse(0.0, 0.0, 3.0, 2.0), circle(9.0, 0.0, 2.0)];
+    native(&decode_constraint(oval, 33, &[A, B], Some(4.0)));
+}

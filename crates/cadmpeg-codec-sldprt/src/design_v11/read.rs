@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::history::classify::joins_by_default;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
@@ -198,12 +198,22 @@ impl<'a> Read<'a> {
         self.unique(|record| record.name == name)
     }
 
+    /// The record with the number `source`. Where an inserted part keeps the numbers of its own
+    /// features, a node of the document can share one, and no operand names that node.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
-        self.unique(|record| record.source_value() == Some(source))
+        let numbered = |record: &records::Feature| record.source_value() == Some(source);
+        self.unique(numbered)
+            .or_else(|| self.unique(|record| numbered(record) && !is_document_node(record)))
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let records = self.histories.iter().flat_map(|history| &history.features);
         crate::sole::sole(records.filter(|record| holds(record)))
     }
+}
+
+/// Whether `record` is a node of the feature tree that is no feature.
+fn is_document_node(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref().map(native_object_class);
+    matches!(class, Some(NativeClassKind::TreeNode(_)))
 }

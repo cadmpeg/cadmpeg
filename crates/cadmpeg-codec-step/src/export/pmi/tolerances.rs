@@ -45,14 +45,16 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no name for the unit area of a tolerance";
             return self.charges.not_written(annotation, why);
         }
-        let system = datum_system
-            .as_ref()
-            .map(|system| self.records.get(system.as_str()).copied());
-        if system == Some(None) {
-            let why = "a tolerance names a datum system that was not written";
-            return self.charges.not_written(annotation, why);
-        }
-        let system = system.flatten();
+        let system = match datum_system {
+            Some(system) => {
+                let Some(system) = self.records.get(system.as_str()).copied() else {
+                    let why = "a tolerance names a datum system that was not written";
+                    return self.charges.not_written(annotation, why);
+                };
+                Some(system)
+            }
+            None => None,
+        };
         if needs_datums(tolerance) && system.is_none() {
             let why = "STEP requires a datum system, which a tolerance does not state";
             return self.charges.not_written(annotation, why);

@@ -866,6 +866,15 @@ pub trait CodecBackend {
         false
     }
 
+    /// Whether one member of a ZIP tells that the ZIP is a package of this
+    /// format. The registry asks this only where no codec knows the ZIP from
+    /// its prefix or its member names. `start` is the first expanded bytes of
+    /// the member, or `None` where the member cannot be read. The default
+    /// suits a format that is no ZIP package, or that its member names tell.
+    fn is_package_member(_name: &str, _start: Option<&[u8]>) -> bool {
+        false
+    }
+
     /// Judge the whole source, after the registry proved that the detection
     /// prefix holds every byte of it. The default judges it as a prefix.
     fn detect_whole_impl(
@@ -987,6 +996,10 @@ pub trait Codec: sealed::Sealed {
     /// [`CodecBackend::is_package`].
     fn is_package(&self, members: &[&str]) -> bool;
 
+    /// Whether one member of a ZIP tells a package of this format,
+    /// [`CodecBackend::is_package_member`].
+    fn is_package_member(&self, name: &str, start: Option<&[u8]>) -> bool;
+
     /// Judge the whole source, [`CodecBackend::detect_whole_impl`].
     fn detect_whole(
         &self,
@@ -1067,6 +1080,10 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 
     fn is_package(&self, members: &[&str]) -> bool {
         C::is_package(members)
+    }
+
+    fn is_package_member(&self, name: &str, start: Option<&[u8]>) -> bool {
+        C::is_package_member(name, start)
     }
 
     fn detect_whole(

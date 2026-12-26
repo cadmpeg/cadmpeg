@@ -33,7 +33,6 @@ use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
 use super::copy_paste_bodies::exact_copy_paste_bodies_operation;
 use super::derived_instance;
-use super::direct_face::exact_axis_owner_scale;
 use super::direct_face::exact_direct_face_operation;
 use super::direct_face::exact_modify_operation;
 use super::direct_face::exact_move_face_operation;
@@ -46,7 +45,9 @@ use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
+use super::extrude::walls::{
+    exact_extrude_walls, flagged_wall_block_loss, stores_wall_block, withhold_absent_walls,
+};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -59,7 +60,7 @@ use super::hole::exact_hole_construction;
 use super::path_feature::{
     exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
     loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    sweep_lead_flag_loss, three_flag_loft_settings_loss,
+    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -669,6 +670,7 @@ fn decode_header_chunk(
                 losses.extend(super::extrude::decoded_prologue_losses(
                     bytes, start, &scope.id, prologue,
                 ));
+                losses.extend(flagged_wall_block_loss(bytes, &scope));
             } else {
                 let count_at = usize::try_from(scope.reference_count_offset())
                     .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
@@ -975,7 +977,12 @@ fn decode_header_chunk(
         }
         {
             let construction = exact_direct_face_operation(bytes, records, &scope);
-            let scope_offset = scope.byte_offset();
+            let auxiliary = match &construction {
+                Some(direct_face::DesignDirectFaceOperation::Shell(value)) => {
+                    super::direct_face::shell_auxiliary_references_loss(&scope, value)
+                }
+                _ => None,
+            };
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::OffsetFaces(slot),
@@ -985,17 +992,7 @@ fn decode_header_chunk(
                     scope::DesignScopePayloadMut::Shell(slot),
                     Some(direct_face::DesignDirectFaceOperation::Shell(value)),
                 ) => {
-                    if !value.auxiliary_references.is_empty() {
-                        losses.push(
-                                crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative
-                                    .note(format!(
-                                        "Shell scope at {} in {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
-                                        scope_offset,
-                                        stream_ctx.entry_name,
-                                        value.auxiliary_references
-                                    )),
-                            );
-                    }
+                    losses.extend(auxiliary);
                     *slot = Some(value);
                 }
                 _ => {}
@@ -1067,17 +1064,15 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_scale_operation(bytes, records, &scope, stream_types, losses)
-                .or_else(|| {
-                    exact_axis_owner_scale(
-                        bytes,
-                        records,
-                        &scope,
-                        stream_types,
-                        parameters,
-                        parameter_owners,
-                    )
-                });
+            let construction = exact_scale_operation(
+                bytes,
+                records,
+                &scope,
+                stream_types,
+                parameters,
+                parameter_owners,
+                losses,
+            );
             if let scope::DesignScopePayloadMut::Scale(slot) = scope.payload_mut() {
                 *slot = construction;
             }
@@ -1198,12 +1193,6 @@ fn decode_header_chunk(
             {
                 losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
             }
-            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
-                value,
-            ) = &construction
-            {
-                losses.extend(sweep_lead_flag_loss(bytes, &scope, value));
-            }
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::Revolve(slot),
@@ -1318,33 +1307,9 @@ fn decode_header_chunk(
                 &scope,
                 parameter_owners,
             )?;
-            if let Some(stored) = &construction {
-                let linked = matches!(
-                    stored.axis,
-                    cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
-                ) && records
-                    .frames(stored.axis_record_index)
-                    .any(|(start, end)| {
-                        matches!(
-                            end.checked_sub(start),
-                            Some(
-                                crate::layout::circular_pattern_linked_axis_record::LEN
-                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
-                                    | crate::layout::circular_pattern_typed_linked_axis_record::LEN
-                            )
-                        )
-                    });
-                if linked {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
-                            format!(
-                            "scope {} retains auxiliary axis selection links in its native bytes",
-                            scope.id
-                        ),
-                        ),
-                    );
-                }
-            }
+            losses.extend(construction.as_ref().and_then(|stored| {
+                super::pattern::linked_axis_loss(bytes, records, &scope.id, stored)
+            }));
             if let scope::DesignScopePayloadMut::CPattern(slot)
             | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
             {
@@ -2352,6 +2317,84 @@ fn unparsed_rigid_group_frame(
 pub(super) struct TailStateAt {
     pub(super) state: usize,
     pub(super) flags: usize,
+}
+
+/// The layout of the item tails and the occurrence relations of a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::decode) enum ItemForm {
+    /// Tails of 76 bytes, or of 196 bytes with typed references, and relations
+    /// of 57 bytes, or of 177 bytes with typed references.
+    Unslotted,
+    /// Tails of 77 bytes, relations of 57 bytes.
+    Slotted,
+    /// Tails of 78 bytes, relations of 58 bytes.
+    Marked,
+}
+
+impl ItemForm {
+    pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
+        let version = |guid: &str| {
+            let mut rows = meta.types.iter().filter(|row| {
+                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
+                    && row.type_guid.as_str().eq_ignore_ascii_case(guid)
+            });
+            let version = rows.next()?.version;
+            rows.next().is_none().then_some(version)
+        };
+        match (
+            version(super::position::OPERATION_BASE_TYPE_GUID)?,
+            version(crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE)?,
+        ) {
+            (3, 1) => Some(Self::Unslotted),
+            (4, 1) => Some(Self::Slotted),
+            (4, 2) => Some(Self::Marked),
+            _ => None,
+        }
+    }
+}
+
+/// The timeline state of a feature item tail of the form `form` that starts
+/// at `kind_end` and ends at the paired header `paired_at`.
+pub(in crate::design::decode) fn item_tail_flags(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    form: ItemForm,
+) -> Option<scope::DesignScopeTailFlags> {
+    let tail = bytes.get(kind_end..paired_at)?;
+    let label = tail_label(tail, 0).map_or(0, |(label, _)| label.encode_utf16().count());
+    let plain = |length: usize| {
+        (tail.len() == length + 2 * label)
+            .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
+            .flatten()
+            .map(|tail| tail.state)
+    };
+    let at = match form {
+        ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
+            .or_else(|| unslotted_scope_tail(tail, label)),
+        ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
+        ItemForm::Marked => plain(named_tail::LEN),
+    }?;
+    scope::DesignScopeTailFlags::read(
+        bytes,
+        kind_end.checked_add(at.state)?,
+        kind_end.checked_add(at.flags)?,
+    )
+}
+
+/// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
+/// form without the zero byte of its null reference slot, after a custom label
+/// of `label` code units.
+fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
+    use crate::layout::unslotted_item_tail as unslotted;
+    if tail.len() != unslotted::LEN + 2 * label {
+        return None;
+    }
+    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID + 2 * label);
+    let slotted = [before, &[0], after].concat();
+    let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
+    at.flags -= 1;
+    Some(at)
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,

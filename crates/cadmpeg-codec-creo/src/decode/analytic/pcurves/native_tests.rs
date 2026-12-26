@@ -5,7 +5,10 @@ use crate::test_support::plane_geometry;
 use crate::test_support::sphere_geometry;
 use crate::test_support::torus_geometry;
 
-use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
+use super::{
+    solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points,
+    ContradictedVertex,
+};
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     directed_pcurve_points, linear_pcurve_carrier, mapped_pcurve_endpoints,
@@ -214,6 +217,31 @@ fn propagates_unique_pcurve_endpoints_through_a_vertex_component() {
 }
 
 #[test]
+fn a_contradicted_vertex_leaves_its_neighbors_solved() {
+    let a = [1.0, 0.0, 0.0];
+    let b = [2.0, 0.0, 0.0];
+    let c = [3.0, 0.0, 0.0];
+    let elsewhere = [9.0, 0.0, 0.0];
+    let constraints = [([1, 2], [a, b]), ([2, 3], [b, c]), ([3, 4], [elsewhere, a])];
+    let fixed = BTreeMap::from([(1, a), (2, b), (4, a)]);
+    let solved = |contradicted| {
+        solve_pcurve_vertex_domains_with_authoritative_points(
+            &constraints,
+            &fixed,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            contradicted,
+        )
+    };
+    assert_eq!(
+        solved(ContradictedVertex::StaysApart),
+        BTreeMap::from([(1, a), (2, b), (4, a)])
+    );
+    assert!(solved(ContradictedVertex::OpensNeighbors).is_empty());
+}
+
+#[test]
 fn stored_endpoint_within_sample_precision_survives_analytic_domain() {
     let witness = [1.0, 0.0, 0.0];
     let adjacent = [2.0, 0.0, 0.0];
@@ -259,6 +287,7 @@ fn authoritative_native_endpoint_survives_conflicting_inferred_domain() {
             &analytic_domains,
             &incident_curves,
             &BTreeMap::from([(1, witness)]),
+            ContradictedVertex::OpensNeighbors,
         ),
         BTreeMap::from([(1, witness), (2, adjacent)])
     );

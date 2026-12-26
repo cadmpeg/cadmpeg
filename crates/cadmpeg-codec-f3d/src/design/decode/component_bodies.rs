@@ -142,10 +142,11 @@ fn owner_rosters(
         else {
             return BTreeMap::new();
         };
-        roster_by_component
-            .entry(links.component())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(frame.entity_id));
+        cadmpeg_core::decode::insert_unique(
+            &mut roster_by_component,
+            links.component(),
+            frame.entity_id,
+        );
         rosters.push((frame.entity_id, links));
     }
     if rosters.len() != registered {
@@ -170,15 +171,14 @@ fn owner_rosters(
                 .contains(&links.component())
                 .then(|| links.proof(*roster, ordinal))
                 .flatten();
-            owners
-                .entry(*owner)
-                .and_modify(|entry| *entry = None)
-                .or_insert(proof);
+            cadmpeg_core::decode::insert_unique_with(&mut owners, *owner, || proof);
         }
     }
     owners
 }
 
+/// Gives the bodies of `named` the component definition of their owner roster.
+/// Returns whether every one of them has such a roster.
 fn join_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -186,7 +186,10 @@ fn join_rosters(
     registered: &BTreeMap<u64, Option<&SegmentTypeData>>,
     named: Vec<(u64, BodyOwnership)>,
     result: &mut BTreeMap<u64, OwnerResolution>,
-) {
+) -> bool {
+    if named.is_empty() {
+        return true;
+    }
     let named_owners = named
         .iter()
         .filter_map(|(body, owner)| owner.owner_for(*body))
@@ -198,15 +201,12 @@ fn join_rosters(
         .flat_map(|data| data.entities.values())
         .any(|entity| named_owners.contains(entity))
     {
-        return;
+        return false;
     }
     let mut joined: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
     for data in meta.types.iter().filter(|data| roster_type(data)) {
         for entity in data.entities.values() {
-            joined
-                .entry(*entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(data));
+            cadmpeg_core::decode::insert_unique(&mut joined, *entity, data);
         }
     }
     let lookup = |entity| {
@@ -227,22 +227,22 @@ fn join_rosters(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    for (body, mut owner) in named {
-        let Some(record) = owner.owner_for(body) else {
-            continue;
-        };
-        let (Some((container, named_roster)), Some(Some(roster))) =
-            (links.get(&record), rosters.get(&record))
-        else {
-            continue;
-        };
+    let through_roster = |body: u64, mut owner: BodyOwnership| {
+        let record = owner.owner_for(body)?;
+        let (container, named_roster) = links.get(&record)?;
+        let roster = rosters.get(&record)?.as_ref()?;
         if *container != owner.container_record_index || *named_roster != roster.record_index {
-            continue;
+            return None;
         }
         owner.roster = Some(roster.clone());
-        if !valid_owner(&owner, body, lookup) {
+        valid_owner(&owner, body, lookup).then_some(owner)
+    };
+    let mut every = true;
+    for (body, owner) in named {
+        let Some(owner) = through_roster(body, owner) else {
+            every = false;
             continue;
-        }
+        };
         let Some(existing) = result.get_mut(&body) else {
             continue;
         };
@@ -253,6 +253,7 @@ fn join_rosters(
             existing.merge(OwnerResolution::Admitted(owner), body);
         }
     }
+    every
 }
 
 pub(crate) fn release_contested_roster_owners(
@@ -308,7 +309,31 @@ pub(crate) fn release_contested_roster_owners(
 pub(crate) struct BodyMemberships {
     pub(crate) owners: BTreeMap<u64, OwnerResolution>,
     pub(crate) back_owners: BTreeMap<u64, OwnerResolution>,
-    pub(crate) complete: bool,
+    pub(crate) lists: MembershipLists,
+}
+
+/// Whether the Body-container lists of a stream show which bodies no list names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MembershipLists {
+    /// A registered container has no readable list, or a list has an owner that
+    /// gives no component definition.
+    Incomplete,
+    /// Each list is readable, and the owner roster gives the component
+    /// definition of at least one of them.
+    CompleteThroughRosters,
+    /// Each list is readable and names its component definition.
+    Complete,
+}
+
+impl MembershipLists {
+    /// Whether a body-map pair that no list names is outside the current model.
+    pub(crate) fn omit(self, consumed: bool, hidden_without_component: bool) -> bool {
+        match self {
+            Self::Incomplete => false,
+            Self::CompleteThroughRosters => consumed,
+            Self::Complete => consumed || hidden_without_component,
+        }
+    }
 }
 
 pub(crate) fn history_back_reference_owners(
@@ -397,10 +422,7 @@ fn owners_with_frames(
                     "Fusion component ownership type index",
                 )?;
             }
-            registered
-                .entry(*entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(data));
+            cadmpeg_core::decode::insert_unique(&mut registered, *entity, data);
         }
     }
     let lookup = |entity| registered.get(&entity).copied().flatten();
@@ -411,10 +433,7 @@ fn owners_with_frames(
             continue;
         }
         let record = &bytes[frame.start..frame.end];
-        container_frames
-            .entry(frame.entity_id)
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(record));
+        cadmpeg_core::decode::insert_unique(&mut container_frames, frame.entity_id, record);
         let Some(start) = terminal_membership_for_bodies(record, |body| {
             lookup(body).is_some_and(|data| {
                 data.type_guid.as_str().eq_ignore_ascii_case(
@@ -449,7 +468,6 @@ fn owners_with_frames(
             {
                 OwnerResolution::Admitted(owner)
             } else {
-                complete = false;
                 named.push((body, owner));
                 OwnerResolution::Unadmitted
             };
@@ -463,7 +481,12 @@ fn owners_with_frames(
             }
         }
     }
-    join_rosters(bytes, meta, frames, &registered, named, &mut result);
+    let direct = named.is_empty();
+    let joined = join_rosters(bytes, meta, frames, &registered, named, &mut result);
+    let complete = complete
+        && joined
+        && admitted_containers != 0
+        && admitted_containers == registered_containers;
     let container_lookup = |entity| container_frames.get(&entity).copied().flatten();
     let mut back_owners: BTreeMap<u64, OwnerResolution> = BTreeMap::new();
     for frame in frames {
@@ -505,9 +528,11 @@ fn owners_with_frames(
     Ok(BodyMemberships {
         owners: result,
         back_owners,
-        complete: complete
-            && admitted_containers != 0
-            && admitted_containers == registered_containers,
+        lists: match (complete, direct) {
+            (false, _) => MembershipLists::Incomplete,
+            (true, false) => MembershipLists::CompleteThroughRosters,
+            (true, true) => MembershipLists::Complete,
+        },
     })
 }
 

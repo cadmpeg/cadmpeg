@@ -675,6 +675,11 @@ mod tail_bodies {
     pub(super) const CREATOR: u32 = 3;
 
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
+        history_of_states(&[before, created, created])
+    }
+
+    /// The history whose state `n` holds the bodies `held[n]`.
+    pub(super) fn history_of_states(held: &[&[i64]]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
             state.1 = Some(bodies_topology(bodies));
@@ -692,11 +697,14 @@ mod tail_bodies {
             0,
             None,
             false,
-            vec![
-                state(2, Some(1), created),
-                state(1, Some(0), created),
-                state(0, None, before),
-            ],
+            held.iter()
+                .enumerate()
+                .rev()
+                .map(|(index, bodies)| {
+                    let state_id = i64::try_from(index).unwrap();
+                    state(state_id, (state_id > 0).then_some(state_id - 1), bodies)
+                })
+                .collect(),
         )
     }
 
@@ -1271,10 +1279,11 @@ mod unstored;
 
 mod extrude_extents {
     use super::*;
+    use crate::design_v11::body::propagated;
     use crate::test_support::history::recipe_operand_reference;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-    use cadmpeg_ir::design::selection::Picked;
+    use cadmpeg_ir::design::selection::{Picked, Propagation};
     use cadmpeg_ir::report::loss::LossNote;
     use cadmpeg_test_support::losses::charged_kind;
 
@@ -1296,13 +1305,18 @@ mod extrude_extents {
     }
 
     fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
+        extrude_to(stored, second, false)
+    }
+
+    /// The end takes the faces that adjoin its picks where `adjoining`.
+    fn extrude_to(stored: bool, second: &[i64], adjoining: bool) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",
             None,
             FeatureOperation::unresolved(OperationFamily::Extrude),
         );
         let scope = scope_at(DesignFeatureKind::Extrude, SCOPE);
-        let operation = json::from_value(cadmpeg_core::json!({
+        let mut operation: FeatureOperation = json::from_value(cadmpeg_core::json!({
             "kind": "extrude",
             "value": {
                 "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
@@ -1319,6 +1333,23 @@ mod extrude_extents {
             }
         }))
         .unwrap();
+        if adjoining {
+            let FeatureOperation::Extrude(extrude) = &mut operation else {
+                panic!("expected an extrude")
+            };
+            let Some(Span::Between { end, .. }) = &mut extrude.span else {
+                panic!("expected a span")
+            };
+            let Limit::ToGeometry { target, .. } = &mut **end else {
+                panic!("expected a target")
+            };
+            let connected = Propagation::Connected {
+                continuity: None,
+                angle: None,
+                gap: None,
+            };
+            *target = propagated(target.clone(), connected);
+        }
         let extrude = feature("f3d:model:feature#extrude-2", Some(&scope.id), operation);
         let mut topology = Topology::default();
         for slot in [7, 8, 9] {
@@ -1386,8 +1417,10 @@ mod extrude_extents {
             .into_iter()
             .flatten()
         {
-            let Picks::Named(members) = &selection.picks else {
-                panic!("expected named picks")
+            let members = match &selection.picks {
+                Picks::Named(members) => members,
+                Picks::Rule { terms, .. } => &terms[0].seeds,
+                Picks::Unread => panic!("expected picks"),
             };
             picks.extend(members.as_slice().iter().cloned());
         }
@@ -1438,8 +1471,13 @@ mod extrude_extents {
 
     #[test]
     fn a_limit_face_outside_the_input_state_without_every_name_states_no_witness() {
-        for second in [Vec::new(), vec![98]] {
-            let (picks, losses) = extrude(true, &second);
+        for (second, adjoining) in [
+            (Vec::new(), false),
+            (vec![98], false),
+            (Vec::new(), true),
+            (vec![98], true),
+        ] {
+            let (picks, losses) = extrude_to(true, &second, adjoining);
             let witnessed: Vec<_> = picks.iter().map(|pick| pick.witness.is_some()).collect();
             assert_eq!(witnessed, [true, true, true, false]);
             assert_eq!(
@@ -1858,4 +1896,5 @@ mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
+mod sweep_path;
 mod tangent_chain_set;

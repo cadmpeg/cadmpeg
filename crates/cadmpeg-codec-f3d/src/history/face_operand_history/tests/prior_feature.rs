@@ -3,6 +3,7 @@ use super::super::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
+use crate::history::full_round_center::bind_full_round_center;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::four_face_bounded_operand;
 use crate::test_support::history::tetrahedron_topology;
@@ -74,10 +75,33 @@ pub(super) fn transition_case(
     kind: DesignFeatureKind,
     group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     deleted: i64,
+    flags: (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    transition_between(kind, group, deletion_topologies(deleted), flags, edit)
+}
+
+/// [`transition_case`] for an operation that turns `previous` into `result`.
+pub(super) fn transition_between(
+    kind: DesignFeatureKind,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+    states: (AsmHistoricalTopology, AsmHistoricalTopology),
+    flags: (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
+    scope_transition(&scope, group, states, flags, edit)
+}
+
+/// [`transition_between`] for the operation of `scope`, with the center-point
+/// rule of a full round after the other rules.
+pub(super) fn scope_transition(
+    scope: &DesignParameterScope,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+    (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     (complete, linked): (bool, bool),
     edit: impl FnOnce(&mut DesignFaceOperand),
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let (previous, result) = deletion_topologies(deleted);
     let mut operand = four_face_bounded_operand();
     if !complete {
         operand.recipe_nodes.pop();
@@ -86,7 +110,6 @@ pub(super) fn transition_case(
     operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(103)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
     edit(&mut operand);
-    let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
     let versions = |record_ref| {
         vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
             entity_ref: 101,
@@ -112,26 +135,30 @@ pub(super) fn transition_case(
     let histories = Vec::new();
     let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
+    let transition = FaceOperandTransition {
+        scope,
+        history: &history,
+        state: if linked {
+            &history.states()[0]
+        } else {
+            &unlinked
+        },
+        previous: &history.states()[1],
+        topology: &previous,
+        held: &held,
+    };
     bind_historical_face_operand_candidates(
         &mut operand,
-        &FaceOperandTransition {
-            scope: &scope,
-            history: &history,
-            state: if linked {
-                &history.states()[0]
-            } else {
-                &unlinked
-            },
-            previous: &history.states()[1],
-            topology: &previous,
-            held: &held,
-        },
+        &transition,
         std::slice::from_ref(group),
         &cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
         &mut FaceOperandCaches::default(),
         &mut withdrawals,
     )
     .unwrap();
+    withdrawals
+        .losses
+        .extend(bind_full_round_center(&mut operand, &transition));
     let named = OwnNameFace::charge(&withdrawals.own_names, std::slice::from_ref(&operand));
     let codes = withdrawals
         .losses

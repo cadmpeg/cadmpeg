@@ -28,10 +28,7 @@ fn occurrence_index<T>(ir: &CadIr, value: impl Fn(&Occurrence) -> T) -> HashMap<
         let Ok(id) = key.parse::<u32>() else {
             continue;
         };
-        index
-            .entry(id)
-            .and_modify(|entry| *entry = None)
-            .or_insert_with(|| Some(value(occurrence)));
+        cadmpeg_core::decode::insert_unique_with(&mut index, id, || Some(value(occurrence)));
     }
     index
 }
@@ -354,7 +351,7 @@ mod tests {
             entities: vec![curve],
             open_entities: Vec::new(),
             constraints: vec![constraint],
-            projected_edges: Vec::new(),
+            ..SketchReads::EMPTY
         };
         let mut ir = crate::test_support::root_part_ir();
         ir.model.product_definitions[0].kind =

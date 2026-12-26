@@ -356,28 +356,17 @@ fn hole_extent_payload(
     } else {
         None
     };
-    let mut direction_control = None;
-    let mut standard = None;
-    let mut hole_type = None;
-    let extent_control = if layout.control {
+    let (extent_control, block) = if layout.control {
         let [1, 1, control, flag, ..] = bytes.get(cursor..)? else {
             return None;
         };
         if !hole::valid_hole_extent_control(*control) {
             return None;
         }
-        match (layout.leading_word, *flag) {
-            (false, 0) => {}
-            (true, 0 | 1) => {
-                if let Some(block) = hole_standard_block(bytes, cursor, *flag) {
-                    direction_control = block.direction_control;
-                    standard = block.standard;
-                    hole_type = Some(block.hole_type);
-                }
-            }
-            _ => return None,
+        if !matches!((layout.leading_word, *flag), (false, 0) | (true, 0 | 1)) {
+            return None;
         }
-        Some(*control)
+        (Some(*control), hole_standard_block(bytes, cursor, *flag))
     } else {
         let [1, 1, ..] = bytes.get(cursor..)? else {
             return None;
@@ -385,8 +374,15 @@ fn hole_extent_payload(
         if saved_non_distance_depth.is_some() {
             return None;
         }
-        None
+        (None, hole_unnamed_block(bytes, cursor))
     };
+    let (standard, hole_type, direction_control) = block.map_or((None, None, None), |block| {
+        (
+            block.standard,
+            Some(block.hole_type),
+            block.direction_control,
+        )
+    });
     Some(hole::DesignHoleExtent {
         leading_word,
         extent_control,
@@ -397,7 +393,7 @@ fn hole_extent_payload(
     })
 }
 
-/// The fields that type versions 5 to 7 store after their extent controls.
+/// The fields that a Hole scope stores after its extent controls.
 struct HoleStandardBlock {
     standard: Option<hole::DesignHoleStandard>,
     direction_control: Option<cadmpeg_f3d_native::records::identity::Located<u8>>,
@@ -407,7 +403,7 @@ struct HoleStandardBlock {
 /// Read the block after the extent controls at `controls`: u32 `1`, four
 /// counted UTF-16 sizing names, a u32 hole type, and the direction control.
 /// Flag `0` stores four empty names; flag `1` stores the names of a standard
-/// hole.
+/// hole. Type version 4 stores only flag `0`.
 fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleStandardBlock> {
     let mut at = controls.checked_add(4)?;
     if View::u32_le_at(bytes, at)? != 1 {
@@ -421,21 +417,7 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
         names.push(name);
         at = end;
     }
-    let hole_type = cadmpeg_f3d_native::records::identity::Located {
-        value: View::u32_le_at(bytes, at)?,
-        offset: u64::try_from(at).ok()?,
-    };
-    if !hole::valid_hole_type(hole_type.value) {
-        return None;
-    }
-    at = at.checked_add(4)?;
-    let value = *bytes.get(at)?;
-    let direction_control = hole::valid_hole_direction_control(value).then_some(
-        cadmpeg_f3d_native::records::identity::Located {
-            value,
-            offset: u64::try_from(at).ok()?,
-        },
-    );
+    let (hole_type, direction_control) = hole_type_and_direction(bytes, at)?;
     let standard = match (flag, names.as_slice()) {
         (0, [standard, fit, size, fastener])
             if standard.is_empty() && fit.is_empty() && size.is_empty() && fastener.is_empty() =>
@@ -458,6 +440,38 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
         direction_control,
         hole_type,
     })
+}
+
+/// Read the block after the `01 01` marker at `marker` in type version 3: a
+/// byte, u32 `1`, a u32 hole type, and the direction control.
+fn hole_unnamed_block(bytes: &[u8], marker: usize) -> Option<HoleStandardBlock> {
+    let at = marker.checked_add(3)?;
+    if View::u32_le_at(bytes, at)? != 1 {
+        return None;
+    }
+    let (hole_type, direction_control) = hole_type_and_direction(bytes, at.checked_add(4)?)?;
+    Some(HoleStandardBlock {
+        standard: None,
+        direction_control,
+        hole_type,
+    })
+}
+
+/// The u32 hole type at `at` and the direction control byte after it.
+fn hole_type_and_direction(bytes: &[u8], at: usize) -> Option<(Located<u32>, Option<Located<u8>>)> {
+    let hole_type = Located {
+        value: View::u32_le_at(bytes, at)?,
+        offset: u64::try_from(at).ok()?,
+    };
+    if !hole::valid_hole_type(hole_type.value) {
+        return None;
+    }
+    let at = at.checked_add(4)?;
+    let value = *bytes.get(at)?;
+    let offset = u64::try_from(at).ok()?;
+    let direction_control =
+        hole::valid_hole_direction_control(value).then_some(Located { value, offset });
+    Some((hole_type, direction_control))
 }
 
 fn exact_hole_face_selection(

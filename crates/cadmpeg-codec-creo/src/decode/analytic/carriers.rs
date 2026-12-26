@@ -682,6 +682,9 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
             .iter()
             .map(|surface| surface.id.as_str()),
     );
+    let nonvisible_parameters = UniqueById::new(&scan.surfaces.nonvisible_parameters, |record| {
+        record.surface_id
+    });
     for (rows, namespace) in [
         (&scan.surfaces.rows, LegacySurfaceNamespace::Visible),
         (
@@ -698,6 +701,28 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
             if surface_ids.contains(id.as_str()) {
                 continue;
             }
+            let stored_cylinder = (!namespace.is_visible()
+                && row.kind == crate::surface::SurfaceKind::Cylinder)
+                .then(|| {
+                    nonvisible_parameters
+                        .get(row.id)?
+                        .positional_cylinder_frame()
+                })
+                .flatten()
+                .filter(|frame| frame.parameter_bounds().is_some());
+            let geometry = if let Some(frame) = stored_cylinder {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                    cadmpeg_ir::geometry::analytic::CylinderSurface::new(
+                        frame.frame().finite_origin(),
+                        frame.frame().orthonormal_frame(),
+                        frame.radius(),
+                    ),
+                ))
+            } else {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: geometry_section_record(scan, row.offset)?,
+                })
+            };
             annotate(
                 annotations,
                 &id,
@@ -707,12 +732,18 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                     "NovisGeom"
                 },
                 cadmpeg_core::decode::u64_from_index(row.offset),
-                if namespace.is_visible() {
+                if stored_cylinder.is_some() {
+                    "stored_nonvisible_cylinder"
+                } else if namespace.is_visible() {
                     "unresolved_visible_surface_carrier"
                 } else {
                     "unresolved_nonvisible_surface_carrier"
                 },
-                Exactness::Unknown,
+                if stored_cylinder.is_some() {
+                    Exactness::Derived
+                } else {
+                    Exactness::Unknown
+                },
             )?;
             ctx.charge_entities(1, "admit Creo model surfaces")?;
             surface_ids.admit(id.as_str(), ir.geometry.surfaces.len());
@@ -721,9 +752,7 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                 ir,
                 Surface {
                     id,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: geometry_section_record(scan, row.offset)?,
-                    }),
+                    geometry,
                     source_object: Some(SourceObjectAssociation {
                         geometry_role: None,
                         format: cadmpeg_ir::codec_id!("creo"),

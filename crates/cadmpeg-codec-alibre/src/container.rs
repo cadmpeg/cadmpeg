@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Alibre compound-container classification and stream access.
 
+use cadmpeg_container::compound::ledger::undecoded_streams;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -19,6 +20,7 @@ pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 pub(crate) const LIGHT_CONFIGURATION_STREAM: &str = "LIGHT_CONFIGURATION_DATA";
+pub(crate) const HOLE_STREAM: &str = "HOLE_OPERATIONS_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 pub(crate) const PROPERTIES_STREAM: &str = "PROP_DATA";
 pub(crate) const VERSION_STREAM: &str = "VERSION";
@@ -43,7 +45,7 @@ const EMPTY_FORMS: [(&str, &[u8]); 5] = [
     ("CUSTOM_ITEM_PROP_DATA", &PROPERTY_EMPTY),
     ("STANDARD_DESIGN_PROP_DATA", &PROPERTY_EMPTY),
     ("EXTERNAL_THREAD_OPERATIONS_DATA", &THREAD_EMPTY),
-    ("HOLE_OPERATIONS_DATA", &HOLE_EMPTY),
+    (HOLE_STREAM, &HOLE_EMPTY),
 ];
 
 pub(crate) fn is_empty_form(name: &str, bytes: &[u8]) -> bool {
@@ -118,59 +120,27 @@ impl<'a> AlibreContainer<'a> {
             .collect()
     }
 
-    fn unread_streams(
-        &self,
-        ctx: &DecodeContext<'a>,
-        consumed: impl Fn(&str) -> bool,
-    ) -> Vec<&str> {
-        self.snapshot
-            .entries()
-            .iter()
-            .filter_map(|entry| match entry {
-                CompoundEntry::Stream(stream) => Some(stream.path()),
-                CompoundEntry::Storage(_) => None,
-            })
-            .filter(|name| !consumed(name))
-            .filter(|name| {
-                !self
-                    .stream(ctx, name)
-                    .is_ok_and(|view| is_empty_form(name, view.window()))
-            })
-            .collect()
-    }
-
+    /// The loss that names the streams that hold more than their empty form and
+    /// that neither every document of this kind nor `carried` accounts for.
     pub(crate) fn undecoded_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
         carried: &[&str],
     ) -> Option<LossNote> {
-        let names = self.unread_streams(ctx, |name| {
-            [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
-                .iter()
-                .chain(carried.iter())
+        let read: &[&str] = match self.kind {
+            DocumentKind::Part => &[SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM],
+            DocumentKind::Assembly => &[STEP_STREAM],
+        };
+        undecoded_streams(&self.snapshot, |entry| {
+            let name = entry.path();
+            read.iter()
+                .chain(carried)
                 .any(|read| name.eq_ignore_ascii_case(read))
-        });
-        (!names.is_empty()).then(|| {
-            AlibreLossCode::SourceStreamsUndecoded
-                .note(format!("streams without a decoder: {}", names.join(", ")))
+                || self
+                    .stream(ctx, name)
+                    .is_ok_and(|view| is_empty_form(name, view.window()))
         })
-    }
-
-    pub(crate) fn undecoded_assembly_streams_loss(
-        &self,
-        ctx: &DecodeContext<'a>,
-        carried: &[&str],
-    ) -> Option<LossNote> {
-        let names = self.unread_streams(ctx, |name| {
-            [STEP_STREAM]
-                .iter()
-                .chain(carried.iter())
-                .any(|read| name.eq_ignore_ascii_case(read))
-        });
-        (!names.is_empty()).then(|| {
-            AlibreLossCode::SourceStreamsUndecoded
-                .note(format!("streams without a decoder: {}", names.join(", ")))
-        })
+        .map(|text| AlibreLossCode::SourceStreamsUndecoded.note(text))
     }
 
     pub(crate) fn summary(

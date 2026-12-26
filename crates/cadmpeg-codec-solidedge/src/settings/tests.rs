@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::{property_sets, unit_system, Property, Value};
-use crate::loss::SolidEdgeLossCode;
-use crate::test_support::{property_set, RecordValue};
+use crate::test_support::{decode, document, messages, property_set, RecordValue};
 
 fn sets(bytes: &[u8]) -> Vec<super::PropertySet> {
     let arena = DecodeArena::new();
@@ -63,11 +63,7 @@ fn length_and_angle_codes_select_the_unit_system() {
                 unit_system(&sets(&units(code, angle)), &mut losses).expect("valid property set");
             assert_eq!(system.length, unit);
             assert_eq!(system.angle, Some(angle_unit));
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                SolidEdgeLossCode::SettingsNotTransferred.note("").code
-            );
+            assert!(losses.is_empty());
         }
     }
 }
@@ -77,8 +73,8 @@ fn unit_without_neutral_symbol_is_a_loss() {
     for code in [68, 69, 70, 71, 72, 74, 76] {
         let mut losses = Vec::new();
         assert!(unit_system(&sets(&units(code, 357)), &mut losses).is_none());
-        assert_eq!(losses.len(), 2);
-        assert_eq!(losses[1].code.local_code(), "units.not-neutral");
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.local_code(), "units.not-neutral");
     }
 }
 
@@ -88,8 +84,8 @@ fn an_unread_angle_unit_keeps_the_length_unit() {
     let system = unit_system(&sets(&units(61, 1000)), &mut losses).expect("length unit transfers");
     assert_eq!(system.length, UnitSymbol::Mm);
     assert_eq!(system.angle, None);
-    assert_eq!(losses.len(), 2);
-    assert_eq!(losses[1].code.local_code(), "units.code-unknown");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code.local_code(), "units.code-unknown");
 }
 
 #[test]
@@ -132,11 +128,80 @@ fn only_the_set_with_index_2_states_the_document_units() {
         (system.length, system.angle),
         (UnitSymbol::Mm, Some(UnitSymbol::Deg))
     );
-    assert_eq!(losses.len(), 1);
+    assert!(losses.is_empty());
+}
+
+/// The display precisions that a document with these unit settings states on
+/// its root product definition, and the charged settings.
+fn display_settings(
+    settings: &[(&str, RecordValue)],
+) -> (Vec<(String, AttributeValue)>, Vec<String>) {
+    let mut records = vec![("DefaultDistancePrimary", RecordValue::Word(2, 61))];
+    records.extend(settings.iter().copied());
+    let result = decode(document(&[("PSMcluster0", property_set(2, &records))]));
+    let root = &result.ir().model.product_definitions[0].id;
+    let stated = result
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .filter(|attribute| {
+            attribute.target.entity == AttributeTarget::ProductDefinition(root.clone())
+        })
+        .map(|attribute| (attribute.name.clone(), attribute.values[0].clone().unwrap()))
+        .collect();
+    (stated, messages(&result, "settings.not-transferred"))
+}
+
+#[test]
+fn display_precisions_are_attributes_of_the_root_definition() {
+    let (stated, losses) = display_settings(&[
+        ("DefaultDistanceSecondary", RecordValue::Word(2, 345)),
+        ("DefaultDistanceTertiary", RecordValue::Word(2, 345)),
+        ("DefaultDistancePrecision", RecordValue::Word(2, 3)),
+        ("DefaultAngleSecondary", RecordValue::Word(2, 345)),
+        ("DefaultAngleTertiary", RecordValue::Word(2, 345)),
+        ("DefaultAnglePrecision", RecordValue::Word(2, 2)),
+    ]);
     assert_eq!(
-        losses[0].code,
-        SolidEdgeLossCode::SettingsNotTransferred.note("").code
+        stated,
+        [
+            (
+                "DefaultDistancePrecision".to_owned(),
+                AttributeValue::Integer(3)
+            ),
+            (
+                "DefaultAnglePrecision".to_owned(),
+                AttributeValue::Integer(2)
+            ),
+        ]
     );
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_selected_compound_unit_or_an_unread_setting_is_not_transferred() {
+    for (name, value) in [
+        ("DefaultDistanceSecondary", RecordValue::Word(2, 64)),
+        ("DefaultAngleTertiary", RecordValue::Word(2, 80)),
+        ("DefaultDistanceTertiary", RecordValue::Real(345.0)),
+        ("DefaultAnglePrecision", RecordValue::Real(2.0)),
+    ] {
+        let (stated, losses) = display_settings(&[(name, value)]);
+        assert!(stated.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].contains(name), "{losses:?}");
+    }
+}
+
+#[test]
+fn a_precision_that_two_unit_sets_state_differently_is_not_transferred() {
+    let (stated, losses) = display_settings(&[
+        ("DefaultDistancePrecision", RecordValue::Word(2, 3)),
+        ("DefaultDistancePrecision", RecordValue::Word(2, 4)),
+    ]);
+    assert!(stated.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 
 fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {

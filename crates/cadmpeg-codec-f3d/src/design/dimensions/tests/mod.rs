@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod angular_sector;
 mod ellipse_relations;
 mod frame_fixtures;
 mod linear;

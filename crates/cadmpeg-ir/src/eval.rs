@@ -13,12 +13,15 @@
 //! parameterization is established by model entities.
 
 use crate::math::portable::Portable;
+pub use near_point::NurbsSurfaceNearPointCache;
 use std::cmp::Ordering;
 use std::ops::Range;
 use surface_local::{
     nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
-    nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint, nurbs_surface_jet,
-    nurbs_surface_jet_with_hint, nurbs_surface_point_only,
+    nurbs_surface_first_order_with_patch,
+    nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint,
+    nurbs_surface_foot_jet_with_patch as nurbs_surface_foot_jet_local_with_patch,
+    nurbs_surface_jet, nurbs_surface_jet_with_hint, nurbs_surface_point_only,
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
@@ -57,6 +60,7 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+pub mod approximation;
 /// Parameter-space curves on spline surfaces that are built from arcs.
 pub mod arc_chart;
 
@@ -88,14 +92,14 @@ pub mod normal_pair;
 mod analytic_partials;
 mod basis;
 mod bezier;
-pub(crate) mod composition_bounds;
+pub mod composition_bounds;
 mod contact_track;
 mod depth;
 pub mod end_order;
 mod fast_nurbs;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
-pub(crate) mod model_surface_point;
+pub mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
@@ -1346,6 +1350,29 @@ pub fn nurbs_surface_parameter_and_point_near_point<'ctx, 'arena: 'ctx>(
     )
 }
 
+/// Result of [`nurbs_surface_parameter_and_partials_near_point_cached`]:
+/// converged `(u, v)`, surface point, and converged first partials when
+/// available.
+pub type SurfaceNearPointPartials = (FinitePoint2, FinitePoint3, Option<[FiniteVector3; 2]>);
+
+/// [`nurbs_surface_parameter_and_point_near_point`] reusing caller-owned
+/// inversion scratch (`span_hint`, local span pole patch, and unowned coarse
+/// sample grid) and returning the converged surface first partials when
+/// available.
+pub fn nurbs_surface_parameter_and_partials_near_point_cached<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    cache: &mut NurbsSurfaceNearPointCache<'_>,
+    point: Point3,
+    seed: Option<Point2>,
+) -> Result<Option<SurfaceNearPointPartials>, ResourceLimit> {
+    near_point::nurbs_surface_parameter_and_partials_near_point_cached(
+        admission.into(),
+        cache,
+        point,
+        seed,
+    )
+}
+
 /// A parameter pair whose image is within `tolerance` of `point`, from the
 /// clamped `seed` when its image already is, and otherwise from
 /// [`nurbs_surface_parameter_near_point`]. No candidate within tolerance has
@@ -1674,11 +1701,31 @@ fn fast_curve_point_and_tangent(
     poles: CurvePoles<'_>,
     t: f64,
 ) -> Option<fast_nurbs::CurveLanes> {
-    let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
-    if poles.is_rational() {
-        fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
-    } else {
-        fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
+    if !fast_nurbs::enabled() {
+        return None;
+    }
+    let degree = usize::try_from(degree).ok()?;
+    let charged = scratch.admission.counted_work().is_some();
+    match poles {
+        CurvePoles::Rows(rows) => {
+            fast_nurbs::curve_first_rows_fast(degree, knots, rows, t, charged)
+        }
+        CurvePoles::Slice {
+            points,
+            weights: None,
+        } => fast_nurbs::curve_first_poly_slice_fast(degree, knots, points, t, charged),
+        CurvePoles::Slice {
+            points,
+            weights: Some(weights),
+        } => fast_nurbs::curve_lanes::<1, true>(
+            degree,
+            knots,
+            points.len(),
+            |i| points.get(i).copied(),
+            |i| weights.get(i).copied(),
+            t,
+            charged,
+        ),
     }
 }
 
@@ -1711,16 +1758,7 @@ fn homogeneous_curve_sum(
     weight: impl Fn(usize) -> Option<f64>,
     first: usize,
 ) -> Option<Homogeneous> {
-    scratch.admit(Homogeneous::sum(
-        scratch,
-        values.iter().copied().enumerate().map(|(local, basis)| {
-            Some((
-                [basis, 1.0],
-                weight(first + local).unwrap_or(1.0),
-                pole(first + local)?,
-            ))
-        }),
-    ))?
+    scratch.admit(Homogeneous::curve_sum(scratch, values, pole, weight, first))?
 }
 
 /// The knots at index `degree` and at index `pole_count`, which bound the
@@ -1818,16 +1856,51 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
         reach: MODEL_CURVE_FOOT_ROUNDING,
     };
     let foot = foot::curve_foot(&search, point, witness, |parameter| {
+        let scratch = decode::Scratch::new(ctx);
+        let poles = CurvePoles::Rows(curve.pole_rows());
+        if let Some(lanes) = fast_curve_point_and_tangent(
+            &scratch,
+            curve.degree(),
+            curve.knots(),
+            poles,
+            parameter.get(),
+        ) {
+            if let Some((tangent, work)) = lanes.tangent {
+                if pay_at_once(&scratch, lanes.point_work + work).is_some() {
+                    if let Some(limit) = ctx.resource_refusal() {
+                        return Err(limit);
+                    }
+                    return Ok::<_, ResourceLimit>(Some(foot::FootJet {
+                        point: finite_point(lanes.point),
+                        partials: Some([finite_vector(tangent)]),
+                    }));
+                }
+            }
+            if pay_at_once(&scratch, lanes.point_work).is_some() {
+                let point = finite_point(lanes.point);
+                let tangent = scratch.settle(nurbs_curve_poles_derivative_unsettled(
+                    &scratch,
+                    curve.degree(),
+                    curve.knots(),
+                    poles,
+                    parameter,
+                    CurveDerivative::First,
+                ));
+                return Ok::<_, ResourceLimit>(Some(foot::FootJet {
+                    point,
+                    partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+                }));
+            }
+        }
         let position = decode::nurbs_curve_point_at(ctx, curve, parameter.get());
         let Some(point) = finite_or_refusal(position)? else {
             return Ok(None);
         };
-        let scratch = decode::Scratch::new(ctx);
         let tangent = scratch.settle(nurbs_curve_poles_derivative_unsettled(
             &scratch,
             curve.degree(),
             curve.knots(),
-            CurvePoles::Rows(curve.pole_rows()),
+            poles,
             parameter,
             CurveDerivative::First,
         ));
@@ -3286,6 +3359,47 @@ pub fn nurbs_surface_partials_with_hint<'ctx, 'arena: 'ctx>(
     })
 }
 
+/// Caller-owned span-local NURBS pole patch bound to a specific surface and
+/// reused across consecutive evaluations on the same knot span.
+pub struct NurbsSurfaceSpanPatch<'a> {
+    surface: &'a NurbsSurface,
+    patch: Option<fast_nurbs::LocalSpanPatch>,
+}
+
+impl<'a> NurbsSurfaceSpanPatch<'a> {
+    /// Create an empty span patch cache bound to `surface`.
+    #[must_use]
+    pub const fn new(surface: &'a NurbsSurface) -> Self {
+        Self {
+            surface,
+            patch: None,
+        }
+    }
+}
+
+/// [`nurbs_surface_partials_with_hint`] additionally reusing a caller-owned
+/// [`NurbsSurfaceSpanPatch`] bound to the surface across Newton iterates on the
+/// same span.
+pub fn nurbs_surface_partials_with_patch<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_first_order_with_patch(
+            scratch,
+            patch.surface,
+            u_at,
+            v_at,
+            span_hint,
+            Some(&mut patch.patch),
+        )?
+        .partials()
+    })
+}
+
 /// Evaluate a tensor-product NURBS surface's point and first partials (within
 /// the fast `2^-40` bound or exact fallback) together with optional binary64
 /// second partials `[duu, duv, dvv]` for approximate Newton Hessian formation,
@@ -3299,6 +3413,28 @@ pub fn nurbs_surface_foot_jet_with_hint<'ctx, 'arena: 'ctx>(
 ) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
         nurbs_surface_foot_jet_local_with_hint(scratch, surface, u_at, v_at, span_hint)
+    })
+}
+
+/// [`nurbs_surface_foot_jet_with_hint`] additionally reusing a caller-owned
+/// [`NurbsSurfaceSpanPatch`] bound to the surface across Newton iterates on the
+/// same span.
+pub fn nurbs_surface_foot_jet_with_patch<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_foot_jet_local_with_patch(
+            scratch,
+            patch.surface,
+            u_at,
+            v_at,
+            span_hint,
+            Some(&mut patch.patch),
+        )
     })
 }
 

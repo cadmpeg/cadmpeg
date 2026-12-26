@@ -4,8 +4,7 @@
 
 use super::{Member, MemberKind};
 use crate::legacy::{
-    self, value_index, ObjectRecord, ObjectTree, Persistence, StringPayload, StringValue,
-    ValueIndex,
+    self, value_index, ObjectRecord, ObjectTree, Persistence, StringPayload, ValueIndex,
 };
 
 const COMPONENT_FEATURE: i32 = 1000;
@@ -85,10 +84,8 @@ impl<'a> Index<'a> {
             .copied()
             .flatten()?;
         match &record.payload {
-            StringPayload::Scalar {
-                value: StringValue::Utf8 { text },
-            } => Some(text.as_str()),
-            _ => None,
+            StringPayload::Scalar { value } => value.text(),
+            StringPayload::Array { .. } => None,
         }
     }
 

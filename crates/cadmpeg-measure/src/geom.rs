@@ -3,10 +3,12 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+#[inline]
 pub(crate) fn offset(point: Point3, vector: Vector3) -> Point3 {
     Point3::new(point.x + vector.x, point.y + vector.y, point.z + vector.z)
 }
 
+#[inline]
 pub(crate) fn combine(terms: &[(f64, Vector3)]) -> Vector3 {
     terms
         .iter()
@@ -15,6 +17,7 @@ pub(crate) fn combine(terms: &[(f64, Vector3)]) -> Vector3 {
         })
 }
 
+#[inline]
 pub(crate) const fn coordinate(point: Point3, axis: usize) -> f64 {
     match axis {
         0 => point.x,

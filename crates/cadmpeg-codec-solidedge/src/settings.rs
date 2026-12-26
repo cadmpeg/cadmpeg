@@ -5,8 +5,12 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
 
 use crate::layout::property_set_header as header;
 use crate::loss::SolidEdgeLossCode;
@@ -21,6 +25,16 @@ const MAX_STRING_BYTES: usize = 4096;
 
 const LENGTH_PROPERTY: &str = "DefaultDistancePrimary";
 const ANGLE_PROPERTY: &str = "DefaultAnglePrimary";
+/// The settings that add a smaller unit to a compound display.
+const COMPOUND_UNIT_PROPERTIES: [&str; 4] = [
+    "DefaultDistanceSecondary",
+    "DefaultDistanceTertiary",
+    "DefaultAngleSecondary",
+    "DefaultAngleTertiary",
+];
+const PRECISION_PROPERTIES: [&str; 2] = ["DefaultDistancePrecision", "DefaultAnglePrecision"];
+/// The unit code that selects no unit.
+const NO_UNIT_CODE: u32 = 345;
 const UNITS_SET_INDEX: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,26 +171,62 @@ fn nul_padded_utf16(
     Some(text)
 }
 
-pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
-    for set in sets.iter().filter(|set| set.index == UNITS_SET_INDEX) {
-        let omitted: Vec<_> = [
-            "DefaultDistanceSecondary",
-            "DefaultDistanceTertiary",
-            "DefaultDistancePrecision",
-            "DefaultAngleSecondary",
-            "DefaultAngleTertiary",
-            "DefaultAnglePrecision",
-        ]
+/// States the display precisions of the unit settings as attributes of
+/// `definition`. Charges a compound display unit that is selected, and a
+/// setting that does not read or that two sets state differently.
+pub(crate) fn project_display(
+    ctx: &DecodeContext<'_>,
+    sets: &[PropertySet],
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let stated = |name: &str| {
+        let mut values = sets
+            .iter()
+            .filter(|set| set.index == UNITS_SET_INDEX)
+            .flat_map(|set| &set.properties)
+            .filter(|property| property.name == name)
+            .map(|property| &property.value);
+        let first = values.next()?;
+        Some(match first {
+            Value::Word(word) if values.all(|value| value == first) => Some(*word),
+            _ => None,
+        })
+    };
+    let mut omitted: Vec<_> = COMPOUND_UNIT_PROPERTIES
         .into_iter()
-        .filter(|name| set.properties.iter().any(|property| property.name == *name))
+        .filter(|name| stated(name).is_some_and(|code| code != Some(NO_UNIT_CODE)))
         .collect();
-        if !omitted.is_empty() {
-            losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
-                "unit settings are not transferred: {}",
-                omitted.join(", ")
-            )));
-        }
+    for (rank, name) in (0_u32..).zip(PRECISION_PROPERTIES) {
+        let Some(value) = stated(name) else {
+            continue;
+        };
+        let Some(value) = value else {
+            omitted.push(name);
+            continue;
+        };
+        ctx.charge_entities(1, "state a Solid Edge display precision")?;
+        ir.model.attributes.push(SourceAttribute {
+            id: AttributeId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "model", "display-precision"),
+                rank,
+            ),
+            target: AttributeTarget::ProductDefinition(definition.clone()).into(),
+            name: name.to_owned(),
+            values: vec![Some(AttributeValue::Integer(value.into()))],
+        });
     }
+    if !omitted.is_empty() {
+        losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
+            "unit settings are not transferred: {}",
+            omitted.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
     let Some(set) = sets
         .iter()
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())

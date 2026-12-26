@@ -19,6 +19,7 @@
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
 //! An unrepresentable entity states its native kind; a loss names each.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -443,20 +444,27 @@ pub(super) struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub(super) fn new(sketches: &'a sketches::Sketches, parameters: &'a [Parameter]) -> Self {
+    pub(super) fn new(
+        sketches: &'a sketches::Sketches,
+        parameters: &'a [Parameter],
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
+        let mut stray = Vec::new();
         let mut planar = sketches
             .planar
             .iter()
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, PlanarRecords<'_>>>();
         for entity in &sketches.entities {
-            if let Some(held) = planar.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match planar.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.constraints {
-            if let Some(held) = planar.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match planar.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
         }
         let mut spatial = sketches
@@ -465,14 +473,22 @@ impl<'a> Records<'a> {
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, SpatialRecords<'_>>>();
         for entity in &sketches.spatial_entities {
-            if let Some(held) = spatial.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match spatial.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.spatial_constraints {
-            if let Some(held) = spatial.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match spatial.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
+        }
+        if let Some((record, sketch)) = stray.first() {
+            losses.push(F3dLossCode::SketchPlacementUnprojected.note(format!(
+                "{} sketch entities and relations, first {record}, name a sketch that the model does not state, first {sketch}; the model omits them.",
+                stray.len()
+            )));
         }
         Self {
             planar,
@@ -505,6 +521,19 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
+impl Scope<'_> {
+    fn native_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
+        self.parameters
+            .iter()
+            .find(|candidate| &candidate.id == parameter)
+            .and_then(|candidate| match candidate.kind {
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
+                _ => None,
+            })
+            .or_else(|| self.records.stored_quantity(parameter))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Incidence {
     curves: HashMap<String, Vec<String>>,
@@ -515,6 +544,7 @@ pub(super) struct Incidence {
 }
 
 /// The derivation record that made a point or curve record (§6.1).
+#[derive(PartialEq)]
 struct Derived {
     mode: DerivationMode,
     source: u32,
@@ -552,11 +582,29 @@ impl Incidence {
             })
             .collect::<HashMap<_, _>>();
         let mut unnamed = Vec::new();
+        let mut conflicts = Vec::new();
         for derivation in derivations {
             let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&derivation.id) else {
                 continue;
             };
             let mode = derivation_mode(derivation);
+            let source = derivation
+                .resolved_source
+                .as_ref()
+                .map(|resolved| resolved.member_record_index)
+                .or_else(|| {
+                    derivation
+                        .sibling_candidates
+                        .first()
+                        .map(|candidate| candidate.member_record_index)
+                })
+                .or_else(|| {
+                    derivation
+                        .resolved_sketch_source
+                        .as_ref()
+                        .map(|resolved| resolved.member_record_index)
+                })
+                .unwrap_or(derivation.source_reference);
             let results = derivation.results.iter().flatten().copied();
             let shared = results.clone().count() > 1;
             for (piece, result) in results.enumerate() {
@@ -564,30 +612,28 @@ impl Incidence {
                     unnamed.push((derivation.record_index, result));
                     continue;
                 };
-                self.derived
-                    .entry((*id).to_owned())
-                    .or_insert_with(|| Derived {
-                        mode: mode.clone(),
-                        source: derivation
-                            .resolved_source
-                            .as_ref()
-                            .map(|resolved| resolved.member_record_index)
-                            .or_else(|| {
-                                derivation
-                                    .sibling_candidates
-                                    .first()
-                                    .map(|candidate| candidate.member_record_index)
-                            })
-                            .or_else(|| {
-                                derivation
-                                    .resolved_sketch_source
-                                    .as_ref()
-                                    .map(|resolved| resolved.member_record_index)
-                            })
-                            .unwrap_or(derivation.source_reference),
-                        piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
-                    });
+                let derived = Derived {
+                    mode: mode.clone(),
+                    source,
+                    piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
+                };
+                match self.derived.entry((*id).to_owned()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(derived);
+                    }
+                    Entry::Occupied(first) => {
+                        if *first.get() != derived {
+                            conflicts.push((derivation.record_index, *id));
+                        }
+                    }
+                }
             }
+        }
+        if let Some((record, id)) = conflicts.first() {
+            losses.push(F3dLossCode::SketchDerivationConflict.note(format!(
+                "{} result(s) of sketch derivation records, first record {record} result {id}, have an earlier derivation with other content; the earlier one states them.",
+                conflicts.len()
+            )));
         }
         if let Some((record, result)) = unnamed.first() {
             losses.push(F3dLossCode::SketchDerivationUndecoded.note(format!(
@@ -858,7 +904,7 @@ fn restate(
         if layouts.consumed(&constraint.id) {
             continue;
         }
-        let (statement, unbound) = relation(
+        let (mut statement, unbound) = relation(
             constraint,
             (name, stated),
             owner,
@@ -867,6 +913,7 @@ fn restate(
             &anchor,
             out,
         );
+        relations::state_sector(&mut statement, &constraint.definition);
         let Statement::Relations(relation, _) = &statement else {
             losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
                 "sketch relation {} names one point for all operands; the point states the coincidence, and the design holds no relation record for it",
@@ -1077,15 +1124,7 @@ fn relation(
     }
     let parameter = relations::parameter(kind);
     let quantity = parameter.and_then(|parameter| match kind {
-        sketches::SketchConstraintDefinition::Native { .. } => scope
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter)
-            .and_then(|candidate| match candidate.kind {
-                Some(ValueKind::Quantity(quantity)) => Some(quantity),
-                _ => None,
-            })
-            .or_else(|| scope.records.stored_quantity(parameter)),
+        sketches::SketchConstraintDefinition::Native { .. } => scope.native_quantity(parameter),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
     let reference = constraint.driving == Some(false);
@@ -1127,7 +1166,12 @@ fn dimension(
         let stored = scope.records.stored_value(parameter, quantity);
         stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
     };
-    (bound, value)
+    let valueless = reference
+        && out
+            .parameters
+            .iter()
+            .any(|minted| &minted.id == parameter && minted.value.is_none());
+    (bound && !valueless, value)
 }
 
 fn mint(

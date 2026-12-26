@@ -23,14 +23,15 @@ use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 
 use crate::autograph::Autograph;
 use crate::container::{
-    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, LIGHT_CONFIGURATION_STREAM, PARAMETER_STREAM,
-    PROPERTIES_STREAM, SAB_STREAM, STEP_STREAM, VERSION_STREAM,
+    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, HOLE_STREAM, LIGHT_CONFIGURATION_STREAM,
+    PARAMETER_STREAM, PROPERTIES_STREAM, SAB_STREAM, STEP_STREAM, VERSION_STREAM,
 };
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
 use crate::parameter_stream::is_carried;
+use crate::presentation::Settings;
 use crate::properties::StepDocumentProperties;
 
 /// Millimetres per ASM model-space length unit: the shared binary reader
@@ -200,6 +201,11 @@ pub(crate) fn decode_part_with_facts<'a>(
         (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         _ => false,
     };
+    let hole_carried = match (history.as_ref(), container.stream(ctx, HOLE_STREAM)) {
+        (Some(history), Ok(stream)) => crate::hole_stream::is_carried(stream, history),
+        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        _ => false,
+    };
     let step_props = parsed_part
         .as_ref()
         .map(crate::properties::step_document_properties)
@@ -215,6 +221,11 @@ pub(crate) fn decode_part_with_facts<'a>(
                 ExternalDocument::document_id(record.document_id())
             }),
         step_props,
+        settings: parsed_part
+            .as_ref()
+            .filter(|part| part.is_alibre())
+            .map(crate::presentation::read)
+            .unwrap_or_default(),
     };
     let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
         Ok(stream) => Autograph::parse(stream),
@@ -255,6 +266,9 @@ pub(crate) fn decode_part_with_facts<'a>(
     }
     if light_config_carried {
         carried.push(LIGHT_CONFIGURATION_STREAM);
+    }
+    if hole_carried {
+        carried.push(HOLE_STREAM);
     }
     if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
@@ -339,6 +353,7 @@ struct PartDocumentMeta {
     attributes: BTreeMap<String, String>,
     root_document: ExternalDocument,
     step_props: StepDocumentProperties,
+    settings: Settings,
 }
 
 fn from_kernel(
@@ -417,6 +432,8 @@ fn from_kernel(
         definition.description = doc_meta.step_props.description;
         definition.part_number = doc_meta.step_props.part_number;
     }
+    body.losses.extend(doc_meta.settings.note());
+    doc_meta.settings.state(ctx, token, &mut ir, Some(&root))?;
     if let Some((history, autograph)) = history {
         let derived = project_layer(
             ctx,

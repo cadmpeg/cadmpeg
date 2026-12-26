@@ -5,11 +5,14 @@ use std::io::Read;
 
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
+use flate2::bufread::MultiGzDecoder;
 use flate2::read::DeflateDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
 
 const INFLATE_CHUNK: usize = 8192;
 const OUTPUT_CHUNK: usize = 16 * 1024;
+/// The most bytes that a detection probe reads or expands to judge a stream.
+pub(crate) const PROBE_BYTES: usize = 4096;
 
 /// Inflates one zlib member that starts at `source`.
 ///
@@ -404,6 +407,41 @@ pub(crate) fn deflate_writer<'ctx, 'a>(
     Ok((writer, decoder.total_in() == whole))
 }
 
+/// Whether `source` starts with the GZIP signature
+/// ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952)).
+pub fn is_gzip(source: &[u8]) -> bool {
+    source.starts_with(&[0x1f, 0x8b])
+}
+
+/// The first expanded bytes of the GZIP stream that starts at `source`, for
+/// detection. `source` can end inside the stream. Bytes that start no GZIP
+/// stream expand to nothing.
+pub fn gzip_start(source: &[u8]) -> Vec<u8> {
+    let mut decoder = MultiGzDecoder::new(source);
+    let mut start = [0_u8; PROBE_BYTES];
+    let mut filled = 0;
+    while let Ok(read @ 1..) = decoder.read(&mut start[filled..]) {
+        filled += read;
+    }
+    start[..filled].to_vec()
+}
+
+/// Expands the GZIP members that fill `source`. A header or trailer that does
+/// not match, truncation, and bytes after the last member are errors.
+///
+/// The output is charged as [`ExpandSpec::Unknown`] through
+/// [`DecodeContext::begin_expand`].
+pub fn inflate_gzip<'a>(ctx: &DecodeContext<'a>, source: View<'_>) -> Result<View<'a>, CodecError> {
+    let mut decoder = MultiGzDecoder::new(source.window());
+    let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
+    write_chunks(&mut writer, |chunk| {
+        decoder
+            .read(chunk)
+            .map_err(|error| CodecError::malformed(format_args!("invalid GZIP stream: {error}")))
+    })?;
+    writer.finalize()
+}
+
 /// Expands one ZIP member stored as Zstandard (method 93) into an owned buffer.
 ///
 /// For a caller that reads members through `zip`: the workspace builds `zip`
@@ -451,6 +489,7 @@ mod tests {
 
     mod chunks;
     mod explode;
+    mod gzip;
     mod zstd;
 
     fn zlib_of(payload: &[u8]) -> Vec<u8> {

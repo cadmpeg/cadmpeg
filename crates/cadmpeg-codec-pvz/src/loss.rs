@@ -74,6 +74,7 @@ pub(crate) enum PvzLossCode {
     ExactEdgeUsesMerged,
     ExactFaceUnboundedOmitted,
     ExactCoedgeDegenerateOmitted,
+    ExactHeadBitsUnknown,
 }
 }
 
@@ -118,6 +119,7 @@ impl PvzLossCode {
             Self::ExactEdgeUsesMerged => "exact.edge-uses-merged",
             Self::ExactFaceUnboundedOmitted => "exact.face-unbounded-omitted",
             Self::ExactCoedgeDegenerateOmitted => "exact.coedge-degenerate-omitted",
+            Self::ExactHeadBitsUnknown => "exact.head-bits-unknown",
         }
     }
 
@@ -159,7 +161,8 @@ impl PvzLossCode {
             | Self::ExactTopologyWorkExhausted
             | Self::ExactEdgeUsesMerged
             | Self::ExactFaceUnboundedOmitted
-            | Self::ExactCoedgeDegenerateOmitted => Severity::Warning,
+            | Self::ExactCoedgeDegenerateOmitted
+            | Self::ExactHeadBitsUnknown => Severity::Warning,
             Self::ExactSurfaceUntyped => Severity::Error,
         }
     }
@@ -210,6 +213,7 @@ impl PvzLossCode {
             Self::ExactEdgeUsesMerged => LossTaxonomy::DecodeDiagnostic,
             Self::ExactFaceUnboundedOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::ExactCoedgeDegenerateOmitted => LossTaxonomy::TopologyNotTransferred,
+            Self::ExactHeadBitsUnknown => LossTaxonomy::DecodeDiagnostic,
         }
     }
 
@@ -249,9 +253,6 @@ impl PvzLossCode {
             }
             Self::ExactEdgeUsesMerged => {
                 "edge records written as the edge of a coincident record".to_owned()
-            }
-            Self::ExactFaceUnboundedOmitted => {
-                "face records without a loop not transferred".to_owned()
             }
             Self::ExactCoedgeDegenerateOmitted => {
                 "coedges on collapsed singular edges left out of their loops".to_owned()
@@ -330,6 +331,7 @@ mod tests {
                 "exact.edge-uses-merged",
                 "exact.face-unbounded-omitted",
                 "exact.coedge-degenerate-omitted",
+                "exact.head-bits-unknown",
             ]
         );
     }

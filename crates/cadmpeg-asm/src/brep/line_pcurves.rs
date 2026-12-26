@@ -31,10 +31,10 @@ use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
 use super::{AsmBrep, FastMap};
 
-pub(crate) const EPS_KNOT_SPAN: f64 = 1.0e-9;
+pub(super) const EPS_KNOT_SPAN: f64 = 1.0e-9;
 /// Share of the largest coordinate that binary64 evaluation can leave on a
 /// position: 2^-44, as the document checks take it.
-pub(crate) const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
+pub(super) const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
 
 struct Candidate {
     coedge: usize,
@@ -277,7 +277,7 @@ fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> 
     candidates
 }
 
-pub(crate) fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
+pub(super) fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
     let ordered = |[a, b]: [f64; 2]| [a.min(b), a.max(b)];
     ordered(left)
         .into_iter()
@@ -285,7 +285,7 @@ pub(crate) fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
         .all(|(a, b)| (a - b).abs() <= EPS_KNOT_SPAN * a.abs().max(1.0))
 }
 
-pub(crate) fn line_of(pcurve: &Pcurve) -> Option<Line> {
+pub(super) fn line_of(pcurve: &Pcurve) -> Option<Line> {
     match &pcurve.geometry {
         PcurveGeometry::Nurbs { nurbs } => Line::of(nurbs),
         _ => None,

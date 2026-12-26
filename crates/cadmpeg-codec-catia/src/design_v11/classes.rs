@@ -16,6 +16,9 @@ pub(crate) fn is_sketch(class: &str) -> bool {
     matches!(class, SKETCH | EARLY_SKETCH)
 }
 
+/// The class of the record that holds a pattern's copies of its features.
+pub(crate) const GENERATIVE_TOOL: &str = "GenerativeTool";
+
 pub(crate) const STORED_SOLID: &str = "Solid";
 
 pub(crate) const PLANE: &str = "GSMPlane";

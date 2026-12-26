@@ -199,7 +199,7 @@ struct TreeIndex<'a> {
     images: Vec<ParsedImage<'a>>,
     seg_images: BTreeMap<SegmentId, Vec<usize>>,
     global_images: BTreeMap<String, (usize, bool)>,
-    style_by_child: HashMap<(SegmentId, &'a str), StyleMatch>,
+    style_by_child: HashMap<(SegmentId, &'a str), Option<SegmentId>>,
 }
 
 struct Emitter {
@@ -972,7 +972,7 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         }
     }
     if !needed_names.is_empty() {
-        let mut style_by_child: HashMap<(SegmentId, &'a str), StyleMatch> = HashMap::new();
+        let mut style_by_child = HashMap::new();
         collect_style_index(
             tree,
             structure.active_config,
@@ -1011,7 +1011,7 @@ fn collect_style_index<'a>(
     active_config: Option<SegmentId>,
     seg_id: SegmentId,
     needed: &HashSet<&str>,
-    out: &mut HashMap<(SegmentId, &'a str), StyleMatch>,
+    out: &mut HashMap<(SegmentId, &'a str), Option<SegmentId>>,
 ) {
     let Some(segment) = tree.segment(seg_id) else {
         return;
@@ -1024,9 +1024,7 @@ fn collect_style_index<'a>(
     if !is_inactive_config {
         if let Some(parent) = segment.parent {
             if !is_root && needed.contains(segment.name.as_str()) {
-                out.entry((parent, segment.name.as_str()))
-                    .and_modify(|slot| *slot = StyleMatch::Ambiguous)
-                    .or_insert(StyleMatch::Unique(seg_id));
+                cadmpeg_core::decode::insert_unique(out, (parent, segment.name.as_str()), seg_id);
             }
         }
     }
@@ -1489,7 +1487,7 @@ fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &s
     }
     if style_path.contains('/') {
         if let Some(&hit) = index.style_by_child.get(&(owner, style_path)) {
-            return hit;
+            return hit.map_or(StyleMatch::Ambiguous, StyleMatch::Unique);
         }
     }
     let is_abs = style_path.starts_with('/');
@@ -1509,9 +1507,9 @@ fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &s
             name => {
                 any = true;
                 match index.style_by_child.get(&(cursor, name)).copied() {
-                    Some(StyleMatch::Unique(next)) => cursor = next,
-                    Some(StyleMatch::Ambiguous) => return StyleMatch::Ambiguous,
-                    Some(StyleMatch::None) | None => return StyleMatch::None,
+                    Some(Some(next)) => cursor = next,
+                    Some(None) => return StyleMatch::Ambiguous,
+                    None => return StyleMatch::None,
                 }
             }
         }

@@ -56,6 +56,8 @@ fn rejects_archive_relative_traversal() {
     );
 }
 
+mod packages;
+
 use std::io::{Cursor, Read as _};
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -209,7 +211,7 @@ fn zip_root_detection_uses_structured_entry_names() {
         (ROOT_NAME, root, CompressionMethod::Stored),
     ]);
     assert!(
-        ArchiveSnapshot::footer_lists(&ctx, &root_after_payload, super::is_root_name)
+        ArchiveSnapshot::footer_lists(&ctx, &root_after_payload, super::names_root)
             .expect("admitted ZIP detection")
     );
     assert_eq!(
@@ -219,7 +221,7 @@ fn zip_root_detection_uses_structured_entry_names() {
 
     let marker_in_payload = step_zip(&[("preview.bin", marker_payload, CompressionMethod::Stored)]);
     assert!(
-        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_payload, super::is_root_name)
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_payload, super::names_root)
             .expect("admitted ZIP detection")
     );
     assert_eq!(
@@ -233,7 +235,7 @@ fn zip_root_detection_uses_structured_entry_names() {
         CompressionMethod::Stored,
     )]);
     assert!(
-        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_filename, super::is_root_name)
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_filename, super::names_root)
             .expect("admitted ZIP detection")
     );
     assert_eq!(
@@ -246,7 +248,7 @@ fn zip_root_detection_uses_structured_entry_names() {
         ROOT_NAME,
     );
     assert!(
-        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_comment, super::is_root_name)
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_comment, super::names_root)
             .expect("admitted ZIP detection")
     );
     assert_eq!(
@@ -735,7 +737,7 @@ fn codec_rejects_step_zip_without_root_or_with_unsupported_layout() {
     let root = include_bytes!("../../tests/fixtures/ap242_minimal.p21");
     let codec = StepCodec::default();
 
-    let missing_root = step_zip(&[("part.p21", root, CompressionMethod::Stored)]);
+    let missing_root = step_zip(&[("part.p21", b"no exchange", CompressionMethod::Stored)]);
     assert!(matches!(
         codec.inspect(&mut Cursor::new(missing_root), &InspectOptions::default()),
         Err(cadmpeg_core::CodecError::WrongFormat(_))

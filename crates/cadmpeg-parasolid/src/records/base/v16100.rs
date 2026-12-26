@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Schema-16100 field lists: the base-13006 lists with the schema-30100 LIST
-//! list.
+//! Field lists of schemas 14000 to 16100: the base-13006 lists with the
+//! schema-30100 LIST list.
 
 use super::super::BorrowedField;
 

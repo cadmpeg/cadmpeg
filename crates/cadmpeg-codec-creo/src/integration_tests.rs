@@ -3,8 +3,11 @@
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
+mod cylinder_rows;
 mod general_tolerance;
 mod pmi;
+mod revolved_rows;
+mod row_owners;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;

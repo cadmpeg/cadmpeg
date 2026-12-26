@@ -13,6 +13,8 @@ use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use crate::layout::body_move_transform as block;
+
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E9: f64 = 1.0e-9;
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E12: f64 = 1.0e-12;
 const EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12: f64 = 1.0e-12;
@@ -30,8 +32,6 @@ pub(super) fn move_body_translation_record(
     object_end: usize,
     data_class_offset: u64,
 ) -> Option<MoveBodyTranslationRecord> {
-    const TRAILER_OFFSET: usize = 200;
-    const NON_COPY_TRAILER: [u8; 8] = [1, 0, 0, 0, 0, 0, 1, 0];
     let (Ok(data_class_offset), Some(end)) = (
         usize::try_from(data_class_offset),
         super::DeclaredEnd::of(object_end, payload.len()),
@@ -47,7 +47,7 @@ pub(super) fn move_body_translation_record(
         FiniteReal::new(value)
     };
     let mut candidate = None;
-    let scan_end = end.checked_sub(TRAILER_OFFSET + 20)?;
+    let scan_end = end.checked_sub(block::LEN + 16)?;
     for selection_offset in data_class_offset..scan_end {
         let Some(count) = View::u32_le_at(payload, selection_offset)
             .and_then(|value| usize::try_from(value).ok())
@@ -68,12 +68,11 @@ pub(super) fn move_body_translation_record(
             continue;
         };
         if matrix_offset
-            .checked_add(TRAILER_OFFSET + 8)
+            .checked_add(block::LEN)
             .is_none_or(|required| required > end)
             || payload.get(ids_end..ids_end + 4) != Some(u32::MAX.to_le_bytes().as_slice())
             || payload.get(ids_end + 4..matrix_offset) != Some([0; 8].as_slice())
-            || payload.get(matrix_offset + TRAILER_OFFSET..matrix_offset + TRAILER_OFFSET + 8)
-                != Some(NON_COPY_TRAILER.as_slice())
+            || View::u32_le_at(payload, matrix_offset + block::COPY) != Some(0)
         {
             continue;
         }
@@ -103,9 +102,9 @@ pub(super) fn move_body_translation_record(
             continue;
         }
         let (Some(x), Some(y), Some(z)) = (
-            scalar(matrix_offset + 112),
-            scalar(matrix_offset + 120),
-            scalar(matrix_offset + 128),
+            scalar(matrix_offset + block::DELTA),
+            scalar(matrix_offset + block::DELTA + 8),
+            scalar(matrix_offset + block::DELTA + 16),
         ) else {
             continue;
         };
@@ -294,4 +293,61 @@ pub(crate) fn move_body_translations(
             Some((feature.id.clone(), translation))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{block, move_body_translation_record, MoveBodyTranslationRecord};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FiniteVector3;
+
+    #[test]
+    fn move_body_translation_requires_fixed_identity_and_no_copy() {
+        let selection_offset = 64;
+        let mut payload = vec![0; 384];
+        payload[selection_offset..selection_offset + 4].copy_from_slice(&2u32.to_le_bytes());
+        payload[selection_offset + 4..selection_offset + 8].copy_from_slice(&17u32.to_le_bytes());
+        payload[selection_offset + 8..selection_offset + 12].copy_from_slice(&23u32.to_le_bytes());
+        payload[selection_offset + 12..selection_offset + 16]
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        let matrix_offset = selection_offset + 24;
+        for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+        {
+            payload[matrix_offset + index * 8..matrix_offset + index * 8 + 8]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+        payload[matrix_offset + 72..matrix_offset + 80].copy_from_slice(&1u64.to_le_bytes());
+        payload[matrix_offset + 104..matrix_offset + 112].copy_from_slice(&1.0f64.to_le_bytes());
+        for (index, value) in [0.01f64, -0.02, 0.03].into_iter().enumerate() {
+            payload[matrix_offset + block::DELTA + index * 8
+                ..matrix_offset + block::DELTA + 8 + index * 8]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+
+        assert_eq!(
+            move_body_translation_record(&payload, 0, payload.len(), 0),
+            Some(MoveBodyTranslationRecord {
+                selection_offset,
+                local_body_ids: vec![17, 23],
+                translation_m: FiniteVector3::from_components(
+                    FiniteReal::new(0.01).expect("finite x"),
+                    FiniteReal::new(-0.02).expect("finite y"),
+                    FiniteReal::new(0.03).expect("finite z"),
+                ),
+            })
+        );
+        let mut rotated = payload.clone();
+        rotated[matrix_offset..matrix_offset + 8].copy_from_slice(&0.0f64.to_le_bytes());
+        assert_eq!(
+            move_body_translation_record(&rotated, 0, rotated.len(), 0),
+            None
+        );
+        payload[matrix_offset + block::COPY] = 1;
+        assert_eq!(
+            move_body_translation_record(&payload, 0, payload.len(), 0),
+            None
+        );
+    }
 }

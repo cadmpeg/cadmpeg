@@ -268,11 +268,18 @@ fn box_frame(
         Support::Identity => Some((F3dLossCode::FeatureBoxSupportFrameAssumed, IDENTITY_ASSUMED)),
     };
     if let Some((code, assumption)) = assumption {
-        losses.push(code.note(format!("Box scope {} {assumption} (DR-123)", scope.id)));
+        let named = record.map_or_else(
+            || "its references name none".to_owned(),
+            |record| format!("record {record}"),
+        );
+        losses.push(code.note(format!(
+            "Box scope {} {assumption}: {named} (DR-123).",
+            scope.id
+        )));
     }
     if offset_x != 0.0 || offset_y != 0.0 {
         losses.push(F3dLossCode::FeatureBoxOffsetFrameAssumed.note(format!(
-            "Box scope {} applies its planar offsets along the stored frame's local axes (DR-123)",
+            "Box scope {} applies its planar offsets along the stored frame's local axes (DR-123).",
             scope.id
         )));
     }

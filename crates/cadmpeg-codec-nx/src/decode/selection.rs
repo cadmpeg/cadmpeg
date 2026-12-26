@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 
+use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};
 use super::xt_host::NX_PROFILES;
+use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
 
 pub(super) fn rmfastload_selected_bodies(
@@ -39,6 +41,63 @@ pub(super) fn rmfastload_allows_terminal_lineage(
     rmfastload_selected: &BTreeSet<BodyId>,
 ) -> bool {
     body_count > 1 && rmfastload_selected.is_empty()
+}
+
+pub(super) const MODEL_BODY_RECORD_SELECTOR: &str = "model_body_records";
+
+/// The payload that holds the segment index.
+fn segment_payload<'a>(container: &'a Container<'_>) -> Option<(u64, &'a [u8])> {
+    let (entry, _) = container.segment_index()?;
+    let (start, _) = entry.file_span()?;
+    Some((start, container.bounded_entry_tail(start)?))
+}
+
+/// The ordinal of each body stream, and its offset from `start`.
+fn body_stream_offsets(start: u64, streams: &[Stream]) -> Option<Vec<(usize, usize)>> {
+    let start = usize::try_from(start).ok()?;
+    Some(
+        streams
+            .iter()
+            .enumerate()
+            .filter(|(_, stream)| {
+                matches!(stream.kind(), StreamKind::Partition | StreamKind::Plain)
+            })
+            .filter_map(|(ordinal, stream)| Some((ordinal, stream.file_offset.checked_sub(start)?)))
+            .collect(),
+    )
+}
+
+/// The bodies that the body records of the model section state as exported, or `None` when the part states no complete selection.
+pub(super) fn model_record_streams(
+    container: &Container<'_>,
+    streams: &[Stream],
+) -> Option<RecordSelection> {
+    let (start, payload) = segment_payload(container)?;
+    exported_streams(payload, &body_stream_offsets(start, streams)?)
+}
+
+/// The colors that the body and face records of the part content state.
+pub(super) fn model_record_colors(
+    container: &Container<'_>,
+    streams: &[Stream],
+) -> Option<StatedColors> {
+    let (start, _) = container.part_entry()?.file_span()?;
+    let payload = container.bounded_entry_tail(start)?;
+    Some(stated_colors(
+        payload,
+        &body_stream_offsets(start, streams)?,
+    ))
+}
+
+/// The emitted bodies of the given streams.
+pub(super) fn bodies_of_streams(ir: &CadIr, streams: &BTreeSet<usize>) -> BTreeSet<BodyId> {
+    ir.geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .filter(|body| body_stream_index(body).is_some_and(|stream| streams.contains(&stream)))
+        .cloned()
+        .collect()
 }
 
 pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";

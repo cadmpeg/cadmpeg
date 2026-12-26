@@ -28,8 +28,10 @@ use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
+mod body_moves;
 mod class_operations;
 mod deleted_faces;
+mod drafts;
 mod extensions;
 mod fillet_sizes;
 mod helix;
@@ -39,6 +41,7 @@ mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
+mod wraps;
 
 fn bare(
     class: &str,
@@ -835,6 +838,7 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         options: None,
         curve: crate::carchive::reader::WalkedSweepCurve::Unread,
         chain: None,
+        partial: false,
     };
     exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
     let sides = read.sketch_entities.iter().filter(|entity| {

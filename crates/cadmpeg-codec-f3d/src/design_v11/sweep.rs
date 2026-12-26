@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
@@ -19,8 +19,8 @@ use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
-    DesignSweepOrientationKind, DesignSweepProfileScaling,
+    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignStoredFlag,
+    DesignSweepOrientation, DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -164,6 +164,14 @@ pub(super) fn sweep(
     {
         source.unstated("a fraction of the guide rail");
     }
+    if let Some([_, _, twist, taper]) = turn {
+        for ((value, record), operand) in [(twist, "twist angle"), (taper, "taper angle")] {
+            if value.get() == 0.0 {
+                let parameter = source.owner(record, &ValueKind::Quantity(Quantity::ANGLE));
+                source.charge_zero(parameter, operand);
+            }
+        }
+    }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
         (value != 0.0).then_some(())?;
@@ -181,6 +189,12 @@ pub(super) fn sweep(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:sweep_rail_full_extent"),
             NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
+    if construction.chain_selection.and_then(DesignStoredFlag::set) == Some(false) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:is_chain_selection"),
+            NativeOption::Bool(Dimension::Literal(false)),
         );
     }
     let targets = targets(construction.operation, source);

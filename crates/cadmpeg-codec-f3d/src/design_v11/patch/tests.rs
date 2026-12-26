@@ -221,12 +221,9 @@ fn each_assumption_on_the_interior_groups_of_a_patch_is_a_loss() {
         ),
     ] {
         let stated = with_interior_groups(references);
-        assert!(noted_with(&stated, interior, " 1 interior groups "));
+        assert!(noted_with(&stated, interior, "[100]"));
         assert_eq!(stated.noted(unordered), out_of_order, "{references:?}");
-        assert_eq!(
-            noted_with(&stated, unnamed, " 1 interior-role groups "),
-            inactive
-        );
+        assert_eq!(noted_with(&stated, unnamed, "[130]"), inactive);
         let patch = patch(&stated);
         assert_eq!(names(&outer(patch)[0].curve), [111]);
         assert_eq!(names(patch.passing.as_ref().unwrap()), [101, 102]);

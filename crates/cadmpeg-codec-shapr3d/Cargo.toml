@@ -14,9 +14,11 @@ readme = "README.md"
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-parasolid.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 cadmpeg-test-features.workspace = true
 cadmpeg-test-support.workspace = true
 zip.workspace = true

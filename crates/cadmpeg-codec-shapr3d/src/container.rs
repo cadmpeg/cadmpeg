@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `Shapr3D` ZIP archive detection, opening, and container summary.
+//! `Shapr3D` ZIP archive and raw `SQLite` 3 workspace detection, opening, and
+//! container summary.
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::container::{
+    ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
+};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -13,7 +16,7 @@ use serde_json::Value;
 
 use crate::dialect;
 use crate::loss::Shapr3dLossCode;
-use crate::sqlite::{self, SqliteHeader, SQLITE_HEADER_LEN};
+use crate::sqlite::{self, SqliteDb, SqliteHeader, SQLITE_HEADER_LEN};
 
 pub(crate) const WORKSPACE_MEMBER: &str = "workspace";
 pub(crate) const METADATA_MEMBER: &str = ".metadata";
@@ -29,33 +32,51 @@ pub(crate) struct SidecarMetadata {
     pub(crate) local_change_count: Option<i64>,
 }
 
+pub(crate) enum OpenedSource<'a> {
+    Zip(ArchiveSnapshot<'a>),
+    RawSqlite(View<'a>),
+}
+
 pub(crate) struct OpenedArchive<'a> {
-    pub(crate) snapshot: ArchiveSnapshot<'a>,
+    pub(crate) source: OpenedSource<'a>,
     pub(crate) sqlite_header: SqliteHeader,
     pub(crate) metadata: Option<SidecarMetadata>,
     pub(crate) losses: Vec<LossNote>,
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
-    Ok(
-        match PackageEvidence::read(
-            ctx,
-            prefix.window(),
-            |name| name == WORKSPACE_MEMBER,
-            sqlite::is_header_prefix,
-        )? {
+    let evidence = PackageEvidence::read(
+        ctx,
+        prefix.window(),
+        |name| name == WORKSPACE_MEMBER,
+        sqlite::is_header_prefix,
+    )?;
+    if evidence != PackageEvidence::None {
+        return Ok(match evidence {
             PackageEvidence::Signed => Confidence::High,
             PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
             PackageEvidence::Zip => Confidence::Low,
             PackageEvidence::None => Confidence::No,
-        },
-    )
+        });
+    }
+    if sqlite::is_header_prefix(prefix.window()) {
+        return Ok(Confidence::Low);
+    }
+    Ok(Confidence::No)
 }
 
 pub(crate) fn detect_whole(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<Confidence, CodecError> {
+    if sqlite::is_header_prefix(root.window()) {
+        return match SqliteDb::open(root, ctx) {
+            Ok(db) if is_shapr3d_sqlite(&db) => Ok(Confidence::High),
+            Ok(_) => Ok(Confidence::No),
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+            Err(_) => Ok(Confidence::No),
+        };
+    }
     let snapshot = match ArchiveSnapshot::new(ctx, root) {
         Ok(snapshot) => snapshot,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -75,6 +96,25 @@ pub(crate) fn open<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<OpenedArchive<'a>, CodecError> {
+    if sqlite::is_header_prefix(root.window()) {
+        let db = SqliteDb::open(root, ctx).map_err(|error| match error {
+            CodecError::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
+            CodecError::Io(io) => CodecError::Io(io),
+            _ => CodecError::WrongFormat("input is not a readable Shapr3D SQLite database".into()),
+        })?;
+        if !is_shapr3d_sqlite(&db) {
+            return Err(CodecError::WrongFormat(
+                "SQLite database does not contain Shapr3D workspace tables".into(),
+            ));
+        }
+        return Ok(OpenedArchive {
+            source: OpenedSource::RawSqlite(root),
+            sqlite_header: db.header(),
+            metadata: None,
+            losses: Vec::new(),
+        });
+    }
+
     let snapshot = ArchiveSnapshot::new(ctx, root).map_err(|error| match error {
         CodecError::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
         CodecError::Io(io) => CodecError::Io(io),
@@ -96,7 +136,7 @@ pub(crate) fn open<'a>(
     let metadata = read_metadata(ctx, &snapshot, &mut losses)?;
 
     Ok(OpenedArchive {
-        snapshot,
+        source: OpenedSource::Zip(snapshot),
         sqlite_header,
         metadata,
         losses,
@@ -124,16 +164,44 @@ pub(crate) fn summary(
             revision_id.to_string(),
         ));
     }
+    let (container_kind, entries) = match opened.source {
+        OpenedSource::Zip(snapshot) => (ContainerKind::Zip, snapshot.container_entries(entry_role)),
+        OpenedSource::RawSqlite(view) => {
+            let size = u64_from_index(view.window().len());
+            (
+                ContainerKind::Flat,
+                vec![ContainerEntry {
+                    name: WORKSPACE_MEMBER.to_owned(),
+                    role: ContainerRole::ModelData,
+                    storage: EntryStorage::Verbatim {
+                        label: VerbatimLabel::None,
+                        size: VerbatimSize::Exact(size),
+                    },
+                    attributes: std::collections::BTreeMap::new(),
+                }],
+            )
+        }
+    };
     Ok(ContainerSummary::classified(
         dialect::layers(declared),
-        ContainerKind::Zip,
-        opened.snapshot.container_entries(entry_role),
+        container_kind,
+        entries,
         opened.losses,
         Vec::new(),
     ))
 }
 
-pub(crate) fn entry_role(name: &str) -> ContainerRole {
+fn is_shapr3d_sqlite(db: &SqliteDb<'_>) -> bool {
+    db.has_table("Settings")
+        && (db.has_table("Shapes")
+            || db.has_table("ShapeGroups")
+            || db.has_table("BodyRevisionBlocks")
+            || db.has_table("BodyRevisionPartitions")
+            || db.has_table("HistoryTreeNodes")
+            || db.has_table("SketchControllers"))
+}
+
+fn entry_role(name: &str) -> ContainerRole {
     match name {
         WORKSPACE_MEMBER => ContainerRole::ModelData,
         METADATA_MEMBER => ContainerRole::Metadata,

@@ -3029,6 +3029,30 @@ sha256 = "9720911326b9b961f618dcbb460b6f320c3b6847ee1a5c9314ab15b17d523193"
 notes = "CC0 Fusion API save. A 40 x 20 x 3 mm plate Extrude from z 0 to z 3, then a 2 mm one-sided New Body Extrude along +Z of a 10 x 10 mm profile on the root XY plane beside the plate, started from the profile plane offset -5 mm. The tool spans z -5 to z -3."
 
 [[file]]
+filename = "f3d/extrude_spatial_off_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "758b0e8449ebd3fcea5475046814dfb91bfaa497611317532dd2316874ea1a4b"
+notes = "CC0 Fusion API save. A Sketch on the root XY plane holds a closed 20 x 12 mm rectangle of four lines at z 7 mm. A one-sided New Body Extrude of 5 mm along +Z starts at the profile plane. The body spans z 7 to z 12."
+
+[[file]]
+filename = "f3d/extrude_spatial_off_plane_offset_start.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "9050081e21f10089c7448aa4e6bf62995dd9fc0b60daf045ff31bda73be36a98"
+notes = "CC0 Fusion API save. As extrude_spatial_off_plane.f3d with a start offset of +2 mm from the profile plane. The body spans z 9 to z 14."
+
+[[file]]
 filename = "f3d/extrude_from_face_bottom_minus5.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4977,6 +5001,30 @@ acquisition_date = "2026-11-26"
 license = "CC0-1.0"
 sha256 = "b8b10e17fca95332e87f077077961f97782ae17d0f65300d7218503bc277eb7a"
 notes = "CC0 Part Design with two components, each with one extruded body, joined by a revolute joint with angle limits -30 to 60 degrees; the second component stands turned by 40 degrees. Its Assemble scope stores two associated tail references (the scope and its second connector's construction) and a closing self-reference."
+
+[[file]]
+filename = "f3d/joint_revolute_angle_offset_limits.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "fa671e24a6368263acf28be5251c6076e9b47342d9df0ce05334107c44e32d63"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and a 10 mm cube, joined by a revolute joint about z with the angle offset 20 degrees and the limits -30 to 60 degrees. The joint is driven to 25 degrees, and the position is captured."
+
+[[file]]
+filename = "f3d/joint_slider_offset_limits.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "cba04a48530271579315becd9320180cf3f850b3c44039fd463af77b7bea966c"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and a 10 mm cube, joined by a slider along z with the Z offset 5 mm and the limits -5 to 15 mm. The joint is driven to 6 mm, and the position is captured."
 
 [[file]]
 filename = "f3d/joint_suppressed.f3d"

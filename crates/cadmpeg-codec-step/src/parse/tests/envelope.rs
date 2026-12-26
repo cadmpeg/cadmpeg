@@ -751,6 +751,47 @@ fn bo_model_detection_requires_root_namespace_binding() {
 }
 
 #[test]
+fn a_domain_model_document_of_each_published_edition_is_refused_by_name() {
+    let codec = StepCodec::default();
+    for namespace in [
+        "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
+        "http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model",
+        "https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model",
+        "https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model",
+    ] {
+        for document in [
+            format!("<?xml version='1.0' encoding='UTF-8'?>\n<n0:Uos xmlns:n0=\"{namespace}\"></n0:Uos>"),
+            format!("<Uos xmlns='{namespace}'/>"),
+        ] {
+            assert_eq!(
+                cadmpeg_test_support::detection::confidence(&codec, document.as_bytes()),
+                Confidence::Medium
+            );
+            let error = codec
+                .decode(&mut Cursor::new(document), &DecodeOptions::default())
+                .expect_err("Domain Model XML refusal");
+            assert_unsupported_dialect(
+                error,
+                "step:ap242-domain-model-xml",
+                "AP242 Domain Model XML encoding",
+            );
+        }
+        for lookalike in [
+            format!("<note xmlns='{namespace}'/>"),
+            format!("<Uos schema='{namespace}'/>"),
+            format!("<note><Uos xmlns='{namespace}'/></note>"),
+            format!("<Uos xmlns='{namespace}/other'/>"),
+        ] {
+            assert_eq!(
+                cadmpeg_test_support::detection::confidence(&codec, lookalike.as_bytes()),
+                Confidence::No,
+                "{lookalike}"
+            );
+        }
+    }
+}
+
+#[test]
 fn codec_refuses_schema_marked_part26_hdf5_population() {
     let encoded = include_bytes!("data/ce05_part26_population.h5.b64")
         .iter()

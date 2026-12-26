@@ -99,7 +99,7 @@ impl ConicBasis {
     }
 }
 
-pub(crate) fn edge_endpoints_and_tolerance<'r>(
+pub(in crate::brep) fn edge_endpoints_and_tolerance<'r>(
     edge: &Record,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> (Option<Point3>, Option<Point3>, f64) {
@@ -122,7 +122,7 @@ pub(crate) fn edge_endpoints_and_tolerance<'r>(
     (start, end, tol.max(MIN_ENDPOINT_TOL_MM))
 }
 
-pub(crate) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
+pub(in crate::brep) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     match (edge.chunk(4), edge.chunk(6)) {
         (Some(Token::Double(a)), Some(Token::Double(b)))
             if a.is_finite() && b.is_finite() && a != b =>
@@ -192,7 +192,7 @@ impl<'a> Iterator for SurfacePairIter<'a> {
     }
 }
 
-pub(crate) fn recover_cacheless_intcurve(
+pub(super) fn recover_cacheless_intcurve(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&CachelessCurveSupports>,
@@ -208,7 +208,7 @@ pub(crate) fn recover_cacheless_intcurve(
     )
 }
 
-pub(crate) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
+pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&'e CachelessCurveSupports>,

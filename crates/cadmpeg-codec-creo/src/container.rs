@@ -316,8 +316,11 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
+    /// The stated accuracy of the stored geometry, in the source length unit.
+    pub(crate) model_accuracy: Option<cadmpeg_ir::scalar::PositiveReal>,
     pub(crate) declared_body_count: Option<u32>,
     pub(crate) first_quilt_ptr: Option<u32>,
+    pub(crate) solid_geometry_root: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -363,6 +366,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
     pub(crate) quilt_geometry_ids: BTreeSet<u32>,
+    /// Face identifiers of each unused quilt beside a legacy solid root.
+    pub(crate) quilt_bodies: Vec<BTreeSet<u32>>,
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
     pub(crate) parameters: Vec<SurfaceParameterRecord>,
     pub(crate) nonvisible_parameters: Vec<SurfaceParameterRecord>,
@@ -2861,6 +2866,8 @@ pub(crate) fn scan_bytes<'a>(
                 .map(|section| section.region),
         ),
     };
+    let model_accuracy =
+        legacy_ascii.and_then(|framing| crate::model_accuracy::from_text(&framing.persistence));
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,
@@ -2901,6 +2908,7 @@ pub(crate) fn scan_bytes<'a>(
                 })
         })
         .collect();
+    let mut quilt_bodies = Vec::new();
     if matches!(layout, Layout::LegacyAscii(_)) {
         let frst_geom_ptr = legacy_ascii
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "frst_geom_ptr"));
@@ -2915,6 +2923,12 @@ pub(crate) fn scan_bytes<'a>(
                 &active_datum_rows,
             );
             if !solid_body_ids.is_empty() {
+                quilt_bodies = crate::surface::owners::separate_quilts(
+                    &legacy_geometry.quilt_roots,
+                    &solid_body_ids,
+                    &surface_rows,
+                    &active_datum_rows,
+                );
                 for surface_id in solid_body_ids {
                     surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
                         surface_id,
@@ -2936,10 +2950,7 @@ pub(crate) fn scan_bytes<'a>(
                 let mut by_id =
                     BTreeMap::<u32, Option<crate::legacy_geometry::LegacyQuiltEntry>>::new();
                 for entry in &legacy_geometry.quilt_entries {
-                    by_id
-                        .entry(entry.quilt_id)
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some(*entry));
+                    cadmpeg_core::decode::insert_unique(&mut by_id, entry.quilt_id, *entry);
                 }
                 let mut visited_quilts = BTreeSet::new();
                 let mut quilt_chains = Vec::new();
@@ -2994,8 +3005,36 @@ pub(crate) fn scan_bytes<'a>(
             }
         }
     }
-    let quilt_geometry_ids =
+    let inferred = if matches!(layout, Layout::Nd) && surface_row_owners.is_empty() {
+        sections
+            .iter()
+            .find(|section| section.section.name() == "Geomlists")
+            .and_then(|geomlists| {
+                let payloads: Vec<_> = model_geometry_sections
+                    .iter()
+                    .map(|section| section.region)
+                    .collect();
+                surface::owners::unstated::infer(
+                    geomlists.region,
+                    &payloads,
+                    &surface_rows,
+                    &active_datum_rows,
+                )
+            })
+    } else {
+        None
+    };
+    let solid_geometry_root = inferred.as_ref().map(|owners| owners.solid_root);
+    if let Some(inferred) = inferred {
+        surface_row_owners = inferred.rows;
+    }
+    let mut quilt_geometry_ids =
         crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
+    if solid_geometry_root.is_some() {
+        quilt_geometry_ids.extend(surface_row_owners.iter().filter_map(|row| {
+            matches!(row.owner, surface::owners::SurfaceOwner::Quilt(_)).then_some(row.surface_id)
+        }));
+    }
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3350,8 +3389,10 @@ pub(crate) fn scan_bytes<'a>(
             family_table,
             legacy_family_table,
             general_tolerance,
+            model_accuracy,
             declared_body_count,
             first_quilt_ptr,
+            solid_geometry_root,
         },
         primitives,
         references,
@@ -3365,6 +3406,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
             quilt_geometry_ids,
+            quilt_bodies,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,

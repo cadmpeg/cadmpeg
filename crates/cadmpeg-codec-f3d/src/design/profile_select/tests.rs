@@ -45,10 +45,12 @@ mod counted_regions;
 mod crossing_loops;
 mod fast_index_and_lpt;
 mod later_curve_boundary;
+mod loft_section_faces;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
 pub(super) mod resolution_rules;
+mod revolve_rings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
@@ -151,6 +153,13 @@ pub(super) fn placement() -> DesignSketchPlacement {
     }
 }
 
+/// The histories of a document that binds no scope to one of them.
+fn no_scope_histories() -> &'static HashMap<String, String> {
+    static NONE: std::sync::LazyLock<HashMap<String, String>> =
+        std::sync::LazyLock::new(HashMap::new);
+    &NONE
+}
+
 fn planar_resolution<'a>(
     operands: &'a [DesignEntitySelectionOperand],
     placements: &'a [DesignSketchPlacement],
@@ -168,6 +177,8 @@ fn planar_resolution<'a>(
         sketch_entities,
         spatial_sketches: &[],
         spatial_sketch_entities: &[],
+        histories: &[],
+        scope_histories: no_scope_histories(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
     }
@@ -510,6 +521,8 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         sketch_entities: &[],
         spatial_sketches: &spatial_sketches,
         spatial_sketch_entities: &spatial_entities,
+        histories: &[],
+        scope_histories: &HashMap::new(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
     };

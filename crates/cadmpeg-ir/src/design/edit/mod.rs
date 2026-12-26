@@ -80,7 +80,7 @@ pub use formulas::Formulas;
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
-pub use states::ExtentIndex;
+pub use states::{ExtentIndex, GlobalRowHandle, TopologyArena};
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is

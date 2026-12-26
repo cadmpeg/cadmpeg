@@ -95,7 +95,7 @@ pub(crate) fn bind_datum_face_history(
         .collect::<Vec<_>>();
     let shared: &[DesignFaceOperand] = operands;
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |histories,
@@ -109,7 +109,7 @@ pub(crate) fn bind_datum_face_history(
                 .get(history)
                 .filter(|_| named_blobs)
                 .and_then(|held| historical_brep_source(&held.id))
-                .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
+                .and_then(cadmpeg_core::text::percent_decoded);
             let in_blob = |faces: Vec<FaceId>| -> Result<Vec<FaceId>, CodecError> {
                 let Some(source) = &source else {
                     return Ok(faces);

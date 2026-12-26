@@ -390,8 +390,17 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     DesignSheetFlangeUnread,
     DesignSheetFlangeReliefUnread,
+    /// A flange over a part of its edge states the two setbacks of its bend
+    /// faces from the ends of the edge in the final body. The stored extent
+    /// option, a width from a corner or two offsets, is not read.
+    DesignSheetFlangeExtentAssumed,
     DesignSheetThicknessNameConflict,
     DesignSheetConvertUnread,
+    /// A Corner Relief stays native, or holds operands the decoder does not
+    /// read.
+    DesignSheetCornerReliefUnread,
+    /// A Hem stays native, or holds operands the decoder does not read.
+    DesignSheetHemUnread,
     DesignSheetKindNative,
     DesignSheetBreakCornerUnproven,
     DesignFlatPatternFolderSplit,
@@ -451,6 +460,9 @@ pub(crate) enum SldprtLossCode {
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
+    /// Wraps whose kind byte is `0`, taken to raise the sketch: the application
+    /// has three kinds, and the other two have their own bytes.
+    DesignWrapKindAssumed,
     DesignBodyRetentionAssumed,
     DesignExtrudeSecondDepthAssumed,
     DesignExtrudeReversalTravelDiffers,
@@ -468,8 +480,12 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// A dimension takes a parameter of its name that no feature object holds.
+    DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
+    /// The angles of a body move do not make its stored transform.
+    DesignBodyMoveAnglesDiffer,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -498,6 +514,11 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// Drafts whose pull the decoder takes to run along the normal of the plane
+    /// or the face that gives it.
+    DesignDraftPullSenseAssumed,
+    /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
+    DesignHelixFrameAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -896,8 +917,11 @@ impl SldprtLossCode {
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
+            Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
+            Self::DesignSheetHemUnread => "design.sheet-hem-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
             Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
@@ -938,6 +962,7 @@ impl SldprtLossCode {
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
+            Self::DesignWrapKindAssumed => "design.wrap-kind-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -955,8 +980,10 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
+            Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -975,6 +1002,8 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
+            Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1327,6 +1356,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -1343,8 +1373,10 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1363,6 +1395,8 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
+            | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1408,8 +1442,11 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
@@ -1542,8 +1579,11 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
@@ -1568,6 +1608,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -1584,8 +1625,10 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1604,6 +1647,8 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
+            | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2196,8 +2241,11 @@ mod tests {
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
+                "design.sheet-flange-extent-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
+                "design.sheet-corner-relief-unread",
+                "design.sheet-hem-unread",
                 "design.sheet-kind-native",
                 "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
@@ -2236,6 +2284,7 @@ mod tests {
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",
+                "design.wrap-kind-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
@@ -2252,8 +2301,10 @@ mod tests {
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
+                "design.body-move-angles-differ",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2272,6 +2323,8 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-pull-sense-assumed",
+                "design.helix-frame-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

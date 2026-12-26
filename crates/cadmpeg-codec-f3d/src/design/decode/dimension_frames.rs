@@ -1294,10 +1294,11 @@ impl<'a> DimensionOwners<'a> {
                 continue;
             };
             if dimensions.get(&(stream, owner.parameter_record_index())) == Some(&true) {
-                index
-                    .entry((stream, owner.byte_offset()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(owner.companion_record_index()));
+                cadmpeg_core::decode::insert_unique(
+                    &mut index,
+                    (stream, owner.byte_offset()),
+                    owner.companion_record_index(),
+                );
             }
         }
         Self(index)
@@ -1857,6 +1858,39 @@ fn registered_dimension_frames(
         })
         .map(|frame| (frame.start, frame.end))
         .collect())
+}
+
+pub(crate) fn unread_dimension_frames(
+    scan: &ContainerScan,
+    read: &HashSet<(&str, u64)>,
+) -> Result<BTreeMap<String, Vec<u64>>, CodecError> {
+    let mut unread = BTreeMap::<String, Vec<u64>>::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+        let frames = registered_dimension_frames(scan, &entry.name)?;
+        if frames.is_empty() {
+            continue;
+        }
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for (start, _) in frames {
+            let offset = u64_from_index(start);
+            if has_dimension_frame_head(bytes, start) && !read.contains(&(stream.as_str(), offset))
+            {
+                unread.entry(stream.clone()).or_default().push(offset);
+            }
+        }
+    }
+    Ok(unread)
+}
+
+fn has_dimension_frame_head(bytes: &[u8], start: usize) -> bool {
+    bytes.get(start + 11..start + 19) == Some(&[0; 8])
+        && bytes.get(start + 19) == Some(&1)
+        && View::u32_le_at(bytes, start + 20).is_some_and(|count| (1..=64).contains(&count))
 }
 
 pub(super) fn annotation_property_block(

@@ -43,7 +43,7 @@ impl RegistryToken {
         }
     }
 
-    fn width(self) -> usize {
+    pub(crate) fn width(self) -> usize {
         match self.form() {
             RegistryTokenForm::Direct => 1,
             RegistryTokenForm::Compact => 2,
@@ -84,7 +84,7 @@ impl RegistryDeclaration<'_> {
     }
 }
 
-fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
+pub(crate) fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
     let prefix = *tail.get(offset)?;
     let value = match prefix {
         0x00..=0x7f => RegistryValue::Direct(prefix),

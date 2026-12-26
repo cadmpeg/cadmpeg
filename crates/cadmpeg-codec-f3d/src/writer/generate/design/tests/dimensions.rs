@@ -351,6 +351,17 @@ fn dimensions_decode_back_by_kind() {
     }
 }
 
+fn sectors(ir: &CadIr) -> Vec<Option<AngleSector>> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Angle { sector, .. } => Some(sector.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The fixture on `plane` whose `tilt` states `sector`.
 fn with_sector((plane, x, y): (PrincipalEntity, [f64; 3], [f64; 3]), stated: AngleSector) -> CadIr {
     let mut ir = dimensioned(plane, x, y);
@@ -387,19 +398,21 @@ fn a_directed_angle_of_at_most_a_half_turn_is_written_with_its_sector() {
         second_reversed: false,
         clockwise: false,
     };
-    let (report, _) = write(&with_sector(xy, counter_clockwise));
+    let (report, decoded) = write(&with_sector(xy, counter_clockwise.clone()));
+    assert_eq!(sectors(&decoded), [Some(counter_clockwise)]);
     let tilt = constraint_id(SKETCH, "tilt");
     assert!(!omitted(&report).contains(tilt.as_str()));
     let supplement = AngleSector::Directed {
         second_reversed: true,
         clockwise: true,
     };
-    let mut ir = with_sector(xy, supplement);
+    let mut ir = with_sector(xy, supplement.clone());
     set_tilt(
         &mut ir,
         Dimension::Literal(Angle::new(std::f64::consts::PI - TILT).expect("an angle")),
     );
-    let (report, _) = write(&ir);
+    let (report, decoded) = write(&ir);
+    assert_eq!(sectors(&decoded), [Some(supplement)]);
     assert!(!omitted(&report).contains(tilt.as_str()));
     for (second_reversed, clockwise) in [(false, true), (true, true), (true, false)] {
         let (report, _) = write(&with_sector(

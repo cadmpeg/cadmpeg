@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Single-pass ZIP metadata snapshots with budgeted entry opening.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{
@@ -8,7 +9,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::{CodecError, ContainerEntry};
 
-use crate::compression::{deflate_writer, zstd_writer};
+use crate::compression::{deflate_writer, zstd_writer, PROBE_BYTES};
 
 use locate::Sole;
 use records::{directory_signature_len, CentralHeader, EndRecord, LocalHeader, Zip64End};
@@ -44,6 +45,24 @@ impl ZipCompression {
             20 | 93 => Self::Zstd,
             method => Self::Unsupported(method),
         }
+    }
+
+    /// The first expanded bytes of a member whose stored bytes start with
+    /// `stored`, at most `cap` of a DEFLATE stream. `None` for a stream that
+    /// does not inflate, and for a method that this probe does not read.
+    fn start<'bytes>(
+        self,
+        ctx: &DecodeContext<'_>,
+        stored: &'bytes [u8],
+        cap: usize,
+    ) -> Result<Option<Cow<'bytes, [u8]>>, CodecError> {
+        Ok(match self {
+            Self::Stored => Some(Cow::Borrowed(stored)),
+            Self::Deflate => ctx
+                .inflate_probe(View::over_retained(stored), cap, false)?
+                .map(Cow::Owned),
+            Self::Zstd | Self::Unsupported(_) => None,
+        })
     }
 
     /// Returns the stable container-summary label.
@@ -460,7 +479,51 @@ impl<'a> ArchiveSnapshot<'a> {
         ctx: &DecodeContext<'_>,
         source: &mut dyn cadmpeg_core::ReadSeek,
     ) -> Result<Option<Vec<u8>>, CodecError> {
-        probe::read(ctx, source)
+        Ok(probe::read(ctx, source)?.map(|directory| directory.image))
+    }
+
+    /// Whether a member of the ZIP in `source` answers `matches`, which gets
+    /// the name of the member and its first expanded bytes, as
+    /// [`Self::member_start`] gives them. The search stops at the first match.
+    /// A source without a readable directory has no members.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal or the failure of a read.
+    pub fn source_has_member(
+        ctx: &DecodeContext<'_>,
+        source: &mut dyn cadmpeg_core::ReadSeek,
+        matches: impl FnMut(&str, Option<&[u8]>) -> bool,
+    ) -> Result<bool, CodecError> {
+        probe::has_member(ctx, source, matches)
+    }
+
+    /// The first expanded bytes of a member, for a test of its content.
+    /// `None` for a member that is encrypted, that has no readable frame, or
+    /// that is neither stored nor a DEFLATE stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of the expansion.
+    pub fn member_start(
+        &self,
+        ctx: &DecodeContext<'_>,
+        entry: &EntryRecord,
+    ) -> Result<Option<Cow<'a, [u8]>>, CodecError> {
+        let Some(stored) = self
+            .member_range(entry)
+            .ok()
+            .filter(|_| !entry.encrypted)
+            .and_then(|_| entry.stored(self.root).ok())
+        else {
+            return Ok(None);
+        };
+        let stored = stored.window();
+        entry.compression.start(
+            ctx,
+            stored.get(..PROBE_BYTES).unwrap_or(stored),
+            PROBE_BYTES,
+        )
     }
 
     /// Returns declarations in directory order, or physical order during recovery.

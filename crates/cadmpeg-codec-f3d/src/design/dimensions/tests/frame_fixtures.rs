@@ -55,3 +55,62 @@ pub(super) fn companion() -> DesignParameterCompanion {
         42,
     )
 }
+
+/// An annotation frame of [`owner`] that measures `records`, given in
+/// ascending order after the null locus, and returns `returned`.
+pub(super) fn annotation_frame(
+    annotation_bytes: Vec<u8>,
+    records: [u32; 2],
+    returned: [u32; 2],
+) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
+    use cadmpeg_f3d_native::records::dimensions::{
+        DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
+        DesignDimensionAnnotationOperand,
+    };
+
+    const ANNOTATION: u64 = 74;
+    let operand = |index: u32, at: u64| DesignDimensionAnnotationOperand {
+        geometry_record_index: std::num::NonZeroU32::new(index),
+        geometry_reference_offset: at + 1,
+        role: 1,
+        role_offset: at + 11,
+    };
+    let owner_reference_at =
+        ANNOTATION + cadmpeg_core::decode::u64_from_index(annotation_bytes.len()) + 1;
+    let paired_at = owner_reference_at + 100;
+    DesignDimensionAnnotationFrame::try_new(DesignDimensionAnnotationFrameDraft {
+        id: format!("{STREAM}:design-dimension-annotation-frame#14"),
+        companion_record_index: None,
+        governing_companion_record_index: COMPANION,
+        byte_offset: 0,
+        class_tag: class_tag("256"),
+        record_index: 14,
+        frame_length: paired_at,
+        operands: vec![
+            operand(0, 24),
+            operand(records[0], 39),
+            operand(records[1], 54),
+        ],
+        entity_genesis: None,
+        metadata_absent: false,
+        annotation_bytes,
+        annotation_byte_offset: ANNOTATION,
+        governing_owner_record_index: OWNER,
+        governing_owner_reference_offset: owner_reference_at,
+        return_members: returned
+            .into_iter()
+            .zip([owner_reference_at + 15, owner_reference_at + 26])
+            .map(
+                |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                    value: std::num::NonZeroU32::new(value).unwrap(),
+                    offset,
+                },
+            )
+            .collect(),
+        paired_class_tag: class_tag("257"),
+        paired_byte_offset: paired_at,
+        owner_reference: SKETCH_ENTITY,
+        owner_reference_offset: paired_at + 20,
+    })
+    .unwrap()
+}

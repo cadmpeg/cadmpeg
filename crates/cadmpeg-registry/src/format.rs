@@ -202,4 +202,14 @@ mod tests {
         assert_eq!(Format::read_only_extension("x_b"), None);
         assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
     }
+
+    #[cfg(feature = "step")]
+    #[test]
+    fn the_extensions_of_a_step_package_are_read_only() {
+        for extension in ["stpZ", "stpA"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Step));
+        }
+        assert_eq!(Format::Step.output_extensions(), &["step", "stp"]);
+    }
 }
