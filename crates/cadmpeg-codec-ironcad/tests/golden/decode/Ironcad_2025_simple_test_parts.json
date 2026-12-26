@@ -17699,7 +17699,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -18235,7 +18235,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "15524784d551c6066a71a26852a33a9f205a4776fbf591135c8180005daa542f",
+    "content_digest": "14bf7d702560be12dd23f6783f181d1be6b88c6ccdcc254c76fb06d966e216e0",
     "decode_digest": "03c05ecf71888373235c49c01568f4930ee66ef907a791c00cfac59510b3e8c0",
     "file_digests": {},
     "retained_records": {
