@@ -276,6 +276,7 @@ pub(super) fn read(
                 .collect(),
             Some(
                 DesignSelectedProfile::SpatialEntities(_)
+                | DesignSelectedProfile::SpatialPieces(_)
                 | DesignSelectedProfile::WithinSpatialSketch(_),
             )
             | None => Vec::new(),

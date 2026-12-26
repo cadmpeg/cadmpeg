@@ -161,6 +161,8 @@ pub(crate) struct ExactProfiles {
     wraps: HashMap<String, Vec<crate::carchive::reader::WalkedWrap>>,
     /// The drafts that the walk of each lane read.
     drafts: HashMap<String, Vec<crate::carchive::reader::WalkedDraft>>,
+    /// The references of planes that the walk of each lane read.
+    plane_references: HashMap<String, Vec<crate::carchive::reader::WalkedPlane>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -666,6 +668,27 @@ impl ExactProfiles {
         let drafts = self.drafts.get(lane)?.iter();
         let mut drafts = drafts.filter(|draft| draft.feature == feature);
         drafts.next().filter(|_| drafts.next().is_none())
+    }
+
+    /// Keep the references of planes that the walk of the lane `lane` read.
+    pub(crate) fn insert_plane_references(
+        &mut self,
+        lane: &str,
+        planes: Vec<crate::carchive::reader::WalkedPlane>,
+    ) {
+        self.plane_references.insert(lane.to_owned(), planes);
+    }
+
+    /// The references of the one plane named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn plane_references(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let planes = self.plane_references.get(lane)?.iter();
+        let plane = sole::sole(planes.filter(|plane| plane.name == name))?;
+        Some(&plane.references)
     }
 
     pub(crate) fn insert_mirrors(

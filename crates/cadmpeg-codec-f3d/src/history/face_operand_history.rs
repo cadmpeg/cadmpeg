@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand history candidates and transitions.
 
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
@@ -1093,7 +1093,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     let Some((plan, jobs)) = prepare_face_operand_history(
@@ -1101,14 +1101,14 @@ pub(crate) fn bind_face_operand_history_candidates(
         scopes,
         operand_groups,
         recipes,
-        histories.get(),
+        histories,
         scope_histories,
     ) else {
         return Ok(Vec::new());
     };
     let independent = plan.independent;
     let results = visit_histories_with_topology(
-        histories.reborrow(),
+        histories,
         jobs,
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
@@ -1130,7 +1130,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         results,
         operands,
         scopes,
-        histories.get(),
+        histories,
         scope_histories,
     )?;
     losses.extend(OwnNameFace::charge(&own_names, operands));

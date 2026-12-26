@@ -1,6 +1,7 @@
 //! Byte-level tests of the feature rules.
 
 mod bend_table;
+mod plane_geometry;
 mod shell;
 mod surface_extension;
 

@@ -126,7 +126,7 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
-            WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
+            WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
                 let stored = NonBlankString::new(identity_text(hop))?;
@@ -202,6 +202,26 @@ impl<'a> Reader<'a> {
         features
             .into_iter()
             .max_by_key(|feature| order.get(*feature))
+    }
+
+    /// The name of the edge between the faces of the first two of `lists`, with those at its ends.
+    /// A face there can be that of a feature that the part does not hold any more. It has no name.
+    fn edge_name(&self, lists: &[Vec<u32>]) -> Option<TopoName> {
+        bounded_edge(lists, |list| self.name(list)).or_else(|| {
+            let (sides, ends) = lists.split_at_checked(2)?;
+            let held = |list: &&Vec<u32>| {
+                let producer = list.get(1);
+                producer.is_none_or(|&source| self.context.read.record_of_source(source).is_some())
+            };
+            let named = |lists: &mut dyn Iterator<Item = &Vec<u32>>| {
+                lists.map(|list| self.name(list)).collect::<Option<_>>()
+            };
+            (ends.len() == 2).then_some(TopoName::Bounded {
+                faces: named(&mut sides.iter())?,
+                ends: named(&mut ends.iter().filter(held))?,
+                index: None,
+            })
+        })
     }
 
     fn between_faces(&self, hops: &[WalkedFaceHop]) -> Option<TopoName> {
