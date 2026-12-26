@@ -194,7 +194,11 @@ fn compose_with_workers(
         .unwrap_or_default();
     fidelity.retain_unknown_records(
         "f3d",
-        [crate::decode::preserve_source_image(scan.source_image)],
+        [crate::decode::preserve_source_image_with_ctx(
+            ctx,
+            scan.source_image,
+            scan.source_image_arc.as_ref(),
+        )],
     )?;
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
@@ -459,15 +463,30 @@ fn finalize_result(
                 &session.model_root,
                 workers,
                 |local, scan| {
-                    Ok(project(
-                        local,
-                        Some(&crate::design_v11::Walk {
-                            histories: crate::design_v11::states::HistorySource::Member(scan),
-                            scope_histories: &root.scope_histories,
-                            history_owners: &root.history_owners,
-                            fidelity: &source_fidelity,
-                        }),
-                    ))
+                    let sources = scan.history_brep_sources();
+                    let empty_records = crate::design_v11::records::Records::default();
+                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                        scan,
+                        &sources,
+                        &empty_records,
+                    );
+                    crate::history::archive_pool::with_active_pool(
+                        &session.archive.history_pool,
+                        &session.model_root,
+                        || {
+                            Ok(project(
+                                local,
+                                Some(&crate::design_v11::Walk {
+                                    histories: crate::design_v11::states::HistorySource::Standalone(
+                                        &held,
+                                    ),
+                                    scope_histories: &root.scope_histories,
+                                    history_owners: &root.history_owners,
+                                    fidelity: &source_fidelity,
+                                }),
+                            ))
+                        },
+                    )
                 },
             )
         });
@@ -625,21 +644,34 @@ fn finalize_result(
                 &job.path,
                 inner_workers,
                 |scan| {
+                    let sources = scan.history_brep_sources();
+                    let empty_records = crate::design_v11::records::Records::default();
+                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                        scan,
+                        &sources,
+                        &empty_records,
+                    );
                     let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Member(scan),
+                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
                         scope_histories: &job.scopes,
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::design_v11::states::prepare_projection_with_workers_and_ids(
-                        run_ctx,
-                        ir_ref,
-                        &records,
-                        &walk,
-                        scope,
-                        &tails,
-                        (inner_workers, &shared_ids),
+                    crate::history::archive_pool::with_active_pool(
+                        &session.archive.history_pool,
+                        &job.path,
+                        || {
+                            crate::design_v11::states::prepare_projection_with_workers_and_ids(
+                                run_ctx,
+                                ir_ref,
+                                &records,
+                                &walk,
+                                scope,
+                                &tails,
+                                (inner_workers, &shared_ids),
+                            )
+                        },
                     )
                 },
             )
@@ -825,21 +857,34 @@ fn finalize_result(
             let result = session
                 .archive
                 .with_member_scan(&session.scan, &job.path, |scan| {
+                    let sources = scan.history_brep_sources();
+                    let empty_records = crate::design_v11::records::Records::default();
+                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                        scan,
+                        &sources,
+                        &empty_records,
+                    );
                     let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Member(scan),
+                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
                         scope_histories: &job.scopes,
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::design_v11::states::add_owned_states(
-                        ctx,
-                        &ir,
-                        &records,
-                        &walk,
-                        (scope, &tails),
-                        (workers, &shared_ids),
-                        (others, prepared),
+                    crate::history::archive_pool::with_active_pool(
+                        &session.archive.history_pool,
+                        &job.path,
+                        || {
+                            crate::design_v11::states::add_owned_states(
+                                ctx,
+                                &ir,
+                                &records,
+                                &walk,
+                                (scope, &tails),
+                                (workers, &shared_ids),
+                                (others, prepared),
+                            )
+                        },
                     )
                 })
                 .map_err(|error| error.to_string());

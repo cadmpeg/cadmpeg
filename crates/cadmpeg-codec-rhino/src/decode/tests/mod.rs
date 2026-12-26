@@ -182,11 +182,12 @@ fn candidate_validation_propagates_entity_limit() {
         let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
             .expect("transaction admitted");
         context
-            .validate_candidate(|candidate, _| {
+            .validate_candidate_fallible(|candidate, _| {
                 candidate.geometry.points.push(associated_point(
                     "rhino:test:point#limited",
                     "point-limited",
                 ));
+                Ok::<_, CandidateError>(())
             })
             .expect_err("candidate entity exceeds zero")
     });
@@ -834,8 +835,9 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
         context.ir_mut().geometry.points.push(point("z"));
         let checkpoint = ModelCheckpoint::capture(context.session.document());
         context
-            .validate_candidate(|candidate, _| {
+            .validate_candidate_fallible(|candidate, _| {
                 candidate.geometry.points.push(point("a"));
+                Ok::<_, CandidateError>(())
             })
             .expect("distinct point admitted");
         assert_eq!(
@@ -1370,4 +1372,45 @@ fn rigid_placement_moves_revolution_axes() {
         direction.x.abs() < 1e-12 && (direction.y - 1.0).abs() < 1e-12 && direction.z.abs() < 1e-12
     );
     assert_eq!(placed.id, surface.id);
+}
+
+#[test]
+fn rigid_placement_turns_an_extrusion_direction() {
+    use super::place_procedural_surface;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::transform::Transform;
+
+    let quarter_turn = Transform::affine([
+        [0.0, -1.0, 0.0, 10.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 5.0],
+    ])
+    .expect("finite rows");
+    let construction = ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("rhino:object:curve#directrix").expect("valid identity"),
+        None,
+        Vector3::new(3.0, 0.0, 4.0),
+        Some(Point3::new(1.0, 0.0, 0.0)),
+        None,
+    )
+    .expect("extrusion");
+    let surface = ProceduralSurface::new(
+        ProceduralSurfaceId::mint("rhino:object:procedural-surface#side").expect("valid identity"),
+        ProceduralSurfaceDefinition::Extrusion(construction),
+        None,
+    );
+    let placed = place_procedural_surface(&surface, quarter_turn).expect("extrusion is placed");
+    let ProceduralSurfaceDefinition::Extrusion(moved) = placed.definition() else {
+        panic!("still an extrusion");
+    };
+    assert_eq!(moved.direction().get(), Vector3::new(0.0, 3.0, 4.0));
+    assert_eq!(
+        moved
+            .native_position()
+            .map(cadmpeg_ir::units::FinitePoint3::get),
+        Some(Point3::new(10.0, 1.0, 5.0))
+    );
 }

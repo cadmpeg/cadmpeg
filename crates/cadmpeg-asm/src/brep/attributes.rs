@@ -27,7 +27,7 @@ pub(super) fn collect_attributes<'r>(
     Ok(())
 }
 
-fn attribute_chain<'r>(
+pub(crate) fn attribute_chain<'r>(
     first: i64,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> impl Iterator<Item = (i64, &'r Record)> {
@@ -182,7 +182,10 @@ pub(super) fn source_attribute(
     })
 }
 
-fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
+pub(crate) fn attribute_value_with(
+    token: &Token,
+    mut format_ref: impl FnMut(i64) -> String,
+) -> Option<AttributeValue> {
     Some(match token {
         Token::Char(value) => AttributeValue::Integer(i64::from(*value)),
         Token::Short(value) => AttributeValue::Integer(i64::from(*value)),
@@ -194,9 +197,7 @@ fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Optio
         Token::Str(value) => AttributeValue::String(value.to_owned()),
         Token::True => AttributeValue::Boolean(true),
         Token::False => AttributeValue::Boolean(false),
-        Token::Ref(value) => {
-            AttributeValue::Reference(id_cache.for_raw_index(*value).as_str().to_owned())
-        }
+        Token::Ref(value) => AttributeValue::Reference(format_ref(*value)),
         Token::SubtypeOpen => AttributeValue::String("subtype_open".into()),
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
         Token::Position(value) | Token::Vector3(value) => AttributeValue::vector(*value)?,
@@ -204,6 +205,12 @@ fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Optio
         Token::Ident(value) | Token::SubIdent(value) => {
             AttributeValue::String(value.as_str().to_owned())
         }
+    })
+}
+
+fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
+    attribute_value_with(token, |value| {
+        id_cache.for_raw_index(value).as_str().to_owned()
     })
 }
 

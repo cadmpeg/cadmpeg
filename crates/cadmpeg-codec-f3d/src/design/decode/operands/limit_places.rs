@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components that the termination and profile groups of an Extrude, and
-//! the operand groups of the other features that sweep a profile, name
+//! The components that the start, termination and profile groups of an Extrude,
+//! and the operand groups of the other features that sweep a profile, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 use std::collections::hash_map::Entry;
@@ -17,8 +17,10 @@ use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
 use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
-    assembly_root_operand_path as root_path, assembly_wide_operand_path_locator as wide_locator,
-    recipe_selection_v2_prefix as selection_v2, recipe_selection_v3_prefix as selection_v3,
+    assembly_root_operand_path as root_path,
+    assembly_typed_rigid_group_identity_locator as typed_locator,
+    assembly_wide_operand_path_locator as wide_locator, recipe_selection_v2_prefix as selection_v2,
+    recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -32,9 +34,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 /// Bytes of one row-major 4 x 4 f64 matrix.
@@ -47,6 +47,7 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
+/// The two places of a start or termination group that selects a face in another
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
@@ -65,10 +66,12 @@ impl LimitPlaces {
 
 #[derive(Debug, Default)]
 pub(crate) struct GroupPlaces {
+    /// The places of each start or termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
 }
 
+/// The places of each start or termination group with one member whose two locators name
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
@@ -146,8 +149,7 @@ pub(crate) fn selects_operand(group: &DesignConstructionOperandGroup) -> bool {
 }
 
 fn selects_limit(group: &DesignConstructionOperandGroup) -> bool {
-    group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
-        && group.members().len() == 1
+    group.extrude_face_role().is_some() && group.members().len() == 1
 }
 
 pub(crate) fn selects_profile(group: &DesignConstructionOperandGroup) -> bool {
@@ -185,6 +187,8 @@ impl<'a> Reader<'a> {
         }))
     }
 
+    /// different ones: two occurrences for a start or termination group, two
+    /// components for the other groups. `operand` is whether a scope that
     fn group(
         &self,
         group: &DesignConstructionOperandGroup,
@@ -247,12 +251,12 @@ impl<'a> Reader<'a> {
 
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
-            self.frame(index, LOCATOR_TYPE, |version| matches!(version, 3 | 5))?;
+            self.frame(index, LOCATOR_TYPE, |version| matches!(version, 2 | 3 | 5))?;
         let mut at = start
-            + if version == 3 {
-                locator::NONZERO_RECORD_REFERENCE
-            } else {
-                wide_locator::NONZERO_RECORD_REFERENCE
+            + match version {
+                2 => typed_locator::CONSTRUCTION_REFERENCE,
+                3 => locator::NONZERO_RECORD_REFERENCE,
+                _ => wide_locator::NONZERO_RECORD_REFERENCE,
             };
         take_record_reference(self.bytes, &mut at)?;
         let identity = *self.bytes.get(at)?;
@@ -266,10 +270,12 @@ impl<'a> Reader<'a> {
             }
             _ => return None,
         };
-        if self.bytes.get(at) != Some(&0) {
-            return None;
+        if version != 2 {
+            if self.bytes.get(at) != Some(&0) {
+                return None;
+            }
+            at += 1;
         }
-        at += 1;
         let (backlink, _) = take_record_reference(self.bytes, &mut at)?;
         let (wrapper, _) = take_record_reference(self.bytes, &mut at)?;
         if backlink != scope || end.checked_sub(at) != Some(6) {

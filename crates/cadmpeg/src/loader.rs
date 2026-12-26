@@ -147,6 +147,9 @@ fn load(
             let format_id = codec.id();
             ctx.complete_input(&mut file, &mut prefix)
                 .map_err(|error| artifact_store::read_error(path, error))?;
+            let input_bytes = cadmpeg_core::decode::u64_from_index(prefix.len());
+            let source_image: std::sync::Arc<[u8]> = std::sync::Arc::from(prefix);
+            let ctx = ctx.with_source_image(std::sync::Arc::clone(&source_image));
             let digest = match readers {
                 DigestReaders::None => ContentDigest::Omit,
                 DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
@@ -154,7 +157,7 @@ fn load(
             };
             let result = codec.decode_with_context(
                 &ctx,
-                View::over_retained(&prefix),
+                View::over_retained(&source_image),
                 &options.strictness,
                 digest,
             );
@@ -162,11 +165,7 @@ fn load(
             let result = result.map_err(|failure| {
                 ApplicationError::from_decode_failure(path, format_id, failure)
             })?;
-            return Ok(LoadedDocument::decoded(
-                result,
-                selection,
-                cadmpeg_core::decode::u64_from_index(prefix.len()),
-            ));
+            return Ok(LoadedDocument::decoded(result, selection, input_bytes));
         }
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
@@ -357,5 +356,31 @@ mod tests {
             .expect("the load reports the stale sidecar");
         assert_eq!(loss.code, cadmpeg_ir::source_fidelity::sidecar_stale_kind());
         assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    }
+
+    #[cfg(feature = "f3d")]
+    #[test]
+    fn t26_loader_retains_native_source_image_bytes_via_shared_root_arc() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("part.f3d");
+        let bytes =
+            include_bytes!("../../cadmpeg-codec-f3d/tests/golden/fixtures/topology_base.f3d");
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = load_artifact(
+            &InputCatalog::with_builtins(),
+            &path,
+            &DecodeOptions::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(loaded.input_bytes, u64::try_from(bytes.len()).unwrap());
+        let retained = loaded
+            .fidelity()
+            .expect("decoded fidelity")
+            .retained_record("f3d:file:source-image#0")
+            .expect("source_image retained")
+            .data()
+            .expect("inline source_image");
+        assert_eq!(retained, bytes.as_slice());
     }
 }

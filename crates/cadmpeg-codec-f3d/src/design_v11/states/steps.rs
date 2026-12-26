@@ -1086,7 +1086,7 @@ impl ArenaIdIndex {
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
             .map_or(16, |n| n.max(16));
-        let mut slots = vec![0_usize; cap];
+        let mut slots: Vec<usize> = (0..cap).map(|_| 0_usize).collect();
         let mut entries = Vec::with_capacity(arena.len());
         let mask = cap - 1;
         let hasher = cadmpeg_ir::index::FastBuildHasher::default();
@@ -1268,6 +1268,7 @@ macro_rules! versions {
         }
 
         impl<'c> Current<'c> {
+            #[cfg(test)]
             pub(crate) fn new(records: &'c Topology) -> Self {
                 Self {
                     records,
@@ -1313,6 +1314,7 @@ macro_rules! versions {
 topology_arenas!(versions);
 
 enum CurrentIndexRef<'c> {
+    #[cfg(test)]
     Owned(Box<CurrentIndex>),
     Borrowed(&'c CurrentIndex),
 }
@@ -1325,6 +1327,7 @@ pub(crate) struct Current<'c> {
 impl<'c> Current<'c> {
     fn index(&self) -> &CurrentIndex {
         match &self.index {
+            #[cfg(test)]
             CurrentIndexRef::Owned(index) => index,
             CurrentIndexRef::Borrowed(index) => index,
         }

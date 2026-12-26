@@ -112,7 +112,9 @@ impl MemoryLedger {
     fn grow(&self, bytes: u64) {
         let mut live = self.state.live.load(Ordering::Acquire);
         loop {
-            let next = live.saturating_add(bytes);
+            let Some(next) = live.checked_add(bytes) else {
+                return;
+            };
             match self.state.live.compare_exchange_weak(
                 live,
                 next,
@@ -128,7 +130,9 @@ impl MemoryLedger {
     fn release(&self, bytes: u64) {
         let mut live = self.state.live.load(Ordering::Acquire);
         loop {
-            let next = live.saturating_sub(bytes);
+            let Some(next) = live.checked_sub(bytes) else {
+                return;
+            };
             match self.state.live.compare_exchange_weak(
                 live,
                 next,
@@ -222,7 +226,11 @@ impl MemoryReservation {
         if !self.ledger.same_ledger(&other.ledger) {
             return Err(other);
         }
-        self.bytes = self.bytes.saturating_add(std::mem::take(&mut other.bytes));
+        let Some(merged) = self.bytes.checked_add(other.bytes) else {
+            return Err(other);
+        };
+        other.bytes = 0;
+        self.bytes = merged;
         Ok(())
     }
 }
