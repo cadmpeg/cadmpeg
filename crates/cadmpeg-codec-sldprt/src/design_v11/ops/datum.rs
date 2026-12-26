@@ -21,15 +21,15 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
 use super::super::typed::named;
-use super::sizes::ANGLE;
+use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::PlaneRelation;
+use crate::carchive::reader::{PlaneRelation, PointPlace};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -123,6 +123,11 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
             plane.inputs = inputs;
         }
     }
+    if let DatumElement::Points(points) = &mut element {
+        if let ([point], Some(input)) = (points.as_mut_slice(), point_input(&mut reader)) {
+            point.inputs = vec![input];
+        }
+    }
     let angled = reader.holds("D1", &ANGLE);
     let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
     let losses = &mut reader.out.datums;
@@ -193,7 +198,7 @@ fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
     let walked = reader.context.read.plane_references(reader.record);
     let walked = walked.unwrap_or_default().iter();
     let named = walked.map(|reference| {
-        let entity = reader.entity(reference.entity.as_ref()?)?;
+        let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
         Some((reference.relation?, entity))
     });
     let Some(named) = named.collect::<Option<Vec<_>>>() else {
@@ -226,7 +231,43 @@ fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
     inputs.into_iter().flatten().collect()
 }
 
-/// The input of a plane that lies in `relation` to the `entities`.
+/// The reference that places the reference point of `reader`, where it names an
+/// entity.
+fn point_input(reader: &mut Reader<'_>) -> Option<ConstructionInput> {
+    let point = reader.context.read.point_reference(reader.record)?;
+    let named = point.entity.as_ref()?;
+    if point.place == PointPlace::EdgeCenter && !named.is_edge() {
+        return None;
+    }
+    let entity = reader.entity(named)?;
+    let (relation, value) = match point.place {
+        PointPlace::EdgeCenter => (Relation::Center, None),
+        PointPlace::AlongCurve(distance) => {
+            let distance = curve_distance(reader, distance)?;
+            let distance = ScalarDimension::Length(distance);
+            (Relation::AtParameter, Some(distance))
+        }
+    };
+    placed_by(reader, relation, vec![Some(entity)], value)
+}
+
+/// The `stored` distance of a point along a curve, in metres, by its dimension
+/// `D1` where that holds it.
+fn curve_distance(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Length>> {
+    let distance = Length::new(stored * 1000.0)?;
+    let shown = reader.value("D1", &LENGTH, Length::new);
+    let shown = shown.and_then(|shown| shown.0);
+    if shown.is_some_and(|shown| (shown.get() - distance.get()).abs() <= EPS_POINT_DISTANCE) {
+        return reader.bind("D1", &LENGTH, Some(distance));
+    }
+    Some(Dimension::Literal(distance))
+}
+
+/// How far the stored distance of a point can lie from that of its dimension, in
+/// millimetres.
+const EPS_POINT_DISTANCE: f64 = 1.0e-6;
+
+/// The input of a datum that lies in `relation` to the `entities`.
 fn placed_by(
     reader: &mut Reader<'_>,
     relation: Relation,
