@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+use cadmpeg_ir::eval;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;

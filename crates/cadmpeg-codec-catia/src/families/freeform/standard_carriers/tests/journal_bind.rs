@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use super::{a5_frame, b2_frame, compact_ref};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 struct Bound {
     count: usize,

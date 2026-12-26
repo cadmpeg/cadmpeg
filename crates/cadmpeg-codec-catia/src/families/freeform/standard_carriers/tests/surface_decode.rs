@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 #[test]
 fn a_range_trims_a_plane_curve_exactly() {
