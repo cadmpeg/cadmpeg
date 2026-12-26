@@ -473,7 +473,13 @@ fn value_station(
             along: Along::Chain {},
             fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
         },
-        value: reader.bind(&station.dimension, &LENGTH, Some(radius)),
+        value: match &station.dimension {
+            Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
+            None => {
+                reader.unread("the dimensions of variable fillet edges whose ends name none");
+                Some(Dimension::Literal(radius))
+            }
+        },
     })
 }
 

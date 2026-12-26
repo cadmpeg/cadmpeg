@@ -2,6 +2,7 @@ use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
+use crate::resolved_features::stream_votes::StreamVotes;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -217,6 +218,7 @@ fn stored_offset_plane(
             &histories,
             &[lane],
             unit,
+            &mut StreamVotes::default(),
         )
         .unwrap(),
         ..Datums::default()

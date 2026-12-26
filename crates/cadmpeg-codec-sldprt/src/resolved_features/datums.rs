@@ -7,6 +7,7 @@ use super::compact_reference_planes::principal_sketch_frame;
 use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
 };
+use super::stream_votes::StreamVotes;
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_display_length};
@@ -189,11 +190,12 @@ impl Datums {
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         length_unit: Option<UnitSymbol>,
+        votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {
         Ok(Self {
-            planes: reference_planes(ctx, histories, lanes, length_unit)?,
-            points: reference_points(histories, lanes),
-            frames: coordinate_systems(ctx, histories, lanes)?,
+            planes: reference_planes(ctx, histories, lanes, length_unit, votes)?,
+            points: reference_points(histories, lanes, votes)?,
+            frames: coordinate_systems(ctx, histories, lanes, votes)?,
             ..Self::default()
         })
     }
@@ -217,6 +219,7 @@ impl Datums {
         &mut self,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
+        votes: &mut StreamVotes,
     ) -> Result<(), CodecError> {
         let mut nodes = Nodes::new(histories, &self.planes)?;
         self.offset_sides = nodes.resolve();
@@ -229,7 +232,7 @@ impl Datums {
             .into_iter()
             .filter_map(|(source, frame)| Some((source, frame??)))
             .collect();
-        self.axes = reference_axes(histories, lanes, &by_source);
+        self.axes = reference_axes(histories, lanes, &by_source, votes)?;
         self.placed = nodes
             .0
             .iter()

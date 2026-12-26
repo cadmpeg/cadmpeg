@@ -234,6 +234,7 @@ pub(crate) enum SldprtLossCode {
     FeatureExtrudeReversalAssumed,
     FeatureExtrudeCutAssumed,
     FeatureOffsetPlaneSideAssumed,
+    FeatureStreamReadingAssumed,
     FeaturePlaneDataMatrixFormAssumed,
     FeatureOffsetPlaneFrameConflict,
     FeatureOffsetPlaneDistanceDisplayed,
@@ -744,6 +745,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeatureStreamReadingAssumed => "feature.stream-reading-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
@@ -1237,6 +1239,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -1879,6 +1882,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -2103,6 +2107,7 @@ mod tests {
                 "feature.extrude-reversal-assumed",
                 "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.stream-reading-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",

@@ -1,6 +1,8 @@
 //! Parameter scalar and compact selection projection.
 
-use super::parameters::{thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit};
+use super::parameters::{
+    thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit, ScalarUnits,
+};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -19,6 +21,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
 };
+use crate::sole::unanimous_by;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::NamedCount;
@@ -176,6 +179,14 @@ pub(super) fn bind_circular_profile_by_dimension(
     }
 }
 
+/// The scalar that one stream gives for a parameter.
+struct Binding<'a> {
+    scalar: &'a FeatureInputScalar,
+    value: Option<ParameterValue>,
+    /// The scalar is the parameter of a relation and holds no operand.
+    detached: bool,
+}
+
 pub(crate) fn bind_parameter_scalars<'a>(
     parameters: &mut [crate::design_read::parameters::Parameter],
     nodes: &[Node],
@@ -197,40 +208,24 @@ pub(crate) fn bind_parameter_scalars<'a>(
             by_owner.entry(owner).or_insert_with(Vec::new).push(index);
         }
     }
+    let mut bindings = BTreeMap::<usize, Vec<Binding<'_>>>::new();
     for lane in lanes {
         let stated = if lane.scalars.iter().any(|scalar| scalar.value.is_none()) {
             super::parameter_classes::stated_parameters(lane, None)
         } else {
             HashMap::new()
         };
-        let mut length_scalars = HashSet::new();
-        let mut angle_scalars = HashSet::new();
-        let mut detached_scalars = HashSet::new();
-        let mut detached_by_id = HashMap::new();
-        for scalar in &lane.scalars {
-            detached_by_id
-                .entry(scalar.id.as_str())
-                .or_insert(scalar.operands.is_empty());
-        }
-        for relation in &lane.relation_instances {
-            let Some(id) = relation.parameter_scalar_ref() else {
-                continue;
-            };
-            let family = if relation.family == FeatureInputRelationFamily::Angle {
-                &mut angle_scalars
-            } else {
-                &mut length_scalars
-            };
-            family.insert(id);
-            if detached_by_id.get(id) == Some(&true) {
-                detached_scalars.insert(id);
-            }
-        }
         let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
         }
+        let units = ScalarUnits::new(lane, &names_by_id);
+        let relation_scalars = lane
+            .relation_instances
+            .iter()
+            .filter_map(FeatureInputRelationInstance::parameter_scalar_ref)
+            .collect::<HashSet<_>>();
         let mut by_name = HashMap::new();
         for scalar in &lane.scalars {
             if let Some(name) = names_by_id.get(scalar.name.as_str()) {
@@ -249,7 +244,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
             let start = object.map(|(start, _)| u64_from_index(start));
             let end = object.and_then(|(_, end)| end).map(u64_from_index);
             for &index in indices {
-                let parameter = &mut parameters[index];
+                let parameter = &parameters[index];
                 if parameter.native_ref.is_some() {
                     continue;
                 }
@@ -320,7 +315,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             continue;
                         }
                         if let (
-                            Some(crate::design_read::parameters::ParameterValue::Integer(expected)),
+                            Some(ParameterValue::Integer(expected)),
                             Some(super::parameter_classes::Statement::Parameter(
                                 super::parameter_classes::StatedParameter::Count(actual),
                             )),
@@ -332,114 +327,96 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         }
                         continue;
                     };
-                    let matches_value = thin_value_only(scalar)
-                        || match parameter.value.as_ref() {
-                            Some(crate::design_read::parameters::ParameterValue::Integer(
-                                expected,
-                            )) => {
-                                let Some(expected) =
-                                    crate::history::parameters::eval::exact_integer_f64(*expected)
-                                else {
-                                    continue;
-                                };
-                                if length_scalars.contains(scalar.id.as_str())
-                                    || angle_scalars.contains(scalar.id.as_str())
-                                {
-                                    same_dimension_length(value.get() * 1000.0, expected)
-                                } else {
-                                    value.get() == expected
-                                }
-                            }
-                            Some(crate::design_read::parameters::ParameterValue::Boolean(
-                                expected,
-                            )) => {
-                                let expected = if *expected { 1.0 } else { 0.0 };
-                                if length_scalars.contains(scalar.id.as_str())
-                                    || angle_scalars.contains(scalar.id.as_str())
-                                {
-                                    same_dimension_length(value.get() * 1000.0, expected)
-                                } else {
-                                    value.get() == expected
-                                }
-                            }
-                            _ => true,
-                        };
+                    let shown = match &parameter.value {
+                        Some(ParameterValue::Integer(shown)) => {
+                            let Some(shown) =
+                                crate::history::parameters::eval::exact_integer_f64(*shown)
+                            else {
+                                continue;
+                            };
+                            Some(shown)
+                        }
+                        Some(ParameterValue::Boolean(shown)) => Some(f64::from(*shown)),
+                        _ => None,
+                    };
+                    let shows = |shown| match units.of(&scalar.id) {
+                        Some(ScalarUnit::Length) => {
+                            same_dimension_length(value.get() * 1000.0, shown)
+                        }
+                        Some(ScalarUnit::Angle) => {
+                            same_dimension_length(value.get().to_degrees(), shown)
+                        }
+                        _ => value.get() == shown,
+                    };
+                    let matches_value = thin_value_only(scalar) || shown.is_none_or(shows);
                     if matches_value {
                         compatible.push(scalar);
                     }
                 }
                 if let [scalar] = compatible.as_slice() {
-                    parameter.native_ref = Some(scalar.id.clone());
-                    let Some(value) = scalar.value else { continue };
-                    let scalar_is_detached = detached_scalars.contains(scalar.id.as_str());
-                    let scalar_is_untyped_real = matches!(
-                        parameter.value,
-                        Some(crate::design_read::parameters::ParameterValue::Real(_))
-                    ) && !scalar_is_detached;
-                    if scalar_is_detached && length_scalars.contains(scalar.id.as_str()) {
-                        parameter.expression = crate::history::literals::format_length_mm(
-                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
-                                || {
-                                    cadmpeg_core::CodecError::Malformed(
-                                        "SolidWorks projected length must be finite".into(),
-                                    )
-                                },
-                            )?,
-                        );
-                    } else if scalar_is_detached && angle_scalars.contains(scalar.id.as_str()) {
-                        parameter.expression = crate::history::literals::format_angle_rad(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
-                        );
-                    }
-                    let exact = scalar.archive_class;
-                    let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
-                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Length))
-                        || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
-                    {
-                        Some(crate::design_read::parameters::ParameterValue::Length(
-                            cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(
-                                || {
-                                    cadmpeg_core::CodecError::Malformed(
-                                        "SolidWorks projected length must be finite".into(),
-                                    )
-                                },
-                            )?,
-                        ))
-                    } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
-                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Angle))
-                        || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
-                    {
-                        Some(crate::design_read::parameters::ParameterValue::Angle(
-                            cadmpeg_ir::scalar::Angle::from_assigned_real(value),
-                        ))
-                    } else {
-                        match parameter.value.as_ref() {
-                            Some(crate::design_read::parameters::ParameterValue::Length(_)) => {
-                                Some(crate::design_read::parameters::ParameterValue::Length(
-                                    cadmpeg_ir::scalar::Length::new(value.get() * 1000.0)
-                                        .ok_or_else(|| {
-                                            cadmpeg_core::CodecError::Malformed(
-                                                "SolidWorks projected length must be finite".into(),
-                                            )
-                                        })?,
-                                ))
-                            }
-                            Some(crate::design_read::parameters::ParameterValue::Angle(_)) => {
-                                Some(crate::design_read::parameters::ParameterValue::Angle(
-                                    cadmpeg_ir::scalar::Angle::from_assigned_real(value),
-                                ))
-                            }
-                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => {
-                                Some(crate::design_read::parameters::ParameterValue::Real(value))
-                            }
-                            _ => None,
-                        }
+                    let detached =
+                        relation_scalars.contains(scalar.id.as_str()) && scalar.operands.is_empty();
+                    let related = units.of(&scalar.id).filter(|_| {
+                        detached || !matches!(parameter.value, Some(ParameterValue::Real(_)))
+                    });
+                    let thin =
+                        thin_unit.filter(|_| scalar.value.is_some() && thin_value_only(scalar));
+                    let shown = match &parameter.value {
+                        Some(ParameterValue::Length(_)) => Some(ScalarUnit::Length),
+                        Some(ParameterValue::Angle(_)) => Some(ScalarUnit::Angle),
+                        Some(ParameterValue::Real(_)) => Some(ScalarUnit::Native),
+                        _ => None,
                     };
-                    if let Some(evaluated) = evaluated {
-                        parameter.value = Some(evaluated);
-                    }
+                    let unit = units.of_class(&scalar.id).or(thin).or(related).or(shown);
+                    let value = match scalar.value.zip(unit) {
+                        Some((value, ScalarUnit::Length)) => {
+                            let length = Length::new(value.get() * 1000.0).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "SolidWorks projected length must be finite",
+                                )
+                            })?;
+                            Some(ParameterValue::Length(length))
+                        }
+                        Some((value, ScalarUnit::Angle)) => {
+                            Some(ParameterValue::Angle(Angle::from_assigned_real(value)))
+                        }
+                        Some((value, ScalarUnit::Native)) => Some(ParameterValue::Real(value)),
+                        _ => None,
+                    };
+                    bindings.entry(index).or_default().push(Binding {
+                        scalar,
+                        value,
+                        detached,
+                    });
                 }
             }
+        }
+    }
+    for (index, bindings) in bindings {
+        let same = |left: &Binding<'_>, right: &Binding<'_>| {
+            left.scalar.value == right.scalar.value && left.value == right.value
+        };
+        let Some(Binding {
+            scalar,
+            value,
+            detached,
+        }) = unanimous_by(bindings, same)
+        else {
+            continue;
+        };
+        let parameter = &mut parameters[index];
+        parameter.native_ref = Some(scalar.id.clone());
+        match value {
+            Some(ParameterValue::Length(length)) if detached => {
+                parameter.expression = crate::history::literals::format_length_mm(length);
+            }
+            Some(ParameterValue::Angle(angle)) if detached => {
+                parameter.expression = crate::history::literals::format_angle_rad(angle);
+            }
+            _ => {}
+        }
+        if value.is_some() {
+            parameter.value = value;
         }
     }
 
@@ -960,7 +937,8 @@ pub(crate) fn chamfer_record_edges<'a, H: PartialEq>(
 pub(crate) struct RadiusStation {
     pub(crate) vertex: Option<Vec<crate::records::FeatureInputComponentPathEntry>>,
     pub(crate) position: f64,
-    pub(crate) dimension: String,
+    /// The dimension that drives the radius, where the records name one.
+    pub(crate) dimension: Option<String>,
     pub(crate) radius: PositiveLength,
 }
 
@@ -1065,19 +1043,8 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         .flat_map(|reference| reference.iter())
         .any(|component| component.instance == Some(0x8083));
     if parameter_names.len() == 2 && has_legacy_edge_control_roster && !has_endpoint_reference {
-        let mut ordered_parameters = Vec::new();
-        for name in &parameter_names {
-            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
-            let radius = feature.parameters.get(*name).and_then(|value| {
-                crate::history::literals::parse_positive_dimension_length_mm(value)
-            })?;
-            ordered_parameters.push((index, name.to_string(), radius));
-        }
-        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
-        if ordered_parameters
-            .iter()
-            .enumerate()
-            .all(|(expected, (actual, _, _))| expected == *actual)
+        if let Some(ordered_parameters) =
+            ordered_variable_fillet_parameters(feature, &parameter_names)
         {
             let mut selections = selections.to_vec();
             selections.sort_unstable_by_key(|left| left.ordinal);
@@ -1148,29 +1115,10 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         {
             return None;
         }
-        let mut ordered_parameters = Vec::new();
-        for name in &parameter_names {
-            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
-            let radius = feature.parameters.get(*name).and_then(|value| {
-                crate::history::literals::parse_positive_dimension_length_mm(value)
-            })?;
-            ordered_parameters.push((index, name.to_string(), radius));
-        }
-        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
-        if ordered_parameters
-            .iter()
-            .enumerate()
-            .any(|(expected, (actual, _, _))| expected != *actual)
-            || selections.iter().any(|selection| {
-                selection
-                    .references
-                    .iter()
-                    .flat_map(|reference| reference.iter())
-                    .any(|component| component.instance == Some(0x8083))
-            })
-        {
+        if has_endpoint_reference {
             return None;
         }
+        let ordered_parameters = ordered_variable_fillet_parameters(feature, &parameter_names)?;
         for reference in non_vertex_controls
             .iter()
             .flat_map(|(_, references)| references)
@@ -1263,6 +1211,7 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     }
     let radii = |ends: &[&(PositiveLength, String); 2]| ends.map(|(radius, _)| *radius);
     let (first, others) = groups.split_first_mut()?;
+    let mut undriven = None;
     if !unassigned.is_empty() {
         if others
             .iter()
@@ -1270,8 +1219,23 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         {
             return None;
         }
-        first.1.append(&mut unassigned);
-        first.1.sort_unstable_by_key(|left| left.ordinal);
+        if others.is_empty() {
+            first.1.append(&mut unassigned);
+            first.1.sort_unstable_by_key(|left| left.ordinal);
+        } else {
+            let stations = radii(&first.0).into_iter().zip([0.0, 1.0]);
+            undriven = Some(RadiusSelectionGroup {
+                stations: stations
+                    .map(|(radius, position)| RadiusStation {
+                        vertex: None,
+                        position,
+                        dimension: None,
+                        radius,
+                    })
+                    .collect(),
+                selections: unassigned,
+            });
+        }
     }
     Some(
         groups
@@ -1302,15 +1266,40 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                         .map(|(index, ((radius, dimension), position))| RadiusStation {
                             vertex: vertices.get(index).map(|reference| (*reference).clone()),
                             position,
-                            dimension: dimension.clone(),
+                            dimension: Some(dimension.clone()),
                             radius: *radius,
                         })
                         .collect(),
                     selections,
                 }
             })
+            .chain(undriven)
             .collect(),
     )
+}
+
+/// The radii of a variable fillet in the order of their dimensions, where the
+/// dimensions count from zero without a gap.
+fn ordered_variable_fillet_parameters(
+    feature: &crate::records::Feature,
+    names: &HashSet<&cadmpeg_core::text::NonBlankString>,
+) -> Option<Vec<(usize, String, PositiveLength)>> {
+    let radius = |name: &cadmpeg_core::text::NonBlankString| {
+        let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
+        let text = feature.parameters.get(name)?;
+        let radius = crate::history::literals::parse_positive_dimension_length_mm(text)?;
+        Some((index, name.to_string(), radius))
+    };
+    let mut radii = names
+        .iter()
+        .map(|name| radius(name))
+        .collect::<Option<Vec<_>>>()?;
+    radii.sort_unstable_by_key(|(index, _, _)| *index);
+    let counted = radii
+        .iter()
+        .enumerate()
+        .all(|(at, (index, _, _))| at == *index);
+    counted.then_some(radii)
 }
 
 fn roster_endpoint_groups<'a>(
@@ -1342,7 +1331,7 @@ fn roster_endpoint_groups<'a>(
                 Some(RadiusStation {
                     vertex: Some(vertex.clone()),
                     position,
-                    dimension: name.clone(),
+                    dimension: Some(name.clone()),
                     radius: *radius,
                 })
             })
@@ -1422,7 +1411,7 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
             Some(RadiusStation {
                 vertex: None,
                 position: f64_from_index(position)?,
-                dimension,
+                dimension: Some(dimension),
                 radius,
             })
         })

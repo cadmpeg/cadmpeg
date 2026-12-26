@@ -1,13 +1,14 @@
 //! Design parameter enrichment and scalar synchronisation.
 
 use super::scalars::{value_only_value_offset, FeatureObjects};
+use super::stream_votes::{Reading, StreamVotes};
 use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
 use crate::records::{
     indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::u64_from_index;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScalarUnit {
@@ -96,23 +97,91 @@ impl<'a> DeclaredParameters<'a> {
     }
 }
 
+/// The unit of each scalar of a stream.
+pub(super) struct ScalarUnits<'a> {
+    classes: HashMap<&'a str, ScalarUnit>,
+    relations: HashMap<&'a str, ScalarUnit>,
+}
+
+impl<'a> ScalarUnits<'a> {
+    pub(super) fn new(
+        lane: &'a FeatureInputLane,
+        names_by_id: &HashMap<&str, &'a FeatureInputName>,
+    ) -> Self {
+        use crate::records::ArchiveParameterClass;
+
+        let declared = DeclaredParameters::new(lane);
+        let class = |scalar: &FeatureInputScalar| match scalar.archive_class {
+            Some(ArchiveParameterClass::Length) => Some(ScalarUnit::Length),
+            Some(ArchiveParameterClass::Angle) => Some(ScalarUnit::Angle),
+            Some(_) | None => {
+                let name = names_by_id.get(scalar.name.as_str())?;
+                match declared.class_of(name)?.name.as_str() {
+                    "moLengthParameter_c" => Some(ScalarUnit::Length),
+                    "moAngleParameter_c" => Some(ScalarUnit::Angle),
+                    _ => None,
+                }
+            }
+        };
+        let relation = |family| match family {
+            FeatureInputRelationFamily::Angle => ScalarUnit::Angle,
+            FeatureInputRelationFamily::LineLineDistance
+            | FeatureInputRelationFamily::PointPointDistance
+            | FeatureInputRelationFamily::PointLineDistance
+            | FeatureInputRelationFamily::PointPointHorizontalDistance
+            | FeatureInputRelationFamily::PointPointVerticalDistance
+            | FeatureInputRelationFamily::CircleDiameter => ScalarUnit::Length,
+        };
+        let bindings = lane.relation_bindings.iter();
+        let bindings =
+            bindings.map(|binding| (binding.scalar_ref.as_str(), relation(binding.family)));
+        let instances = lane.relation_instances.iter().flat_map(|instance| {
+            let unit = relation(instance.family);
+            instance.scalar_refs().map(move |id| (id.as_str(), unit))
+        });
+        Self {
+            classes: lane
+                .scalars
+                .iter()
+                .filter_map(|scalar| Some((scalar.id.as_str(), class(scalar)?)))
+                .collect(),
+            relations: bindings.chain(instances).collect(),
+        }
+    }
+
+    /// The unit that the parameter class of the scalar gives.
+    pub(super) fn of_class(&self, scalar: &str) -> Option<ScalarUnit> {
+        self.classes.get(scalar).copied()
+    }
+
+    /// The unit that a relation gives, else the one of the parameter class.
+    pub(super) fn of(&self, scalar: &str) -> Option<ScalarUnit> {
+        let relation = self.relations.get(scalar).copied();
+        relation.or_else(|| self.of_class(scalar))
+    }
+}
+
 pub(crate) fn enrich_history_parameters<'a>(
     histories: &mut [crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     replace_existing: bool,
+    votes: &mut StreamVotes,
 ) {
-    enrich_parameters(histories, lanes, replace_existing, |_, _| {});
+    enrich_parameters(histories, lanes, replace_existing, votes, |_, _| {});
 }
 
 pub(crate) fn enrich_parameters<'a>(
     histories: &mut [crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     replace_existing: bool,
+    votes: &mut StreamVotes,
     mut observed: impl FnMut(&str, &str),
 ) {
-    let mut candidates = BTreeMap::<(usize, usize, String), Vec<(f64, ScalarUnit)>>::new();
-    let mut unread = HashSet::<(usize, usize, String)>::new();
+    let mut candidates =
+        BTreeMap::<(usize, usize, String), Vec<Reading<'_, (f64, ScalarUnit)>>>::new();
+    let mut unread = BTreeMap::<(usize, usize, String), bool>::new();
     for lane in lanes {
+        let active = votes.is_active(lane);
         let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let short_classes =
             super::scalars::short_header_witnesses(&lane.native_payload, &lane.names, padded);
@@ -133,50 +202,7 @@ pub(crate) fn enrich_parameters<'a>(
             .iter()
             .map(|name| (name.id.as_str(), name))
             .collect::<HashMap<_, _>>();
-        let relation_unit = |family| match family {
-            FeatureInputRelationFamily::Angle => ScalarUnit::Angle,
-            FeatureInputRelationFamily::LineLineDistance
-            | FeatureInputRelationFamily::PointPointDistance
-            | FeatureInputRelationFamily::PointLineDistance
-            | FeatureInputRelationFamily::PointPointHorizontalDistance
-            | FeatureInputRelationFamily::PointPointVerticalDistance
-            | FeatureInputRelationFamily::CircleDiameter => ScalarUnit::Length,
-        };
-        let declared = DeclaredParameters::new(lane);
-        let units = lane
-            .scalars
-            .iter()
-            .filter_map(|scalar| {
-                match scalar.archive_class {
-                    Some(crate::records::ArchiveParameterClass::Length) => {
-                        return Some((scalar.id.as_str(), ScalarUnit::Length));
-                    }
-                    Some(crate::records::ArchiveParameterClass::Angle) => {
-                        return Some((scalar.id.as_str(), ScalarUnit::Angle));
-                    }
-                    Some(_) | None => {}
-                }
-                let name = names_by_id.get(scalar.name.as_str())?;
-                let parameter_class = declared.class_of(name)?;
-                let unit = match parameter_class.name.as_str() {
-                    "moLengthParameter_c" => ScalarUnit::Length,
-                    "moAngleParameter_c" => ScalarUnit::Angle,
-                    _ => return None,
-                };
-                Some((scalar.id.as_str(), unit))
-            })
-            .chain(
-                lane.relation_bindings
-                    .iter()
-                    .map(|binding| (binding.scalar_ref.as_str(), relation_unit(binding.family))),
-            );
-        let mut scalar_units = units.collect::<HashMap<_, _>>();
-        for relation in &lane.relation_instances {
-            let unit = relation_unit(relation.family);
-            for scalar in relation.scalar_refs() {
-                scalar_units.insert(scalar.as_str(), unit);
-            }
-        }
+        let scalar_units = ScalarUnits::new(lane, &names_by_id);
         let objects = FeatureObjects::new(histories, lane);
         let owners = ScalarOwners::new(&lane.scalars);
         for ((history_index, feature_index), feature) in indexed_features(histories) {
@@ -221,7 +247,9 @@ pub(crate) fn enrich_parameters<'a>(
                         .map(cadmpeg_ir::scalar::FiniteReal::get)
                         .or_else(|| count.map(f64::from))
                     else {
-                        unread.insert((history_index, feature_index, name.to_owned()));
+                        *unread
+                            .entry((history_index, feature_index, name.to_owned()))
+                            .or_default() |= active;
                         continue;
                     };
                     let value_only = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
@@ -232,8 +260,7 @@ pub(crate) fn enrich_parameters<'a>(
                         ScalarUnit::Count
                     } else {
                         scalar_units
-                            .get(scalar.id.as_str())
-                            .copied()
+                            .of(scalar.id.as_str())
                             .or_else(|| scalar_unit_from_feature_parameter(feature, name))
                             .unwrap_or(ScalarUnit::Native)
                     };
@@ -258,29 +285,35 @@ pub(crate) fn enrich_parameters<'a>(
                                 .is_some_and(|cell| offset.checked_add(4) == Some(cell))
                         }) && !previously_recovered
                         {
-                            unread.insert((history_index, feature_index, name.to_owned()));
+                            *unread
+                                .entry((history_index, feature_index, name.to_owned()))
+                                .or_default() |= active;
                         }
                         continue;
                     }
                     candidates
                         .entry((history_index, feature_index, name.to_owned()))
                         .or_default()
-                        .push((value, unit));
+                        .push((lane, Some((value, unit))));
                 }
             }
         }
     }
 
-    for ((history_index, feature_index, name), values) in candidates {
-        let Some((&(first, unit), rest)) = values.split_first() else {
-            continue;
-        };
-        if rest.iter().any(|(value, candidate_unit)| {
-            value.to_bits() != first.to_bits() || *candidate_unit != unit
-        }) {
+    for (key, readings) in candidates {
+        if unread.get(&key) == Some(&true) {
             continue;
         }
+        let (history_index, feature_index, name) = key;
         let feature = &mut histories[history_index].features[feature_index];
+        let value = if feature.parameters.contains_key(name.as_str()) {
+            votes.decided(&readings).copied()
+        } else {
+            votes.settle(format!("{}/{name}", feature.id), &readings)
+        };
+        let Some((first, unit)) = value else {
+            continue;
+        };
         let source_dimension = feature.content.iter().any(|content| {
             matches!(content, crate::records::FeatureContent::Dimension(dimension) if dimension == &name)
         });
@@ -341,7 +374,7 @@ pub(crate) fn enrich_parameters<'a>(
             feature.parameters.entry(name).or_insert(expression);
         }
     }
-    for (history, feature, name) in unread {
+    for (history, feature, name) in unread.into_keys() {
         let Some(name) = cadmpeg_core::text::NonBlankString::new(name) else {
             continue;
         };

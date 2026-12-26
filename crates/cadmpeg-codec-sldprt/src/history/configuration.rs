@@ -30,6 +30,7 @@ use crate::resolved_features::curves::{
     node_plane_frames, reference_plane_frame, SketchPlaneFrame,
 };
 use crate::resolved_features::datums::{Datums, PlaneFrame};
+use crate::resolved_features::stream_votes::StreamVotes;
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
@@ -37,20 +38,6 @@ const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 pub(crate) enum HistoryEnrichment<'a> {
     Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
     Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-}
-
-pub(crate) fn enrich_history_parameters_semantic(
-    histories: &mut [FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-) {
-    crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, true);
-}
-
-pub(crate) fn enrich_history_parameters_values_only(
-    histories: &mut [FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-) {
-    crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, false);
 }
 
 pub(crate) fn enrich_history_semantic(
@@ -62,6 +49,7 @@ pub(crate) fn enrich_history_semantic(
     mode: HistoryEnrichment<'_>,
     part: PartStatement,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let mut votes = StreamVotes::new(part.active);
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
         ctx, histories, lanes, walked,
@@ -76,6 +64,7 @@ pub(crate) fn enrich_history_semantic(
         histories,
         lanes,
         supplemental_lanes,
+        &mut votes,
     );
     crate::resolved_features::operations::enrich_history_split_lines(histories, lanes);
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(
@@ -84,7 +73,9 @@ pub(crate) fn enrich_history_semantic(
         part.version,
     );
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
-    enrich_history_parameters_semantic(histories, lanes);
+    crate::resolved_features::parameters::enrich_history_parameters(
+        histories, lanes, true, &mut votes,
+    );
     if matches!(mode, HistoryEnrichment::Read(_)) {
         crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
         crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
@@ -92,12 +83,13 @@ pub(crate) fn enrich_history_semantic(
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    let mut datums = Datums::read(ctx, histories, lanes, part.length_unit)?;
+    let mut datums = Datums::read(ctx, histories, lanes, part.length_unit, &mut votes)?;
     datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
-    datums.place(histories, lanes)?;
+    datums.place(histories, lanes, &mut votes)?;
     let mut losses = sweep_section_notes;
+    losses.extend(votes.loss());
     if ambiguous_body_features > 0 {
         losses.push(crate::loss::SldprtLossCode::FeatureBodyPathAmbiguous.note(format!(
             "{ambiguous_body_features} feature(s) retain ambiguous compact body-path candidates because a local identifier also spells a complete tagged entry."
@@ -180,6 +172,8 @@ pub(crate) struct PartStatement {
     pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     /// The version of the part (`sldprt.md` §8.2).
     pub(crate) version: Option<u32>,
+    /// The slot of the active configuration.
+    pub(crate) active: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -244,6 +238,7 @@ fn project_configuration_design_states_within(
             &mut projection,
             scoped_lanes,
             true,
+            &mut StreamVotes::default(),
             &mut observe,
         );
         crate::resolved_features::holes::

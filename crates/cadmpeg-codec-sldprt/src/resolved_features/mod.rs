@@ -174,6 +174,8 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
+pub(crate) mod stream_votes;
+
 pub(crate) mod sketch_write;
 
 pub(crate) mod template_dimensions;

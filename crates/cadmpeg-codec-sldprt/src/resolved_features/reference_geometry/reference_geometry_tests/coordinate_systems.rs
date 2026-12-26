@@ -3,6 +3,7 @@
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::{
     datums::Datums,
     reference_geometry::{coordinate_systems, resolved_coordinate_system},
@@ -44,7 +45,8 @@ fn coordinate_system_enrichment_refuses_path_nesting_limit() {
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) =
         DecodeContext::from_root_bytes(&lanes[0].native_payload, &arena, &policy).unwrap();
-    let error = coordinate_systems(&ctx, &histories, &lanes).unwrap_err();
+    let error =
+        coordinate_systems(&ctx, &histories, &lanes, &mut StreamVotes::default()).unwrap_err();
     assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::RecursionDepth
             && limit.operation == "decode SLDPRT sparse component path"));
@@ -164,6 +166,7 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &histories,
             &[record.lane],
+            &mut StreamVotes::default(),
         )
         .unwrap(),
         ..Datums::default()
@@ -237,6 +240,7 @@ fn solved_coordinate_system_rejects_cross_lane_disagreement() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &[coordinate_system_history()],
         &[first.lane, second.lane],
+        &mut StreamVotes::default(),
     )
     .unwrap();
     assert!(frames.is_empty());
@@ -316,7 +320,8 @@ fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
         [0.0, 0.0, 0.0],
         0,
     );
-    let frames = coordinate_systems(&ctx, &histories, &[translated]).unwrap();
+    let frames =
+        coordinate_systems(&ctx, &histories, &[translated], &mut StreamVotes::default()).unwrap();
     assert_eq!(
         frames["coordinate-system"],
         (
@@ -337,7 +342,8 @@ fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
         [0.0, 0.0, angle],
         0,
     );
-    let frames = coordinate_systems(&ctx, &histories, &[rotated]).unwrap();
+    let frames =
+        coordinate_systems(&ctx, &histories, &[rotated], &mut StreamVotes::default()).unwrap();
     let (origin, x, y, z) = frames["coordinate-system"];
     assert!((origin.x - 25.0).abs() < 1e-9);
     assert!((origin.y - 15.0).abs() < 1e-9);
@@ -355,16 +361,23 @@ fn numerical_coordinate_system_leaves_unsupported_or_malformed_frames_unresolved
     // Nonzero rx or ry must stay unresolved rather than guessing Euler order.
     let rx_nonzero =
         numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 1, [0.25, 0.0, 0.0], 0);
-    assert!(coordinate_systems(&ctx, &histories, &[rx_nonzero])
-        .unwrap()
-        .is_empty());
+    assert!(
+        coordinate_systems(&ctx, &histories, &[rx_nonzero], &mut StreamVotes::default())
+            .unwrap()
+            .is_empty()
+    );
 
     // Zero rotation flag with nonzero angle stays unresolved.
     let flag_mismatch =
         numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0, 0.0, 0.25], 0);
-    assert!(coordinate_systems(&ctx, &histories, &[flag_mismatch])
-        .unwrap()
-        .is_empty());
+    assert!(coordinate_systems(
+        &ctx,
+        &histories,
+        &[flag_mismatch],
+        &mut StreamVotes::default()
+    )
+    .unwrap()
+    .is_empty());
 
     // Mismatched repeated origin stays unresolved.
     let bad_origin = numerical_coordinate_system_lane(
@@ -376,15 +389,19 @@ fn numerical_coordinate_system_leaves_unsupported_or_malformed_frames_unresolved
         [0.0; 3],
         0,
     );
-    assert!(coordinate_systems(&ctx, &histories, &[bad_origin])
-        .unwrap()
-        .is_empty());
+    assert!(
+        coordinate_systems(&ctx, &histories, &[bad_origin], &mut StreamVotes::default())
+            .unwrap()
+            .is_empty()
+    );
 
     // Truncated record stays unresolved.
     let truncated = numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0; 3], 8);
-    assert!(coordinate_systems(&ctx, &histories, &[truncated])
-        .unwrap()
-        .is_empty());
+    assert!(
+        coordinate_systems(&ctx, &histories, &[truncated], &mut StreamVotes::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -410,16 +427,22 @@ fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
         [0.25, 0.0, 0.0],
         0,
     );
-    assert!(
-        coordinate_systems(&ctx, &histories, &[supported.clone(), unsupported.clone()])
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        coordinate_systems(&ctx, &histories, &[unsupported, supported.clone()])
-            .unwrap()
-            .is_empty()
-    );
+    assert!(coordinate_systems(
+        &ctx,
+        &histories,
+        &[supported.clone(), unsupported.clone()],
+        &mut StreamVotes::default()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(coordinate_systems(
+        &ctx,
+        &histories,
+        &[unsupported, supported.clone()],
+        &mut StreamVotes::default()
+    )
+    .unwrap()
+    .is_empty());
 
     // A lane whose record does not carry a numerical coordinate system does not block a supported lane.
     let absent = FeatureInputLane {
@@ -438,6 +461,12 @@ fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    let combined = coordinate_systems(&ctx, &histories, &[supported, absent]).unwrap();
+    let combined = coordinate_systems(
+        &ctx,
+        &histories,
+        &[supported, absent],
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
     assert!(combined.contains_key("coordinate-system"));
 }

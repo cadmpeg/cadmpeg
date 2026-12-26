@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -78,7 +79,11 @@ impl Part {
         self.datums.planes.insert(record, plane);
         let axes = std::mem::take(&mut self.datums.axes);
         self.datums
-            .place(&self.native.feature_histories, &[])
+            .place(
+                &self.native.feature_histories,
+                &[],
+                &mut StreamVotes::default(),
+            )
             .unwrap();
         self.datums.axes = axes;
     }

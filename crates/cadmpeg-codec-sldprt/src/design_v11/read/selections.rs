@@ -164,10 +164,7 @@ impl Read<'_> {
     }
 
     fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {
-        let active = self
-            .lanes
-            .iter()
-            .find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        let active = self.lanes.iter().find(|lane| lane.is_of(self.hops.active));
         active
             .filter(|lane| stored(lane))
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
@@ -190,8 +187,7 @@ impl Read<'_> {
             return Some(mode);
         }
         let mut lanes = self.lanes.iter();
-        let active =
-            lanes.find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        let active = lanes.find(|lane| lane.is_of(self.hops.active));
         let active = active.and_then(|lane| sole::unanimous(modes(lane)));
         Some(active.unwrap_or(records::BodyRetention::Unresolved))
     }
@@ -339,10 +335,10 @@ impl Read<'_> {
             return 0;
         };
         let exact = self.objects.witnessed.exact_profiles;
-        let Some(active) = self.active_slot() else {
-            return 0;
-        };
-        let lanes = self.lanes.iter().filter(|lane| slot(lane) == Some(active));
+        let lanes = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.is_of(self.active_slot()));
         let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
         points.max().unwrap_or(0)
     }

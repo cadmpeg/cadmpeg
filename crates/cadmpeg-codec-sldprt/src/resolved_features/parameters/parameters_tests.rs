@@ -10,6 +10,7 @@ use crate::records::{
     FeatureContent, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputScalar, FeatureInputScalarRole,
 };
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::records::history_feature;
 use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
@@ -140,7 +141,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         archive_class: None,
         archive_object_id: None,
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(histories[0].features[0].parameters["D1"], "2");
     assert_eq!(histories[0].features[0].parameters["D2"], "");
 
@@ -159,7 +160,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         offset: u64::try_from(declaration).unwrap(),
         name: relation.into(),
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
 
     let count_relation = "sgLinearPattCntDim";
@@ -170,7 +171,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
     lane.native_payload[declaration + 6..94].copy_from_slice(count_relation.as_bytes());
     lane.classes[0].offset = u64::try_from(declaration).unwrap();
     lane.classes[0].name = count_relation.into();
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
 }
 
@@ -295,7 +296,7 @@ fn explicit_sketch_dimension_scalar_preserves_display_outside_object_range() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(
         histories[0].features[0].parameters["D1"],
         "<MOD-DIAM>7.1374"
@@ -497,7 +498,7 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
             configurations: Vec::new(),
             features: vec![extrude(end_condition, end_condition_2)],
         }];
-        enrich_history_parameters(&mut histories, [&lane], true);
+        enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
         histories.remove(0).features.remove(0).parameters
     };
 

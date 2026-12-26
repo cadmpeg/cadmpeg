@@ -11,6 +11,7 @@ use crate::resolved_features::holes::{
 };
 use crate::resolved_features::parameters::enrich_history_parameters;
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::BTreeMap;
 
 fn position_source(hole: &Feature, lane: &FeatureInputLane) -> Option<u32> {
@@ -603,7 +604,12 @@ fn parameter_class_supplies_an_operandless_scalar_unit() {
         archive_object_id: None,
     });
 
-    enrich_history_parameters(std::slice::from_mut(&mut history), [&lane], true);
+    enrich_history_parameters(
+        std::slice::from_mut(&mut history),
+        [&lane],
+        true,
+        &mut StreamVotes::default(),
+    );
     assert_eq!(
         history.features[0].parameters.get("D1").map(String::as_str),
         Some("6.283185307179586rad")

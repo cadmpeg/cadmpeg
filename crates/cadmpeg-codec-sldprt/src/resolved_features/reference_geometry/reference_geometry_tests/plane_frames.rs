@@ -5,6 +5,7 @@ use super::super::super::NAME_MARKER;
 use super::super::{reference_planes, tagged_plane_data_frame};
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
@@ -83,6 +84,7 @@ fn plane(lanes: &[FeatureInputLane]) -> Plane {
         &histories,
         lanes,
         None,
+        &mut StreamVotes::default(),
     )
     .unwrap()
     .remove("plane")

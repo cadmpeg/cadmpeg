@@ -9,6 +9,7 @@ use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses}
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
 use crate::resolved_features::classes::WalkedClasses;
 use crate::resolved_features::hole_profile::hole_sketch_construction;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::name_record;
 use std::collections::{BTreeMap, HashMap};
 
@@ -606,6 +607,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut conflicting,
         &[lane.clone(), missing_origin],
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!conflicting[0].features[1]
         .properties
@@ -618,6 +620,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
 
     assert_eq!(
@@ -728,6 +731,7 @@ fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
     [4, 5].map(|at: usize| {
         histories[0].features[at]
@@ -767,6 +771,7 @@ fn a_block_instance_origin_can_hold_a_rounded_third_component() {
             &mut histories,
             std::slice::from_ref(&lane),
             &[],
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
@@ -790,6 +795,7 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         std::slice::from_ref(&supplemental),
+        &mut StreamVotes::default(),
     );
     let properties = &histories[0].features[0].properties;
     assert_eq!(
@@ -807,6 +813,7 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!histories[0].features[0]
         .properties
@@ -832,6 +839,7 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
             &mut histories,
             std::slice::from_ref(&main),
             std::slice::from_ref(&lane),
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
