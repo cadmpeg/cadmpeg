@@ -30,11 +30,13 @@ pub mod blend_bound_state;
 use blend_bound_state::BlendBoundState;
 pub mod chart_samples;
 pub mod limit_state;
+pub(crate) mod native_parameters;
 pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
+use native_parameters::PointChart;
 
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::read_xmt_width as read_xmt;
@@ -310,6 +312,8 @@ pub struct IntersectionCurve {
     /// Type-tag offset of the construction record.
     pub pos: usize,
     pub(crate) samples: ChartSamples,
+    /// The stored points of a chart that states no parameters.
+    pub(crate) point_chart: Option<PointChart>,
     /// Chart chordal error in millimetres; `None` when the chart states a
     /// null chordal error.
     pub(crate) fit_tolerance: Option<FitTolerance>,
@@ -658,7 +662,7 @@ fn enrich(
             .and_then(|target| terms.get(&u32::from(target)))
             .copied(),
     ];
-    let (samples, terminator_extended) = terminated_samples(chart, witnesses)?;
+    let (samples, point_chart, terminator_extended) = terminated_samples(chart, witnesses)?;
     let chart_endpoints = samples.endpoints();
     let serialized_terms = witnesses.map(|witness| witness.map(|witness| witness.point));
     let closed_chart = serialized_terms.iter().all(Option::is_none)
@@ -725,6 +729,7 @@ fn enrich(
         secondary_support,
         pos: construction.pos,
         samples,
+        point_chart,
         fit_tolerance: chart.fit_tolerance,
         support_uv,
         ext_support_uv,
@@ -734,13 +739,23 @@ fn enrich(
     })
 }
 
+/// A terminator past the chart endpoint that it replaces has the endpoint's
+/// parameter plus its distance at the scale of the chart there: the parameter
+/// that a trimmed curve stores for it.
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
-) -> Result<(ChartSamples, [bool; 2]), Rejection> {
+) -> Result<(ChartSamples, Option<PointChart>, [bool; 2]), Rejection> {
     let tolerance = chart_allowance(chart.fit_tolerance);
     let endpoints = chart.samples.endpoints();
     let mut samples = chart.samples.clone();
+    let mut point_chart = chart.chord_scale.map(|scale| {
+        PointChart::new(
+            chart.samples.iter_finite_points().collect(),
+            chart.samples.parameter_range()[0],
+            scale,
+        )
+    });
     let mut extended = [false, false];
     for (end, witness) in witnesses.into_iter().enumerate() {
         let Some(witness) = witness else {
@@ -748,8 +763,9 @@ fn terminated_samples(
         };
         if Point3::distance(witness.point, endpoints[end]) <= tolerance {
             samples = samples
-                .with_endpoint(end, witness.point)
+                .with_endpoint(end, witness.point, chart.chord_scale)
                 .ok_or(Rejection::EndpointMismatch)?;
+            point_chart = point_chart.map(|chart| chart.ended_at(end, witness.point));
             continue;
         }
         samples = witness
@@ -758,9 +774,10 @@ fn terminated_samples(
             .zip(chart.chord_scale)
             .and_then(|(_, scale)| samples.extended_to(end, witness.point, scale))
             .ok_or(Rejection::EndpointMismatch)?;
+        point_chart = point_chart.and_then(|chart| chart.extended_to(end, witness.point));
         extended[end] = true;
     }
-    Ok((samples, extended))
+    Ok((samples, point_chart, extended))
 }
 
 fn construction_supports(
