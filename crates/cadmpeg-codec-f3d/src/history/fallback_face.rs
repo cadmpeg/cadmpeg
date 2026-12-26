@@ -219,19 +219,12 @@ pub(super) fn check_fallback_faces<'a>(
     else {
         return;
     };
-    let fallback = std::mem::take(&mut operand.resolved_face_slots);
-    for lane in [
-        &mut operand.preceding_candidate_faces,
-        &mut operand.changed_candidate_faces,
-    ] {
-        lane.retain(|face| stable_ref(face.as_str()).is_none_or(|slot| !fallback.contains(&slot)));
-    }
+    let fallback = withdraw(operand, withdrawals);
     withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Extrude face operand {} withdraws the faces {fallback:?} that its history fallback selects: they share no boundary vertex with the faces {:?} that its recipe operand {lane} names, taken as faces around the selected face's boundary.",
         operand.id,
         lanes.names(lane),
     )));
-    withdrawals.faces.insert(operand.id.clone(), fallback);
 }
 
 /// Withdraw the one fallback face of a bounded-face operand that no name of its
@@ -247,18 +240,49 @@ pub(super) fn withdraw_unnamed_face(
     if !super::face_recipe::own_name::names_other_faces(operand, topology, face) {
         return;
     }
-    operand.resolved_face_slots.clear();
-    for lane in [
-        &mut operand.preceding_candidate_faces,
-        &mut operand.changed_candidate_faces,
-    ] {
-        lane.retain(|candidate| stable_ref(candidate.as_str()) != Some(face));
-    }
+    withdraw(operand, withdrawals);
     withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Face operand {} withdraws face {face} that its history fallback selects: the first prefix operand of its recipe names other faces, and no prefix operand names face {face}.",
         operand.id,
     )));
-    withdrawals.faces.insert(operand.id.clone(), vec![face]);
+}
+
+/// Withdraw the fallback faces of a `Fillet` or `Chamfer` member that the first
+/// prefix operand of its recipe does not name, where that operand names one of
+/// the faces `changed` by the operation.
+pub(super) fn withdraw_neighbor_faces(
+    operand: &mut DesignFaceOperand,
+    changed: &HashSet<i64>,
+    withdrawals: &mut Withdrawals,
+) {
+    let names = |faces: &dyn Fn(i64) -> bool| {
+        super::face_recipe::own_name::own_operand_names(operand, faces)
+    };
+    let slots = &operand.resolved_face_slots;
+    if slots.is_empty()
+        || names(&|face| slots.contains(&face))
+        || !names(&|face| changed.contains(&face))
+    {
+        return;
+    }
+    let faces = withdraw(operand, withdrawals);
+    withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
+        "Face operand {} withdraws the faces {faces:?} that its history fallback selects: the first prefix operand of its recipe names none of them and names other faces that the operation changes.",
+        operand.id,
+    )));
+}
+
+/// Take the selected faces from `operand` and from its candidate lanes.
+fn withdraw(operand: &mut DesignFaceOperand, withdrawals: &mut Withdrawals) -> Vec<i64> {
+    let faces = std::mem::take(&mut operand.resolved_face_slots);
+    for lane in [
+        &mut operand.preceding_candidate_faces,
+        &mut operand.changed_candidate_faces,
+    ] {
+        lane.retain(|face| stable_ref(face.as_str()).is_none_or(|slot| !faces.contains(&slot)));
+    }
+    withdrawals.faces.insert(operand.id.clone(), faces.clone());
+    faces
 }
 
 #[cfg(test)]

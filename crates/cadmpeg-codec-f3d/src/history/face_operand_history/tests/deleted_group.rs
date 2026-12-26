@@ -15,6 +15,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
@@ -50,6 +51,17 @@ pub(super) fn bind_member(
     scope: &DesignParameterScope,
     members: &[u32],
     operand: DesignFaceOperand,
+    states: (AsmHistoricalTopology, AsmHistoricalTopology),
+    updated: &[i64],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_recipe_member(scope, members, (operand, &[]), states, updated)
+}
+
+/// [`bind_member`] for an operand whose recipe is one of `recipes`.
+pub(super) fn bind_recipe_member(
+    scope: &DesignParameterScope,
+    members: &[u32],
+    (operand, recipes): (DesignFaceOperand, &[ConstructionRecipe]),
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
@@ -92,7 +104,7 @@ pub(super) fn bind_member(
             &mut operands,
             std::slice::from_ref(scope),
             std::slice::from_ref(&group),
-            &[],
+            recipes,
             std::slice::from_ref(&history),
             &HashMap::from([(scope.id.clone(), history.id.clone())]),
         )

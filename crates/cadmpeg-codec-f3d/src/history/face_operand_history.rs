@@ -587,14 +587,44 @@ fn drafted_name_face(
 ) -> Option<(i64, FaceNames)> {
     let result = transition.history.topology(transition.state)?;
     let drafted = |face: i64| plane_turns(transition.topology, &result, face);
+    admitted_name_face(operand, transition.topology, drafted, index, withdrawals)
+}
+
+/// The face that the names of the recipe of a `Fillet` or `Chamfer` member
+/// give, where the operation deletes or updates that face.
+fn treated_name_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<(i64, FaceNames)> {
+    let changed = face_changes_across_state_chain(
+        transition.history,
+        transition.state,
+        transition.previous.state_id,
+    )?;
+    let treated = |face: i64| changed.contains(&face);
+    admitted_name_face(operand, transition.topology, treated, index, withdrawals)
+}
+
+/// The face that `admits` accepts and that the first prefix operand of the
+/// recipe of `operand` names, else the one that its negative Design references
+/// give.
+fn admitted_name_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    admits: impl Fn(i64) -> bool,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<(i64, FaceNames)> {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
-    let named = index.resolve_admitted_own_name(operand, transition.topology, drafted, &work);
+    let named = index.resolve_admitted_own_name(operand, topology, &admits, &work);
     own_name_within_work(operand, named, withdrawals)
         .map(|face| (face, FaceNames::FirstOperand))
         .or_else(|| {
             earlier_feature_face(operand, index, &mut withdrawals.losses)
-                .filter(|face| drafted(*face))
+                .filter(|face| admits(*face))
                 .map(|face| (face, FaceNames::EarlierFeatures))
         })
 }
@@ -1562,6 +1592,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let is_drafted_face = scope.kind()
         == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
         && exact_face_selection_group(operand, scope, operand_groups).is_some();
+    let is_treated_face = matches!(
+        feature_family,
+        Some(
+            crate::design::DesignFeatureFamily::Fillet
+                | crate::design::DesignFeatureFamily::Chamfer
+        )
+    );
     let own_face = if reads_index && recipe_face.is_none() && deletes_faces {
         deleted_name_face(operand, transition, member_name, withdrawals)
             .map(|face| (face, FaceNames::FirstOperand))
@@ -1580,6 +1617,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     } else if reads_index && recipe_face.is_none() && is_drafted_face {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
         drafted_name_face(operand, transition, recipe_index, withdrawals)
+    } else if reads_index && recipe_face.is_none() && is_treated_face {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        treated_name_face(operand, transition, recipe_index, withdrawals)
     } else {
         None
     };
@@ -1996,6 +2036,9 @@ let mut groups=matching_groups();
     {
         super::fallback_face::withdraw_unnamed_face(operand, topology, withdrawals);
     }
+    if is_treated_face && recipe_face.is_none() && own_face.is_none() {
+        super::fallback_face::withdraw_neighbor_faces(operand, &changed_faces, withdrawals);
+    }
     if operand.resolved_face_slots.is_empty()
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
     {
@@ -2038,7 +2081,13 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
-    } else if let Some(own) = own_face.filter(|(face, _)| operand.resolved_face_slots != [*face]) {
+    } else if let Some(own) = own_face.filter(|(face, _)| {
+        operand.resolved_face_slots != [*face]
+            && !(is_treated_face
+                && super::face_recipe::own_name::own_operand_names(operand, |slot| {
+                    operand.resolved_face_slots.contains(&slot)
+                }))
+    }) {
         select_named_face(operand, own, withdrawals);
     }
     if scope.kind()
