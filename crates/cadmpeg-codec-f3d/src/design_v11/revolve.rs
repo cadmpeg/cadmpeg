@@ -66,7 +66,10 @@ pub(super) fn revolve(
     }
     profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
     let span = span(stored, &mut native_options, source);
-    let body = body_form(stored.solid);
+    let body = match body_form(stored.solid) {
+        None => source.form(stored.operation),
+        stated => stated,
+    };
     let targets = targets(stored.operation, source);
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,

@@ -94,6 +94,67 @@ pub(crate) mod ug_part_segment_index_row {
     pub(crate) const VALUE: usize = 8;
 }
 
+/// Byte offsets for the `segment_table_header` record.
+///
+/// Spec §2. Record length 12 B.
+pub(crate) mod segment_table_header {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `version` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSION: usize = 0;
+    /// Stated value of `version` (`u32`). Spec §2.
+    pub(crate) const VERSION_VALUE: u32 = 0x0000_0002;
+    /// Offset of `row_count` (`u32`, little-endian). Spec §2.
+    pub(crate) const ROW_COUNT: usize = 4;
+}
+
+/// Byte offsets for the `segment_table_row` record.
+///
+/// Spec §2. Record length 20 B.
+pub(crate) mod segment_table_row {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `segment_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const SEGMENT_ID: usize = 0;
+    /// Offset of `segment_type` (`u32`, little-endian). Spec §2.
+    pub(crate) const SEGMENT_TYPE: usize = 4;
+    /// Offset of `offset` (`u64`, little-endian). Spec §2.
+    pub(crate) const OFFSET: usize = 8;
+}
+
+/// Byte offsets for the `segment_table_end` record.
+///
+/// Spec §2. Record length 4 B.
+///
+/// ```text
+/// The four bytes immediately after the last row of the counted segment table.
+/// ```
+pub(crate) mod segment_table_end {
+    /// Record length in bytes. Spec §2.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 4;
+    /// Stated value of `magic` (`bytes[4]`). Spec §2.
+    pub(crate) const MAGIC_VALUE: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
+}
+
+/// Byte offsets for the `segment_shared_wrapper` record.
+///
+/// Spec §2. Record length 33 B.
+///
+/// ```text
+/// The prefix of the wrapper up to the owner. The wrapper has no compressed stream.
+/// ```
+pub(crate) mod segment_shared_wrapper {
+    /// Offset of `marker` (`u32`, little-endian). Spec §2.
+    pub(crate) const MARKER: usize = 0;
+    /// Stated value of `marker` (`u32`). Spec §2.
+    pub(crate) const MARKER_VALUE: u32 = 0x4000_0000;
+    /// Offset of `share_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const SHARE_KIND: usize = 24;
+    /// Offset of `owner_segment_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OWNER_SEGMENT_ID: usize = 29;
+}
+
 /// Byte offsets for the `segment_stream_wrapper` record.
 ///
 /// Spec §2. Record length 8 B.

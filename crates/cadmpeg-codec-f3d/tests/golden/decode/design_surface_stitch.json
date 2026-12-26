@@ -1322,7 +1322,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3026."
       }
     ],
     "notes": [

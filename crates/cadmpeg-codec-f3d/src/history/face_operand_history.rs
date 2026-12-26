@@ -72,6 +72,9 @@ enum RecipeReading {
     EveryName,
     StaleReference,
     FeatureSide,
+    /// Its first prefix operand names another face than the one whose complete
+    /// boundary its nodes bind.
+    OwnName,
 }
 
 /// Which names of a recipe select its face.
@@ -167,6 +170,10 @@ fn select_recipe_face(
     operand.resolved_face_slots = vec![face];
     let loss = match reading {
         RecipeReading::Unique => return,
+        RecipeReading::OwnName => {
+            select_own_face(operand, face, withdrawals);
+            return;
+        }
         RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
             "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
         )),
@@ -487,6 +494,18 @@ fn keep_changed_candidates(
     );
 }
 
+fn thread_face_above_major_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
+        "Face operand {operand} selects face {face}, the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter."
+    ))
+}
+
+fn changed_support_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(format!(
+        "Face operand {operand} assumes that the single-node header counts its two side clauses and that face {face}, the sole transition-changed predecessor in the first reference's complete support lane, is the termination face."
+    ))
+}
+
 /// Whether `operand` selects the plane of the Mirror `scope`.
 fn is_mirror_plane(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
@@ -578,6 +597,42 @@ fn drafted_name_face(
                 .filter(|face| drafted(*face))
                 .map(|face| (face, FaceNames::EarlierFeatures))
         })
+}
+
+/// The own face of an `Extrude` profile recipe, where its nodes bind the
+/// complete boundary of another face, `bound`, and the operation changes the
+/// own face alone. Charges `bound` where the operation does not change it alone.
+fn profile_own_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    bound: i64,
+    transition: &FaceOperandTransition<'_>,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    if super::face_recipe::own_name::named_faces(operand, transition.topology).len() < 2 {
+        return None;
+    }
+    let own = own_name_face(operand, transition.topology, index, withdrawals)
+        .filter(|own| *own != bound)?;
+    let changed = face_changes_across_state_chain(
+        transition.history,
+        transition.state,
+        transition.previous.state_id,
+    );
+    let changes_alone = |face, other| {
+        changed
+            .as_ref()
+            .is_some_and(|changed| changed.contains(&face) && !changed.contains(&other))
+    };
+    if changes_alone(own, bound) {
+        return Some(own);
+    }
+    if !changes_alone(bound, own) {
+        withdrawals
+            .losses
+            .push(super::limit_face::bound_face_loss(&operand.id, bound, own));
+    }
+    None
 }
 
 /// The face that the own name of the recipe of a `DeleteFace` member gives,
@@ -1427,6 +1482,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 );
             }
         }
+        if let Some(bound) = recipe_face.filter(|_| {
+            feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+                && is_profile_operand(operand, scope, operand_groups)
+        }) {
+            if let Some(own) =
+                profile_own_face(operand, bound, transition, recipe_index, withdrawals)
+            {
+                recipe_face = Some(own);
+                reading = RecipeReading::OwnName;
+            }
+        }
         if recipe_face.is_none()
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
             && is_profile_operand(operand, scope, operand_groups)
@@ -1841,7 +1907,7 @@ let mut groups=matching_groups();
     };
     let fallback_slots = operand.resolved_face_slots.clone();
     if let Some(candidates) = &thread_face_candidates {
-        let mut resized = false;
+        let mut resized = None;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
@@ -1854,18 +1920,15 @@ let mut groups=matching_groups();
                     topology,
                     &changed_faces,
                 )?;
-                resized = above_major;
+                resized = above_major.then_some(face);
                 Some(face)
             })
             .into_iter()
             .collect();
-        if resized {
-            withdrawals.losses.push(
-                crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
-                    "Face operand {} selects the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter.",
-                    operand.id
-                )),
-            );
+        if let Some(face) = resized {
+            withdrawals
+                .losses
+                .push(thread_face_above_major_note(&operand.id, face));
         }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
@@ -2097,9 +2160,9 @@ let mut groups=matching_groups();
                 .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
         {
             operand.resolved_face_slots = vec![face];
-            withdrawals.losses.push(crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(
-                format!("Face operand {} assumes that the single-node header counts its two side clauses and that the sole transition-changed predecessor in the first reference's complete support lane is the termination face.", operand.id)
-            ));
+            withdrawals
+                .losses
+                .push(changed_support_note(&operand.id, face));
         }
     }
 

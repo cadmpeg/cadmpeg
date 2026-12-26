@@ -13,6 +13,9 @@ use cadmpeg_ir::topology::Sense;
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point, distance};
 use super::model::{CurveGeometry, ExactModel, Face, SurfaceGeometry, Vec2, Vec3};
 
+/// Smallest area of a band around a periodic direction, relative to its
+/// bounding rectangle, that gives the winding of a face.
+const BAND_AREA_FLOOR: f64 = 1.0e-6;
 /// Agreement band of PVZ-42 for the equalities of §8.13, §8.17, and §8.20,
 /// in metres. The stream states no tolerance (§8.21).
 pub(crate) const ENDPOINT_TOLERANCE: f64 = 2.0e-5;
@@ -335,6 +338,42 @@ pub(crate) fn signed_area(polygon: &[Vec2]) -> f64 {
         / 2.0
 }
 
+/// Winding of a face whose loops wrap around the one periodic direction of
+/// its domain: `+1` when the loops leave the face on their left. The wraps of
+/// all loops cancel, so the enclosed area does not depend on the period in
+/// which each loop starts. `None` when a loop has no polygon, the wraps do not
+/// cancel, or both directions are periodic.
+pub(crate) fn band_winding(
+    polygons: &[Option<LoopPolygon>],
+    periods: [Option<f64>; 2],
+) -> Option<f64> {
+    let (around, across, period, handedness) = match periods {
+        [Some(period), None] => (0, 1, period, -1.0),
+        [None, Some(period)] => (1, 0, period, 1.0),
+        _ => return None,
+    };
+    let mut wrap = 0.0;
+    let mut wraps = false;
+    let mut area = 0.0;
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for polygon in polygons {
+        let polygon = polygon.as_ref()?;
+        let first = *polygon.points.first()?;
+        let end = [first[0] + polygon.wrap[0], first[1] + polygon.wrap[1]];
+        let ends = polygon.points.iter().skip(1).chain([&end]);
+        for (a, b) in polygon.points.iter().zip(ends) {
+            area += f64::midpoint(a[across], b[across]) * (b[around] - a[around]);
+            low = low.min(a[across]);
+            high = high.max(a[across]);
+        }
+        wrap += polygon.wrap[around];
+        wraps |= !polygon.closes(periods);
+    }
+    let decides = area.abs() > BAND_AREA_FLOOR * period * (high - low);
+    (wraps && wrap.abs() < period / 2.0 && decides).then(|| (handedness * area).signum())
+}
+
 /// Periods of the pcurve domain `slot` of a surface (§8.19). The embedded
 /// B-spline domain has no period.
 pub(crate) fn domain_periods(surface: &SurfaceGeometry, slot: PcurveSlot) -> [Option<f64>; 2] {
@@ -357,18 +396,69 @@ pub(crate) fn edges_along(
     coedges: &[CoedgeGeometry],
     directions: &[bool],
 ) -> Vec<bool> {
-    coedges
+    let derived: Vec<Option<bool>> = coedges
         .iter()
         .zip(directions)
-        .zip(orientations)
-        .map(|((coedge, forward), byte)| match coedge.sense {
-            Some(sense) => *forward == (sense == Sense::Forward),
-            None => *byte == 1,
+        .map(|(coedge, forward)| {
+            coedge
+                .sense
+                .map(|sense| *forward == (sense == Sense::Forward))
+        })
+        .collect();
+    let chained = coedges
+        .iter()
+        .zip(&derived)
+        .any(|(coedge, along)| along.is_none() && coedge.edge_ends.is_some())
+        .then(|| edge_chain(orientations, coedges, &derived));
+    derived
+        .iter()
+        .enumerate()
+        .map(|(position, along)| {
+            along
+                .or_else(|| chained.as_ref()?.get(position).copied())
+                .or_else(|| Some(*orientations.get(position)? == 1))
+                .unwrap_or(true)
         })
         .collect()
 }
 
-/// Loops of one face region (§8.19), as positions in the face's loop list.
+fn edge_chain(
+    orientations: &[u8],
+    coedges: &[CoedgeGeometry],
+    derived: &[Option<bool>],
+) -> Vec<bool> {
+    let bytes: Vec<u8> = derived
+        .iter()
+        .zip(orientations)
+        .map(|(along, byte)| along.map_or(*byte, u8::from))
+        .collect();
+    let edges: Vec<CoedgeGeometry> = coedges
+        .iter()
+        .map(|coedge| CoedgeGeometry {
+            pcurve: None,
+            interval: None,
+            uv_ends: None,
+            ends: coedge.edge_ends,
+            edge_ends: None,
+            sense: None,
+            residual: None,
+        })
+        .collect();
+    let mut chain = pcurve_directions(&bytes, &edges);
+    // Both directions of a chain of two edges close it.
+    let ambiguous = edges.len() == 2 && edges.iter().all(|edge| edge.ends.is_some());
+    let contradicted = chain
+        .iter()
+        .zip(derived)
+        .any(|(along, known)| known.is_some_and(|known| known != *along));
+    if ambiguous && contradicted {
+        for along in &mut chain {
+            *along = !*along;
+        }
+    }
+    chain
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RegionLoops {
     pub(crate) loops: Vec<usize>,

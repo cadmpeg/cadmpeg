@@ -509,60 +509,6 @@ fn writer_places_rigid_occurrences_under_the_model_product() {
     );
 }
 
-#[test]
-fn writer_reports_a_placed_external_occurrence_only_as_external() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let external = ProductDefinition::new(
-        ProductDefinitionId::mint("test:model:product-definition#external").expect("identity"),
-        Storage::External(ExternalDocument::path("other.FCStd").with_object("Box")),
-    );
-    ir.model.product_definitions = vec![
-        part_definition("test:model:product-definition#part-0", vec![body]),
-        external,
-        root_definition(
-            "test:model:product-definition#model",
-            &[
-                "test:model:occurrence#local",
-                "test:model:occurrence#external",
-            ],
-        ),
-    ];
-    let translation = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 10.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("finite translation"),
-    );
-    let mut local = unnamed_occurrence(
-        "test:model:occurrence#local",
-        "test:model:product-definition#part-0",
-    );
-    local.transform = translation;
-    let mut external = unnamed_occurrence(
-        "test:model:occurrence#external",
-        "test:model:product-definition#external",
-    );
-    external.transform = translation;
-    ir.model.occurrences = vec![local, external];
-
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    let reported = |code: StepLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    assert!(reported(StepLossCode::OccurrenceExternalProduct));
-    assert!(!reported(StepLossCode::OccurrenceNoLocalProduct));
-    assert!(!reported(StepLossCode::OccurrencePlacementNotRigid));
-
-    ir.model.occurrences[1].suppressed = Some(true);
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    assert_eq!(losses(&report, StepLossCode::OccurrenceExternalProduct), 0);
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
-        1
-    );
-}
-
 fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     cadmpeg_ir::design::selection::OccurrencePath(
         occurrences

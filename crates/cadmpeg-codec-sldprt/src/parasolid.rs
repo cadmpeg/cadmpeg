@@ -308,9 +308,8 @@ fn chained_wrapped_stream(
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
         return Ok(Wrapped::None);
     };
-    let mut frame_outputs = Vec::new();
-    let mut first_frame = None;
-    let cut = loop {
+    let mut frames = Vec::new();
+    let header_cut = loop {
         if frame_at >= section_end {
             break None;
         }
@@ -330,12 +329,37 @@ fn chained_wrapped_stream(
         if frame.is_empty() {
             continue;
         }
-        let Some(bytes) = inflate_kernel_frame(ctx, payload, &frame)? else {
-            break Some(start);
-        };
-        first_frame.get_or_insert(start..frame_at);
-        frame_outputs.push(bytes);
+        frames.push((start, frame));
     };
+    let mut frame_outputs = Vec::with_capacity(frames.len());
+    let mut first_frame = None;
+    let helpers = cadmpeg_core::parallelism::available_helpers();
+    let parallel_workers = (1 + helpers)
+        .min(cadmpeg_core::parallelism())
+        .min(frames.len());
+    let start_serial = if frames.len() >= 4 && parallel_workers > 1 {
+        let inflated = ctx.fork_prefix(parallel_workers, &frames, |fork_ctx, (_, frame)| {
+            inflate_kernel_frame(fork_ctx, payload, frame).ok()?
+        });
+        let count = inflated.len();
+        if count > 0 {
+            let (start, ref frame) = frames[0];
+            first_frame = Some(start..frame.member.end);
+        }
+        frame_outputs.extend(inflated);
+        count
+    } else {
+        0
+    };
+    let mut cut = header_cut;
+    for &(start, ref frame) in &frames[start_serial..] {
+        let Some(bytes) = inflate_kernel_frame(ctx, payload, frame)? else {
+            cut = Some(start);
+            break;
+        };
+        first_frame.get_or_insert(start..frame.member.end);
+        frame_outputs.push(bytes);
+    }
     let whole = |cut: Option<usize>| match cut {
         Some(_) => Wrapped::Unread(chain_len_at..section_end),
         None => Wrapped::None,
