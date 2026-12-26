@@ -1,14 +1,15 @@
 use crate::decode::analytic::carriers::{
     retain_unresolved_surface_carriers, transfer_topology_bound_planes,
 };
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{
     agreed_plane, agreed_plane_surface, agreed_topology_bound_plane, analytic_boundary_line,
     analytic_curve_plane, envelope_reconciled_plane_candidate, frame_bound_outline_plane_candidate,
     held_coordinate_plane, plane_candidates, reconciled_model_plane, topology_bound_line_plane,
-    topology_bound_plane, BoundaryLine, PlaneCandidate, PlaneChart,
+    topology_bound_plane, BoundaryLine,
 };
 use crate::decode::surfaces::fc05_cap_pair_model_frame;
+use crate::plane::PlaneEquation;
+use crate::plane::{PlaneCandidate, PlaneChart};
 use crate::surface::{
     LocalSystemClassification, OutlinePlane, PlaneEnvelope, PlaneEnvelopeRecord, PlaneLocalSystem,
 };

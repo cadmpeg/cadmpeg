@@ -8,11 +8,11 @@ use super::planes::{
     start_cap_point,
 };
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
 use crate::decode::operation::ExtrudeExtent;
-use crate::decode::uniqueness::{exactly_one, UniqueById};
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{exactly_one, UniqueById};
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;

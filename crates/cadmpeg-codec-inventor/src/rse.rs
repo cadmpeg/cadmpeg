@@ -15,15 +15,19 @@ use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
-use crate::container::streams::stream_part;
 use crate::database::{
     parse_database, parse_registry, parse_revisions, DatabaseHeader, ExtensionFailure,
     RevisionTable, RseDatabase, RseSchema, SegmentRegistry,
 };
-use crate::kernel::{select_active_carrier, ActiveCarrierState};
+use crate::kernel::{parse_carrier, ActiveCarrier, ActiveCarrierState, KERNEL_RECORD_TYPE_ID};
 use crate::layout::bulk_envelope as envelope;
 use crate::reader::Cursor;
-use crate::records::{frame_bulk_records, parse_meta_tables, MetaTables, RseRecordTable};
+use crate::streams::stream_part;
+use serde::{Deserialize, Serialize};
+
+use crate::records::{
+    frame_bulk_records, parse_meta_tables, MetaTables, RseRecordFrame, RseRecordTable,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StorageBand(u32);
@@ -101,9 +105,54 @@ impl MetaStreamDeclaration {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Family {
+    #[serde(rename = "DlDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DlBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DlDirectorySegmentType")]
+    Directory,
+    #[serde(rename = "AppSegmentType")]
+    Application,
+    #[serde(rename = "DlSheetDcSegmentType")]
+    Sheet,
+    #[serde(rename = "DlSheetSmSegmentType")]
+    SheetCache,
+    #[serde(rename = "DlSheetDlSegmentType")]
+    SheetDisplay,
+}
+
+impl Family {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DlDocDcSegmentType" => Some(Self::Document),
+            "DlBRxSegmentType" => Some(Self::Browser),
+            "DlDirectorySegmentType" => Some(Self::Directory),
+            "AppSegmentType" => Some(Self::Application),
+            "DlSheetDcSegmentType" => Some(Self::Sheet),
+            "DlSheetSmSegmentType" => Some(Self::SheetCache),
+            "DlSheetDlSegmentType" => Some(Self::SheetDisplay),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DlDocDcSegmentType",
+            Self::Browser => "DlBRxSegmentType",
+            Self::Directory => "DlDirectorySegmentType",
+            Self::Application => "AppSegmentType",
+            Self::Sheet => "DlSheetDcSegmentType",
+            Self::SheetCache => "DlSheetSmSegmentType",
+            Self::SheetDisplay => "DlSheetDlSegmentType",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
-    Drawing(crate::drawing::Family),
+    Drawing(Family),
     PmBRep,
     MbBRep,
     PmDc,
@@ -150,7 +199,7 @@ impl DocumentKind {
 
 impl SegmentKind {
     fn classify(display_name: &str, type_name: Option<&str>) -> Self {
-        if let Some(family) = type_name.and_then(crate::drawing::Family::from_type_name) {
+        if let Some(family) = type_name.and_then(Family::from_type_name) {
             return Self::Drawing(family);
         }
         match type_name {
@@ -772,7 +821,7 @@ fn remove_class_offsets<'a>(
     }
     let records = std::mem::take(&mut table.records);
     for mut record in records {
-        if record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID {
+        if record.type_id == KERNEL_RECORD_TYPE_ID {
             table.records.push(record);
             continue;
         }
@@ -1212,10 +1261,119 @@ pub(crate) fn bulk_record_part<'b>(
         .contained_in(record)
 }
 
+pub(crate) fn select_assembly_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+) -> ActiveCarrierState<'a> {
+    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
+}
+
+pub(crate) fn select_active_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+    document_kind: &DocumentKind,
+) -> ActiveCarrierState<'a> {
+    if !matches!(document_kind, DocumentKind::Part) {
+        return ActiveCarrierState::NotApplicable;
+    }
+    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
+}
+
+fn select_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+    kind: &SegmentKind,
+    document: &str,
+    name: &str,
+) -> ActiveCarrierState<'a> {
+    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
+    let brep_count = segments.iter().filter(is_brep).count();
+    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{document} document has {brep_count} {name} segments; expected one"
+        ));
+    };
+    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
+        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
+    };
+    let table = match &bulk.records {
+        RecordFrameState::Framed(table) => table,
+        RecordFrameState::Unavailable(_) => {
+            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
+        }
+    };
+    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
+    let carrier_count = table.records.iter().filter(is_carrier).count();
+    let Some(record) = table
+        .records
+        .iter()
+        .rfind(is_carrier)
+        .filter(|_| carrier_count == 1)
+    else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
+        ));
+    };
+    let Some(version) = segment.registry.map(|join| join.version_major) else {
+        return ActiveCarrierState::Unavailable(format!(
+            "{name} segment version is unavailable from the registry"
+        ));
+    };
+    match parse_carrier(
+        record.payload,
+        segment.pair.token.key(),
+        record.ordinal,
+        record.payload_offset,
+        version,
+    ) {
+        Ok(carrier) => ActiveCarrierState::Selected(carrier),
+        Err(error) => ActiveCarrierState::Unreadable {
+            segment_token: segment.pair.token.key().clone(),
+            record_ordinal: record.ordinal,
+            payload_offset: record.payload_offset,
+            payload: record.payload,
+            detail: error.to_string(),
+        },
+    }
+}
+
+pub(crate) fn withheld_part<'r>(
+    carrier: &ActiveCarrier<'_>,
+    offset: u64,
+    record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
+) -> Part<'r> {
+    bulk_record_part(
+        record.kind,
+        (&carrier.segment_token, carrier.record_ordinal),
+        offset,
+        &record.bytes,
+        ArenaClass::Model,
+    )
+    .dropping(record.dropped.iter().cloned())
+    .marking(record.marked.iter().cloned())
+}
+
+pub(crate) fn take_derived_issues(
+    document: &RseInventory<'_>,
+    issues: &mut Vec<crate::record_issue::RecordIssue>,
+) -> usize {
+    let derived = document
+        .segments
+        .iter()
+        .filter(|segment| {
+            segment.registry.is_some_and(|join| {
+                crate::pmdc::class_offsets::stores_class_offsets(join.version_major)
+            })
+        })
+        .map(|segment| segment.pair.token.key())
+        .collect::<Vec<_>>();
+    let before = issues.len();
+    issues.retain(|issue| !derived.contains(&&issue.segment_token));
+    before - issues.len()
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_test_support::bytes::{push_fields, push_lp};
     mod compression;
+    mod derived_issues;
     mod references;
     mod storage;
 
@@ -1369,7 +1527,7 @@ mod tests {
     fn drawing_family_requires_the_registry_type() {
         assert_eq!(
             SegmentKind::classify("arbitrary", Some("DlDocDcSegmentType")),
-            SegmentKind::Drawing(crate::drawing::Family::Document)
+            SegmentKind::Drawing(crate::rse::Family::Document)
         );
         assert_eq!(
             SegmentKind::classify("DlDocDcSegmentType", None),

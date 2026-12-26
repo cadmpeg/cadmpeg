@@ -14,7 +14,7 @@ use crate::surface::SurfaceKind;
 use super::super::coverage::source_section_ref;
 use super::super::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use super::super::sweep::nurbs::rolling_ball_fillet_nurbs_surface;
-use super::super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 /// Transfer decoded `fillet_srf` (`0x29`) visible surface rows as rational
 /// rolling-ball NURBS surfaces.

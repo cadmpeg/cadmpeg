@@ -12,8 +12,9 @@ use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point2, Point3, V
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::decode::analytic::equations::{
-    circular_cone, CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, TorusEquation,
+    circular_cone, CarrierEquation, ConeEquation, CylinderEquation, TorusEquation,
 };
+use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
 
 const EPS_APEX_PLANE_ROUNDOFF: f64 = 8.0 * f64::EPSILON;

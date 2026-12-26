@@ -221,7 +221,7 @@ fn cylinder_radius(
                 let mut view = cadmpeg_core::decode::View::over_retained(body);
                 view.seek(offset)?;
                 let head = view.u8()?;
-                let value = crate::assembly::frame_scalar(head, &mut view)?;
+                let value = crate::scalar::frame_scalar(head, &mut view)?;
                 (value, view.read_len())
             }
         }
@@ -328,7 +328,7 @@ pub(super) fn named_frame(
 ) -> Option<(Admission, bool)> {
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
-    let (frame_start, frame_end) = crate::decode::uniqueness::exactly_one(
+    let (frame_start, frame_end) = crate::uniqueness::exactly_one(
         bounds
             .iter()
             .copied()
@@ -340,7 +340,7 @@ pub(super) fn named_frame(
         .map(|next| next.offset)
         .min()
         .unwrap_or(frame_end);
-    let prototype = crate::decode::uniqueness::exactly_one(prototypes.iter().filter(|p| {
+    let prototype = crate::uniqueness::exactly_one(prototypes.iter().filter(|p| {
         p.family == SurfacePrototypeFamily::Cylinder
             && p.offset > row.offset
             && p.offset < next_row

@@ -5,7 +5,7 @@ use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 
-use crate::decode::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};

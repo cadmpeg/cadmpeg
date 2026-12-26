@@ -120,7 +120,7 @@ fn boundary_frame(
     {
         return None;
     }
-    crate::decode::uniqueness::exactly_one(
+    crate::uniqueness::exactly_one(
         scan.planes
             .datum_cylinders
             .iter()
@@ -292,7 +292,7 @@ pub(in crate::decode) fn generator_carrier(
     row: &crate::curve::CurveTopologyRow,
     points: [[f64; 3]; 2],
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
-    let record = crate::decode::uniqueness::exactly_one(
+    let record = crate::uniqueness::exactly_one(
         scan.curves
             .parameters
             .iter()
@@ -336,7 +336,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
             let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
                 return false;
             };
-            let Some(shell) = crate::decode::uniqueness::exactly_one(
+            let Some(shell) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .shells
                     .iter()
@@ -344,7 +344,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
             ) else {
                 return false;
             };
-            let Some(region) = crate::decode::uniqueness::exactly_one(
+            let Some(region) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .regions
                     .iter()
@@ -352,7 +352,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
             ) else {
                 return false;
             };
-            let Some(body) = crate::decode::uniqueness::exactly_one(
+            let Some(body) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .bodies
                     .iter()

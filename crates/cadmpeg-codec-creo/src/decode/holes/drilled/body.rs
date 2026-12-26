@@ -11,10 +11,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::super::sketch::equations_coordinate::approximately_equal;
-use super::super::super::uniqueness::exactly_one;
 use super::super::counterbore::{cylinder_plane_boundary_circles, BoundaryCircle};
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::uniqueness::exactly_one;
 
 /// Sine of the largest angle between two directions of one axis: their cosine
 /// is within `1e-9` of one.

@@ -138,7 +138,7 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
                 two_chart_pcurves: &[],
                 curves: NativeCurveEvidence {
                     model_curves: &curves,
-                    curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                         curves.iter().map(|curve| curve.id.as_str()),
                         "creo:visibgeom:curve#",
                     ),
@@ -257,7 +257,7 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
         }
         let evidence = NativeCurveEvidence {
             model_curves: &curves,
-            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+            curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                 curves.iter().map(|curve| curve.id.as_str()),
                 "creo:visibgeom:curve#",
             ),
@@ -425,7 +425,7 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
                 two_chart_pcurves: &[],
                 curves: NativeCurveEvidence {
                     model_curves: &curves,
-                    curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                         curves.iter().map(|curve| curve.id.as_str()),
                         "creo:visibgeom:curve#",
                     ),
@@ -566,7 +566,7 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
             two_chart_pcurves: &[],
             curves: NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),

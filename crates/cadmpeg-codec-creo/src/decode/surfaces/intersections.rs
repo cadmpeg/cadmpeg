@@ -9,9 +9,10 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::analytic::equations::{
-    CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
+    CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
-use crate::decode::uniqueness::exactly_one;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 
 use super::intersection_candidates::{
@@ -205,9 +206,8 @@ fn tangent_cylinder_torus_meridian(
 #[cfg(test)]
 mod tests {
     use super::{carrier_intersection_curve, CarrierEquation, CurveGeometry, SolvedCurveGeometry};
-    use crate::decode::analytic::equations::{
-        CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
-    };
+    use crate::decode::analytic::equations::{CylinderEquation, SphereEquation, TorusEquation};
+    use crate::plane::PlaneEquation;
 
     fn cylinder(x: f64, radius: f64) -> CarrierEquation {
         CarrierEquation::Cylinder(CylinderEquation {

@@ -18,12 +18,9 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 
-use super::super::uniqueness::exactly_one;
 use crate::decode::analytic::carriers::placed_carriers;
 use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
-use crate::decode::analytic::equations::{
-    CarrierEquation, CylinderEquation, PlaneEquation, SphereEquation,
-};
+use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, SphereEquation};
 use crate::decode::analytic::pcurves::{
     canonicalized_pcurve_endpoints, ModelSurfaceIndex, ModelSurfacePositions, NamedSurfaces,
 };
@@ -32,6 +29,8 @@ use crate::decode::analytic::vertices::{
     finite_model_point, model_points_agree, solve_topological_vertices, SolvedTopologicalVertices,
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::points_agree_within;
 
 use super::intersection_candidates::{Component, FixedCandidates};
@@ -1124,9 +1123,10 @@ mod tests {
 
     use super::transfer_carrier_intersection_curves;
     use super::transfer_nurbs_boundary_curves;
-    use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
+    use crate::decode::analytic::equations::CarrierEquation;
     use crate::decode::analytic::pcurves::ModelSurfaceIndex;
     use crate::decode::source_carriers::SourceUnitCarriers;
+    use crate::plane::PlaneEquation;
     use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence};
     use crate::{container, curve, surface};
 

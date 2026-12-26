@@ -27,12 +27,12 @@ use super::super::holes::counterbore::{
 use super::super::holes::placement::cylinder_from_complementary_outline_bounds;
 use super::super::holes::sweep::{circular_sweep_geometry, simple_hole_geometry};
 use super::super::native::annotate;
-use super::super::uniqueness::{ExactIdPositions, UniqueById};
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled_model_plane};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{ExactIdPositions, UniqueById};
 use crate::vecmath::dot;
 
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
@@ -196,7 +196,7 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                 free_rows.push((row, id));
             }
         }
-        let Some((row, id)) = crate::decode::uniqueness::exactly_one(free_rows.into_iter()) else {
+        let Some((row, id)) = crate::uniqueness::exactly_one(free_rows.into_iter()) else {
             continue;
         };
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

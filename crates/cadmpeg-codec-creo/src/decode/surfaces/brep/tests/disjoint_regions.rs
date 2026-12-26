@@ -69,7 +69,7 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
             .iter()
             .map(|binding| (binding.half_edge, binding))
             .collect::<BTreeMap<_, _>>();
-        let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
             std::iter::empty::<&str>(),
             "creo:visibgeom:curve#",
         );
@@ -221,7 +221,7 @@ fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
         NonZeroU32::new(5),
         [20, 21, 22, 23].into_iter().map(half_edge).collect(),
     );
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
@@ -331,7 +331,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         two_chart_pcurves: &[],
         curves: NativeCurveEvidence {
             model_curves: &[],
-            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+            curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                 std::iter::empty::<&str>(),
                 "creo:visibgeom:curve#",
             ),
@@ -484,7 +484,7 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
         NonZeroU32::new(5),
         [20, 21, 22, 23].into_iter().map(half_edge).collect(),
     );
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );

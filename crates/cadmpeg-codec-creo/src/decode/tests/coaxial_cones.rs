@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: coaxial cone orientation.
 
-use crate::decode::analytic::equations::{CarrierEquation, ConeEquation, PlaneEquation};
+use crate::decode::analytic::equations::{CarrierEquation, ConeEquation};
 use crate::decode::analytic::planes::{point_on_carrier, solve_carriers};
 use crate::decode::surfaces::intersection_resolve::resolve_curve_candidates;
 use crate::decode::surfaces::intersections::carrier_intersection_components;
+use crate::plane::PlaneEquation;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
 const EPS_COAXIAL_CIRCLE: f64 = 1.0e-12;

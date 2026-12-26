@@ -6,12 +6,69 @@ use cadmpeg_core::decode::{
     u64_from_index, DecodeContext, ExpandSpec, LimitScope, ResourceDimension, ResourceLimit,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
+
+pub(crate) const UNIX_COMPRESS_MAGIC: &[u8] = &unix_compress::MAGIC_VALUE;
 
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
 // resource-cap: MAX_EXPANDED_SECTION = 2
 const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
+
+pub(crate) struct SectionExpansionLoss {
+    pub(crate) section_offset: usize,
+    pub(crate) message: String,
+    pub(crate) cause: Cause,
+}
+
+impl SectionExpansionLoss {
+    pub(crate) fn omitted(
+        name: &str,
+        section_offset: usize,
+        payload_offset: usize,
+        payload: &[u8],
+        (cause, reason): (Cause, String),
+    ) -> Self {
+        let stored = payload.len();
+        Self {
+            section_offset,
+            message: format!(
+                "section `{name}` at offset {payload_offset}, {stored} stored bytes: \
+                 {reason}; expansion omitted; source bytes retained"
+            ),
+            cause,
+        }
+    }
+}
+
+/// Expands the Unix-compress `payload` of one section. The inner error is the
+/// reason to keep the stored bytes instead.
+pub(crate) fn expand_lzw_section(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    expected_length: Option<usize>,
+) -> Result<Result<Vec<u8>, (Cause, String)>, CodecError> {
+    let refusal = match ctx.run_part(|| decode(ctx, payload, expected_length))? {
+        Ok(Some(expanded)) => return Ok(Ok(expanded)),
+        Ok(None) => (
+            Cause::Unreadable,
+            "invalid or incomplete LZW framing".to_owned(),
+        ),
+        Err(CodecError::Malformed(reason)) => (Cause::Unreadable, reason),
+        Err(CodecError::ResourceLimit(limit)) => {
+            let expansion = expected_length.map_or("expansion".to_owned(), |length| {
+                format!("declared expansion of {length} bytes")
+            });
+            (
+                Cause::Undecoded,
+                format!("{expansion} exceeds the limit of {} bytes", limit.limit),
+            )
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Err(refusal))
+}
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,

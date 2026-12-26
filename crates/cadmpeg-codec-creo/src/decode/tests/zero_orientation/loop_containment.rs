@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::analytic::carriers::{ordered_face_loops, ordered_planar_face_loops};
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::plane::PlaneEquation;
 use crate::topology::HalfEdgeId;
 use std::collections::BTreeMap;
 

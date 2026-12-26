@@ -86,7 +86,7 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
         source_object: None,
     };
     let model_curves = vec![circle.clone(), line];
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
@@ -137,7 +137,7 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
         source_object: None,
     };
     let wrong_curves = vec![circle, wrong_line];
-    let wrong_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let wrong_positions = crate::uniqueness::NumberedIdentityPositions::new(
         wrong_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
@@ -265,7 +265,7 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
     };
     let mut model_curves = vec![circle, line];
     model_curves.extend(square_curves);
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );

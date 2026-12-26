@@ -45,6 +45,7 @@ use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOut
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_test_support::assembly::two_cubes;
 use cadmpeg_test_support::design;
 use roxmltree::Node;
 use zip::ZipArchive;
@@ -665,6 +666,30 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
         }}
     });
     assert_verifier_success(&run_verifier(&cli, &archive, &expectations));
+}
+
+#[test]
+fn parametric_live_synthesized_bodies_hold_their_shape() {
+    let Some(cli) = freecad_cli_path().expect("valid FreeCAD CLI selection") else {
+        return;
+    };
+    let directory = output_directory("bodies");
+    for (name, ir, bodies) in [
+        ("cube", design::cube(), &["Body0"][..]),
+        ("assembly", two_cubes(), &["Body0", "Body1"]),
+    ] {
+        let archive = directory.join(format!("{name}.FCStd"));
+        fs::write(&archive, encoded(&ir)).expect("write the archive");
+        let shapes: serde_json::Map<_, _> = bodies
+            .iter()
+            .map(|body| {
+                let shape = cadmpeg_core::json!({"solids": 1, "faces": 6, "volume": 1000.0});
+                ((*body).to_owned(), shape)
+            })
+            .collect();
+        let expectations = cadmpeg_core::json!({"stored": bodies, "shapes": shapes});
+        assert_verifier_success(&run_verifier(&cli, &archive, &expectations));
+    }
 }
 
 fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {

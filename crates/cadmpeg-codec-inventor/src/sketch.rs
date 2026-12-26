@@ -1252,7 +1252,7 @@ impl SketchRecordTag {
             DIRECTION_TYPE => Some(Self::Direction),
             projection::TYPE => Some(Self::ProjectionLink),
             projection::EDGE_ITEM_TYPE => Some(Self::EdgeItem),
-            crate::feature::edge_selection::SELECTOR_TYPE => Some(Self::SelectorSource),
+            projection::SELECTOR_TYPE => Some(Self::SelectorSource),
             pattern::TYPE => Some(Self::Pattern),
             block::DEFINITION_TYPE => Some(Self::BlockDefinition),
             _ => SketchEntityTag::from_type_id(type_id)
@@ -2198,7 +2198,7 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         };
-        let Ok(owner) = crate::feature::history_feature_id(&sketch.identity) else {
+        let Ok(owner) = crate::record_identity::history_feature_id(&sketch.identity) else {
             unresolved_sketches += 1;
             continue;
         };
@@ -2646,7 +2646,7 @@ pub(crate) fn project(
         blocks.push(read::ReadBlock {
             entities: block_entities.remove(&id).unwrap_or_default(),
             constraints: block_constraints.remove(&id).unwrap_or_default(),
-            owner: crate::feature::history_feature_id(&definition.identity)?,
+            owner: crate::record_identity::history_feature_id(&definition.identity)?,
             record: definition.identity.clone(),
             name: None,
             folder: None,

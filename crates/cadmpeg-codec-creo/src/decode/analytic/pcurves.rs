@@ -34,11 +34,12 @@ use super::edges::{
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
     point_pair_alignments,
 };
-use super::equations::{CarrierEquation, PlaneEquation};
+use super::equations::CarrierEquation;
 use super::pcurve_geometry::revolved_curve_pcurve;
 use super::planes::point_on_carrier;
 use super::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
 use super::vertices::{finite_model_point, model_points_agree, model_points_agree_within};
+use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, points_agree_within};
 
 macro_rules! require_some {
@@ -1711,7 +1712,7 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         return Ok(());
     }
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-    let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+    let model_curves = crate::uniqueness::NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );

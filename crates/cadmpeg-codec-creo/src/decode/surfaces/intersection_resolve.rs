@@ -8,11 +8,12 @@ use crate::decode::analytic::edges::{
     nonperiodic_conic_parameter, periodic_conic_frame, PeriodicConicFrame,
 };
 use crate::decode::analytic::equations::{
-    circle_parameters, intersect_plane_with_circle, CarrierEquation, PlaneEquation,
+    circle_parameters, intersect_plane_with_circle, CarrierEquation,
 };
+use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
 
-use crate::decode::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 
 use super::intersection_candidates::Component;
 use super::intersections::carrier_intersection_components;
@@ -184,7 +185,8 @@ pub(in super::super) fn select_fc14_axis_coordinate_candidate(
 #[cfg(test)]
 mod tests {
     use super::{curve_contains_points, CarrierEquation, CurveGeometry, SolvedCurveGeometry};
-    use crate::decode::analytic::equations::{ConeEquation, PlaneEquation, SphereEquation};
+    use crate::decode::analytic::equations::{ConeEquation, SphereEquation};
+    use crate::plane::PlaneEquation;
     use cadmpeg_ir::math::{Point3, Vector3};
 
     fn cone_sphere_circle_carriers() -> (CarrierEquation, CarrierEquation) {

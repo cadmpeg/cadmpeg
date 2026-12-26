@@ -284,7 +284,7 @@ fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
                 NativeCurveEvidence {
                     model_curves: &curves,
                     curve_positions:
-                        &crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+                        &crate::uniqueness::NumberedIdentityPositions::new_with_prefixes(
                             curves.iter().map(|curve| curve.id.as_str()),
                             &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
                         ),

@@ -6,9 +6,10 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point2;
 
 use crate::decode::analytic::equations::{
-    CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
+    CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
 use crate::decode::analytic::planes::point_on_carrier;
+use crate::plane::PlaneEquation;
 
 #[test]
 fn numerical_ranges_meridian_circles_retain_two_small_intersections() {

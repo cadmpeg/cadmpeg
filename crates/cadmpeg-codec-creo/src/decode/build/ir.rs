@@ -27,7 +27,6 @@ use crate::container::ContainerScan;
 use super::super::expanded::attach_expanded_sections;
 use super::super::native::annotate;
 use super::super::surfaces::brep::BrepTransferDiagnostics;
-use super::super::uniqueness::UniqueById;
 use super::arenas::{emit_geometry_arenas, emit_reference_arenas};
 use super::coverage::collect_feature_coverage;
 use super::ir_features::{emit_model_features, finish_feature_transfers};
@@ -37,6 +36,7 @@ use super::passthrough::{emit_legacy_arenas, preserve_passthrough_sections};
 use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
+use crate::uniqueness::UniqueById;
 
 pub(in super::super) struct BuiltIr {
     pub(in super::super) ir: CadIr,
