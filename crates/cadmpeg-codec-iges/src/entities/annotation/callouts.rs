@@ -1,0 +1,1037 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Dimensions, labels, and symbols: their semantic dimensions, their leaders,
+//! and their lines.
+
+use super::frame::Space;
+use super::notes::{angle_option, integer_option, length_option, text_option, PendingNote, Source};
+use crate::directory::DirectoryEntry;
+use crate::ids::Stem;
+use crate::loss::IgesLossCode;
+use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
+use cadmpeg_ir::codec_name;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::pmi::display::NumberFormat;
+use cadmpeg_ir::pmi::{
+    DimensionDisplay, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
+    PmiValue, Presentation, PresentationForm,
+};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How far, relative to its size, a drawn measure can lie from the value of a
+/// dimension beyond the rounding of the written number.
+const EPS_DRAWN_MEASURE_RELATIVE: f64 = 1.0e-9;
+
+/// The components of a dimension, flag note, label, or symbol, by Directory
+/// sequence.
+#[derive(Debug, Default)]
+pub(super) struct Parts {
+    pub(super) note: Option<u32>,
+    leaders: Vec<u32>,
+    witnesses: Vec<u32>,
+    /// The curves that the annotation draws besides its leaders and witness
+    /// lines.
+    strokes: Vec<u32>,
+    /// The index of the x coordinate of the arc centre or angle vertex.
+    centre: Option<usize>,
+}
+
+impl Parts {
+    /// The components that `record`, the Parameter Data of `entry`, names, or
+    /// `None` for an entity of no such type and form.
+    pub(super) fn of(entry: &DirectoryEntry, record: &ParameterRecord) -> Option<Self> {
+        super::classify(entry.entity_type, entry.form)?;
+        let one = |index: usize| {
+            record
+                .integer(index)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|sequence| *sequence != 0)
+        };
+        let some = |indexes: &[usize]| {
+            indexes
+                .iter()
+                .filter_map(|index| one(*index))
+                .collect::<Vec<_>>()
+        };
+        let list = |count_index: usize| {
+            (0..record.count(count_index).unwrap_or_default())
+                .filter_map(|offset| one(count_index + 1 + offset))
+                .collect::<Vec<_>>()
+        };
+        Some(match (entry.entity_type, entry.form) {
+            (202, _) => Self {
+                note: one(1),
+                leaders: some(&[7, 8]),
+                witnesses: some(&[2, 3]),
+                centre: Some(4),
+                ..Self::default()
+            },
+            (204, _) => Self {
+                note: one(1),
+                leaders: some(&[4, 5]),
+                witnesses: some(&[6, 7]),
+                strokes: some(&[2, 3]),
+                ..Self::default()
+            },
+            (206, _) => Self {
+                note: one(1),
+                leaders: some(&[2, 3]),
+                centre: Some(4),
+                ..Self::default()
+            },
+            (208, _) => Self {
+                note: one(5),
+                leaders: list(6),
+                ..Self::default()
+            },
+            (210, _) => Self {
+                note: one(1),
+                leaders: list(2),
+                ..Self::default()
+            },
+            (216, _) => Self {
+                note: one(1),
+                leaders: some(&[2, 3]),
+                witnesses: some(&[4, 5]),
+                ..Self::default()
+            },
+            // Form 0 names one component, a witness line or a leader. Each
+            // kind is read by its own type.
+            (218, 0) => Self {
+                note: one(1),
+                leaders: some(&[2]),
+                witnesses: some(&[2]),
+                ..Self::default()
+            },
+            (218, _) => Self {
+                note: one(1),
+                leaders: some(&[3]),
+                witnesses: some(&[2]),
+                ..Self::default()
+            },
+            (220, _) => Self {
+                note: one(1),
+                leaders: some(&[2]),
+                strokes: some(&[3]),
+                ..Self::default()
+            },
+            (222, form) => Self {
+                note: one(1),
+                leaders: some(if form == 1 { &[2, 5] } else { &[2] }),
+                centre: Some(3),
+                ..Self::default()
+            },
+            (228, _) => {
+                let geometry = record.count(2).unwrap_or_default();
+                Self {
+                    note: one(1),
+                    leaders: list(3 + geometry),
+                    strokes: list(2),
+                    ..Self::default()
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// The note, the leaders, and the witness lines, each once.
+    pub(super) fn annotations(&self) -> BTreeSet<u32> {
+        self.note
+            .iter()
+            .chain(&self.leaders)
+            .chain(&self.witnesses)
+            .copied()
+            .collect()
+    }
+
+    /// The curves that the annotation draws besides its leaders and witness
+    /// lines.
+    pub(super) fn strokes(&self) -> &[u32] {
+        &self.strokes
+    }
+
+    /// The component that gives the definition space of them all: components
+    /// of one dimension name one matrix.
+    pub(super) fn first(&self) -> Option<u32> {
+        self.note
+            .or_else(|| self.leaders.first().copied())
+            .or_else(|| self.strokes.first().copied())
+    }
+}
+
+/// The kind of the semantic dimension that the entity `entry` states, or
+/// `None` where it states none.
+pub(super) fn dimension_kind(entry: &DirectoryEntry) -> Option<PmiDimensionKind> {
+    Some(match (entry.entity_type, entry.form) {
+        (202, _) => PmiDimensionKind::Angular,
+        (204, _) => PmiDimensionKind::CurveLength { path: Vec::new() },
+        (206, _) | (216, 1) => PmiDimensionKind::Diameter,
+        (216, 0) => PmiDimensionKind::Linear,
+        (216, 2) | (222, _) => PmiDimensionKind::Radius,
+        (218, _) => PmiDimensionKind::Ordinate,
+        _ => return None,
+    })
+}
+
+/// The annotation id of the entity of Directory sequence `sequence`.
+fn annotation_id(sequence: u32) -> PmiId {
+    crate::ids::pmi(&Stem::directory(sequence))
+}
+
+/// The ids of the semantic dimensions among `owners`.
+pub(super) fn semantics<'a>(owners: impl Iterator<Item = &'a DirectoryEntry>) -> Vec<PmiId> {
+    owners
+        .filter(|owner| dimension_kind(owner).is_some())
+        .map(|owner| annotation_id(owner.sequence))
+        .collect()
+}
+
+/// Points in one plane of constant depth, in file units.
+struct Path {
+    depth: f64,
+    points: Vec<[f64; 2]>,
+}
+
+fn pair(record: &ParameterRecord, index: usize) -> Option<[f64; 2]> {
+    Some([record.number(index)?, record.number(index + 1)?])
+}
+
+/// The path of the Type 214 leader `record`, from its arrowhead.
+fn leader_path(record: &ParameterRecord) -> Option<Path> {
+    let tails = record.count(1)?;
+    Some(Path {
+        depth: record.number(4)?,
+        points: (0..=tails)
+            .map(|index| pair(record, 5 + 2 * index))
+            .collect::<Option<_>>()?,
+    })
+}
+
+/// The points of the Type 106 record `record` of planar points; those of a
+/// Form 40 witness line start at the geometry that it extends.
+fn witness_path(record: &ParameterRecord) -> Option<Path> {
+    let count = record.count(2)?;
+    Some(Path {
+        depth: record.number(3)?,
+        points: (0..count)
+            .map(|index| pair(record, 4 + 2 * index))
+            .collect::<Option<_>>()?,
+    })
+}
+
+/// The depth and the line segments of nonzero length that the Type 106
+/// centerline, section lines, or witness line `record` of form `form` shows,
+/// in file units. Each point pair is one segment. The first point of a witness
+/// line is the point that it extends from, and no line starts there.
+pub(super) fn display_segments(
+    form: i64,
+    record: &ParameterRecord,
+) -> Option<(f64, Vec<[[f64; 2]; 2]>)> {
+    let path = witness_path(record)?;
+    let segments = path
+        .points
+        .get(usize::from(form == 40)..)?
+        .chunks_exact(2)
+        .filter_map(|pair| match *pair {
+            [start, end] if start != end => Some([start, end]),
+            _ => None,
+        })
+        .collect();
+    Some((path.depth, segments))
+}
+
+/// The paths of the components `sequences` of type `entity_type`.
+fn paths(
+    source: &Source<'_>,
+    sequences: &[u32],
+    entity_type: i64,
+    read: fn(&ParameterRecord) -> Option<Path>,
+) -> Vec<Path> {
+    sequences
+        .iter()
+        .filter(|&sequence| {
+            source
+                .entries
+                .get(sequence)
+                .is_some_and(|entry| entry.entity_type == entity_type)
+        })
+        .filter_map(|sequence| read(source.records.get(sequence)?))
+        .collect()
+}
+
+/// Puts the leader presentation of the decoded Type 214 leader `entry` in
+/// `space` into `pending`, and returns whether it did.
+pub(super) fn leader(
+    entry: &DirectoryEntry,
+    record: &ParameterRecord,
+    space: &Space,
+    semantics: Vec<PmiId>,
+    visible: bool,
+    pending: &mut Vec<PendingNote>,
+    losses: &mut Vec<LossNote>,
+) -> bool {
+    let (Some(frame), Some(factor)) = (&space.frame, space.factor) else {
+        return false;
+    };
+    let read = leader_path(record).and_then(|path| {
+        let points = path
+            .points
+            .iter()
+            .map(|point| frame.point(point.map(|value| value * factor)))
+            .collect::<Option<Vec<_>>>()?;
+        let depth = path.depth * factor;
+        Some((
+            points,
+            frame.placement(depth).filter(|_| depth.is_finite())?,
+        ))
+    });
+    let Some((path, placement)) = read else {
+        crate::entities::push_attributed_loss(
+            losses,
+            entry,
+            IgesLossCode::AnnotationGeometryNotStated,
+            format_args!("the leader is not stated: its points are not finite in millimetres"),
+        );
+        return false;
+    };
+    let mut presentation = Presentation::new(None, Some(placement), semantics);
+    presentation.form = Some(PresentationForm::Leader { path });
+    let mut annotation = PmiAnnotation::new(
+        annotation_id(entry.sequence),
+        Vec::new(),
+        PmiDefinition::Presentation(presentation),
+    );
+    annotation.visible = Some(visible);
+    annotation.native_options.insert(
+        codec_name!("iges:arrowhead_form"),
+        integer_option(entry.form),
+    );
+    for (name, index) in [
+        (codec_name!("iges:arrowhead_height"), 2),
+        (codec_name!("iges:arrowhead_width"), 3),
+    ] {
+        if let Some(size) = record
+            .number(index)
+            .and_then(|value| length_option(value * factor))
+        {
+            annotation.native_options.insert(name, size);
+        }
+    }
+    pending.push(PendingNote::new(entry, annotation, "the leader".to_owned()));
+    true
+}
+
+/// The geometry that a decoded Type 402 relation states a dimension measures.
+#[derive(Debug, Default)]
+pub(super) struct Measured {
+    entities: Vec<u32>,
+    options: NativeOptions,
+}
+
+/// The geometry that the decoded Type 402 Form 13 and Form 21 relations
+/// state, by the Directory sequence of the dimension.
+pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> {
+    let mut measured: BTreeMap<u32, Measured> = BTreeMap::new();
+    for entry in source.entries.values().filter(|entry| {
+        entry.entity_type == 402
+            && matches!(entry.form, 13 | 21)
+            && source.earlier.contains(&entry.sequence)
+    }) {
+        let Some(record) = source.records.get(&entry.sequence) else {
+            continue;
+        };
+        let pointer = |index: usize| {
+            record
+                .integer(index)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|sequence| *sequence != 0)
+        };
+        let (Some(dimension), Some(count)) = (pointer(3), record.count(2)) else {
+            continue;
+        };
+        let of = measured.entry(dimension).or_default();
+        let (first, stride) = if entry.form == 13 { (4, 1) } else { (6, 5) };
+        for index in 0..count {
+            if let Some(entity) = pointer(first + stride * index) {
+                if !of.entities.contains(&entity) {
+                    of.entities.push(entity);
+                }
+            }
+        }
+        if entry.form == 13 {
+            continue;
+        }
+        if let Some(orientation) = record.integer(4) {
+            of.options.insert(
+                codec_name!("iges:dimension_orientation"),
+                integer_option(orientation),
+            );
+        }
+        if let Some(angle) = record.number(5).and_then(angle_option) {
+            of.options
+                .insert(codec_name!("iges:dimension_orientation_angle"), angle);
+        }
+        let factor = source.global.length_factor_mm();
+        let points = (0..count)
+            .map(|index| {
+                let start = first + stride * index;
+                let coordinate =
+                    |offset: usize| Some(record.number_or(start + offset, 0.0)? * factor);
+                FinitePoint3::new(Point3::new(coordinate(2)?, coordinate(3)?, coordinate(4)?))
+                    .map(NativeOption::Point)
+            })
+            .collect::<Option<Vec<_>>>();
+        let locations = (0..count)
+            .map(|index| {
+                record
+                    .integer(first + stride * index + 1)
+                    .map(integer_option)
+            })
+            .collect::<Option<Vec<_>>>();
+        for (name, list) in [
+            (codec_name!("iges:measured_points"), points),
+            (codec_name!("iges:measured_locations"), locations),
+        ] {
+            if let Some(list) = list {
+                of.options.insert(name, NativeOption::List(list));
+            }
+        }
+    }
+    measured
+}
+
+/// A dimension, flag note, label, or symbol and where it lies.
+pub(super) struct Callout<'a> {
+    pub(super) entry: &'a DirectoryEntry,
+    pub(super) record: &'a ParameterRecord,
+    pub(super) parts: &'a Parts,
+    pub(super) source: &'a Source<'a>,
+    pub(super) space: &'a Space,
+    pub(super) measured: Option<&'a Measured>,
+}
+
+/// What the properties of a dimension state.
+#[derive(Debug, Default)]
+struct Properties {
+    name: Option<String>,
+    /// The Type 406 Form 28 unit flag of the primary dimension.
+    unit: Option<i64>,
+    /// The decimal places that the display shows.
+    decimals: Option<u8>,
+    /// The Type 406 Form 29 type and the upper and lower tolerances of the
+    /// primary dimension, in its unit.
+    tolerance: Option<(i64, f64, f64)>,
+    basic: bool,
+    options: NativeOptions,
+}
+
+/// The one number that a note states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Written {
+    value: f64,
+    /// The digits after the point.
+    decimals: i32,
+}
+
+/// What the text of a dimension's note states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NoteText {
+    /// Text with no digit.
+    NoNumber,
+    Number(Written),
+    /// Digits that do not read as one decimal number.
+    Unread,
+}
+
+/// Reads the one decimal number of `text`. A letter joined to the front of
+/// the number must be that of a radius, a diameter, or a sphere, and one
+/// joined to its end must not make it a count.
+fn read_number(text: &str) -> NoteText {
+    if !text.bytes().any(|byte| byte.is_ascii_digit()) {
+        return NoteText::NoNumber;
+    }
+    if text.contains(['/', '\'', '"', '+', ':', ',', '\u{b1}']) {
+        return NoteText::Unread;
+    }
+    let numeric = |character: char| character.is_ascii_digit() || character == '.';
+    let runs = text
+        .split(|character: char| !numeric(character))
+        .filter(|run| run.bytes().any(|byte| byte.is_ascii_digit()))
+        .collect::<Vec<_>>();
+    let [run] = runs[..] else {
+        return NoteText::Unread;
+    };
+    let Some((before, after)) = text.split_once(run) else {
+        return NoteText::Unread;
+    };
+    let joined = before
+        .rsplit(|character: char| !character.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    let prefix_read = ["", "R", "D", "DIA", "SR", "SD"]
+        .iter()
+        .any(|prefix| joined.eq_ignore_ascii_case(prefix));
+    let count = after.starts_with(['x', 'X']);
+    let sign = before.strip_suffix('-');
+    // A hyphen joined to a word is not a sign.
+    let hyphen = sign.is_some_and(|word| word.ends_with(|end: char| !end.is_whitespace()));
+    let decimals = run.split_once('.').map_or(0, |(_, digits)| digits.len());
+    match (run.parse::<f64>(), i32::try_from(decimals)) {
+        (Ok(value), Ok(decimals)) if prefix_read && !count && !hyphen => {
+            NoteText::Number(Written {
+                value: if sign.is_some() { -value } else { value },
+                decimals,
+            })
+        }
+        _ => NoteText::Unread,
+    }
+}
+
+fn distance(left: [f64; 2], right: [f64; 2]) -> f64 {
+    (left[0] - right[0]).hypot(left[1] - right[1])
+}
+
+/// The angle at `vertex` between the directions to `left` and `right`, no
+/// more than a half turn.
+fn angle_between(vertex: [f64; 2], left: [f64; 2], right: [f64; 2]) -> f64 {
+    let [ax, ay] = [left[0] - vertex[0], left[1] - vertex[1]];
+    let [bx, by] = [right[0] - vertex[0], right[1] - vertex[1]];
+    (ax * by - ay * bx).atan2(ax * bx + ay * by).abs()
+}
+
+impl Callout<'_> {
+    fn loss(
+        &self,
+        losses: &mut Vec<LossNote>,
+        code: IgesLossCode,
+        message: std::fmt::Arguments<'_>,
+    ) {
+        crate::entities::push_attributed_loss(losses, self.entry, code, message);
+    }
+
+    /// States the callout into `pending`, the semantic dimension where it is
+    /// one and what it draws, and returns whether its lines lie in its space.
+    pub(super) fn state(&self, pending: &mut Vec<PendingNote>, losses: &mut Vec<LossNote>) -> bool {
+        let properties = self.properties(losses);
+        let kind = dimension_kind(self.entry);
+        let semantics = match kind {
+            Some(kind) => {
+                pending.push(self.dimension(kind, &properties, losses));
+                vec![annotation_id(self.entry.sequence)]
+            }
+            None => Vec::new(),
+        };
+        self.display(semantics, &properties, pending, losses)
+    }
+
+    fn properties(&self, losses: &mut Vec<LossNote>) -> Properties {
+        let mut read = Properties::default();
+        let groups = match self
+            .source
+            .trailing_pointer_analysis
+            .get(&self.entry.sequence)
+        {
+            Some(TrailingPointerAnalysis::Unambiguous(groups)) => groups,
+            None
+            | Some(
+                TrailingPointerAnalysis::Macro
+                | TrailingPointerAnalysis::Ambiguous { candidates: 0, .. },
+            ) => return read,
+            Some(_) => {
+                self.loss(
+                    losses,
+                    IgesLossCode::DimensionPropertyNotStated,
+                    format_args!(
+                        "the property pointers of the annotation do not read, so its properties \
+                         are not stated"
+                    ),
+                );
+                return read;
+            }
+        };
+        for sequence in groups.properties() {
+            let (Some(property), Some(record)) = (
+                self.source.entries.get(sequence),
+                self.source.records.get(sequence),
+            ) else {
+                continue;
+            };
+            if property.entity_type != 406 || !matches!(property.form, 15 | 28..=31) {
+                continue;
+            }
+            if property.form == 15 {
+                if let Some(name) = record.string(2).filter(|name| !name.is_empty()) {
+                    read.name
+                        .get_or_insert_with(|| String::from_utf8_lossy(name).into_owned());
+                }
+                continue;
+            }
+            // The structure pass checks the fields of Forms 28 through 31.
+            if !self.source.earlier.contains(sequence) {
+                self.loss(
+                    losses,
+                    IgesLossCode::DimensionPropertyNotStated,
+                    format_args!(
+                        "the dimension's property D{sequence} (Type 406 Form {}) is not decoded",
+                        property.form
+                    ),
+                );
+                continue;
+            }
+            match property.form {
+                28 if record.integer(2) == Some(0) => {
+                    read.unit = record.integer(3);
+                    if record.integer(6) == Some(0) {
+                        read.decimals = record
+                            .integer(7)
+                            .and_then(|places| u8::try_from(places).ok());
+                    }
+                    if let Some(text) = record.string(5).and_then(text_option) {
+                        read.options.insert(codec_name!("iges:unit_text"), text);
+                    }
+                }
+                29 if record.integer(2) == Some(0) => {
+                    read.tolerance = record
+                        .integer(3)
+                        .zip(record.number(5))
+                        .zip(record.number(6))
+                        .map(|((format, upper), lower)| (format, upper, lower));
+                    if let Some(format) = record.integer(3) {
+                        read.options
+                            .insert(codec_name!("iges:tolerance_format"), integer_option(format));
+                    }
+                    if let Some(position) = record.integer(4) {
+                        read.options.insert(
+                            codec_name!("iges:tolerance_position"),
+                            integer_option(position),
+                        );
+                    }
+                }
+                30 => {
+                    let mut put = |name: CodecName, option: Option<NativeOption>| {
+                        if let Some(option) = option {
+                            read.options.insert(name, option);
+                        }
+                    };
+                    let flag = |index: usize| record.integer(index).map(integer_option);
+                    put(codec_name!("iges:dimension_display_type"), flag(2));
+                    put(codec_name!("iges:label_position"), flag(3));
+                    put(
+                        codec_name!("iges:label_text"),
+                        record.string(5).and_then(text_option),
+                    );
+                    put(
+                        codec_name!("iges:witness_line_angle"),
+                        record.number(7).and_then(angle_option),
+                    );
+                    put(codec_name!("iges:text_alignment"), flag(8));
+                    put(codec_name!("iges:text_level"), flag(9));
+                    put(codec_name!("iges:text_position"), flag(10));
+                    put(codec_name!("iges:arrowhead_orientation"), flag(11));
+                    put(
+                        codec_name!("iges:initial_value"),
+                        record
+                            .number(12)
+                            .and_then(FiniteReal::new)
+                            .map(|value| NativeOption::Real(Dimension::Literal(value))),
+                    );
+                }
+                31 => read.basic = true,
+                _ => self.loss(
+                    losses,
+                    IgesLossCode::DimensionPropertyNotStated,
+                    format_args!(
+                        "the dimension's property D{sequence} (Type 406 Form {}) describes its \
+                         secondary value, which is not stated",
+                        property.form
+                    ),
+                ),
+            }
+        }
+        read
+    }
+
+    /// The canonical value of one written unit of the dimension, or `None`
+    /// for a unit flag that names no one decimal unit.
+    fn unit(&self, quantity: PmiQuantity, flag: Option<i64>) -> Option<f64> {
+        if quantity == PmiQuantity::Angle {
+            return match flag {
+                None | Some(100) => Some(std::f64::consts::PI / 180.0),
+                Some(103) => Some(1.0),
+                Some(104) => Some(std::f64::consts::PI / 200.0),
+                Some(_) => None,
+            };
+        }
+        match flag {
+            // Flag 3 defers to the unit name of the Global Section.
+            None | Some(0 | 3) => Some(self.source.global.unit_mm()),
+            Some(flag) => crate::global::drawing_unit_factor_mm(flag, b""),
+        }
+    }
+
+    /// The measures of `quantity` that the lines of the dimension draw in
+    /// model space, in canonical units.
+    fn drawn(&self, kind: &PmiDimensionKind) -> Vec<f64> {
+        let (Some(factor), Some(frame)) = (self.space.factor, &self.space.frame) else {
+            return Vec::new();
+        };
+        if frame.on_sheet() {
+            return Vec::new();
+        }
+        let first_points = |paths: Vec<Path>| {
+            paths
+                .iter()
+                .filter_map(|path| path.points.first().copied())
+                .collect::<Vec<_>>()
+        };
+        let tips = first_points(self.leader_paths());
+        let feet = first_points(self.witness_paths());
+        let centre = self.parts.centre.and_then(|index| pair(self.record, index));
+        let mut lengths = Vec::new();
+        match kind {
+            PmiDimensionKind::Angular => {
+                return centre
+                    .map(|vertex| {
+                        [tips, feet]
+                            .iter()
+                            .filter_map(|ends| match ends[..] {
+                                [left, right] => Some(angle_between(vertex, left, right)),
+                                _ => None,
+                            })
+                            .flat_map(|angle| [angle, std::f64::consts::TAU - angle])
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            }
+            PmiDimensionKind::Linear | PmiDimensionKind::Diameter | PmiDimensionKind::Radius => {
+                // Two arrowheads of a Type 222 dimension do not span it.
+                if self.entry.entity_type != 222 {
+                    for ends in [&tips, &feet] {
+                        if let [left, right] = ends[..] {
+                            lengths.push(distance(left, right));
+                        }
+                    }
+                }
+                if let Some(centre) = centre {
+                    let spans = if *kind == PmiDimensionKind::Diameter {
+                        2.0
+                    } else {
+                        1.0
+                    };
+                    lengths.extend(tips.iter().map(|tip| spans * distance(*tip, centre)));
+                }
+            }
+            _ => {}
+        }
+        lengths.iter().map(|length| length * factor).collect()
+    }
+
+    fn leader_paths(&self) -> Vec<Path> {
+        paths(self.source, &self.parts.leaders, 214, leader_path)
+    }
+
+    fn witness_paths(&self) -> Vec<Path> {
+        paths(self.source, &self.parts.witnesses, 106, witness_path)
+    }
+
+    fn dimension(
+        &self,
+        kind: PmiDimensionKind,
+        properties: &Properties,
+        losses: &mut Vec<LossNote>,
+    ) -> PendingNote {
+        let quantity = kind.quantity().unwrap_or(PmiQuantity::Length);
+        let unit = self.unit(quantity, properties.unit);
+        let text = self
+            .parts
+            .note
+            .and_then(|note| self.source.records.get(&note))
+            .map(|note| super::notes::ascii_strings(note).join("\n"))
+            .unwrap_or_default();
+        let nominal = match (read_number(&text), unit) {
+            (NoteText::NoNumber, _) => None,
+            (NoteText::Number(written), Some(unit)) => {
+                self.nominal(written, unit, quantity, &kind, losses)
+            }
+            (NoteText::Number(_) | NoteText::Unread, _) => {
+                self.loss(
+                    losses,
+                    IgesLossCode::DimensionValueNotStated,
+                    format_args!(
+                        "the dimension states no value: its note does not state one decimal \
+                         number in one unit"
+                    ),
+                );
+                None
+            }
+        };
+        let mut dimension = PmiDimension::new(kind);
+        dimension.nominal = nominal.map(Dimension::Literal);
+        dimension.tolerance = self.tolerance(properties, unit, losses);
+        let mut annotation = PmiAnnotation::new(
+            annotation_id(self.entry.sequence),
+            Vec::new(),
+            PmiDefinition::Dimension(dimension),
+        );
+        annotation.name.clone_from(&properties.name);
+        annotation.visible = Some(self.entry.status.is_visible());
+        if let Some(measured) = self.measured {
+            annotation.native_options.clone_from(&measured.options);
+        }
+        let mut stated = PendingNote::new(self.entry, annotation, "the dimension".to_owned());
+        if let Some(measured) = self.measured {
+            stated.measured.clone_from(&measured.entities);
+        }
+        stated
+    }
+
+    /// The value of the number `written` in units of `unit`. It is what the
+    /// dimension measures where the drawn lines measure it within the
+    /// rounding of the number, and an assumption elsewhere.
+    fn nominal(
+        &self,
+        written: Written,
+        unit: f64,
+        quantity: PmiQuantity,
+        kind: &PmiDimensionKind,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<PmiValue> {
+        let value = written.value * unit;
+        let nominal = PmiValue::new(value, quantity);
+        if nominal.is_none() {
+            self.loss(
+                losses,
+                IgesLossCode::DimensionValueNotStated,
+                format_args!("the dimension states no value: its number is not finite"),
+            );
+            return None;
+        }
+        let rounding = 0.5 * 10.0_f64.powi(-written.decimals) * unit;
+        let tolerance = rounding + EPS_DRAWN_MEASURE_RELATIVE * value.abs();
+        let drawn = self
+            .drawn(kind)
+            .iter()
+            .any(|measure| (measure - value.abs()).abs() <= tolerance);
+        if !drawn {
+            self.loss(
+                losses,
+                IgesLossCode::DimensionValueAssumed,
+                format_args!(
+                    "the value of the dimension is read from the number of its note, {}, which \
+                     its lines do not confirm",
+                    written.value
+                ),
+            );
+        }
+        nominal
+    }
+
+    /// The tolerance that the Type 406 Form 29 and Form 31 properties state,
+    /// in canonical units of the written unit `unit`.
+    fn tolerance(
+        &self,
+        properties: &Properties,
+        unit: Option<f64>,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<Tolerance> {
+        if properties.basic {
+            return Some(Tolerance::Basic);
+        }
+        let (format, upper, lower) = properties.tolerance?;
+        // Format 1 is the bilateral one, whose one value is `UTOL`.
+        let (lower, upper) = if format == 1 {
+            (-upper.abs(), upper.abs())
+        } else {
+            (lower, upper)
+        };
+        let deviations = unit
+            .filter(|_| lower <= upper)
+            .and_then(|unit| {
+                Some(Deviations {
+                    lower: FiniteReal::new(lower * unit)?,
+                    upper: FiniteReal::new(upper * unit)?,
+                })
+            })
+            .map(Tolerance::Deviations);
+        if deviations.is_none() {
+            self.loss(
+                losses,
+                IgesLossCode::DimensionPropertyNotStated,
+                format_args!(
+                    "the dimension's tolerance is not stated: its deviations {lower} and {upper} \
+                     do not read in its unit"
+                ),
+            );
+        }
+        deviations
+    }
+
+    /// States what the callout draws besides its note and leaders, and
+    /// returns whether all of it lies in its space.
+    fn display(
+        &self,
+        semantics: Vec<PmiId>,
+        properties: &Properties,
+        pending: &mut Vec<PendingNote>,
+        losses: &mut Vec<LossNote>,
+    ) -> bool {
+        let space = self.space.frame.as_ref().zip(self.space.factor);
+        // A flag note and a label draw their note and leaders alone.
+        if matches!(self.entry.entity_type, 208 | 210) {
+            return space.is_some();
+        }
+        let Some((frame, factor)) = space else {
+            self.loss(
+                losses,
+                IgesLossCode::AnnotationGeometryNotStated,
+                format_args!("the lines of the annotation are not stated: no space places them"),
+            );
+            return false;
+        };
+        let leaders = self.leader_paths();
+        let witnesses = self.witness_paths();
+        let scale = |point: [f64; 2]| point.map(|value| value * factor);
+        let depth = leaders
+            .iter()
+            .chain(&witnesses)
+            .map(|path| path.depth * factor)
+            .next()
+            .unwrap_or(0.0);
+        let first = |path: &Path| {
+            path.points
+                .first()
+                .and_then(|point| frame.point(scale(*point)))
+        };
+        let form = match self.entry.entity_type {
+            220 => PresentationForm::Balloon {
+                tip: leaders.first().and_then(first),
+            },
+            228 => PresentationForm::Symbol,
+            _ => PresentationForm::Dimension(DimensionDisplay {
+                number_format: properties.decimals.map(|decimals| NumberFormat {
+                    prefix: None,
+                    suffix: None,
+                    decimals: Some(decimals),
+                    trim_zeros: None,
+                    round_to: None,
+                    unit_shown: None,
+                }),
+                negated: None,
+                line_directions: None,
+                anchors: witnesses.iter().filter_map(first).collect(),
+                line_at: leaders.first().and_then(first),
+            }),
+        };
+        let placement = frame.placement(depth).filter(|_| depth.is_finite());
+        if placement.is_none() {
+            self.loss(
+                losses,
+                IgesLossCode::AnnotationGeometryNotStated,
+                format_args!("the lines of the annotation lie in no finite plane"),
+            );
+            return false;
+        }
+        let mut presentation = Presentation::new(None, placement, semantics);
+        presentation.form = Some(form);
+        let mut annotation = PmiAnnotation::new(
+            crate::ids::pmi(&Stem::directory(self.entry.sequence).slot(0_u32)),
+            Vec::new(),
+            PmiDefinition::Presentation(presentation),
+        );
+        annotation.name.clone_from(&properties.name);
+        annotation.visible = Some(self.entry.status.is_visible());
+        annotation.native_options.clone_from(&properties.options);
+        let point = |point: [f64; 2]| {
+            let [x, y] = frame.point(scale(point))?.get();
+            FinitePoint3::new(Point3::new(x, y, 0.0)).map(NativeOption::Point)
+        };
+        let lines = witnesses
+            .iter()
+            .map(|path| {
+                path.points
+                    .iter()
+                    .map(|at| point(*at))
+                    .collect::<Option<Vec<_>>>()
+                    .map(NativeOption::List)
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
+            annotation
+                .native_options
+                .insert(codec_name!("iges:witness_lines"), NativeOption::List(lines));
+        }
+        if let Some(centre) = self
+            .parts
+            .centre
+            .and_then(|index| pair(self.record, index))
+            .and_then(point)
+        {
+            annotation
+                .native_options
+                .insert(codec_name!("iges:arc_center"), centre);
+        }
+        if self.entry.entity_type == 202 {
+            if let Some(radius) = self
+                .record
+                .number(6)
+                .and_then(|radius| length_option(radius * factor))
+            {
+                annotation
+                    .native_options
+                    .insert(codec_name!("iges:leader_arc_radius"), radius);
+            }
+        }
+        if self.entry.entity_type == 228 {
+            annotation.native_options.insert(
+                codec_name!("iges:symbol_form"),
+                integer_option(self.entry.form),
+            );
+        }
+        let mut drawn = PendingNote::new(
+            self.entry,
+            annotation,
+            "the display of the annotation".to_owned(),
+        );
+        // Presentation strokes lie in model space, so those of a sheet
+        // cannot be named.
+        let on_sheet = frame.on_sheet();
+        if on_sheet && !self.parts.strokes.is_empty() {
+            self.loss(
+                losses,
+                IgesLossCode::AnnotationGeometryNotStated,
+                format_args!(
+                    "the {} curve(s) that the annotation draws lie on a sheet and are not part \
+                     of its presentation",
+                    self.parts.strokes.len()
+                ),
+            );
+        }
+        if !on_sheet {
+            drawn.strokes.clone_from(&self.parts.strokes);
+            drawn.witnesses = self
+                .parts
+                .witnesses
+                .iter()
+                .copied()
+                .filter(|sequence| {
+                    self.source
+                        .entries
+                        .get(sequence)
+                        .is_some_and(|entry| entry.entity_type == 106)
+                })
+                .collect();
+        }
+        pending.push(drawn);
+        !on_sheet || self.parts.strokes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests;

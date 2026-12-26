@@ -42,6 +42,19 @@
           "kind": "namespaced",
           "value": {
             "code": "arena.omitted",
+            "kind": "pmi_omitted",
+            "namespace": "export"
+          }
+        },
+        "count": 4,
+        "message": "the iges write does not represent model arena `pmi`: 4 record(s) omitted",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "arena.omitted",
             "kind": "attributes_not_transferred",
             "namespace": "export"
           }

@@ -3,7 +3,6 @@
 
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::entry_transform;
-use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::{DirectoryEntry, UseFlag};
@@ -87,7 +86,9 @@ pub(crate) fn expected_interpretation(form: i64) -> Option<i64> {
     }
 }
 
-fn presentation_form(form: i64) -> bool {
+/// Whether a Type 106 entity of `form` is a centerline, section lines, or a
+/// witness line, which the annotation pass states.
+pub(crate) fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
@@ -435,15 +436,7 @@ pub(super) fn project(
             continue;
         };
         if presentation_form(entry.form) {
-            push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::DisplayDataNotProjected,
-                format_args!(
-                    "IGES entity type {} form {} display data was not projected: copious presentation tuples have no neutral display carrier",
-                    entry.entity_type, entry.form
-                ),
-            );
+            decoded.insert(entry.sequence);
             continue;
         }
         if projects_as_points {

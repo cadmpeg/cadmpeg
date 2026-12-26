@@ -149,7 +149,7 @@ pub(super) fn owned_test_file_with_display(
     owned_test_file_with_attributes(entities, colors, line_fonts, &[], &[])
 }
 
-pub(super) fn owned_test_file_with_levels(
+pub(crate) fn owned_test_file_with_levels(
     entities: &[OwnedTestEntity],
     levels: &[(u32, i64)],
 ) -> Vec<u8> {
