@@ -11,11 +11,11 @@ use cadmpeg_ir::tessellation::{ShadedVertex, Strip};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{read_f32, read_u32};
-use crate::extents::MM_PER_M;
 use crate::layout::{
     display_cache_face_header as face_hdr, display_cache_info_header as info_hdr,
     display_cache_level_header as level_hdr, display_cache_mesh_header as mesh_hdr,
 };
+use crate::MM_PER_M;
 
 const FACE_HDR_TAG: u32 = 0x46;
 const RECORD_END: u8 = 0xED;
@@ -399,7 +399,9 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
                 .scale(side)
                 .unit()
         };
-        vertices[index].normal = (index.saturating_sub(2)..=index)
+        vertices[index].normal = (0..=2)
+            .rev()
+            .filter_map(|back| index.checked_sub(back))
             .chain(0..vertices.len())
             .find_map(normal)?;
     }

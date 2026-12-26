@@ -29,7 +29,7 @@ use super::{
 };
 use crate::extents::ScalarSlot::{self, Double, JDim};
 use crate::extents::{
-    is, named, named_of_class, nonnegative_length, positive_length, slot, FeatureSlots, MM_PER_M,
+    is, named, named_of_class, nonnegative_length, positive_length, slot, FeatureSlots,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{
@@ -38,6 +38,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::MM_PER_M;
 
 const FUNCTION: &str = "JMMultiFlangeFunction";
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";

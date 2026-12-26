@@ -42,9 +42,9 @@ use cadmpeg_parasolid::xt::project::{
     classify_body_kinds, ends_along_curve, snap_pcurve_use_range, traverses_closed_curve_once,
 };
 
-use crate::extents::MM_PER_M;
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
+use crate::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 

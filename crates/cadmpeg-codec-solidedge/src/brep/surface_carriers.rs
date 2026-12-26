@@ -2,9 +2,9 @@
 //! Construction surface carriers and their dependency boundary.
 
 use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
-use crate::extents::MM_PER_M;
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
+use crate::MM_PER_M;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};

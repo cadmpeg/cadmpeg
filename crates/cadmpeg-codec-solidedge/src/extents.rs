@@ -48,6 +48,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::MM_PER_M;
 
 use ScalarSlot::{Double, JDim, Measure};
 
@@ -85,7 +86,6 @@ const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_ON_AXIS: f64 = 1e-9;
 const EPS_FULL_TURN: f64 = 1e-9;
-pub(crate) const MM_PER_M: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const DRAFT_HEADER_TAG: u32 = 0x3;
 const DRAFT_TREATMENT_CODE: f64 = 173.0;
 const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;

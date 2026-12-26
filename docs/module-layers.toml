@@ -171,7 +171,6 @@ face_names = ["features"]
 features = ["assembly", "body_targets", "construction_features", "coord_system", "draft_move", "dressup", "extents", "helix", "lofts", "patterns", "reference_planes", "scale", "sheet_metal", "sketches", "spatial_sketch", "stored_body", "sweeps", "thread"]
 geometry = ["intersection"]
 patterns = ["assembly"]
-proxy = ["extents"]
 sketches = ["assembly", "construction_features", "coord_system", "extents", "reference_planes", "variables"]
 
 [cadmpeg-codec-step.backward]

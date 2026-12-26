@@ -98,6 +98,9 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The file stores lengths in metres; the neutral model holds millimetres.
+pub(crate) const MM_PER_M: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
+
 /// The rows from `start` that the `u32` at `count_at` counts, each `stride`
 /// bytes long, and the offset after them.
 pub(crate) fn counted_rows(

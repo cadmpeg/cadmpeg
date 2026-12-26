@@ -2,7 +2,7 @@
 //! Construction surface operations.
 
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{extrusion, finite_depth, named, profile_side, slot, FeatureSlots, MM_PER_M};
+use crate::extents::{extrusion, finite_depth, named, profile_side, slot, FeatureSlots};
 use crate::features::{apply, construction_function, feature_id, Kind, Listed};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
@@ -12,6 +12,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
+use crate::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;

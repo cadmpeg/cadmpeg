@@ -53,7 +53,6 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
 use crate::container::DocStreams;
-use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
     link_stream_header, occurrence_structure_entry, occurrence_structure_header,
@@ -61,6 +60,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, ClusterMapError, TypeTable};
+use crate::MM_PER_M;
 
 mod relations;
 

@@ -32,7 +32,6 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
-use crate::extents::MM_PER_M;
 use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
@@ -42,6 +41,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::MM_PER_M;
 
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;

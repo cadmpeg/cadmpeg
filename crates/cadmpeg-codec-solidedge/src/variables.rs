@@ -29,7 +29,6 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::extents::MM_PER_M;
 use crate::features::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
@@ -38,6 +37,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];

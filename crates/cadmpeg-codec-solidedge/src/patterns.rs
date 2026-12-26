@@ -42,7 +42,6 @@ use crate::extents::positive_depth;
 use crate::extents::real_at;
 use crate::extents::slot;
 use crate::extents::MARK_REF;
-use crate::extents::MM_PER_M;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
 use crate::features::apply;
@@ -64,6 +63,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
+use crate::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";

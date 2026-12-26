@@ -3,7 +3,6 @@
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::extents::DIMENSION_CLASS;
-use crate::extents::MM_PER_M;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
     sheet_long_name_prefix as long_name, sheet_name_header as name, sheet_name_locator as locator,
@@ -13,6 +12,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
+use crate::MM_PER_M;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{

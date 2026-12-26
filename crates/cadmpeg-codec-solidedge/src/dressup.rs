@@ -38,8 +38,7 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
     is, named, named_of_class, positive_length, real_at, simple_limit, slot, FeatureSlots,
-    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
-    SIDE_BOTH,
+    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{
@@ -54,6 +53,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
+use crate::MM_PER_M;
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).

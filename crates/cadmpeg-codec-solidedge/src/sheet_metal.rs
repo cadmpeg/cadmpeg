@@ -27,14 +27,15 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    entity_pick_filter, is, nonnegative_length, positive_length, slot, FeatureSlots, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG,
+    entity_pick_filter, is, nonnegative_length, positive_length, slot, FeatureSlots, SIDE_AGAINST,
+    SIDE_ALONG,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{tab_profiles, BASE_TAB_FUNCTION, INSERT_BEND_FUNCTION, TAB_FUNCTION};
+use crate::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};

@@ -2,8 +2,8 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
+    SIDE_ALONG,
 };
 use crate::features::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
 use crate::layout::{
@@ -13,6 +13,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
+use crate::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
