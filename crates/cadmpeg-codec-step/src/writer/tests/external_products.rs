@@ -109,7 +109,7 @@ fn an_external_part_keeps_its_file_and_its_placements() {
         },
         ExternalDocument {
             version: NonBlankString::new("7"),
-            ..ExternalDocument::path("C:\\parts\\Gehäuse's.prt")
+            ..ExternalDocument::path("C:\\parts\\é's part.prt")
         },
         ExternalDocument::path("https://example.invalid/parts/child.stp"),
     ];
