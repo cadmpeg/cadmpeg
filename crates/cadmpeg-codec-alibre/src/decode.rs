@@ -17,18 +17,22 @@ use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 
 use crate::autograph::Autograph;
 use crate::container::{
-    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, PARAMETER_STREAM, SAB_STREAM, STEP_STREAM,
+    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, HOLE_STREAM, LIGHT_CONFIGURATION_STREAM,
+    PARAMETER_STREAM, PROPERTIES_STREAM, SAB_STREAM, STEP_STREAM, VERSION_STREAM,
 };
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
 use crate::parameter_stream::is_carried;
+use crate::presentation::Settings;
+use crate::properties::StepDocumentProperties;
 
 /// Millimetres per ASM model-space length unit: the shared binary reader
 /// reads every length in centimetres, and an Alibre header states that unit
@@ -123,8 +127,8 @@ pub(crate) fn decode_part_with_facts<'a>(
     );
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
-    let history =
-        match crate::part21::parse(ctx, step.window()).and_then(|part| {
+    let parsed_part = match crate::part21::parse(ctx, step.window()) {
+        Ok(part) => {
             if let Some(message) = part.unread.message() {
                 losses.push(AlibreLossCode::HistoryRecordUnread.note(message));
             }
@@ -132,8 +136,18 @@ pub(crate) fn decode_part_with_facts<'a>(
             if facts.wants_elements {
                 facts.elements.datums = crate::assembly::datums(&part);
             }
-            crate::history::read(&part)
-        }) {
+            Some(part)
+        }
+        Err(CodecError::Malformed(reason)) => {
+            losses.push(AlibreLossCode::HistoryStreamUnread.note(format!(
+                "the STEP_DATA stream is not read as a feature history: {reason}"
+            )));
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let history = match parsed_part.as_ref() {
+        Some(part) => match crate::history::read(part) {
             Ok(Some(history)) => Some(history),
             Ok(None) => {
                 losses.push(AlibreLossCode::HistoryStreamUnread.note(
@@ -148,7 +162,71 @@ pub(crate) fn decode_part_with_facts<'a>(
                 None
             }
             Err(error) => return Err(error),
-        };
+        },
+        None => None,
+    };
+    let own_version = match container.stream(ctx, VERSION_STREAM) {
+        Ok(stream) => crate::references::version(stream),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => None,
+    };
+    let expected_version_kind = if history
+        .as_ref()
+        .is_some_and(|h| h.parameters.iter().any(|p| p.name == "AD_Thickness"))
+    {
+        7
+    } else {
+        1
+    };
+    let version_carried = own_version
+        .as_ref()
+        .is_some_and(|record| record.is_carried_version(expected_version_kind));
+    let prop_meta = match (
+        parsed_part.as_ref(),
+        container.stream(ctx, PROPERTIES_STREAM),
+    ) {
+        (Some(part), Ok(stream)) => {
+            crate::properties::read_and_verify(stream, part, DocumentKind::Part)
+        }
+        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        _ => None,
+    };
+    let light_config_carried = match (
+        parsed_part.as_ref(),
+        container.stream(ctx, LIGHT_CONFIGURATION_STREAM),
+    ) {
+        (Some(part), Ok(stream)) => {
+            crate::light_config::is_carried(stream, part, DocumentKind::Part)
+        }
+        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        _ => false,
+    };
+    let hole_carried = match (history.as_ref(), container.stream(ctx, HOLE_STREAM)) {
+        (Some(history), Ok(stream)) => crate::hole_stream::is_carried(stream, history),
+        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        _ => false,
+    };
+    let step_props = parsed_part
+        .as_ref()
+        .map(crate::properties::step_document_properties)
+        .unwrap_or_default();
+    let doc_meta = PartDocumentMeta {
+        attributes: prop_meta
+            .as_ref()
+            .map(|meta| meta.attributes.clone())
+            .unwrap_or_default(),
+        root_document: own_version
+            .as_ref()
+            .map_or_else(ExternalDocument::default, |record| {
+                ExternalDocument::document_id(record.document_id())
+            }),
+        step_props,
+        settings: parsed_part
+            .as_ref()
+            .filter(|part| part.is_alibre())
+            .map(crate::presentation::read)
+            .unwrap_or_default(),
+    };
     let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
         Ok(stream) => Autograph::parse(stream),
         Err(error @ CodecError::ResourceLimit(_)) if facts.wants_elements => return Err(error),
@@ -162,7 +240,10 @@ pub(crate) fn decode_part_with_facts<'a>(
         (&kernel, brep),
         losses,
         digest,
-        history.as_ref().map(|history| (history, autograph)),
+        (
+            history.as_ref().map(|history| (history, autograph)),
+            doc_meta,
+        ),
     )?;
     if let Some(source) = face_source {
         let faces = crate::faces::elements(&decoded.ir, &source);
@@ -173,7 +254,23 @@ pub(crate) fn decode_part_with_facts<'a>(
         .stream(ctx, PARAMETER_STREAM)
         .ok()
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
-    if let Some(note) = container.undecoded_streams_loss(ctx, parameters_carried) {
+    let mut carried = Vec::new();
+    if parameters_carried {
+        carried.push(PARAMETER_STREAM);
+    }
+    if prop_meta.is_some() {
+        carried.push(PROPERTIES_STREAM);
+    }
+    if version_carried {
+        carried.push(VERSION_STREAM);
+    }
+    if light_config_carried {
+        carried.push(LIGHT_CONFIGURATION_STREAM);
+    }
+    if hole_carried {
+        carried.push(HOLE_STREAM);
+    }
+    if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
     decoded.body.losses.extend(GivenUpPart::commit_all(
@@ -232,13 +329,31 @@ fn new_ir(
     classification: Classification,
     kernel: Option<&KernelStream>,
 ) -> Result<CadIr, CodecError> {
-    let attributes = kernel
+    new_ir_with_attributes(classification, kernel, BTreeMap::new())
+}
+
+fn new_ir_with_attributes(
+    classification: Classification,
+    kernel: Option<&KernelStream>,
+    mut extra: BTreeMap<String, String>,
+) -> Result<CadIr, CodecError> {
+    let mut attributes = kernel
         .map(|kernel| header_attributes(&kernel.header.metadata))
         .unwrap_or_default();
+    for (key, value) in std::mem::take(&mut extra) {
+        attributes.entry(key).or_insert(value);
+    }
     Ok(CadIr::decoded(SourceMeta::classified(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the acis header", attributes)?,
     )))
+}
+
+struct PartDocumentMeta {
+    attributes: BTreeMap<String, String>,
+    root_document: ExternalDocument,
+    step_props: StepDocumentProperties,
+    settings: Settings,
 }
 
 fn from_kernel(
@@ -248,11 +363,11 @@ fn from_kernel(
     (kernel, brep): (&KernelStream, AsmBrep),
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
-    history: Option<(&History, Option<Autograph>)>,
+    (history, doc_meta): (Option<(&History, Option<Autograph>)>, PartDocumentMeta),
 ) -> Result<Decoded, CodecError> {
     let header = &kernel.header.metadata;
     losses.extend(classification.kernel_loss());
-    let mut ir = new_ir(classification, Some(kernel))?;
+    let mut ir = new_ir_with_attributes(classification, Some(kernel), doc_meta.attributes)?;
     if let Some(scale) = header.scale {
         if (scale - HEADER_SCALE_TO_MM).abs() > HEADER_SCALE_TOLERANCE {
             losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
@@ -312,11 +427,13 @@ fn from_kernel(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
     );
-    ir.state_root_definition(
-        ctx,
-        root.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
+    if let Some(definition) = ir.state_root_definition(ctx, root.clone(), doc_meta.root_document)? {
+        definition.source_name = doc_meta.step_props.source_name;
+        definition.description = doc_meta.step_props.description;
+        definition.part_number = doc_meta.step_props.part_number;
+    }
+    body.losses.extend(doc_meta.settings.note());
+    doc_meta.settings.state(ctx, token, &mut ir, Some(&root))?;
     if let Some((history, autograph)) = history {
         let derived = project_layer(
             ctx,

@@ -316,6 +316,8 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
+    /// The stated accuracy of the stored geometry, in the source length unit.
+    pub(crate) model_accuracy: Option<cadmpeg_ir::scalar::PositiveReal>,
     pub(crate) declared_body_count: Option<u32>,
     pub(crate) first_quilt_ptr: Option<u32>,
 }
@@ -363,6 +365,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
     pub(crate) quilt_geometry_ids: BTreeSet<u32>,
+    /// Face identifiers of each unused quilt beside a legacy solid root.
+    pub(crate) quilt_bodies: Vec<BTreeSet<u32>>,
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
     pub(crate) parameters: Vec<SurfaceParameterRecord>,
     pub(crate) nonvisible_parameters: Vec<SurfaceParameterRecord>,
@@ -2861,6 +2865,8 @@ pub(crate) fn scan_bytes<'a>(
                 .map(|section| section.region),
         ),
     };
+    let model_accuracy =
+        legacy_ascii.and_then(|framing| crate::model_accuracy::from_text(&framing.persistence));
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,
@@ -2901,21 +2907,27 @@ pub(crate) fn scan_bytes<'a>(
                 })
         })
         .collect();
+    let mut quilt_bodies = Vec::new();
     if matches!(layout, Layout::LegacyAscii(_)) {
-        if let Some(solid_root) = legacy_ascii
-            .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "frst_geom_ptr"))
-            .filter(|root| *root != 0)
-        {
+        let frst_geom_ptr = legacy_ascii
+            .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "frst_geom_ptr"));
+        let offsets: BTreeMap<u32, usize> = surface_rows
+            .iter()
+            .map(|row| (row.id, row.offset))
+            .collect();
+        if let Some(solid_root) = frst_geom_ptr.filter(|root| *root != 0) {
             let solid_body_ids = crate::surface::owners::quilt_geometry_ids(
                 &[solid_root],
                 &surface_rows,
                 &active_datum_rows,
             );
             if !solid_body_ids.is_empty() {
-                let offsets: BTreeMap<u32, usize> = surface_rows
-                    .iter()
-                    .map(|row| (row.id, row.offset))
-                    .collect();
+                quilt_bodies = crate::surface::owners::separate_quilts(
+                    &legacy_geometry.quilt_roots,
+                    &solid_body_ids,
+                    &surface_rows,
+                    &active_datum_rows,
+                );
                 for surface_id in solid_body_ids {
                     surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
                         surface_id,
@@ -2926,6 +2938,72 @@ pub(crate) fn scan_bytes<'a>(
                 quilt_roots.extend(legacy_geometry.quilt_roots);
                 quilt_roots.sort_unstable();
                 quilt_roots.dedup();
+            }
+        } else if frst_geom_ptr == Some(0) {
+            if let Some(quilt_head) = legacy_ascii
+                .and_then(|framing| {
+                    legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr")
+                })
+                .filter(|root| *root != 0)
+            {
+                let mut by_id =
+                    BTreeMap::<u32, Option<crate::legacy_geometry::LegacyQuiltEntry>>::new();
+                for entry in &legacy_geometry.quilt_entries {
+                    by_id
+                        .entry(entry.quilt_id)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(*entry));
+                }
+                let mut visited_quilts = BTreeSet::new();
+                let mut quilt_chains = Vec::new();
+                let mut claimed_surfaces = BTreeSet::new();
+                let mut cursor = quilt_head;
+                let mut complete = true;
+                while cursor != 0 {
+                    if !visited_quilts.insert(cursor) {
+                        complete = false;
+                        break;
+                    }
+                    let Some(Some(entry)) = by_id.get(&cursor).copied() else {
+                        complete = false;
+                        break;
+                    };
+                    let surface_ids = crate::surface::owners::quilt_geometry_ids(
+                        &[entry.first_geom_ptr],
+                        &surface_rows,
+                        &active_datum_rows,
+                    );
+                    if surface_ids.is_empty()
+                        || surface_ids
+                            .iter()
+                            .any(|surface_id| !claimed_surfaces.insert(*surface_id))
+                    {
+                        complete = false;
+                        break;
+                    }
+                    quilt_chains.push((entry.quilt_id, surface_ids));
+                    cursor = entry.next_quilt_ptr;
+                }
+                if complete && !quilt_chains.is_empty() {
+                    for (quilt_id, surface_ids) in quilt_chains {
+                        for surface_id in surface_ids {
+                            surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
+                                surface_id,
+                                owner: crate::surface::owners::SurfaceOwner::Body(quilt_id),
+                                offset: offsets.get(&surface_id).copied().unwrap_or_default(),
+                            });
+                        }
+                    }
+                    for row in &surface_rows {
+                        if !claimed_surfaces.contains(&row.id) {
+                            surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
+                                surface_id: row.id,
+                                owner: crate::surface::owners::SurfaceOwner::Unowned,
+                                offset: row.offset,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -3285,6 +3363,7 @@ pub(crate) fn scan_bytes<'a>(
             family_table,
             legacy_family_table,
             general_tolerance,
+            model_accuracy,
             declared_body_count,
             first_quilt_ptr,
         },
@@ -3300,6 +3379,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
             quilt_geometry_ids,
+            quilt_bodies,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,

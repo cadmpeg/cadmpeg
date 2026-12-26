@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! STEP Part 21 ZIP-container rules.
+//! Packages of a STEP Part 21 exchange: GZIP streams and ZIP archives.
 
 use cadmpeg_core::container::ContainerRole;
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use cadmpeg_container::{ArchiveSnapshot, MemberPath};
+use cadmpeg_container::{compression, ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::percent_decoded;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::codec::starts_with_step_magic;
+use crate::dialect::refuse_alternate_encoding;
 use crate::loss::StepLossCode;
 
 pub(crate) mod recovery;
+mod root_index;
 
 pub(crate) const ROOT_NAME: &str = "ISO-10303.p21";
 
@@ -30,21 +33,70 @@ enum ReferenceTarget<'a> {
     External,
 }
 
-pub(crate) fn is_root_name(name: &str) -> bool {
-    name == ROOT_NAME
+/// Whether `name` is a member that names the root of a STEP package: the root
+/// itself, or the index that names it.
+pub(crate) fn names_root(name: &str) -> bool {
+    name == ROOT_NAME || root_index::is_index(name)
 }
 
-pub(crate) struct OpenedRoot<'a> {
+/// Whether a ZIP member is a Part 21 exchange: by its first bytes, or by its
+/// extension where those cannot be read.
+pub(crate) fn is_exchange_member(name: &str, start: Option<&[u8]>) -> bool {
+    start.map_or_else(|| has_exchange_extension(name), starts_with_step_magic)
+}
+
+/// A Part 21 exchange and the package that it was read from.
+pub(crate) struct OpenedExchange<'a> {
+    /// The clear text of the exchange.
+    pub(crate) text: View<'a>,
+    pub(crate) package: Package<'a>,
+}
+
+pub(crate) enum Package<'a> {
+    Bare,
+    Gzip,
+    Zip(ZipPackage<'a>),
+}
+
+pub(crate) struct ZipPackage<'a> {
     pub(crate) archive: ArchiveSnapshot<'a>,
-    pub(crate) view: View<'a>,
+    pub(crate) root_name: String,
     pub(crate) data_start: u64,
 }
 
-pub(crate) fn open_root<'a>(
+/// Opens the one Part 21 exchange of `source`, and refuses an alternate
+/// encoding in its place.
+pub(crate) fn open<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
-) -> Result<OpenedRoot<'a>, CodecError> {
-    let archive = ArchiveSnapshot::new(ctx, root)?;
+    source: View<'a>,
+) -> Result<OpenedExchange<'a>, CodecError> {
+    let bytes = source.window();
+    let opened = if compression::is_gzip(bytes) {
+        OpenedExchange {
+            text: compression::inflate_gzip(ctx, source)?,
+            package: Package::Gzip,
+        }
+    } else if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
+        open_zip(ctx, source)?
+    } else {
+        OpenedExchange {
+            text: source,
+            package: Package::Bare,
+        }
+    };
+    let text = opened.text.window();
+    refuse_alternate_encoding(text)?;
+    if matches!(opened.package, Package::Bare | Package::Gzip) && !starts_with_step_magic(text) {
+        return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
+    }
+    Ok(opened)
+}
+
+fn open_zip<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'a>,
+) -> Result<OpenedExchange<'a>, CodecError> {
+    let archive = ArchiveSnapshot::new(ctx, source)?;
     for entry in archive.entries() {
         if MemberPath::of(&entry.name) == MemberPath::Unsafe {
             return Err(CodecError::malformed(format_args!(
@@ -53,18 +105,69 @@ pub(crate) fn open_root<'a>(
             )));
         }
     }
-    let root_entry = archive.entry(ROOT_NAME).ok_or_else(|| {
-        CodecError::WrongFormat(format!("STEP ZIP has no required root {ROOT_NAME}"))
-    })?;
-    let data_start = root_entry
-        .data_start
+    let root_name = root_name(ctx, &archive)?;
+    let text = archive.open(ctx, &root_name)?;
+    let data_start = archive
+        .entry(&root_name)
+        .and_then(|entry| entry.data_start)
         .ok_or_else(|| CodecError::malformed("STEP ZIP root has no readable local frame"))?;
-    let root_view = archive.open(ctx, &root_entry.name)?;
-    Ok(OpenedRoot {
-        archive,
-        view: root_view,
-        data_start,
+    Ok(OpenedExchange {
+        text,
+        package: Package::Zip(ZipPackage {
+            archive,
+            root_name,
+            data_start,
+        }),
     })
+}
+
+/// The name of the root exchange: the member that Part 21 names, then the one
+/// that the index names, then the only Part 21 member.
+fn root_name(ctx: &DecodeContext<'_>, archive: &ArchiveSnapshot<'_>) -> Result<String, CodecError> {
+    if archive.entry(ROOT_NAME).is_some() {
+        return Ok(ROOT_NAME.to_owned());
+    }
+    let index = archive
+        .entries()
+        .iter()
+        .find(|entry| root_index::is_index(&entry.name));
+    if let Some(index) = index {
+        let text = archive.open_owned(ctx, &index.name)?;
+        let root = sole_root(root_index::root_files(&String::from_utf8_lossy(&text)))?.ok_or_else(
+            || CodecError::malformed(format_args!("{:?} names no root file", index.name)),
+        )?;
+        if archive.entry(&root).is_none() {
+            return Err(CodecError::malformed(format_args!(
+                "{:?} names the root file {root:?}, which the archive does not have",
+                index.name
+            )));
+        }
+        return Ok(root);
+    }
+    let mut exchanges = Vec::new();
+    for entry in archive.entries() {
+        if is_exchange_member(&entry.name, archive.member_start(ctx, entry)?.as_deref()) {
+            exchanges.push(entry.name.clone());
+        }
+    }
+    sole_root(exchanges)?.ok_or_else(|| {
+        CodecError::WrongFormat(format!(
+            "STEP ZIP has no root: no member {ROOT_NAME}, no {}, and no Part 21 member",
+            root_index::NAME
+        ))
+    })
+}
+
+fn sole_root(mut names: Vec<String>) -> Result<Option<String>, CodecError> {
+    const LISTED: usize = 16;
+    let count = names.len();
+    if count > 1 {
+        names.truncate(LISTED);
+        return Err(CodecError::NotImplemented(format!(
+            "STEP package with {count} root exchanges; it needs one: {names:?}"
+        )));
+    }
+    Ok(names.pop())
 }
 
 fn resolve_uri<'a>(
@@ -131,18 +234,19 @@ pub(crate) struct RootReferences {
 }
 
 pub(crate) fn root_references(
-    archive: &ArchiveSnapshot<'_>,
+    package: &ZipPackage<'_>,
     exchange: &crate::parse::Exchange,
 ) -> RootReferences {
     // CE-02: Annex A.4 makes subsidiary access a root reference operation;
     // this pass records the binding and does not import a subsidiary graph.
+    let archive = &package.archive;
     let anchors = anchor_targets(exchange);
     let mut references = RootReferences::default();
     for reference in exchange.references() {
         let name = reference.name;
         let uri = forwarded_reference_uri(&anchors, &reference.uri);
 
-        let target = resolve_uri(ROOT_NAME, uri).and_then(|target| match target {
+        let target = resolve_uri(&package.root_name, uri).and_then(|target| match target {
             ReferenceTarget::Internal {
                 member,
                 query,
@@ -232,19 +336,20 @@ fn has_uri_scheme(uri: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
-pub(crate) fn classify_entry(name: &str) -> ContainerRole {
+pub(crate) fn classify_entry(name: &str, root_name: &str) -> ContainerRole {
     match name {
-        ROOT_NAME => ContainerRole::RootExchange,
+        _ if name == root_name => ContainerRole::RootExchange,
         _ if name.ends_with('/') => ContainerRole::Directory,
-        _ if extension_is(name, "p21")
-            || extension_is(name, "step")
-            || extension_is(name, "stp") =>
-        {
-            ContainerRole::SubsidiaryExchange
-        }
+        _ if has_exchange_extension(name) => ContainerRole::SubsidiaryExchange,
         _ if extension_is(name, "zip") => ContainerRole::NestedArchive,
         _ => ContainerRole::Ancillary,
     }
+}
+
+fn has_exchange_extension(name: &str) -> bool {
+    ["p21", "step", "stp"]
+        .into_iter()
+        .any(|extension| extension_is(name, extension))
 }
 
 fn extension_is(name: &str, expected: &str) -> bool {

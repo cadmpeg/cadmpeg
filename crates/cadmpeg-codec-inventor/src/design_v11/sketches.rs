@@ -12,8 +12,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, EntityRole, Planar,
-    PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    BlockInstance, DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm,
+    EntityRole, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
@@ -22,6 +22,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::node::NodeKind;
+use crate::sketch::read::{ReadBlockInstance, ReadConstraint};
 
 type EndpointRoles<'a> =
     BTreeMap<&'a SketchId, BTreeMap<(&'a str, usize), Vec<(EntityRole<Planar>, FinitePoint2)>>>;
@@ -37,25 +38,92 @@ pub(super) fn project(
         ..
     } = reads;
     let mut losses = Vec::new();
-    let curves = reads.curve_entities();
-    let roles = endpoint_roles(curves.as_ref());
+    let curves = reads
+        .curve_entities()
+        .iter()
+        .chain(reads.blocks.iter().flat_map(|block| &block.entities))
+        .cloned()
+        .collect::<Vec<_>>();
+    let roles = endpoint_roles(&curves);
     let stored_points = unique_index(curves.iter().filter_map(|entity| {
         if !matches!(entity.curve.planar, Some(PlanarCurve::Point(_))) {
             return None;
         }
         Some(((&entity.sketch, entity.native_ref.as_deref()?), &entity.id))
     }));
-    let mut taken = curves
-        .iter()
-        .map(|entity| entity.id.clone())
-        .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    let centers = center_roles(curves.as_ref(), &reads.constraints, tolerance);
-    let projected_edges = reads
-        .projected_edges
-        .iter()
-        .map(|(native, edge)| (native.as_str(), *edge))
-        .collect::<HashMap<_, _>>();
+    let mut members = Members {
+        taken: curves.iter().map(|entity| entity.id.clone()).collect(),
+        centers: center_roles(
+            &curves,
+            reads
+                .constraints
+                .iter()
+                .chain(reads.blocks.iter().flat_map(|block| &block.constraints)),
+            tolerance,
+        ),
+        projected_edges: reads
+            .projected_edges
+            .iter()
+            .map(|(native, edge)| (native.as_str(), *edge))
+            .collect(),
+        placed: reads
+            .block_instances
+            .iter()
+            .flat_map(|instance| {
+                instance
+                    .placed
+                    .iter()
+                    .map(move |(placed, of)| (placed, (instance, of)))
+            })
+            .collect(),
+        curves: &curves,
+        roles,
+        stored_points,
+        tolerance,
+    };
+    for block in &reads.blocks {
+        ctx.charge_entities(1, "project Inventor v11 sketch block")?;
+        ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
+            id: block.id.clone(),
+            owner: block.owner.clone(),
+            name: None,
+            plane: SketchPlane::Block,
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: native_record_id(block.native_ref.clone()),
+        });
+        members.project(ctx, ir, &block.id, &block.constraints, &mut losses)?;
+    }
+    for instance in &reads.block_instances {
+        ctx.charge_entities(1, "project Inventor v11 sketch block instance")?;
+        ir.design.sketch_entities.push(SketchEntity {
+            id: instance.id.clone(),
+            sketch: instance.sketch.clone(),
+            definition: EntityDefinition::Defined {
+                form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                    block: instance.block.clone(),
+                    angle: None,
+                    scale: None,
+                    placement: Some(instance.placement),
+                })),
+                solved: None,
+            },
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: native_record_id(instance.native_ref.clone()),
+        });
+    }
     for (source, partial) in reads
         .sketches
         .iter()
@@ -136,13 +204,51 @@ pub(super) fn project(
                 )),
             );
         }
-        for entity in curves.iter().filter(|entity| entity.sketch == source.id) {
+        members.project(ctx, ir, &source.id, &reads.constraints, &mut losses)?;
+    }
+    ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
+    ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(losses)
+}
+
+struct Members<'a> {
+    curves: &'a [crate::sketch::read::ReadEntity],
+    roles: EndpointRoles<'a>,
+    stored_points: HashMap<(&'a SketchId, &'a str), Option<&'a SketchEntityId>>,
+    centers: CenterRoles,
+    projected_edges: HashMap<&'a str, u32>,
+    /// The block instance and the definition curve of each placed curve.
+    placed: HashMap<&'a SketchEntityId, (&'a ReadBlockInstance, &'a SketchEntityId)>,
+    taken: HashSet<SketchEntityId>,
+    tolerance: f64,
+}
+
+impl Members<'_> {
+    /// States the entities and the relations of one sketch or block.
+    fn project(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        sketch: &SketchId,
+        constraints: &[ReadConstraint],
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Result<(), CodecError> {
+        for entity in self.curves.iter().filter(|entity| entity.sketch == *sketch) {
             ctx.charge_entities(1, "project Inventor v11 sketch entity")?;
+            let instanced =
+                self.placed
+                    .get(&entity.id)
+                    .map(|(instance, of)| EntityForm::Instanced {
+                        instance: instance.id.clone(),
+                        of: (*of).clone(),
+                    });
             let definition = match &entity.curve.planar {
+                Some(curve) if instanced.is_some() => shown(curve.clone(), instanced),
                 Some(curve) => match entity
                     .native_ref
                     .as_deref()
-                    .and_then(|native| projected_edges.get(native))
+                    .and_then(|native| self.projected_edges.get(native))
                 {
                     Some(edge) => EntityDefinition::Defined {
                         form: Box::new(EntityForm::Derived(Box::new(Derivation {
@@ -167,13 +273,19 @@ pub(super) fn project(
             };
             let mut point_roles = match (&entity.curve.planar, entity.native_ref.as_deref()) {
                 (Some(PlanarCurve::Point(position)), Some(native))
-                    if stored_points.get(&(&entity.sketch, native)) == Some(&Some(&entity.id)) =>
+                    if self.stored_points.get(&(&entity.sketch, native))
+                        == Some(&Some(&entity.id)) =>
                 {
-                    roles_at(&roles, (&entity.sketch, native), *position, tolerance)
+                    roles_at(
+                        &self.roles,
+                        (&entity.sketch, native),
+                        *position,
+                        self.tolerance,
+                    )
                 }
                 _ => Vec::new(),
             };
-            if let Some(center_of) = centers.roles.get(&entity.id) {
+            if let Some(center_of) = self.centers.roles.get(&entity.id) {
                 point_roles.extend(center_of.iter().cloned());
             }
             let construction = if entity.construction
@@ -185,7 +297,7 @@ pub(super) fn project(
             };
             ir.design.sketch_entities.push(SketchEntity {
                 id: entity.id.clone(),
-                sketch: source.id.clone(),
+                sketch: sketch.clone(),
                 definition,
                 roles: point_roles,
                 construction,
@@ -196,8 +308,8 @@ pub(super) fn project(
                 native_ref: entity.native_ref.clone().and_then(native_record_id),
             });
         }
-        for (&(native, _), candidates) in roles.get(&source.id).into_iter().flatten() {
-            if stored_points.contains_key(&(&source.id, native)) {
+        for (&(native, _), candidates) in self.roles.get(sketch).into_iter().flatten() {
+            if self.stored_points.contains_key(&(sketch, native)) {
                 continue;
             }
             let Some((id, position)) = candidates.iter().find_map(|(role, position)| {
@@ -207,17 +319,21 @@ pub(super) fn project(
                     "end"
                 };
                 let id = SketchEntityId::mint(format!("{}/{side}-point", role.of)).ok()?;
-                (!taken.contains(&id)).then_some((id, *position))
+                (!self.taken.contains(&id)).then_some((id, *position))
             }) else {
                 continue;
             };
             ctx.charge_entities(1, "project Inventor v11 sketch end point")?;
-            taken.insert(id.clone());
+            self.taken.insert(id.clone());
+            let roles = agreeing_roles(candidates, position, self.tolerance);
             ir.design.sketch_entities.push(SketchEntity {
                 id,
-                sketch: source.id.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(position)),
-                roles: agreeing_roles(candidates, position, tolerance),
+                sketch: sketch.clone(),
+                definition: shown(
+                    PlanarCurve::Point(position),
+                    self.placed_point(native, &roles),
+                ),
+                roles,
                 construction: None,
                 centerline: None,
                 native: None,
@@ -226,18 +342,42 @@ pub(super) fn project(
                 native_ref: native_record_id(native.to_owned()),
             });
         }
-        for constraint in reads.constraints.iter().filter(|item| {
-            item.design.sketch == source.id && !centers.stated.contains(&item.design.id)
+        for constraint in constraints.iter().filter(|item| {
+            item.design.sketch == *sketch && !self.centers.stated.contains(&item.design.id)
         }) {
             ctx.charge_entities(1, "project Inventor v11 sketch constraint")?;
             losses.extend(constraint.loss.clone());
             ir.design.sketch_constraints.push(constraint.design.clone());
         }
+        Ok(())
     }
-    ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
-    ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(losses)
+
+    /// The point entity of the block definition that a placed end point shows.
+    fn placed_point(
+        &self,
+        native: &str,
+        roles: &[EntityRole<Planar>],
+    ) -> Option<EntityForm<Planar>> {
+        let (instance, _) = self.placed.get(&roles.first()?.of)?;
+        let of = self
+            .stored_points
+            .get(&(&instance.block, native))
+            .copied()??;
+        Some(EntityForm::Instanced {
+            instance: instance.id.clone(),
+            of: of.clone(),
+        })
+    }
+}
+
+fn shown(curve: PlanarCurve, form: Option<EntityForm<Planar>>) -> EntityDefinition<Planar> {
+    match form {
+        Some(form) => EntityDefinition::Defined {
+            form: Box::new(form),
+            solved: Some(curve),
+        },
+        None => EntityDefinition::Free(curve),
+    }
 }
 
 struct CenterRoles {
@@ -245,9 +385,9 @@ struct CenterRoles {
     stated: HashSet<SketchConstraintId>,
 }
 
-fn center_roles(
+fn center_roles<'a>(
     entities: &[crate::sketch::read::ReadEntity],
-    constraints: &[crate::sketch::read::ReadConstraint],
+    constraints: impl IntoIterator<Item = &'a ReadConstraint>,
     tolerance: f64,
 ) -> CenterRoles {
     let planar = entities

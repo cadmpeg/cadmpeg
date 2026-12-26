@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     SetSelection,
@@ -26,7 +26,7 @@ use super::super::operation::principal;
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::{ScaleCenter, WalkedEntity};
+use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
@@ -180,15 +180,87 @@ impl<'a> BodySplit<'a> {
             return None;
         };
         let targets = targets.items.as_deref()?;
-        let body = |item: &Option<WalkedEntity>| matches!(item, Some(WalkedEntity::Body(_)));
+        let body = |item: &Option<WalkedEntity>| {
+            matches!(item, Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_)))
+        };
         let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
         let tools = tools.items.as_deref()?;
         shaped.then_some(Self { tools, targets })
     }
 }
 
+/// A split line: the faces that its object names, divided by its sketch, which
+/// is projected along its normal, or by the tools that cross them.
+fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> SplitMode {
+    let read = reader.context.read;
+    let walked = read.split_line(reader.record);
+    let mut picked = |entities: &[Option<WalkedEntity>]| -> Option<SetSelection> {
+        let picks = entities
+            .iter()
+            .map(|entity| reader.entity(entity.as_ref()?));
+        let picks = Some(picks).filter(|picks| picks.len() > 0);
+        let picks = picks.and_then(named)?;
+        Some(reader.selection(picks))
+    };
+    let faces = walked.and_then(|line| picked(&line.faces));
+    let crossed = walked.is_some_and(|line| line.form == WalkedSplitForm::Intersection);
+    let geometry = |tools| SplitTool::Geometry {
+        tools,
+        extend: None,
+    };
+    let (tools, method) = if crossed {
+        let tools = walked.map_or(&[][..], |line| &line.tools);
+        let tool = if let [Some(plane @ WalkedEntity::Datum(_))] = tools {
+            named(std::iter::once(reader.entity(plane)))
+                .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks)))))
+        } else {
+            picked(tools).map(geometry)
+        };
+        (tool, Some(SplitMethod::Intersect))
+    } else {
+        let tool = read.objects.split_lines.get(&reader.record.id);
+        if tool.is_none() && walked.is_none() {
+            reader.unread("the kind of a split line");
+        }
+        let children = read.children(reader.record);
+        let child = match children[..] {
+            [sketch] => reader.sketch(&sketch.id),
+            _ => None,
+        };
+        let sketch = child.or_else(|| reader.sketch(tool?.as_deref()?));
+        match walked.map(|line| line.form) {
+            Some(WalkedSplitForm::Projection {
+                one_way: Some(one_way),
+            }) => {
+                reader.out.split_line_ways.push(reader.feature.id.clone());
+                if one_way {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("sldprt:one_way_projection"),
+                        NativeOption::Bool(Dimension::Literal(true)),
+                    );
+                }
+            }
+            _ => reader.unread("the direction of a split line"),
+        }
+        let method = sketch.is_some().then(|| {
+            let direction = ProjectionDirection::SketchNormal;
+            SplitMethod::Project(Box::new(direction))
+        });
+        (sketch.map(geometry), method)
+    };
+    let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
+    let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));
+    SplitMode::ByTools {
+        targets: Some(faces),
+        tools,
+        method,
+        kept: Some(Kept::All { form: None }),
+    }
+}
+
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
+    let mut native_options = NativeOptions::new();
     let body_split =
         reader.record.input_class.as_deref() == Some(super::super::operation::BODY_SPLIT_CLASS);
     if body_split {
@@ -242,28 +314,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 kept,
             }
         }
-        Some(FeatureClass::SplitFace) => {
-            let tool = read.objects.split_lines.get(&reader.record.id);
-            if tool.is_none() {
-                reader.unread("the kind of a split line");
-            }
-            let sketch = tool.and_then(|tool| reader.sketch(tool.as_deref()?));
-            reader.unread("the direction of a split line");
-            let method = sketch.is_some().then(|| {
-                let direction = ProjectionDirection::SketchNormal;
-                SplitMethod::Project(Box::new(direction))
-            });
-            let tools = sketch.unwrap_or_else(|| reader.unread_picks("the tool of a split line"));
-            SplitMode::ByTools {
-                targets: Some(reader.stored_faces("the faces of a split line")),
-                tools: SplitTool::Geometry {
-                    tools,
-                    extend: None,
-                },
-                method,
-                kept: Some(Kept::All { form: None }),
-            }
-        }
+        Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
         Some(FeatureClass::CutWithSurface) => {
             let selections = read.faces(reader.record);
             let pair = match selections.as_slice() {
@@ -315,7 +366,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     };
     FeatureOperation::Split(Box::new(Split {
         mode,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
@@ -451,6 +502,23 @@ fn scale_center(record: &records::Feature) -> Option<Locus> {
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
+    let stored = reader.body_selection().cloned();
+    let scale = classify(reader.record) == Some(FeatureClass::Scale);
+    let motion = reader.context.read.body_motion(reader.record);
+    if let Some(motion) = motion.filter(|_| !scale) {
+        let (transformation, mode) = super::body_move::motion(&mut reader, motion);
+        let stated = body_copies(reader.record);
+        if stated.is_some_and(|stated| stated != motion.copies.unwrap_or(0)) {
+            reader.configuration_conflict();
+        }
+        return FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            bodies: reader.bodies(stored.as_ref()),
+            transformation,
+            mode: Some(mode),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     let mode = match body_copies(reader.record) {
         Some(0) => Some(TransformMode::Move),
         Some(count) => {
@@ -466,8 +534,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None => None,
     };
-    let stored = reader.body_selection().cloned();
-    let step = if classify(reader.record) == Some(FeatureClass::Scale) {
+    let step = if scale {
         let center = scale_center(reader.record);
         match &center {
             None => reader.unread("the center of a scale"),

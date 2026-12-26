@@ -421,10 +421,17 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
 }
 
 fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
-    let records = pairs
+    let curves = pairs
         .iter()
         .flat_map(|(source, result)| [*source, *result])
+        .map(|record| (record, u64::from(record) * 10))
         .collect::<Vec<_>>();
+    offset_relation_of(state, &curves)
+}
+
+/// An offset relation with `state` whose two runs list `curves`, each a record
+/// index and a secondary identity.
+fn offset_relation_of(state: u64, curves: &[(u32, u64)]) -> SketchRelation {
     SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#0".into(),
         record_index: 10,
@@ -435,18 +442,18 @@ fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
         auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(Vec::new()),
         rectangular_counted_reference_count: None,
-        members: (records
+        members: (curves
             .iter()
             .zip((25..).step_by(15))
-            .map(
-                |(record_index, offset)| cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+            .map(|((record_index, _), offset)| {
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
                     reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                         *record_index,
                     ),
                     offset,
                     relation_ordinal: Some(0),
-                },
-            )
+                }
+            })
             .collect::<Vec<_>>())
         .try_into()
         .expect("uniform member resolution"),
@@ -454,16 +461,16 @@ fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
         definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(state, None)
             .expect("valid relation definition"),
         entity_genesis: None,
-        return_members: (records
+        return_members: (curves
             .iter()
             .zip((120..).step_by(11))
-            .map(|(record_index, offset)| {
+            .map(|((record_index, secondary_id), offset)| {
                 cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
                     reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
                         SketchRelationOperand::Curve {
                             record_index: *record_index,
                             primary_id: u64::from(*record_index),
-                            secondary_id: u64::from(*record_index) * 10,
+                            secondary_id: *secondary_id,
                         },
                     ),
                     offset,
@@ -632,6 +639,67 @@ fn a_stored_offset_relation_measures_two_splines() {
     assert_eq!(pairs.len(), 1);
     assert!(pairs[0].source_reversed);
     assert!((distance.get() - 2.0).abs() <= 1.0e-9);
+}
+
+#[test]
+fn a_stored_offset_relation_can_hold_its_sources_before_its_results() {
+    let line = |id: &str, start: [f64; 2], end: [f64; 2]| {
+        offset_test_entity(
+            &format!("generated:test:line#{id}"),
+            SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .unwrap(),
+        )
+    };
+    let bottom = line("bottom", [0.0, 0.0], [45.0, 0.0]);
+    let side = line("side", [45.0, 0.0], [45.0, 60.0]);
+    let inner_bottom = line("inner-bottom", [0.0, 10.0], [35.0, 10.0]);
+    let inner_side = line("inner-side", [35.0, 10.0], [35.0, 60.0]);
+    let projected = HashMap::from([
+        (("native", 1), &bottom),
+        (("native", 2), &side),
+        (("native", 3), &inner_bottom),
+        (("native", 4), &inner_side),
+    ]);
+    let grouped = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (3, 7), (4, 9)]);
+    let Some(SketchConstraintDefinition::Offset {
+        pairs, distance, ..
+    }) = exact_offset_constraint(&grouped, "native", &projected, 0.0)
+    else {
+        panic!("expected neutral offset constraint")
+    };
+    assert_eq!(
+        pairs
+            .iter()
+            .map(|pair| (&pair.source, &pair.result))
+            .collect::<Vec<_>>(),
+        [
+            (bottom.id(), inner_bottom.id()),
+            (side.id(), inner_side.id()),
+        ]
+    );
+    assert!((distance.get() - 10.0).abs() <= 1.0e-9);
+
+    let consecutive = offset_relation_of(0x20_0000_0000, &[(1, 0), (3, 0), (2, 7), (4, 9)]);
+    let Some(SketchConstraintDefinition::Offset { pairs, .. }) =
+        exact_offset_constraint(&consecutive, "native", &projected, 0.0)
+    else {
+        panic!("expected the offset of the consecutive pairs")
+    };
+    assert_eq!(
+        pairs
+            .iter()
+            .map(|pair| (&pair.source, &pair.result))
+            .collect::<Vec<_>>(),
+        [
+            (bottom.id(), inner_bottom.id()),
+            (side.id(), inner_side.id()),
+        ]
+    );
+
+    let without_a_result = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (3, 7), (4, 0)]);
+    assert!(exact_offset_constraint(&without_a_result, "native", &projected, 0.0).is_none());
+    let crossed = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (4, 9), (3, 7)]);
+    assert!(exact_offset_constraint(&crossed, "native", &projected, 0.0).is_none());
 }
 
 #[test]
@@ -1391,6 +1459,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         SketchConstraintDefinition::Angle {
             first,
             second,
+            sweep: None,
             parameter: actual_parameter,
         } if first == &candidate
             && second == &explicit

@@ -133,6 +133,9 @@ pub(crate) struct ExactProfiles {
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The motions of the moves and copies of bodies that the walk of each lane
+    /// read.
+    body_moves: HashMap<String, Vec<crate::carchive::reader::WalkedBodyMove>>,
     turn_ends: HashMap<String, Vec<(usize, u32)>>,
     surface_turns: HashMap<String, Vec<(usize, u32)>>,
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
@@ -142,9 +145,14 @@ pub(crate) struct ExactProfiles {
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The features of each lane that stand in place in the object of another
+    /// feature.
+    nested: HashMap<String, Vec<crate::carchive::reader::NestedFeature>>,
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
     loft_merges: HashMap<String, Vec<(String, u32)>>,
+    /// The split lines that the walk of each lane read.
+    split_lines: HashMap<String, Vec<crate::carchive::reader::WalkedSplitLine>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -221,6 +229,26 @@ impl ExactProfiles {
 
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
         self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the motions of the moves and copies of bodies of the lane `lane`.
+    pub(crate) fn insert_body_moves(
+        &mut self,
+        lane: &str,
+        moves: Vec<crate::carchive::reader::WalkedBodyMove>,
+    ) {
+        self.body_moves.insert(lane.to_owned(), moves);
+    }
+
+    /// The motion of the one move or copy of bodies in `span` of the lane `lane`.
+    pub(crate) fn body_motion(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::BodyMotion> {
+        let moves = self.body_moves.get(lane)?.iter();
+        let held = sole::sole(moves.filter(|held| span.contains(&held.at)))?;
+        Some(&held.motion)
     }
 
     pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
@@ -363,6 +391,49 @@ impl ExactProfiles {
             .collect()
     }
 
+    /// Keep the features of the lane `lane` that stand in place in the object of
+    /// another feature.
+    pub(crate) fn insert_nested(
+        &mut self,
+        lane: &str,
+        nested: Vec<crate::carchive::reader::NestedFeature>,
+    ) {
+        self.nested.insert(lane.to_owned(), nested);
+    }
+
+    /// The bytes of the object of `feature` itself, in stream order: before,
+    /// between and after the objects of the features that stand in place in it.
+    /// `span` runs from the name of that object to the start of the next one in
+    /// the lane `lane`, and `next` gives the start of the first object after an
+    /// offset. An object that stands in another one ends with it.
+    pub(crate) fn own_spans(
+        &self,
+        lane: &str,
+        feature: u32,
+        span: std::ops::Range<usize>,
+        next: impl Fn(usize) -> usize,
+    ) -> Vec<std::ops::Range<usize>> {
+        let nested = self.nested.get(lane).map_or(&[][..], Vec::as_slice);
+        let own = nested
+            .iter()
+            .filter(|own| (own.at..own.end).contains(&span.start));
+        let end = own.map(|own| own.end).min();
+        let within = |at: usize| end.map_or(at, |end| at.min(end));
+        let mut spans = Vec::new();
+        let mut last = span.start..within(span.end);
+        while let Some(child) = nested.iter().find(|child| {
+            child.parent == feature
+                && last.contains(&child.at)
+                && last.end <= child.end
+                && end.is_none_or(|end| child.end < end)
+        }) {
+            spans.push(last.start..child.at);
+            last = child.end..within(next(child.end)).max(child.end);
+        }
+        spans.push(last);
+        spans
+    }
+
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
         self.children.insert(lane.to_owned(), children);
     }
@@ -494,6 +565,27 @@ impl ExactProfiles {
         sole::sole(merges.filter(|(loft, _)| loft == name)).map(|(_, word)| *word)
     }
 
+    /// Keep the split lines that the walk of the lane `lane` read.
+    pub(crate) fn insert_split_lines(
+        &mut self,
+        lane: &str,
+        lines: Vec<crate::carchive::reader::WalkedSplitLine>,
+    ) {
+        self.split_lines.insert(lane.to_owned(), lines);
+    }
+
+    /// The one split line of the lane `lane` whose feature has the number
+    /// `feature`.
+    pub(crate) fn split_line(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<&crate::carchive::reader::WalkedSplitLine> {
+        let lines = self.split_lines.get(lane)?.iter();
+        let mut lines = lines.filter(|line| line.feature == feature);
+        lines.next().filter(|_| lines.next().is_none())
+    }
+
     pub(crate) fn insert_mirrors(
         &mut self,
         lane: &str,
@@ -520,15 +612,20 @@ impl ExactProfiles {
         self.entities.insert(lane.to_owned(), entities);
     }
 
-    pub(crate) fn bodies_at(&self, lane: &str, at: usize, count: usize) -> Option<Vec<&Vec<u32>>> {
-        use crate::carchive::reader::WalkedEntity;
+    /// `at`, each by a face of the body that it names. `None` where one of them
+    /// names no body of this part.
+    pub(crate) fn bodies_at(
+        &self,
+        lane: &str,
+        at: usize,
+        count: usize,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         let entities = self.entities.get(lane)?;
         let first = entities.partition_point(|(end, _)| *end <= at);
         let listed = entities.get(first..first.checked_add(count)?)?;
-        let bodies = listed.iter().map(|(_, entity)| match entity {
-            Some(WalkedEntity::Body(list)) => list.as_ref(),
-            _ => None,
-        });
+        let bodies = listed
+            .iter()
+            .map(|(_, entity)| entity.as_ref().filter(|entity| entity.is_body()));
         bodies.collect()
     }
 
@@ -547,7 +644,11 @@ impl ExactProfiles {
         self.hole_targets.insert(lane.to_owned(), holes);
     }
 
-    pub(crate) fn hole_target(&self, lane: &str, object: u32) -> Option<Vec<&Vec<u32>>> {
+    pub(crate) fn hole_target(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         let holes = self.hole_targets.get(lane)?.iter();
         let mut holes = holes.filter(|(hole, ..)| *hole == object);
         let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
@@ -598,11 +699,12 @@ impl ExactProfiles {
         self.walk_stop(lane).is_some_and(|stop| stop.at < span.end)
     }
 
+    /// the lane `lane` names, each by a face of it. `None` where a
     pub(crate) fn bodies(
         &self,
         lane: &str,
         span: &std::ops::Range<usize>,
-    ) -> Option<Vec<&Vec<u32>>> {
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         use crate::carchive::reader::WalkedEntity;
         if self.stopped_in(lane, span) {
             return None;
@@ -610,18 +712,22 @@ impl ExactProfiles {
         let entities = self.entities.get(lane)?;
         let first = entities.partition_point(|(end, _)| *end <= span.start);
         let mut bodies = Vec::new();
+        let body = |entity: &Option<WalkedEntity>| {
+            matches!(
+                entity,
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_))
+            )
+        };
         let run = entities[first..]
             .iter()
             .take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity)
-            .skip_while(|entity| !matches!(entity, Some(WalkedEntity::Body(_))));
+            .skip_while(|entity| !body(entity))
+            .take_while(|entity| body(entity));
         for entity in run {
-            let Some(WalkedEntity::Body(list)) = entity else {
-                break;
-            };
-            let list = list.as_ref()?;
-            if !bodies.contains(&list) {
-                bodies.push(list);
+            let entity = entity.as_ref().filter(|entity| entity.is_body())?;
+            if !bodies.contains(&entity) {
+                bodies.push(entity);
             }
         }
         (!bodies.is_empty()).then_some(bodies)
@@ -6130,3 +6236,6 @@ mod listed_curve_tests;
 
 #[cfg(test)]
 mod hole_scope_tests;
+
+#[cfg(test)]
+mod nested_tests;

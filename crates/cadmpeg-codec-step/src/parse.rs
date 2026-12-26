@@ -440,6 +440,7 @@ pub(crate) struct Exchange {
     schema_identifiers: Vec<AdmittedSchemaIdentifier>,
     implementation_level: DeclaredImplementationLevel,
     entity_ids: EntityIndex,
+    draft: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -490,8 +491,30 @@ impl Exchange {
         &self.signatures
     }
 
+    pub(crate) const fn is_draft(&self) -> bool {
+        self.draft
+    }
+
     pub(crate) fn records(&self) -> &Records {
         &self.records
+    }
+
+    /// Takes the instances `ids` out of the exchange until
+    /// [`Self::restore`] puts them back.
+    pub(crate) fn withhold(
+        &mut self,
+        ids: &BTreeSet<u64>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<(u64, RawRecord)>, CodecError> {
+        self.records.withhold(ids, ctx)
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        withheld: Vec<(u64, RawRecord)>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        self.records.restore(withheld, ctx)
     }
 
     pub(crate) fn omitted_spans(&self) -> &[Range<usize>] {
@@ -722,6 +745,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         schema_identifiers: header_admission.schema_identifiers,
         implementation_level: header_admission.implementation_level,
         entity_ids: EntityIndex::default(),
+        draft: parser.lexer.is_draft(),
     })
 }
 
@@ -1009,6 +1033,7 @@ impl Parser<'_, '_, '_> {
         let schema_names_for_matching =
             schema_names_for_matching(&header_admission.schema_identifiers);
         let header_data_references = match validate_header_sections(
+            draft,
             implementation_level,
             &header,
             &schema_names_for_matching,
@@ -1313,38 +1338,41 @@ impl Parser<'_, '_, '_> {
                 &mut omissions,
             );
         }
-        for (id, record) in records.iter_mut() {
-            if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
-                let parameters = &mut record.partials[0].parameters;
+        if !draft {
+            for (id, record) in records.iter_mut() {
+                if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
+                    let parameters = &mut record.partials[0].parameters;
 
-                parameters.prepend(Value::String(Vec::new().into()));
-                match &mut self.omitted_entity_names {
-                    Some((_, count)) => {
-                        let Some(next) = count.checked_add(1) else {
-                            return Self::err_at(
-                                record.span.start,
-                                "omitted entity name count exceeds the address space",
-                            );
-                        };
-                        *count = next;
-                    }
-                    None => {
-                        self.omitted_entity_names = Some((record.span.start, NonZeroUsize::MIN));
+                    parameters.prepend(Value::String(Vec::new().into()));
+                    match &mut self.omitted_entity_names {
+                        Some((_, count)) => {
+                            let Some(next) = count.checked_add(1) else {
+                                return Self::err_at(
+                                    record.span.start,
+                                    "omitted entity name count exceeds the address space",
+                                );
+                            };
+                            *count = next;
+                        }
+                        None => {
+                            self.omitted_entity_names =
+                                Some((record.span.start, NonZeroUsize::MIN));
+                        }
                     }
                 }
-            }
-            for partial in &record.partials {
-                if (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
-                    && named_carrier_arities(&partial.name).contains(&partial.parameters.len())
-                    && partial.parameters.first().is_some_and(|value| {
-                        !matches!(value, Value::String(_) | Value::Omitted | Value::Derived)
-                    })
-                {
-                    self.diagnostics.push(ParseDiagnostic {
-                        offset: record.span.start,
-                        kind: ParseDiagnosticKind::EntityNameUnreadable,
-                        message: format!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
-                    });
+                for partial in &record.partials {
+                    if (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
+                        && named_carrier_arities(&partial.name).contains(&partial.parameters.len())
+                        && partial.parameters.first().is_some_and(|value| {
+                            !matches!(value, Value::String(_) | Value::Omitted | Value::Derived)
+                        })
+                    {
+                        self.diagnostics.push(ParseDiagnostic {
+                            offset: record.span.start,
+                            kind: ParseDiagnosticKind::EntityNameUnreadable,
+                            message: format!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
+                        });
+                    }
                 }
             }
         }
@@ -1463,6 +1491,7 @@ impl Parser<'_, '_, '_> {
                 schema_identifiers: header_admission.schema_identifiers,
                 implementation_level: header_admission.implementation_level,
                 entity_ids,
+                draft,
             },
             self.diagnostics,
         ))
@@ -1630,16 +1659,22 @@ impl Parser<'_, '_, '_> {
             return Ok(());
         }
         loop {
-            if first_is_name
-                && self.list_values.len() == start
-                && matches!(
-                    self.current.as_ref().map(|token| &token.kind),
-                    Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
-                )
+            let value = if self.lexer.is_draft()
+                && (self.peek(&TokenKind::Comma) || self.peek(&TokenKind::RParen))
             {
-                self.lexer.set_literal_admission(LiteralAdmission::Required);
-            }
-            let value = self.value()?;
+                Value::Omitted
+            } else {
+                if first_is_name
+                    && self.list_values.len() == start
+                    && matches!(
+                        self.current.as_ref().map(|token| &token.kind),
+                        Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
+                    )
+                {
+                    self.lexer.set_literal_admission(LiteralAdmission::Required);
+                }
+                self.value()?
+            };
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
@@ -1681,6 +1716,15 @@ impl Parser<'_, '_, '_> {
 
     fn typed_parameter(&mut self, name: String) -> Result<Value, ParseError> {
         self.parameter_nesting(|parser| {
+            if parser.lexer.is_draft() {
+                let mut values = parser.parameters_inner()?;
+                let inner = if values.len() == 1 {
+                    values.pop().unwrap_or(Value::Omitted)
+                } else {
+                    Value::List(values.into())
+                };
+                return Ok(Value::Typed(name.into(), Box::new(inner)));
+            }
             let metadata = parser.lexer.allows_uninterpreted_literals();
             parser.punct(&TokenKind::LParen)?;
             if parser.peek(&TokenKind::RParen) {
@@ -2046,6 +2090,7 @@ enum HeaderDataReferences {
 }
 
 fn validate_header_sections(
+    draft: bool,
     implementation_level: ImplementationLevel,
     header: &[HeaderRecord],
     schema_identifiers: &[String],
@@ -2079,7 +2124,8 @@ fn validate_header_sections(
         if matches!(
             record.name.as_str(),
             "FILE_DESCRIPTION" | "FILE_NAME" | "FILE_SCHEMA"
-        ) {
+        ) || (draft && matches!(record.name.as_str(), "FILE_IDENTIFICATION" | "IMP_LEVEL"))
+        {
             continue;
         }
         if record.name.starts_with('!') {

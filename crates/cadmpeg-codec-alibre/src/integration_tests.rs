@@ -237,7 +237,10 @@ fn every_specimen_decodes_to_a_checked_solid() {
         assert_eq!(result.ir().geometry.bodies.len(), 1, "{name}");
         let kinds = loss_kinds(&result);
         assert!(!kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
-        assert!(kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
+        assert!(
+            !kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()),
+            "{name}"
+        );
         // Every specimen is at save format 33.0, which stores the extended
         // entity base with the constants -1 and 0 (`alibre.md` §2.4): the
         // decoder drops no information.

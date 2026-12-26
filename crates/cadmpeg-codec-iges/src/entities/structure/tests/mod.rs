@@ -800,3 +800,95 @@ fn a_legacy_child_without_its_back_pointer_gives_up_only_its_slot() {
 
 mod flow;
 mod legacy_and_network;
+
+#[test]
+fn type406_form27_and_form12_with_noncanonical_subordinate_are_retained_and_unowned_form27_refused()
+{
+    // Owned Form 27 with Independent (00) subordinate switch -> retained with DirectoryMetadataNoncanonical
+    let owned_f27 = decode(owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "PT", "00000000", "116,0,0,0,0,0,1,3;"),
+        OwnedTestEntity::new(406, 27, "PROP", "01000000", "406,4,4HNAME,1,3,3HVAL;"),
+    ]));
+    assert_eq!(
+        code_count(owned_f27.report(), IgesLossCode::EntityNotProjected),
+        0,
+        "{:#?}",
+        owned_f27.report().losses
+    );
+    assert_eq!(
+        code_count(
+            owned_f27.report(),
+            IgesLossCode::DirectoryMetadataNoncanonical
+        ),
+        1
+    );
+
+    // Unowned Form 27 remains refused
+    let unowned_f27 = decode(owned_test_file(&[OwnedTestEntity::new(
+        406,
+        27,
+        "PROP",
+        "01000000",
+        "406,4,4HNAME,1,3,3HVAL;",
+    )]));
+    assert_eq!(
+        code_count(unowned_f27.report(), IgesLossCode::EntityNotProjected),
+        1
+    );
+
+    // Unattached Form 12 with LogicallyDependent (02) subordinate switch -> retained with DirectoryMetadataNoncanonical
+    let f12 = decode(owned_test_file(&[OwnedTestEntity::new(
+        406,
+        12,
+        "FILES",
+        "00020000",
+        "406,1,8HBASE.IGS;",
+    )]));
+    assert_eq!(
+        code_count(f12.report(), IgesLossCode::EntityNotProjected),
+        0,
+        "{:#?}",
+        f12.report().losses
+    );
+    assert_eq!(
+        code_count(f12.report(), IgesLossCode::DirectoryMetadataNoncanonical),
+        1
+    );
+}
+
+#[test]
+fn type402_form1_and_form14_without_member_back_pointers_are_retained_with_noncanonical_warning() {
+    for form in [1, 14] {
+        let retained = decode(owned_test_file(&[
+            OwnedTestEntity::new(402, form, "GROUP", "00000200", "402,1,3;"),
+            OwnedTestEntity::new(116, 0, "MEMBER", "00020000", "116,1.0,2.0,3.0,0;"),
+        ]));
+        assert_eq!(
+            code_count(retained.report(), IgesLossCode::EntityNotProjected),
+            0,
+            "form={form}: {:#?}",
+            retained.report().losses
+        );
+        assert_eq!(
+            code_count(
+                retained.report(),
+                IgesLossCode::DirectoryMetadataNoncanonical
+            ),
+            1,
+            "form={form}: {:#?}",
+            retained.report().losses
+        );
+        assert_eq!(iges_arena(&retained, "groups").len(), 1);
+    }
+
+    // Member with a dangling back-pointer still refuses the Form 1 group.
+    let dangling = decode(owned_test_file(&[
+        OwnedTestEntity::new(402, 1, "GROUP", "00000200", "402,1,3;"),
+        OwnedTestEntity::new(116, 0, "MEMBER", "00000000", "116,0,0,0,0,1,99,0;"),
+    ]));
+    assert!(
+        code_count(dangling.report(), IgesLossCode::EntityNotProjected) > 0,
+        "{:#?}",
+        dangling.report().losses
+    );
+}

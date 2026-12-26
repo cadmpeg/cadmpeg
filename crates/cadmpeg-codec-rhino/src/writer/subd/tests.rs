@@ -28,7 +28,7 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
     .expect("the payload decodes")
     .expect("the payload holds a SubDimple");
     assert_eq!(decoded.warnings.messages().count(), 0);
-    assert_eq!(decoded.neutral_metadata, reflection.is_some());
+    assert!(decoded.unmapped.is_empty(), "{:?}", decoded.unmapped);
     (
         decoded.surface.cage,
         unheld(
@@ -125,6 +125,15 @@ fn an_archive_70_payload_holds_a_reflection_symmetry() {
     for version in [RhinoArchiveVersion::V7, RhinoArchiveVersion::V8] {
         let (decoded, unheld) = read_back(&cage, version);
         assert_eq!(decoded.vertices(), cage.vertices(), "{version:?}");
+        let [symmetry] = decoded.symmetries() else {
+            panic!("the reflection reads back");
+        };
+        assert_eq!(*symmetry.kind(), SubdSymmetryKind::Correspondence {});
+        assert_eq!(symmetry.plane.origin().get(), Point3::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            reflection(&decoded, None, version),
+            Some([1.0, 0.0, 0.0, -1.0])
+        );
         assert!(!unheld.contains(&Unheld::Symmetries), "{version:?}");
     }
 }

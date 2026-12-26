@@ -1872,13 +1872,11 @@ fn bind_cross_history_pattern_direction_edges(
             }
             let index = recipe_topologies.get(topology);
             operand.recipe_references.iter().all(|reference| {
-                !index
-                    .matching_tags(
-                        &reference.token,
-                        (reference.token_integer, reference.discriminator),
-                        reference.design_reference,
-                    )
-                    .is_empty()
+                index.has_matching_tag(
+                    &reference.token,
+                    (reference.token_integer, reference.discriminator),
+                    reference.design_reference,
+                )
             })
         });
         let (Some(&(_, state_id, source, topology)), None) = (matches.next(), matches.next())

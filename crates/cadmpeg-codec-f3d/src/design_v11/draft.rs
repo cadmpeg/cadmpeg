@@ -51,6 +51,12 @@ pub(super) fn draft(
     }
     let anchor = anchor(flags.is_some(), parting.as_ref(), source);
     let flipped = flags.is_some_and(|flags| flags.flipped);
+    if flags.is_none() {
+        source.assume(
+            F3dLossCode::DraftSidesAssumed,
+            "the flip and the mode of the draft are not read, and it is stated as not flipped, with one angle for all of each drafted face (DR-4996)",
+        );
+    }
     let mut fixed = None;
     let angle = match (stored, &parting) {
         (Some(stored), Some(controls)) => {
@@ -97,8 +103,9 @@ pub(super) fn draft(
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
             let mut neutral = plane(group, "the neutral plane", source);
-            if neutral.resolved.is_none() && flags.is_some() {
-                neutral.resolved = group.and_then(|g| source.read.face_plane(source.scope, g));
+            if neutral.resolved.is_none() {
+                neutral.resolved =
+                    group.and_then(|group| source.read.neutral_face_plane(source.scope, group));
                 if neutral.resolved.is_some() {
                     source.mark("value.neutral.resolved", Exactness::Derived);
                     source.mark("value.pull.resolved", Exactness::Derived);
@@ -231,28 +238,33 @@ fn angles(
     stored: &DesignDraftOperation,
     two_sided: Option<DesignDraftTwoSided>,
     flipped: bool,
-    source: &Source<'_>,
+    source: &mut Source<'_>,
 ) -> Option<DraftAngle> {
     let sign = if flipped { -1.0 } else { 1.0 };
     let first = (stored.angle.get(), stored.angle_record_index);
-    let lane = |(value, record): (f64, u32)| angle(0.0 + sign * value, record, source);
+    let lane = |(value, record): (f64, u32), source: &Source<'_>| {
+        angle(0.0 + sign * value, record, source)
+    };
     Some(match two_sided {
         None => DraftAngle::One(angle(first.0, first.1, source)?),
-        Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first)?),
+        Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first, source)?),
         Some(DesignDraftTwoSided::TwoAngles) => {
-            let second = (
-                stored.opposite_angle?.get(),
-                stored.opposite_angle_record_index,
-            );
-            let [first, second] = if flipped {
-                [second, first]
-            } else {
-                [first, second]
-            };
-            DraftAngle::Two {
-                first: Some(lane(first)?),
-                second: Some(lane(second)?),
+            let along = lane(first, source);
+            let opposite = stored.opposite_angle.and_then(|opposite| {
+                lane((opposite.get(), stored.opposite_angle_record_index), source)
+            });
+            match (&along, &opposite) {
+                (None, None) => return None,
+                (None, Some(_)) => source.unstated("the angle of the first side"),
+                (Some(_), None) => source.unstated("the angle of the opposite side"),
+                (Some(_), Some(_)) => {}
             }
+            let [first, second] = if flipped {
+                [opposite, along]
+            } else {
+                [along, opposite]
+            };
+            DraftAngle::Two { first, second }
         }
     })
 }

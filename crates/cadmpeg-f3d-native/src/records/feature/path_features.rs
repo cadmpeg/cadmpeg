@@ -41,6 +41,11 @@ cadmpeg_core::named_optional_field!(
     "last_condition"
 );
 cadmpeg_core::named_optional_field!(deserialize_solid_flag, DesignStoredFlag, "solid_flag");
+cadmpeg_core::named_optional_field!(
+    deserialize_chain_selection,
+    DesignStoredFlag,
+    "chain_selection"
+);
 /// Exact construction carried by a Revolve, Loft, Sweep, or Pipe scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -435,6 +440,13 @@ pub struct DesignSweepConstruction {
         deserialize_with = "deserialize_profile_scaling"
     )]
     pub profile_scaling: Option<DesignSweepProfileScaling>,
+    /// Chain-selection flag after the result-operation u32.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chain_selection"
+    )]
+    pub chain_selection: Option<DesignStoredFlag>,
     /// Solid flag after the result-operation u32, in a six-lane scope.
     #[serde(
         default,
@@ -511,18 +523,30 @@ impl DesignSweepOrientationKind {
 
 pub const GUIDE_REFERENCE_GROWTH: usize = 10;
 
+/// A reference with an inline type GUID is this many bytes longer than one
+/// without it.
+pub const TYPED_REFERENCE_GROWTH: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
+
+/// Non-null references of the short six-lane `Sweep` controls before the
+/// guide-face reference, before the guide-rail reference, and before the
+/// orientation, in a scope without a guide.
+pub const SHORT_SWEEP_REFERENCES: [usize; 3] = [4, 5, 8];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesignSweepBodyForm {
     Two,
+    /// Six scalar lanes, with a u32 after the chain-selection flag.
     Six,
     ShortSix,
+    /// [`Self::ShortSix`] whose references carry an inline type GUID.
+    TypedShortSix,
 }
 
 impl DesignSweepBodyForm {
     pub const fn of_lanes(lanes: usize) -> &'static [Self] {
         match lanes {
             2 => &[Self::Two],
-            6 => &[Self::Six, Self::ShortSix],
+            6 => &[Self::Six, Self::ShortSix, Self::TypedShortSix],
             _ => &[],
         }
     }
@@ -534,7 +558,7 @@ impl DesignSweepBodyForm {
         match self {
             Self::Two => None,
             Self::Six => Some(six::SOLID_FLAG),
-            Self::ShortSix => Some(short::SOLID_FLAG),
+            Self::ShortSix | Self::TypedShortSix => Some(short::SOLID_FLAG),
         }
     }
 
@@ -543,6 +567,8 @@ impl DesignSweepBodyForm {
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
             two_lane_sweep_controls as two,
         };
+        let [_, _, references] = SHORT_SWEEP_REFERENCES;
+        let typed = short::ORIENTATION + references * TYPED_REFERENCE_GROWTH;
         match (self, kind.follows_rail()) {
             (Self::Two, false) => Some(two::ORIENTATION),
             (Self::Two, true) => None,
@@ -550,6 +576,10 @@ impl DesignSweepBodyForm {
             (Self::Six, true) => Some(six::ORIENTATION + GUIDE_REFERENCE_GROWTH),
             (Self::ShortSix, false) => Some(short::ORIENTATION),
             (Self::ShortSix, true) => Some(short::ORIENTATION + GUIDE_REFERENCE_GROWTH),
+            (Self::TypedShortSix, false) => Some(typed),
+            (Self::TypedShortSix, true) => {
+                Some(typed + GUIDE_REFERENCE_GROWTH + TYPED_REFERENCE_GROWTH)
+            }
         }
     }
 }
@@ -601,6 +631,13 @@ pub struct DesignPipeSection {
 }
 
 impl DesignPipeSection {
+    /// Bytes from the end of the prefix to the section-shape u32. Six
+    /// references precede it; `typed` tells whether they carry a type GUID.
+    pub const fn shape_delta(typed: bool) -> usize {
+        let growth = if typed { 6 * TYPED_REFERENCE_GROWTH } else { 0 };
+        crate::layout::pipe_section_frame::SHAPE + growth
+    }
+
     pub const fn shape(self) -> Option<DesignPipeSectionShape> {
         DesignPipeSectionShape::from_stored(self.shape_value)
     }
@@ -713,13 +750,11 @@ impl DesignPipeConstruction {
             })
             && self.section.is_none_or(|section| {
                 self.point_selection.is_none()
-                    && prefix_end
-                        .and_then(|end| {
-                            end.checked_add(u64_from_index(
-                                crate::layout::pipe_section_frame::SHAPE,
-                            ))
-                        })
-                        .is_some_and(|at| at == section.shape_offset)
+                    && [false, true].into_iter().any(|typed| {
+                        let delta = u64_from_index(DesignPipeSection::shape_delta(typed));
+                        prefix_end.and_then(|end| end.checked_add(delta))
+                            == Some(section.shape_offset)
+                    })
                     && section
                         .shape_offset
                         .checked_add(4)
