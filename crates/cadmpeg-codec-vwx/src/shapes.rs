@@ -23,7 +23,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NativeName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, NameEntry, NameKind, NameTable, NativeName, TopoName,
+};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -39,7 +41,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, Hand, NativeOptions, SolidOutput, Thickness,
 };
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
@@ -239,6 +241,7 @@ pub(crate) fn decode_shapes_and_steps(
         sketch_entities: Vec::new(),
         bodies_by_rec,
         owner_hints: Vec::new(),
+        body_names: BTreeMap::new(),
         pio_formats: collect_pio_formats(tree, format_version),
         visited_records: BTreeSet::new(),
     };
@@ -333,6 +336,7 @@ struct ShapesDecoder<'a, 'b, 'c> {
     sketch_entities: Vec<SketchEntity<Planar>>,
     bodies_by_rec: HashMap<u32, Vec<BodyId>>,
     owner_hints: Vec<SolidOwnerHint>,
+    body_names: BTreeMap<EntityRef, NameEntry>,
     pio_formats: HashMap<u32, PioKind>,
     visited_records: BTreeSet<u32>,
 }
@@ -401,13 +405,13 @@ impl ShapesDecoder<'_, '_, '_> {
         let start_members = self.members.len();
         match rt {
             kind::EXTRUDE => {
-                self.emit_extrude(rec, depth)?;
+                self.emit_extrude(rec, depth, false)?;
             }
             kind::SWEEP => {
-                self.emit_sweep(rec, depth)?;
+                self.emit_sweep(rec, depth, false)?;
             }
             kind::MULTIPLE_EXTRUDE => {
-                self.emit_multiple_extrude(rec, depth)?;
+                self.emit_multiple_extrude(rec, depth, false)?;
             }
             kind::CSG_SOLID => {
                 self.emit_csg_solid(rec, depth)?;
@@ -595,6 +599,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xb8 || !self.work.charge() {
@@ -622,8 +627,9 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         let stem = solids::object_scope(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame, &profiles)?;
-        let has_body = self.has_parasolid_body_child(rec.index());
-        if !has_body {
+        let has_body = self.bodies_by_rec.contains_key(&rec.index())
+            || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_extrude_bodies += 1;
         }
         let feat_id = self.push_feature(
@@ -649,6 +655,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
+        self.record_body_names(&feat_id, rec.index());
         Ok(Some(feat_id))
     }
 
@@ -656,6 +663,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xb8 || !self.work.charge() {
@@ -718,7 +726,9 @@ impl ShapesDecoder<'_, '_, '_> {
                 spine_point: None,
             });
         }
-        if !self.has_parasolid_body_child(rec.index()) {
+        let has_body = self.bodies_by_rec.contains_key(&rec.index())
+            || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_mxtrd_bodies += 1;
         }
         let feat_id = self.push_feature(
@@ -747,6 +757,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
+        self.record_body_names(&feat_id, rec.index());
         Ok(Some(feat_id))
     }
 
@@ -754,6 +765,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xd8 || !self.work.charge() {
@@ -780,10 +792,12 @@ impl ShapesDecoder<'_, '_, '_> {
         let axis_x = self
             .find_sweep_axis_x(rec.index(), &profiles)
             .unwrap_or(0.0);
-        if !self.has_parasolid_body_child(rec.index()) {
+        let stem = solids::object_scope(rec);
+        let has_body = self.bodies_by_rec.contains_key(&rec.index())
+            || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_sweep_bodies += 1;
         }
-        let stem = solids::object_scope(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame.clone(), &profiles)?;
         let axis_origin = FinitePoint3::new(Point3::new(
             frame.origin.get().x + axis_x * frame.x_axis.as_raw().x,
@@ -848,6 +862,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }))
         };
         let feat_id = self.push_feature(&stem, op);
+        self.record_body_names(&feat_id, rec.index());
         Ok(Some(feat_id))
     }
 
@@ -866,6 +881,8 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         let opcode = payload[self.ab + 0xf1];
         let stem = solids::object_scope(rec);
+        let parent_has_body = self.bodies_by_rec.contains_key(&rec.index())
+            || self.has_parasolid_body_child(rec.index());
 
         // Emit operand children first so they precede this CSG feature in tree order.
         let mut operand_features = Vec::new();
@@ -875,17 +892,19 @@ impl ShapesDecoder<'_, '_, '_> {
             };
             match child.rec_type() {
                 kind::EXTRUDE => {
-                    if let Some(fid) = self.emit_extrude(child, depth + 1)? {
+                    if let Some(fid) = self.emit_extrude(child, depth + 1, parent_has_body)? {
                         operand_features.push(fid);
                     }
                 }
                 kind::SWEEP => {
-                    if let Some(fid) = self.emit_sweep(child, depth + 1)? {
+                    if let Some(fid) = self.emit_sweep(child, depth + 1, parent_has_body)? {
                         operand_features.push(fid);
                     }
                 }
                 kind::MULTIPLE_EXTRUDE => {
-                    if let Some(fid) = self.emit_multiple_extrude(child, depth + 1)? {
+                    if let Some(fid) =
+                        self.emit_multiple_extrude(child, depth + 1, parent_has_body)?
+                    {
                         operand_features.push(fid);
                     }
                 }
@@ -1039,6 +1058,7 @@ impl ShapesDecoder<'_, '_, '_> {
         };
 
         let feat_id = self.push_feature(&stem, op);
+        self.record_body_names(&feat_id, rec.index());
         Ok(Some(feat_id))
     }
 
@@ -1059,7 +1079,8 @@ impl ShapesDecoder<'_, '_, '_> {
                     .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:step")),
             )
         };
-        self.push_feature(&stem, op);
+        let feat_id = self.push_feature(&stem, op);
+        self.record_body_names(&feat_id, rec.index());
     }
 
     fn emit_native_step(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
@@ -1172,6 +1193,28 @@ impl ShapesDecoder<'_, '_, '_> {
         id
     }
 
+    fn record_body_names(&mut self, feat_id: &FeatureId, rec_index: u32) {
+        let Some(bodies) = self.bodies_by_rec.get(&rec_index) else {
+            return;
+        };
+        let multi = bodies.len() > 1;
+        for (idx, id) in bodies.iter().enumerate() {
+            let index = if multi { u32::try_from(idx).ok() } else { None };
+            self.body_names
+                .entry(EntityRef::Body(id.clone()))
+                .or_insert_with(|| NameEntry {
+                    name: Some(TopoName::Generated {
+                        kind: NameKind::Body,
+                        feature: feat_id.clone(),
+                        role: Some(GenerationRole::Body),
+                        generator: None,
+                        index,
+                    }),
+                    native: None,
+                });
+        }
+    }
+
     fn install_timeline(&mut self, ir: &mut CadIr) {
         let def_id = if let Some(root) = ir.model.product_definitions.iter().find(|d| d.is_root()) {
             root.id.clone()
@@ -1249,6 +1292,13 @@ impl ShapesDecoder<'_, '_, '_> {
         ir.design.features.append(&mut self.features);
         ir.design.sketches.append(&mut self.sketches);
         ir.design.sketch_entities.append(&mut self.sketch_entities);
+        if !self.body_names.is_empty() {
+            let mut names = std::mem::take(&mut ir.design.names).into_entries();
+            for (entity, entry) in std::mem::take(&mut self.body_names) {
+                names.entry(entity).or_insert(entry);
+            }
+            ir.design.names = NameTable::from(names);
+        }
         if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
             scope.roots.extend(roots);
             scope.current.extend(current);

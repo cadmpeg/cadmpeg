@@ -617,18 +617,16 @@ impl RectFrame {
     /// Normalizes origin, axes, and extents so both extents are non-negative
     /// and `(x_axis, y_axis)` is strictly counterclockwise (`det = +1`).
     fn normalized_positive_ccw(&self) -> (Self, bool) {
-        let mut origin = self.origin;
+        let origin = self.origin;
         let mut x_axis = self.x_axis;
         let mut y_axis = self.y_axis;
         let mut width = self.width;
         let mut height = self.height;
         if width < 0.0 {
-            origin = add(origin, scale(x_axis, width));
             x_axis = [-x_axis[0], -x_axis[1]];
             width = -width;
         }
         if height < 0.0 {
-            origin = add(origin, scale(y_axis, height));
             y_axis = [-y_axis[0], -y_axis[1]];
             height = -height;
         }
@@ -1015,15 +1013,22 @@ fn read_polyline_payload(
             return Err(ShapeError::UnsupportedVariant(vkind));
         }
         let visible = (flags & 0x80) != 0;
-        let rad = read_f64(payload, base + 20)?;
-        let aux_y = rad;
-        let aux_x = read_f64(payload, base + 28)?;
+        let (rad, aux) = match vkind {
+            2 => {
+                // Cubic vertices store the quadratic B-spline control point in aux (y first).
+                let aux_y = read_f64(payload, base + 20)?;
+                let aux_x = read_f64(payload, base + 28)?;
+                (aux_y, [aux_x, aux_y])
+            }
+            3 => (read_f64(payload, base + 20)?, [0.0, 0.0]),
+            _ => (0.0, [0.0, 0.0]),
+        };
         verts.push(PolyVertex {
             pos,
             kind: vkind,
             visible,
             rad,
-            aux: [aux_x, aux_y],
+            aux,
         });
     }
 
@@ -1415,6 +1420,24 @@ mod tests {
         assert!(s.is_closed);
         assert!((s.area() - 200.0).abs() < 1e-9);
         assert_eq!(s.segments.len(), 4);
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for seg in &s.segments {
+            if let Curve2d::Line { start, end } = seg.curve {
+                for pt in [start, end] {
+                    min_x = min_x.min(pt[0]);
+                    max_x = max_x.max(pt[0]);
+                    min_y = min_y.min(pt[1]);
+                    max_y = max_y.max(pt[1]);
+                }
+            }
+        }
+        // push_yx takes (x, y), so origin is (10, 5), x_axis=(0, 1) with w=-20
+        // spans y in [-15, 5], and y_axis=(-1, 0) with h=10 spans x in [0, 10].
+        assert!((min_x - 0.0).abs() < 1e-9 && (max_x - 10.0).abs() < 1e-9);
+        assert!((min_y - (-15.0)).abs() < 1e-9 && (max_y - 5.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1512,5 +1535,25 @@ mod tests {
             assert!(seg.curve.to_drawing_curve().is_some());
             assert!(seg.curve.to_inline_curve_3d(0.0).is_some());
         }
+    }
+
+    #[test]
+    fn polyline_corner_ignores_nan_in_unused_aux_fields() {
+        let ab = body_offset_rel(195);
+        let mut p = vec![0_u8; ab];
+        p.extend_from_slice(&[0, 0]);
+        p.extend_from_slice(&3_u16.to_le_bytes());
+        let push_v = |out: &mut Vec<u8>, x: f64, y: f64, rad: f64, ax: f64| {
+            push_yx(out, x, y);
+            out.extend_from_slice(&0x80_u32.to_le_bytes());
+            out.extend_from_slice(&rad.to_le_bytes());
+            out.extend_from_slice(&ax.to_le_bytes());
+        };
+        push_v(&mut p, 0.0, 0.0, 0.0, f64::NAN);
+        push_v(&mut p, 10.0, 0.0, f64::NAN, 0.0);
+        push_v(&mut p, 10.0, 10.0, 0.0, f64::INFINITY);
+        let s = parse_one(kind::POLYLINE, &p, 195);
+        assert!(s.is_closed);
+        assert_eq!(s.segments.len(), 3);
     }
 }

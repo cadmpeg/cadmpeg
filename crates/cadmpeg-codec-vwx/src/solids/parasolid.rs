@@ -907,7 +907,7 @@ fn curve_parameter_scale(
     })
 }
 
-fn apply_placement(geometry: &mut Topology, transform: Transform) {
+pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) {
     let can_bake = transform.is_proper_rigid()
         && geometry.procedural_surfaces.is_empty()
         && geometry.procedural_curves.is_empty()
