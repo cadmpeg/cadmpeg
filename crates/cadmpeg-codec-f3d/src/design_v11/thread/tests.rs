@@ -123,6 +123,230 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
 }
 
 #[test]
+fn a_hole_reports_a_thread_without_a_length() {
+    let mut stored = construction();
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
+    stored.full_length = None;
+    let stated = Document::new([
+        scope(DesignFeatureKind::Hole),
+        scope_at(DesignScopePayload::Thread(Some(stored)), 40),
+    ])
+    .stated();
+    assert!(stated.lost("the length of the thread"));
+    let FeatureOperation::Hole(hole) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    assert_eq!(hole.thread.as_ref().unwrap().length, None);
+}
+
+fn timeline_entry(
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    suppressed: bool,
+) -> crate::design::features::Feature<'_> {
+    crate::design::features::Feature {
+        scope,
+        id: crate::record_ids::neutral_feature_id(scope),
+        ordinal: u64::from(scope.record_index),
+        name: "Hole".into(),
+        suppressed,
+        sketch: None,
+    }
+}
+
+#[test]
+fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
+    let mut stored = construction();
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
+    let idle_hole = scope(DesignFeatureKind::Hole);
+    let idle_thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
+    let [hole, thread] =
+        [(&idle_hole, 1, 2), (&idle_thread, 2, 3)].map(|(scope, previous, state)| {
+            let mut scope = scope.clone();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(state);
+                    draft.previous_history_state_id = Some(previous);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
+            scope
+        });
+    let stated = Document::new([hole.clone(), thread.clone()]).stated();
+    let FeatureOperation::Hole(with_thread) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    let mut without_thread = with_thread.clone();
+    without_thread.thread = None;
+    let unprojected = |operation: &FeatureOperation,
+                       scopes: &[&DesignParameterScope],
+                       suppressed: [bool; 2],
+                       histories: [Option<&HashMap<String, String>>; 2]| {
+        let [hole, thread] = [scopes[0], scopes[1]];
+        let records = crate::design_v11::records::Records {
+            design_parameter_scopes: scopes.iter().map(|scope| (*scope).clone()).collect(),
+            ..Default::default()
+        };
+        let entries = [
+            timeline_entry(hole, suppressed[0]),
+            timeline_entry(thread, suppressed[1]),
+        ];
+        let mut design = cadmpeg_ir::document::Design::default();
+        design.features.push(Feature {
+            id: entries[0].id.clone(),
+            name: None,
+            suppressed: None,
+            definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                operation: operation.clone(),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: cadmpeg_ir::native::native_record_id(hole.id.clone()),
+        });
+        let mut losses = Vec::new();
+        crate::design_v11::gaps::report(
+            &records,
+            &entries,
+            &design,
+            &BTreeSet::new(),
+            histories,
+            &mut losses,
+        );
+        losses
+            .into_iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureScopeUnprojected.kind())
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+    };
+    let with_thread = FeatureOperation::Hole(with_thread.clone());
+    let without_thread = FeatureOperation::Hole(without_thread);
+    let pair = [&hole, &thread];
+    let idle = [&idle_hole, &idle_thread];
+    assert!(unprojected(&with_thread, &pair, [false; 2], [None; 2]).is_empty());
+    assert!(unprojected(&with_thread, &idle, [true; 2], [None; 2]).is_empty());
+    let bound = |thread_history: &str| {
+        HashMap::from([
+            (hole.id.clone(), "history a".to_owned()),
+            (thread.id.clone(), thread_history.to_owned()),
+        ])
+    };
+    let [same, other, none] = [bound("history a"), bound("history b"), HashMap::new()];
+    for histories in [[Some(&same), None], [Some(&none), Some(&same)]] {
+        assert!(unprojected(&with_thread, &pair, [false; 2], histories).is_empty());
+    }
+    for histories in [[Some(&other), None], [Some(&none), None]] {
+        assert_eq!(
+            unprojected(&with_thread, &pair, [false; 2], histories).len(),
+            1
+        );
+    }
+    let mut other_stream = thread.clone();
+    other_stream.id = "f3d:Other/BulkStream.dat:design-parameter-scope#40".into();
+    let mut other_result = thread.clone();
+    other_result.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#2").unwrap()];
+    let unread = scope_at(DesignScopePayload::Thread(None), 50);
+    let mut earlier = thread.clone();
+    earlier
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    earlier.output_bodies.clone_from(&thread.output_bodies);
+    let [hole_without_bodies, thread_without_bodies] = [&hole, &thread].map(|scope| {
+        let mut scope = scope.clone();
+        scope.output_bodies.clear();
+        scope
+    });
+    let mut second = thread.clone();
+    second.id = second.id.replace("#40", "#41");
+    second.record_index = 41;
+    for (name, operation, scopes, suppressed, of_hole) in [
+        ("no thread", &without_thread, &pair[..], [false; 2], false),
+        (
+            "suppressed thread",
+            &with_thread,
+            &pair,
+            [false, true],
+            true,
+        ),
+        ("suppressed hole", &with_thread, &pair, [true, false], true),
+        ("pair without states", &with_thread, &idle, [false; 2], true),
+        (
+            "suppressed pair with states",
+            &with_thread,
+            &pair,
+            [true; 2],
+            true,
+        ),
+        (
+            "other stream",
+            &with_thread,
+            &[&hole, &other_stream],
+            [false; 2],
+            false,
+        ),
+        (
+            "other result",
+            &with_thread,
+            &[&hole, &other_result],
+            [false; 2],
+            true,
+        ),
+        (
+            "other preceding state",
+            &with_thread,
+            &[&hole, &earlier],
+            [false; 2],
+            true,
+        ),
+        (
+            "no result bodies",
+            &with_thread,
+            &[&hole_without_bodies, &thread_without_bodies],
+            [false; 2],
+            true,
+        ),
+        (
+            "two threads",
+            &with_thread,
+            &[&hole, &thread, &second],
+            [false; 2],
+            true,
+        ),
+        (
+            "unread thread",
+            &with_thread,
+            &[&hole, &thread, &unread],
+            [false; 2],
+            true,
+        ),
+    ] {
+        let messages = unprojected(operation, scopes, suppressed, [None; 2]);
+        assert_eq!(messages.len(), 1, "{name}");
+        assert!(messages[0].starts_with("1 "), "{name}: {}", messages[0]);
+        assert_eq!(
+            messages[0].contains("or their stream has a Thread scope that is not read"),
+            of_hole,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({

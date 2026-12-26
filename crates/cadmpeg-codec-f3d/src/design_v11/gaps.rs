@@ -23,6 +23,7 @@ pub(super) fn report(
     stored: &[Feature<'_>],
     design: &Design,
     unread: &BTreeSet<FeatureId>,
+    histories: super::thread::ScopeHistories<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));
@@ -36,15 +37,32 @@ pub(super) fn report(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<HashSet<_>>();
-    let missing_scopes = stored
+    let hole_threads = super::thread::stated_by_hole(
+        &design.features,
+        stored,
+        &records.design_parameter_scopes,
+        histories,
+    );
+    let missing = stored
         .iter()
         .map(|feature| feature.scope.id.as_str())
-        .filter(|scope| !stated_scopes.contains(scope))
-        .collect::<NamedRecords>();
-    if !missing_scopes.is_empty() {
+        .filter(|scope| !stated_scopes.contains(scope) && hole_threads.get(scope) != Some(&true))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let unstated_threads = missing
+            .iter()
+            .filter(|scope| hole_threads.contains_key(*scope))
+            .count();
+        let threads = if unstated_threads == 0 {
+            String::new()
+        } else {
+            format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
+        };
         losses.push(F3dLossCode::FeatureScopeUnprojected.note_records(
-            &missing_scopes,
-            "decoded feature scope(s) have no neutral construction-history feature.",
+            &missing.into_iter().collect::<NamedRecords>(),
+            &format!(
+                "decoded feature scope(s) have no neutral construction-history feature.{threads}"
+            ),
         ));
     }
     let stated_parameters = design
@@ -259,7 +277,14 @@ mod tests {
         let mut design = Design::default();
         design.features.push(feature);
         let mut losses = Vec::new();
-        report(&records, &stored, &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &stored,
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         for (code, record) in [
             (F3dLossCode::FeatureDefinitionIncomplete, &scope.id),
             (F3dLossCode::FeatureScopeUnprojected, &missing.id),
@@ -275,6 +300,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::from([stored[0].id.clone()]),
+            [None; 2],
             &mut losses,
         );
         assert!(losses
@@ -286,6 +312,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::new(),
+            [None; 2],
             &mut losses,
         );
         assert!(losses.is_empty());
@@ -338,7 +365,14 @@ mod tests {
             ..Default::default()
         };
         let mut losses = Vec::new();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         for (code, record) in [
             (
                 F3dLossCode::ParameterUnprojected,
@@ -356,7 +390,14 @@ mod tests {
         half.dependencies.push(width.id.clone());
         design.parameters = project(width, half);
         losses.clear();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         assert!(!losses
             .iter()
             .any(|note| note.code == F3dLossCode::ParameterExpressionUnbound.kind()));

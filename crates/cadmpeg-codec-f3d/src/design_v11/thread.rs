@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -25,6 +25,16 @@ use cadmpeg_f3d_native::records::feature::thread::{
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
+
+/// Whether the state after `thread` follows the state after `hole` on the same
+/// result bodies.
+pub(super) fn continues(hole: &DesignParameterScope, thread: &DesignParameterScope) -> bool {
+    hole.history_state_id().is_some()
+        && thread.previous_history_state_id() == hole.history_state_id()
+        && thread.history_state_id().is_some()
+        && !hole.output_bodies.is_empty()
+        && thread.output_bodies == hole.output_bodies
+}
 
 pub(super) fn thread(
     stored: &DesignThreadConstruction,
@@ -149,12 +159,16 @@ fn detail(
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
-pub(super) fn unowned(
+/// A Design stream and the record index of a hole scope in it.
+type HoleKey<'a> = (&'a str, u32);
+
+/// The scopes of the threads that name a hole, each with that hole: first those
+/// whose hole feature states its thread, then the others.
+fn named_by_hole<'a>(
     features: &[Feature],
-    scopes: &[DesignParameterScope],
-    losses: &mut Vec<LossNote>,
-) {
-    let mut named = scopes
+    scopes: &'a [DesignParameterScope],
+) -> [Vec<(HoleKey<'a>, &'a DesignParameterScope)>; 2] {
+    let named = scopes
         .iter()
         .filter_map(|scope| {
             let hole = scope.thread_construction()?.form.hole_reference()?;
@@ -162,7 +176,7 @@ pub(super) fn unowned(
         })
         .collect::<Vec<_>>();
     if named.is_empty() {
-        return;
+        return [Vec::new(), Vec::new()];
     }
     let tapped = features
         .iter()
@@ -176,8 +190,99 @@ pub(super) fn unowned(
         .filter(|scope| tapped.contains(scope.id.as_str()))
         .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
         .collect::<BTreeSet<_>>();
-    named.retain(|(hole, _)| !tapped.contains(hole));
-    losses.extend(named.into_iter().map(|(_, thread)| {
+    let (stated, unstated) = named
+        .into_iter()
+        .partition(|(hole, _)| tapped.contains(hole));
+    [stated, unstated]
+}
+
+/// The ASM histories of the parameter scopes, by scope id: those of the root
+/// document and those of the archive members. A projection that walks no states
+/// has neither.
+pub(super) type ScopeHistories<'a> = [Option<&'a HashMap<String, String>>; 2];
+
+/// The ids of the thread scopes whose hole feature states their thread, each
+/// with whether that feature also states their suppression state and result.
+/// The result of the hole is that of its one thread in the same history of
+/// `histories`; a suppressed pair has none. A stream with a thread scope without
+/// a construction gives `false`, because that scope can name the hole too.
+pub(super) fn stated_by_hole<'a>(
+    features: &[Feature],
+    stored: &[crate::design::features::Feature<'_>],
+    scopes: &'a [DesignParameterScope],
+    histories: ScopeHistories<'_>,
+) -> BTreeMap<&'a str, bool> {
+    let [stated, _] = named_by_hole(features, scopes);
+    if stated.is_empty() {
+        return BTreeMap::new();
+    }
+    let suppressed = stored
+        .iter()
+        .filter_map(|entry| {
+            let key = (native_stream(&entry.scope.id)?, entry.scope.record_index);
+            Some((key, entry.suppressed))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let unread = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
+                && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<BTreeSet<_>>();
+    let holes = scopes
+        .iter()
+        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
+        .collect::<BTreeMap<_, _>>();
+    let mut threads = BTreeMap::<HoleKey<'_>, usize>::new();
+    for (hole, _) in &stated {
+        *threads.entry(*hole).or_default() += 1;
+    }
+    let history = |scope: &DesignParameterScope| {
+        histories
+            .into_iter()
+            .flatten()
+            .find_map(|all| all.get(&scope.id))
+    };
+    let walked = histories.into_iter().any(|all| all.is_some());
+    let same_history = |hole: &DesignParameterScope, thread: &DesignParameterScope| {
+        !walked || (history(hole).is_some() && history(hole) == history(thread))
+    };
+    let no_state = |scope: &DesignParameterScope| {
+        scope.history_state_id().is_none() && scope.previous_history_state_id().is_none()
+    };
+    stated
+        .into_iter()
+        .map(|((stream, hole), thread)| {
+            let alone = threads.get(&(stream, hole)) == Some(&1);
+            let own = suppressed.get(&(stream, thread.record_index));
+            let same_result =
+                holes
+                    .get(&(stream, hole))
+                    .zip(own)
+                    .is_some_and(|(scope, suppressed)| {
+                        if *suppressed {
+                            no_state(scope) && no_state(thread)
+                        } else {
+                            alone && continues(scope, thread) && same_history(scope, thread)
+                        }
+                    });
+            let whole =
+                same_result && own == suppressed.get(&(stream, hole)) && !unread.contains(stream);
+            (thread.id.as_str(), whole)
+        })
+        .collect()
+}
+
+/// Report each thread that names a hole whose feature does not state it.
+pub(super) fn unowned(
+    features: &[Feature],
+    scopes: &[DesignParameterScope],
+    losses: &mut Vec<LossNote>,
+) {
+    let [_, unstated] = named_by_hole(features, scopes);
+    losses.extend(unstated.into_iter().map(|(_, thread)| {
         F3dLossCode::ThreadHoleNative.note(format!(
             "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.",
             thread.id

@@ -242,6 +242,10 @@ pub(crate) fn project_with_states(
         None => (None, None, None, None),
     };
     let merged_document = src_records.is_none();
+    let histories = [
+        walk.map(|walk| walk.scope_histories),
+        member_scope_histories,
+    ];
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     let mut native_incomplete = BTreeSet::new();
@@ -309,7 +313,7 @@ pub(crate) fn project_with_states(
         && records.design_parameters.is_empty()
     {
         if history {
-            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+            gaps::report(records, &stored, &ir.design, &incomplete, histories, losses);
         }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
@@ -358,7 +362,7 @@ pub(crate) fn project_with_states(
             );
         }
         if history {
-            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+            gaps::report(records, &stored, &ir.design, &incomplete, histories, losses);
         }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
@@ -923,7 +927,7 @@ pub(crate) fn project_with_states(
         .union(&native_incomplete)
         .cloned()
         .collect::<BTreeSet<_>>();
-    gaps::report(records, &stored, &ir.design, &reported, losses);
+    gaps::report(records, &stored, &ir.design, &reported, histories, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
             && member_scopes
@@ -1187,12 +1191,7 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if scope.history_state_id().is_some()
-                && thread.previous_history_state_id() == scope.history_state_id()
-                && thread.history_state_id().is_some()
-                && !scope.output_bodies.is_empty()
-                && thread.output_bodies == scope.output_bodies
-            {
+            if thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }
