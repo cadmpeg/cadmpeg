@@ -862,7 +862,7 @@ fn characteristic_domain_is_scoped_and_does_not_use_instance_names() {
         (with, 22, Kind::SurfaceProfile),
         (with, 23, Kind::CircularRunout),
         (with, 25, Kind::TotalRunout),
-        (with, 27, Kind::Symmetry),
+        (with, 27, Kind::Perpendicularity),
         (with, 29, Kind::Position),
         (without, 0, Kind::Straightness),
         (without, 6, Kind::Flatness),

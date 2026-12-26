@@ -2858,7 +2858,7 @@ A `TolBloc` declaration has five scalars. Its first scalar and the entity type g
 | Entity type | First scalar | Characteristic |
 | --- | --- | --- |
 | `CATTPSToleranceWithDRF` | `0` | angularity |
-| `CATTPSToleranceWithDRF` | `3`, `5` | perpendicularity |
+| `CATTPSToleranceWithDRF` | `3`, `5`, `27` | perpendicularity |
 | `CATTPSToleranceWithDRF` | `6` | parallelism |
 | `CATTPSToleranceWithDRF` | `9`, `11`, `12`, `13`, `29` | position |
 | `CATTPSToleranceWithDRF` | `14` | concentricity |
@@ -2866,7 +2866,6 @@ A `TolBloc` declaration has five scalars. Its first scalar and the entity type g
 | `CATTPSToleranceWithDRF` | `21`, `22` | surface profile |
 | `CATTPSToleranceWithDRF` | `23` | circular runout |
 | `CATTPSToleranceWithDRF` | `25` | total runout |
-| `CATTPSToleranceWithDRF` | `27` | symmetry |
 | `CATTPSToleranceWithoutDRF` | `0` | straightness |
 | `CATTPSToleranceWithoutDRF` | `6` | flatness |
 | `CATTPSToleranceWithoutDRF` | `9` | roundness |

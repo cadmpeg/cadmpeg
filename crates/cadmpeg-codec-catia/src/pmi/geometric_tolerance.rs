@@ -636,12 +636,12 @@ impl<'a> Graph<'a, '_> {
 fn characteristic(kind: &str, value: u32) -> Option<GeometricToleranceKind> {
     use GeometricToleranceKind::{
         Angularity, CircularRunout, Concentricity, Cylindricity, Flatness, LineProfile,
-        Parallelism, Perpendicularity, Position, Roundness, Straightness, SurfaceProfile, Symmetry,
+        Parallelism, Perpendicularity, Position, Roundness, Straightness, SurfaceProfile,
         TotalRunout,
     };
     match (kind, value) {
         ("CATTPSToleranceWithDRF", 0) => Some(Angularity),
-        ("CATTPSToleranceWithDRF", 3 | 5) => Some(Perpendicularity),
+        ("CATTPSToleranceWithDRF", 3 | 5 | 27) => Some(Perpendicularity),
         ("CATTPSToleranceWithDRF", 6) => Some(Parallelism),
         ("CATTPSToleranceWithDRF", 9 | 11 | 12 | 13 | 29) => Some(Position),
         ("CATTPSToleranceWithDRF", 14) => Some(Concentricity),
@@ -649,7 +649,6 @@ fn characteristic(kind: &str, value: u32) -> Option<GeometricToleranceKind> {
         ("CATTPSToleranceWithDRF", 21 | 22) => Some(SurfaceProfile),
         ("CATTPSToleranceWithDRF", 23) => Some(CircularRunout),
         ("CATTPSToleranceWithDRF", 25) => Some(TotalRunout),
-        ("CATTPSToleranceWithDRF", 27) => Some(Symmetry),
         ("CATTPSToleranceWithoutDRF", 0) => Some(Straightness),
         ("CATTPSToleranceWithoutDRF", 6) => Some(Flatness),
         ("CATTPSToleranceWithoutDRF", 9) => Some(Roundness),
