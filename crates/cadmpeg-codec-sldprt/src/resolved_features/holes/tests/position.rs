@@ -440,6 +440,69 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         .contains_key("DissectableChildren"));
 }
 
+/// A profile of the identity next after a hole's goes to that hole, unless a
+/// hole claims it by the interval between the hole and its position sketch.
+#[test]
+fn a_profile_next_after_a_hole_yields_to_an_interval_claim() {
+    let mut history = native_history();
+    let template = history.features[0].clone();
+    history.features[0].source_id = FeatureSource::from_value(19);
+    for (id, name, source) in [("position", "Position", 7), ("profile", "Profile", 20)] {
+        history.features.push(crate::records::Feature {
+            id: id.into(),
+            name: name.into(),
+            source_id: FeatureSource::from_value(source),
+            xml_tag: "Sketch".into(),
+            kind: "Sketch".into(),
+            input_class: Some("moProfileFeature_c".into()),
+            ..template.clone()
+        });
+    }
+    let mut lane = lane();
+    lane.native_payload.resize(700, 0);
+    for (ordinal, (name, source, offset)) in [
+        ("Hole", 19_u32, 0_usize),
+        ("Position", 7, 200),
+        ("Profile", 20, 300),
+        ("Later", 25, 400),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        lane.names.push(FeatureInputName {
+            id: format!("name-{ordinal}"),
+            parent: "lane".into(),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            offset: cadmpeg_core::decode::u64_from_index(offset),
+            value: name.into(),
+            object_id: ObjectId::from_value(source),
+        });
+        if matches!(name, "Hole" | "Later") {
+            let trailer = offset + 6 + name.encode_utf16().count() * 2;
+            lane.native_payload[trailer + 7] = 0x40;
+            lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&source.to_le_bytes());
+            lane.native_payload[trailer + 49] = 0xc0;
+            lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&7_u32.to_le_bytes());
+        }
+    }
+    let owners = |history: &crate::records::FeatureHistory| {
+        let is_profile = |sketch: &crate::records::Feature| sketch.id == "profile";
+        serialized_hole_profiles(history, std::slice::from_ref(&lane), &is_profile)
+            .into_iter()
+            .map(|(hole, _)| hole.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(owners(&history), ["native-hole"]);
+
+    history.features.push(crate::records::Feature {
+        id: "later-hole".into(),
+        name: "Later".into(),
+        source_id: FeatureSource::from_value(25),
+        ..template
+    });
+    assert_eq!(owners(&history), ["later-hole"]);
+}
+
 fn reordered_sketch(
     template: &crate::records::Feature,
     serialized: u32,

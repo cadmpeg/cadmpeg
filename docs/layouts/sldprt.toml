@@ -19086,6 +19086,380 @@ size = 4
 note = "The third identifier of the object the class tag opens (DR-1179)."
 
 [[record]]
+name = "corner_relief_round_parameters"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "62 bytes for a round relief"
+size = 62
+endianness = "little"
+
+[[record.field]]
+name = "shape_code"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 shape code `0`"
+value = 0
+
+[[record.field]]
+name = "words"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 8
+
+[[record.field]]
+name = "one_first"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "count"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 2
+
+[[record.field]]
+name = "radius"
+offset = 54
+type = "f64"
+source = "spec"
+anchor = "the radius in metres"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 8
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record.gap]]
+offset = 16
+size = 14
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 46
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record]]
+name = "corner_relief_round_parameters_long"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "or 64 bytes with two bytes more before the four words"
+size = 64
+endianness = "little"
+
+[[record.field]]
+name = "shape_code"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 shape code `0`"
+value = 0
+
+[[record.field]]
+name = "words"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 8
+
+[[record.field]]
+name = "one_first"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "count"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 2
+
+[[record.field]]
+name = "radius"
+offset = 56
+type = "f64"
+source = "spec"
+anchor = "the radius in metres"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 8
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record.gap]]
+offset = 16
+size = 16
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 48
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record]]
+name = "corner_relief_square_parameters"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "78 bytes for a square relief"
+size = 78
+endianness = "little"
+
+[[record.field]]
+name = "shape_code"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 shape code `1`"
+value = 1
+
+[[record.field]]
+name = "words"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 8
+
+[[record.field]]
+name = "one_first"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "count"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 3
+
+[[record.field]]
+name = "width"
+offset = 62
+type = "f64"
+source = "spec"
+anchor = "the width in metres"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 8
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record.gap]]
+offset = 16
+size = 22
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 54
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record.gap]]
+offset = 70
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record]]
+name = "corner_relief_tear_parameters"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "46 bytes for a tear"
+size = 46
+endianness = "little"
+
+[[record.field]]
+name = "shape_code"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 shape code `3`"
+value = 3
+
+[[record.field]]
+name = "words"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 8
+
+[[record.field]]
+name = "one_first"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.field]]
+name = "count"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "four u32 `8`, `1`, `1` and a count"
+value = 1
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 8
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record.gap]]
+offset = 16
+size = 6
+note = "No reader checks these bytes (EV-247)."
+
+[[record.gap]]
+offset = 38
+size = 8
+note = "The meaning of the f64 is open (EV-247)."
+
+[[record]]
+name = "corner_relief_bend_component"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A bend end names its bend in a component of 93 bytes"
+size = 93
+endianness = "little"
+
+[[record.field]]
+name = "component_tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the class tag of the unit component"
+
+[[record.field]]
+name = "form"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes"
+value = 2
+
+[[record.field]]
+name = "zeros_first"
+offset = 6
+type = "bytes[39]"
+source = "spec"
+anchor = "u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "ff_run"
+offset = 45
+type = "bytes[16]"
+source = "spec"
+anchor = "u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "zeros_second"
+offset = 61
+type = "bytes[20]"
+source = "spec"
+anchor = "u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "version"
+offset = 81
+type = "u32"
+source = "spec"
+anchor = "the u32 version number"
+
+[[record.field]]
+name = "feature"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "the u32 object identifier of the bend"
+
+[[record.gap]]
+offset = 4
+size = 2
+note = "The flag word of the unit component; the reader does not check it."
+
+[[record.gap]]
+offset = 89
+size = 4
+note = "The time stamp of the bend; the reader does not check it."
+
+[[record]]
 name = "block_definition_identity"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
 kind = "byte"
@@ -20792,18 +21166,20 @@ anchor = "the f64 `0.5`"
 note = "The f64 0.5."
 
 [[record.field]]
-name = "length"
+name = "first_length"
 offset = 16
 type = "f64"
 source = "spec"
-anchor = "an f64 length in metres that equals the child's `D8` and `D9`"
+anchor = "the first length, at +16"
+note = "Metres. Equal to the second length where the first flag is 1."
 
 [[record.field]]
-name = "length_repeat"
+name = "radius"
 offset = 24
 type = "f64"
 source = "spec"
-anchor = "the same f64 again"
+anchor = "The second length, at +24, equals the child's `D8` and `D9`"
+note = "Metres."
 
 [[record.field]]
 name = "first_flag"

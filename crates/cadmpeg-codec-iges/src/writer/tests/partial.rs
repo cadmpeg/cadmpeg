@@ -2,9 +2,11 @@
 //! A partial face is left out, and its solid is written as a shell in no
 //! manifold solid (§3.4, Content the target cannot hold).
 
-use crate::test_support::decode;
+use crate::test_support::{beside, decode};
 
-use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
+use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::topology::{BodyKind, FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
+use cadmpeg_test_support::losses::charged;
 
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
 use crate::IgesVersion;
@@ -109,4 +111,68 @@ fn a_sheet_loop_whose_coedges_do_not_meet_is_written_with_a_loss() {
         IgesVersion::V5_1,
         "144_trimmed_surface",
     );
+}
+
+/// The solid with a partial face loses its volume and that face only, at each
+/// target, and the complete solid beside it keeps its form.
+#[test]
+fn a_partial_solid_beside_a_solid_keeps_its_complete_faces_at_every_target() {
+    let mut partial = tetrahedron();
+    let face = &mut partial.geometry.faces[0];
+    let loops = face.loops.stated().cloned().collect();
+    face.loops = FaceLoops::PartialUnspecified { loops };
+    let ir = beside(partial, unit_cube().expect("the cube"));
+    for version in IgesVersion::ALL {
+        let (written, _) =
+            crate::writer::tests::synthesis_and_dispositions(&ir, version).expect("synthesis");
+        let losses = &written.losses;
+        assert_eq!(
+            charged(losses, "export/face.partial").len(),
+            1,
+            "{version:?}"
+        );
+        assert_eq!(
+            charged(losses, "export/solid.partial").len(),
+            1,
+            "{version:?}"
+        );
+        for omitted in ["iges/writer.face-omitted", "iges/writer.body-omitted"] {
+            assert!(
+                charged(losses, omitted).is_empty(),
+                "{version:?}: {losses:#?}"
+            );
+        }
+        let solids = usize::from(!matches!(version, IgesVersion::V4_0 | IgesVersion::V5_0));
+        assert_eq!(
+            written.counts.get("186_manifold_solid_brep").copied(),
+            (solids != 0).then_some(solids),
+            "{version:?}"
+        );
+        let read = decode(written.bytes);
+        let geometry = &read.ir().geometry;
+        assert_eq!(geometry.faces.len(), 3 + 6, "{version:?}: {losses:#?}");
+        assert_eq!(geometry.bodies.len(), 2, "{version:?}: {losses:#?}");
+        if solids != 0 {
+            let read_solids = geometry
+                .bodies
+                .iter()
+                .filter(|body| body.kind == BodyKind::Solid);
+            assert_eq!(read_solids.count(), solids, "{version:?}");
+        }
+    }
+}
+
+#[test]
+fn a_region_with_unstated_voids_keeps_its_faces_at_every_target() {
+    let mut ir = tetrahedron();
+    ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
+    for version in IgesVersion::ALL {
+        let (written, _) =
+            crate::writer::tests::synthesis_and_dispositions(&ir, version).expect("synthesis");
+        assert_eq!(charged(&written.losses, "export/solid.partial").len(), 1);
+        assert!(charged(&written.losses, "iges/writer.face-omitted").is_empty());
+        let read = decode(written.bytes);
+        assert_eq!(read.ir().geometry.faces.len(), 4, "{version:?}");
+        assert_eq!(read.ir().geometry.bodies.len(), 1, "{version:?}");
+    }
 }

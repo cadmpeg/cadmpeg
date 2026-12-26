@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::{Reader, Stop, TablePatternSkipped};
 use crate::carchive::rules::feature::table_pattern::{
     compcoordsys, coordsysref, table_pattern_item,
 };
@@ -229,7 +229,27 @@ impl<'a> TablePatternSpec<'a> {
     }
 }
 
+fn default_skip_slot_bytes(skipped: &[u32]) -> Vec<u8> {
+    if skipped.is_empty() {
+        return vec![1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    }
+    let mut slot = Vec::new();
+    slot.extend(1_u32.to_le_bytes());
+    slot.extend(tag(7));
+    slot.extend(u16::try_from(skipped.len()).expect("skipped").to_le_bytes());
+    for &row_idx in skipped {
+        slot.extend(tag(10));
+        slot.extend(row_idx.to_le_bytes());
+    }
+    slot.extend([1, 0, 0, 0, 0]);
+    slot
+}
+
 fn table_pattern_bytes(spec: &TablePatternSpec<'_>) -> Vec<u8> {
+    table_pattern_bytes_with_skip_slot(spec, &default_skip_slot_bytes(spec.skipped))
+}
+
+fn table_pattern_bytes_with_skip_slot(spec: &TablePatternSpec<'_>, skip_slot: &[u8]) -> Vec<u8> {
     let mut bytes = feature_head();
     // bodyhead (groups = 0, x = 2): 6 zeros, u16 h=0, u16 0, u16 count=0,
     // u32 flag=0, u32 mask=0, u32 kind=0, u32 groups=0, u32 entry=0, u16 x=2.
@@ -250,22 +270,7 @@ fn table_pattern_bytes(spec: &TablePatternSpec<'_>) -> Vec<u8> {
     bytes.extend(tag(2));
     bytes.extend(0_u16.to_le_bytes());
     // skip instance slot
-    if spec.skipped.is_empty() {
-        bytes.extend([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
-    } else {
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(tag(7));
-        bytes.extend(
-            u16::try_from(spec.skipped.len())
-                .expect("skipped")
-                .to_le_bytes(),
-        );
-        for &row_idx in spec.skipped {
-            bytes.extend(tag(10));
-            bytes.extend(row_idx.to_le_bytes());
-        }
-        bytes.extend([1, 0, 0, 0, 0]);
-    }
+    bytes.extend_from_slice(skip_slot);
     // suObList #3 (empty bodies)
     bytes.extend(tag(2));
     bytes.extend(0_u16.to_le_bytes());
@@ -401,7 +406,10 @@ fn table_pattern_preserves_coordinates_order_count_and_coordinate_system() {
         assert_eq!(table.coordinate_system, Some(91));
         assert_eq!(table.reference_point, [0.014, 0.018, 0.008]);
         assert!(!table.has_selected_reference_point);
-        assert!(!table.has_skipped_instances);
+        assert_eq!(
+            table.skipped_instances,
+            TablePatternSkipped::Rows(Vec::new())
+        );
     });
 
     // Swapped order yields swapped point order.
@@ -428,8 +436,46 @@ fn table_pattern_notes_skipped_instances_and_selected_reference_point() {
         res.expect("skipped table pattern");
         assert_eq!(r.p, skipped.len() + 2);
         let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
-        assert!(table.has_skipped_instances);
+        assert_eq!(table.skipped_instances, TablePatternSkipped::Rows(vec![2]));
         assert!(!table.has_selected_reference_point);
+    });
+
+    let four_rows = vec![
+        vec![0.02, 0.01],
+        vec![0.05, 0.01],
+        vec![0.02, 0.04],
+        vec![0.05, 0.04],
+    ];
+    let multi_skipped = table_pattern_bytes(&TablePatternSpec {
+        skipped: &[4, 1, 3],
+        ..TablePatternSpec::standard(&four_rows, [0.01, 0.01, 0.005])
+    });
+    read_obj(15, "moTablePattern_c", &multi_skipped, |r, res| {
+        res.expect("multi-skipped table pattern");
+        assert_eq!(r.p, multi_skipped.len() + 2);
+        let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
+        assert_eq!(
+            table.skipped_instances,
+            TablePatternSkipped::Rows(vec![1, 3, 4])
+        );
+    });
+
+    let mut empty_array_slot = Vec::new();
+    empty_array_slot.extend(1_u32.to_le_bytes());
+    empty_array_slot.extend(tag(7));
+    empty_array_slot.extend(0_u16.to_le_bytes());
+    empty_array_slot.extend([1, 0, 0, 0, 0]);
+    let empty_array = table_pattern_bytes_with_skip_slot(
+        &TablePatternSpec::standard(&rows, [0.01, 0.01, 0.005]),
+        &empty_array_slot,
+    );
+    read_obj(15, "moTablePattern_c", &empty_array, |r, res| {
+        res.expect("empty skip array table pattern");
+        let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
+        assert_eq!(
+            table.skipped_instances,
+            TablePatternSkipped::Rows(Vec::new())
+        );
     });
 
     let selected = table_pattern_bytes(&TablePatternSpec {
@@ -441,9 +487,74 @@ fn table_pattern_notes_skipped_instances_and_selected_reference_point() {
         assert_eq!(r.p, selected.len() + 2);
         let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
         assert!(table.has_selected_reference_point);
-        assert!(!table.has_skipped_instances);
+        assert_eq!(
+            table.skipped_instances,
+            TablePatternSkipped::Rows(Vec::new())
+        );
         assert_eq!(table.reference_point, [0.008, 0.009, 0.005]);
     });
+}
+
+#[test]
+fn table_pattern_marks_out_of_range_duplicate_and_malformed_skip_records_unread() {
+    let rows = vec![vec![0.02, 0.01], vec![0.05, 0.01], vec![0.03, 0.04]];
+    for invalid in [
+        &[0_u32][..],
+        &[0, 2],
+        &[4],
+        &[1, 5],
+        &[u32::MAX],
+        &[2, 2],
+        &[3, 1, 3],
+    ] {
+        let bytes = table_pattern_bytes(&TablePatternSpec {
+            skipped: invalid,
+            ..TablePatternSpec::standard(&rows, [0.01, 0.01, 0.005])
+        });
+        read_obj(15, "moTablePattern_c", &bytes, |r, res| {
+            res.expect("table pattern with invalid skip list still walks table fields");
+            assert_eq!(r.p, bytes.len() + 2);
+            let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
+            assert_eq!(table.points.len(), 3);
+            assert_eq!(table.coordinate_system, Some(91));
+            assert_eq!(table.skipped_instances, TablePatternSkipped::Unread);
+        });
+    }
+
+    // Null pointer, unexpected object class, and object back-reference inside suObArray.
+    let mut null_entry_slot = Vec::new();
+    null_entry_slot.extend(1_u32.to_le_bytes());
+    null_entry_slot.extend(tag(7));
+    null_entry_slot.extend(1_u16.to_le_bytes());
+    null_entry_slot.extend([0, 0]);
+    null_entry_slot.extend([1, 0, 0, 0, 0]);
+
+    let mut wrong_class_slot = Vec::new();
+    wrong_class_slot.extend(1_u32.to_le_bytes());
+    wrong_class_slot.extend(tag(7));
+    wrong_class_slot.extend(1_u16.to_le_bytes());
+    wrong_class_slot.extend(unit_component_bytes());
+    wrong_class_slot.extend([1, 0, 0, 0, 0]);
+
+    let mut ref_entry_slot = Vec::new();
+    ref_entry_slot.extend(1_u32.to_le_bytes());
+    ref_entry_slot.extend(tag(7));
+    ref_entry_slot.extend(1_u16.to_le_bytes());
+    ref_entry_slot.extend(1_u16.to_le_bytes());
+    ref_entry_slot.extend([1, 0, 0, 0, 0]);
+
+    for slot in [&null_entry_slot, &wrong_class_slot, &ref_entry_slot] {
+        let bytes = table_pattern_bytes_with_skip_slot(
+            &TablePatternSpec::standard(&rows, [0.01, 0.01, 0.005]),
+            slot,
+        );
+        read_obj(15, "moTablePattern_c", &bytes, |r, res| {
+            res.expect("malformed skip array entry");
+            let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
+            assert_eq!(table.points.len(), 3);
+            assert_eq!(table.skipped_instances, TablePatternSkipped::Unread);
+        });
+    }
 }
 
 #[test]
