@@ -788,16 +788,20 @@ fn blend_surface_foot(
         depth,
         section_domain,
         geometry_budget,
-    )?
-    .map(|foot| BlendFoot {
-        parameters: foot.parameters,
-        distance: foot.distance,
-    });
-    if !geometry_budget.exhausted() && geometry_budget.ctx.resource_refusal().is_none() {
-        cache
-            .borrow_mut()
-            .remember_blend_foot(query, KnownFoot(foot));
+    )?;
+    // The place where the work ran out is not a foot.
+    if geometry_budget.exhausted() || geometry_budget.ctx.resource_refusal().is_some() {
+        return Ok(None);
     }
+    let foot = foot
+        .filter(|foot| foot.partials.is_some())
+        .map(|foot| BlendFoot {
+            parameters: foot.parameters,
+            distance: foot.distance,
+        });
+    cache
+        .borrow_mut()
+        .remember_blend_foot(query, KnownFoot(foot));
     Ok(foot)
 }
 
