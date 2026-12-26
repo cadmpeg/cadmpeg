@@ -126,11 +126,9 @@ fn a_sheet_that_ends_as_a_shell_reports_no_opposite_normal() {
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry};
     let loss = crate::loss::StepLossCode::FaceNormalNotWritten.kind();
-    let bow = [[0.0, 0.0], [1.0, -1.0], [2.0, -1.0], [3.0, 0.0]];
     let mut ir = whole_patch_sheet();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
-        crate::test_support::curve_bounded::spindle_patch(bow, [0.0, 0.0]),
-    );
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::patch_with_touching_corners());
     ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");

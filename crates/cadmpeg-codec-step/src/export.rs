@@ -105,7 +105,7 @@ mod part_properties;
 mod pmi;
 mod representations;
 mod sphere_frame;
-mod validation_properties;
+pub(crate) mod validation_properties;
 mod wire;
 
 const EPS_IDENTITY: f64 = 1.0e-12;

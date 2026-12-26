@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use super::{
     assert_exchange_refused, assert_recovered_diagnostic, assert_refused, parse_exchange, parse_p21,
 };
-use crate::test_support::p21_exchange;
+use crate::test_support::{p21_exchange, DETACHED_CMS};
 use crate::StepCodec;
 
 fn assert_unsupported_dialect(
@@ -376,7 +376,7 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
         ("3;1", "3;1 forbids SIGNATURE sections"),
     ] {
         let source = format!(
-            "{}SIGNATURE;YWJjZA== ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
         );
         assert_recovered_diagnostic(&source, message);
@@ -421,7 +421,7 @@ fn parser_enforces_edition_three_conformance_classes() {
     );
     assert_recovered_diagnostic(
         &format!(
-            "{}SIGNATURE;YWJjZA== ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
         "4;1 forbids SIGNATURE sections",

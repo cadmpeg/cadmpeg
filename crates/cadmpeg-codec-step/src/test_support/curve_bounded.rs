@@ -91,6 +91,15 @@ pub(crate) fn ruled_patch(low: [[f64; 2]; 4], high: [[f64; 2]; 4]) -> SolvedSurf
     polyhedral_patch(&[(low, 0.0), (high, 1.0)])
 }
 
+/// A patch whose first and last corner are one point, so that its natural
+/// boundary is no loop.
+pub(crate) fn patch_with_touching_corners() -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[
+        ([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]], 0.0),
+        ([[0.0, 3.0], [0.0, 2.0], [0.0, 1.0], [0.0, 0.0]], 0.0),
+    ])
+}
+
 pub(crate) fn spindle_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
     polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 2.0)])
 }

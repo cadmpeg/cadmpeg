@@ -3117,8 +3117,9 @@ without a placement. The writer reports each other measure with
 a basis that is not a validation value, a state target, a target that names
 no bodies or does not resolve, a product definition that is not written,
 bodies that are not all bodies of one product definition, or a target body
-that is not written, is written in a placement, or whose items are outside
-the definition's shape representations. It reports the precision of a written
+that is not written, is written in a placement or as its image under a scale
+or a reflection, since a measure of bodies holds in their own coordinates, or
+whose items are outside the definition's shape representations. It reports the precision of a written
 measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a

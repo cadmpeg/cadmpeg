@@ -34,6 +34,13 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     held
 }
 
+pub(crate) fn not_written(measure: &DeclaredMeasure, reason: &str) -> String {
+    format!(
+        "declared measure '{}' is not written as a geometric validation property: {reason}",
+        measure.id
+    )
+}
+
 impl Builder<'_> {
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
@@ -54,11 +61,7 @@ impl Builder<'_> {
                 }
                 Err(reason) => self.loss(
                     StepLossCode::DeclaredMeasureNotWritten,
-                    format!(
-                        "declared measure '{}' is not written as a geometric validation \
-                         property: {reason}",
-                        measure.id
-                    ),
+                    not_written(measure, reason),
                 ),
             }
         }
