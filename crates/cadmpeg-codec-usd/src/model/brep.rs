@@ -35,7 +35,7 @@ use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind, Reference, SurfaceKind,
@@ -75,8 +75,8 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let length = dot(values, values).sqrt();
-    (length.is_finite() && length > 0.0).then(|| values.map(|value| value / length))
+    let unit = UnitVector3::normalized(vector(values))?.get();
+    Some([unit.x, unit.y, unit.z])
 }
 
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
