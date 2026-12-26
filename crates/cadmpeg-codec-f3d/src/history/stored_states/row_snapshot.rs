@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use cadmpeg_asm::brep::incremental::OrderKey;
+use cadmpeg_asm::brep::incremental::{OrderKey, SlotDiffEntry, SlotPagedMap};
 use cadmpeg_asm::history::{
     ArchiveKey, DeltaStateView, MemoryLedger, MemoryReservation, SlotVersions,
 };
@@ -787,12 +787,29 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
 // `PagedRowArena<T>` & `PagedArcIrArenas`
 // ---------------------------------------------------------------------------
 
+/// Compact slot-to-keys entry avoiding heap allocation for single-key slots.
+#[derive(Clone, Debug)]
+enum SlotKeys {
+    One(RowOrderKey),
+    Many(Arc<[RowOrderKey]>),
+}
+
+impl SlotKeys {
+    #[inline]
+    fn as_slice(&self) -> &[RowOrderKey] {
+        match self {
+            Self::One(k) => std::slice::from_ref(k),
+            Self::Many(arc) => arc.as_ref(),
+        }
+    }
+}
+
 /// Persistent `CoW` `Arc`-paged arena of IR rows keyed by [`RowOrderKey`], with
-/// a secondary `CoW` `slot -> keys` index for `O(log N)` revised-slot lookup.
+/// a secondary flat 2-level `CoW` `slot -> keys` index for `O(1)` revised-slot lookup.
 #[derive(Clone, Debug)]
 pub(crate) struct PagedRowArena<T: Clone> {
     rows: CowTree<RowOrderKey, Arc<T>>,
-    slot_keys: CowTree<i64, Arc<[RowOrderKey]>>,
+    slot_keys: SlotPagedMap<SlotKeys>,
 }
 
 impl<T: Clone> Default for PagedRowArena<T> {
@@ -806,7 +823,7 @@ impl<T: Clone> PagedRowArena<T> {
     pub(crate) const fn new() -> Self {
         Self {
             rows: CowTree::new(),
-            slot_keys: CowTree::new(),
+            slot_keys: SlotPagedMap::new(),
         }
     }
 
@@ -834,7 +851,7 @@ impl<T: Clone> PagedRowArena<T> {
     }
 
     pub(crate) fn keys_for_slot(&self, slot: i64) -> &[RowOrderKey] {
-        self.slot_keys.get(slot).map_or(&[], |arc| arc.as_ref())
+        self.slot_keys.get(slot).map_or(&[], SlotKeys::as_slice)
     }
 
     pub(crate) fn insert_with_slot(&mut self, key: RowOrderKey, val: Arc<T>, slot: Option<i64>) {
@@ -859,34 +876,59 @@ impl<T: Clone> PagedRowArena<T> {
     }
 
     fn add_slot_key(&mut self, slot: i64, key: RowOrderKey) {
-        if let Some(existing) = self.slot_keys.get(slot) {
-            if existing.binary_search(&key).is_ok() {
-                return;
+        match self.slot_keys.get(slot) {
+            None => {
+                self.slot_keys.insert(slot, SlotKeys::One(key));
             }
-            let mut next = Vec::with_capacity(existing.len() + 1);
-            next.extend_from_slice(existing);
-            let pos = next.partition_point(|&k| k < key);
-            next.insert(pos, key);
-            self.slot_keys.insert(slot, Arc::from(next));
-        } else {
-            self.slot_keys.insert(slot, Arc::from([key]));
+            Some(SlotKeys::One(existing)) => {
+                let existing = *existing;
+                if existing == key {
+                    return;
+                }
+                let pair = if key < existing {
+                    [key, existing]
+                } else {
+                    [existing, key]
+                };
+                self.slot_keys.insert(slot, SlotKeys::Many(Arc::from(pair)));
+            }
+            Some(SlotKeys::Many(existing)) => {
+                if existing.binary_search(&key).is_ok() {
+                    return;
+                }
+                let mut next = Vec::with_capacity(existing.len() + 1);
+                next.extend_from_slice(existing);
+                let pos = next.partition_point(|&k| k < key);
+                next.insert(pos, key);
+                self.slot_keys.insert(slot, SlotKeys::Many(Arc::from(next)));
+            }
         }
     }
 
     fn remove_slot_key(&mut self, slot: i64, key: RowOrderKey) {
-        let Some(existing) = self.slot_keys.get(slot) else {
-            return;
-        };
-        let Ok(pos) = existing.binary_search(&key) else {
-            return;
-        };
-        if existing.len() <= 1 {
-            self.slot_keys.remove(slot);
-        } else {
-            let mut next = Vec::with_capacity(existing.len() - 1);
-            next.extend_from_slice(&existing[..pos]);
-            next.extend_from_slice(&existing[pos + 1..]);
-            self.slot_keys.insert(slot, Arc::from(next));
+        match self.slot_keys.get(slot) {
+            None => {}
+            Some(SlotKeys::One(existing)) => {
+                if *existing == key {
+                    self.slot_keys.remove(slot);
+                }
+            }
+            Some(SlotKeys::Many(existing)) => {
+                let Ok(pos) = existing.binary_search(&key) else {
+                    return;
+                };
+                if existing.len() <= 1 {
+                    self.slot_keys.remove(slot);
+                } else if existing.len() == 2 {
+                    let survivor = existing[1 - pos];
+                    self.slot_keys.insert(slot, SlotKeys::One(survivor));
+                } else {
+                    let mut next = Vec::with_capacity(existing.len() - 1);
+                    next.extend_from_slice(&existing[..pos]);
+                    next.extend_from_slice(&existing[pos + 1..]);
+                    self.slot_keys.insert(slot, SlotKeys::Many(Arc::from(next)));
+                }
+            }
         }
     }
 
@@ -1052,12 +1094,12 @@ impl PagedArcIrArenas {
 /// Estimated per-entry memory footprint for [`SlotRevisionTree`] reservations.
 const SLOT_REV_ENTRY_BYTES: u64 = 24;
 
-/// Persistent `CoW` `Arc`-paged `SlotId -> RevisionId` tree bound to an optional
-/// [`ArchiveKey`] and tracked in [`MemoryLedger`].
+/// Persistent flat 2-level `CoW` `Arc`-chunked `SlotId -> RevisionId` map bound
+/// to an optional [`ArchiveKey`] and tracked in [`MemoryLedger`].
 #[derive(Clone)]
 pub(crate) struct SlotRevisionTree {
     archive: Option<ArchiveKey>,
-    slots: CowTree<i64, i64>,
+    slots: SlotPagedMap<i64>,
     base_reservation: Option<Arc<MemoryReservation>>,
     delta_reservation: Option<Arc<MemoryReservation>>,
 }
@@ -1072,7 +1114,7 @@ impl SlotRevisionTree {
     pub(crate) const fn new(archive: Option<ArchiveKey>) -> Self {
         Self {
             archive,
-            slots: CowTree::new(),
+            slots: SlotPagedMap::new(),
             base_reservation: None,
             delta_reservation: None,
         }
@@ -1102,10 +1144,7 @@ impl SlotRevisionTree {
         archive: Option<ArchiveKey>,
         ledger: Option<&MemoryLedger>,
     ) -> Self {
-        let mut slots = CowTree::new();
-        for (slot, rev) in versions.iter() {
-            slots.insert(slot, rev);
-        }
+        let slots = SlotPagedMap::from_sorted_iter(versions.iter());
         let bytes = u64_from_index(slots.len()).checked_mul(SLOT_REV_ENTRY_BYTES);
         let base_reservation = ledger
             .and_then(|l| bytes.and_then(|b| l.try_reserve(b)))
@@ -1118,8 +1157,8 @@ impl SlotRevisionTree {
         }
     }
 
-    /// Incrementally applies the undone changes of `state` in `O(Δ log N)`,
-    /// copying only touched B-tree pages and sharing the rest via `Arc`,
+    /// Incrementally applies the undone changes of `state` in `O(Δ)`,
+    /// copying only touched 64-slot leaf chunks and sharing the rest via `Arc`,
     /// keeping `base_reservation` shared across clones and resizing or replacing
     /// a single capped `delta_reservation` without dropping existing reservations
     /// on pressure.
@@ -1170,12 +1209,12 @@ impl SlotRevisionTree {
 
     /// Returns the exact set of slots present in `self` whose revision differs
     /// from `before` (`before.get(slot) != Some(self[slot])`), skipping
-    /// `Arc::ptr_eq` subtrees in `O(1)`.
+    /// `Arc::ptr_eq` super-chunks (`4,096` slots) and leaf chunks (`64` slots) in `O(1)`.
     pub(crate) fn diff_changed(&self, before: Option<&Self>) -> Slots {
         let mut changed = Slots::default();
         match before {
             None => {
-                for (slot, _) in self.slots.iter() {
+                for (slot, _) in &self.slots {
                     changed.insert(slot);
                 }
             }
@@ -1185,7 +1224,7 @@ impl SlotRevisionTree {
                     _ => true,
                 };
                 if !same_archive {
-                    for (slot, _) in self.slots.iter() {
+                    for (slot, _) in &self.slots {
                         changed.insert(slot);
                     }
                     return changed;
@@ -1194,8 +1233,8 @@ impl SlotRevisionTree {
                     &self.slots,
                     |a, b| a == b,
                     |entry| match entry {
-                        DiffEntry::Removed(_, _) => {}
-                        DiffEntry::Added(slot, _) | DiffEntry::Updated(slot, _, _) => {
+                        SlotDiffEntry::Removed(_, _) => {}
+                        SlotDiffEntry::Added(slot, _) | SlotDiffEntry::Updated(slot, _, _) => {
                             changed.insert(slot);
                         }
                     },
@@ -1206,7 +1245,7 @@ impl SlotRevisionTree {
     }
 
     /// Whether `slot` in `self` holds a revision that differs from `head`
-    /// (`O(log N)` query with zero full-table scan).
+    /// (`O(1)` query with zero full-table scan).
     #[inline]
     pub(crate) fn is_historical(&self, slot: i64, head: Option<&Self>) -> bool {
         if let Some(head) = head {
@@ -1224,7 +1263,7 @@ impl SlotRevisionTree {
     /// `Purpose::State` fallbacks or shadow oracle verification).
     pub(crate) fn to_slot_versions(&self) -> SlotVersions {
         let mut versions = SlotVersions::new(0);
-        for (slot, &rev) in self.slots.iter() {
+        for (slot, &rev) in &self.slots {
             versions.insert(slot, rev);
         }
         versions
@@ -1236,10 +1275,7 @@ impl SlotRevisionTree {
     }
 
     pub(crate) fn from_revisions(revs: &Revisions) -> Self {
-        let mut slots = CowTree::new();
-        for &(slot, rev) in revs.0.iter() {
-            slots.insert(slot, rev);
-        }
+        let slots = SlotPagedMap::from_sorted_iter(revs.0.iter().copied());
         Self {
             archive: None,
             slots,

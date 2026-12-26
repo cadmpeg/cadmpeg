@@ -1144,6 +1144,86 @@ fn a_rectangular_pattern_has_a_run_for_each_line() {
     ));
 }
 
+#[test]
+fn a_full_turn_of_copies_has_no_assumed_sense() {
+    for (crown, count, step, assumed) in
+        [(0, 8, 45.0, false), (0, 3, 45.0, true), (1, 3, 45.0, false)]
+    {
+        let result = admit(&named_part(
+            &[20, USER],
+            vec![
+                NamedEntity::new(20, "Pad"),
+                NamedEntity::new(USER, "CircPattern")
+                    .one("Item", 20)
+                    .one("Direction", PLANE)
+                    .one("AngularNumber", 10)
+                    .one("AngularStep", 11)
+                    .property("CompleteCrown", Property::Integer(crown)),
+                integer(10, "AngularNumber", count),
+                angle(11, "AngularStep", step),
+            ],
+        ));
+        assert_eq!(operation(result.ir(), USER)["layout"]["kind"], "circular");
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignOperandSenseAssumed, ""),
+            assumed,
+            "{crown} {count}"
+        );
+    }
+}
+
+#[test]
+fn a_shell_has_an_assumed_side_only_with_an_outside_offset() {
+    for (outside, assumed) in [(None, false), (Some(0.0), false), (Some(0.5), true)] {
+        let mut shell = NamedEntity::new(USER, "Shell").one("IntOffset", 10);
+        let mut operands = vec![length(10, "IntOffset", 2.0)];
+        if let Some(outside) = outside {
+            shell = shell.one("ExtOffset", 11);
+            operands.push(length(11, "ExtOffset", outside));
+        }
+        let result = user(shell, operands);
+        let wall = operation(result.ir(), USER)["thickness"]["value"].clone();
+        assert_eq!(stored(&result, &wall["inside"]), "2[mm]");
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignThicknessSideAssumed, ""),
+            assumed,
+            "{outside:?}"
+        );
+    }
+}
+
+#[test]
+fn a_draft_has_an_assumed_sense_only_outside_its_simple_form() {
+    let assumed = |pull: bool, variant: Option<(&'static str, u8)>| {
+        let mut draft = NamedEntity::new(USER, "Draft").one("Angle", 10);
+        let mut operands = vec![angle(10, "Angle", 5.0)];
+        if pull {
+            draft = draft.one("PullDir", 11);
+            let [zero, one] = [0.0, 1.0].map(|part| Property::Reals(vec![part]));
+            operands.push(
+                NamedEntity::new(11, "PullDir")
+                    .property("XVector", zero.clone())
+                    .property("YVector", zero)
+                    .property("ZVector", one),
+            );
+        }
+        if let Some((name, value)) = variant {
+            draft = draft.property(name, Property::Integer(value));
+        }
+        has_loss(
+            &user(draft, operands),
+            CatiaLossCode::DesignOperandSenseAssumed,
+            "",
+        )
+    };
+    assert!(!assumed(true, None));
+    assert!(!assumed(true, Some(("BothSidesType", 0))));
+    assert!(assumed(false, None));
+    for name in ["BothSidesType", "Mode", "Mode2", "Variation"] {
+        assert!(assumed(true, Some((name, 1))), "{name}");
+    }
+}
+
 fn ends(result: &EditableDecodeResult) -> [String; 2] {
     let span = operation(result.ir(), USER)["span"].clone();
     ["start", "end"].map(|end| span[end]["kind"].as_str().expect("an end").to_owned())

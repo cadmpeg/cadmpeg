@@ -489,6 +489,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let cyl_par = shared.scope(|| {
             super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -501,6 +502,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve)) in cyl_par.derived.iter().enumerate() {
             let single = super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,
@@ -515,6 +517,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let sph_par = shared.scope(|| {
             super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -527,6 +530,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve, range)) in sph_par.derived.iter().enumerate() {
             let single = super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,
