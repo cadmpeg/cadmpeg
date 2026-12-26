@@ -20,6 +20,7 @@ use std::process::ExitCode;
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::DecodeOptions;
@@ -277,30 +278,33 @@ fn run(
             },
         )
         .measure(&ctx, selection);
-        let finished = ctx.finish_session();
-        let report = match measured {
-            Ok(report) => report,
-            Err(MeasureError::Codec(error)) => {
-                return Err(ApplicationError::from(error).at_stage(RefusalStage::Measure))
+        match (measured, ctx.finish_session()) {
+            (Ok(report), Ok(())) => Ok(report),
+            // A resource limit outranks every other failure.
+            (Err(MeasureError::Codec(error @ CodecError::ResourceLimit(_))), _)
+            | (_, Err(error))
+            | (Err(MeasureError::Codec(error)), Ok(())) => {
+                Err(ApplicationError::from(error).at_stage(RefusalStage::Measure))
             }
-            Err(MeasureError::StrictRejected { report, entry }) => {
-                return Err(ConversionRefusal::StrictMeasureRejected {
+            (Err(MeasureError::StrictRejected { report, entry }), Ok(())) => {
+                Err(ConversionRefusal::StrictMeasureRejected {
                     decode_report: loaded.reported_decode().cloned(),
                     loss: Box::new(report.losses()[entry].clone()),
                 }
                 .into())
             }
-            Err(MeasureError::OutsideScope { entity }) => {
-                return Err(anyhow!("{entity} is not in the --body scope").into())
+            (Err(MeasureError::OutsideScope { entity }), Ok(())) => {
+                Err(anyhow!("{entity} is not in the --body scope").into())
             }
-            Err(
-                error @ (MeasureError::UnknownEntity { .. }
-                | MeasureError::OutsideOccurrence { .. }
-                | MeasureError::ConflictingSelection),
-            ) => return Err(anyhow!("{error}").into()),
-        };
-        finished.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
-        Ok(report)
+            (
+                Err(
+                    error @ (MeasureError::UnknownEntity { .. }
+                    | MeasureError::OutsideOccurrence { .. }
+                    | MeasureError::ConflictingSelection),
+                ),
+                Ok(()),
+            ) => Err(anyhow!("{error}").into()),
+        }
     })()
     .map_err(|error: ApplicationError| error.with_load(loaded))
 }

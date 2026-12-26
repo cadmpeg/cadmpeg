@@ -322,7 +322,7 @@ pub(crate) struct CadirQueryArgs {
 enum Artifact {
     Report(Box<ReportProbe>),
     Cadir(Box<CadirProbe>),
-    Sidecar(SidecarProbe),
+    Sidecar(Box<SidecarProbe>),
 }
 
 impl Artifact {
@@ -1159,7 +1159,7 @@ fn parse_artifact<'de>(
             .map(|cadir| Artifact::Cadir(Box::new(cadir)))
             .with_context(|| format!("parsing the CADIR document {path}")),
         ArtifactKind::Sidecar => parse_json(json)
-            .map(Artifact::Sidecar)
+            .map(|sidecar| Artifact::Sidecar(Box::new(sidecar)))
             .with_context(|| format!("decode sidecar report is unread by this build: {path}")),
     }
 }
