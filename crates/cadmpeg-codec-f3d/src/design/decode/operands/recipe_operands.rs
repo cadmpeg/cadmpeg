@@ -294,6 +294,8 @@ pub(super) fn parse_edge_operand(
             changed_boundary_edge_slots: Vec::new(),
             deleted_boundary_edge_slots: Vec::new(),
             transition_deleted_edge_slots: Vec::new(),
+            clause_edge_slots: Vec::new(),
+            two_clause_edge_slot: None,
             updated_boundary_edge_slots: Vec::new(),
             treatment_radius_candidates: Vec::new(),
             changed_boundary_edge_contexts: Vec::new(),

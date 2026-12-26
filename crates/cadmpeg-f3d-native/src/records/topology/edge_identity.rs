@@ -372,10 +372,11 @@ impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
     }
 }
 
+/// A value that the comparison of two operands leaves out.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct DecodeOnly<T>(pub T);
+pub struct Uncompared<T>(pub T);
 
-impl<T> PartialEq for DecodeOnly<T> {
+impl<T> PartialEq for Uncompared<T> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -421,11 +422,11 @@ pub struct DesignEdgeOperand {
     /// Edges that the endpoint clauses of the recipe bind: for a treatment
     /// operand, among the edges that the owning transition deletes, and for an
     /// edge-flange or hem operand, the one edge among those that it deletes or
-    /// updates. Decode-only, omitted from the wire representation.
+    /// updates.
     pub clause_edge_slots: Vec<i64>,
     /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
     /// when the reading of the operand assumes the rule of the tail.
-    pub two_clause_edge_slot: DecodeOnly<Option<i64>>,
+    pub two_clause_edge_slot: Uncompared<Option<i64>>,
     /// Alternate two-clause structure decoded from a `SurfacePatch` or
     /// `SurfaceExtend` edge recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +571,10 @@ impl Serialize for DesignEdgeOperand {
             #[serde(skip_serializing_if = "Vec::is_empty")]
             transition_deleted_edge_slots: &'a Vec<i64>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
+            clause_edge_slots: &'a Vec<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            two_clause_edge_slot: Option<i64>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
             updated_boundary_edge_slots: &'a Vec<i64>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             treatment_radius_candidates: &'a Vec<DesignEdgeTreatmentRadiusCandidate>,
@@ -625,6 +630,8 @@ impl Serialize for DesignEdgeOperand {
             changed_boundary_edge_slots: &self.changed_boundary_edge_slots,
             deleted_boundary_edge_slots: &self.deleted_boundary_edge_slots,
             transition_deleted_edge_slots: &self.transition_deleted_edge_slots,
+            clause_edge_slots: &self.clause_edge_slots,
+            two_clause_edge_slot: self.two_clause_edge_slot.0,
             updated_boundary_edge_slots: &self.updated_boundary_edge_slots,
             treatment_radius_candidates: &self.treatment_radius_candidates,
             changed_boundary_edge_contexts: &self.changed_boundary_edge_contexts,
@@ -686,8 +693,8 @@ impl DesignEdgeOperand {
             recipe_program: draft.recipe_program,
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
-            clause_edge_slots: Vec::new(),
-            two_clause_edge_slot: DecodeOnly::default(),
+            clause_edge_slots: draft.clause_edge_slots,
+            two_clause_edge_slot: Uncompared(draft.two_clause_edge_slot),
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,
@@ -756,6 +763,8 @@ impl DesignEdgeOperand {
             changed_boundary_edge_slots: self.changed_boundary_edge_slots,
             deleted_boundary_edge_slots: self.deleted_boundary_edge_slots,
             transition_deleted_edge_slots: self.transition_deleted_edge_slots,
+            clause_edge_slots: self.clause_edge_slots,
+            two_clause_edge_slot: self.two_clause_edge_slot.0,
             updated_boundary_edge_slots: self.updated_boundary_edge_slots,
             treatment_radius_candidates: self.treatment_radius_candidates,
             changed_boundary_edge_contexts: self.changed_boundary_edge_contexts,
@@ -887,6 +896,17 @@ pub struct DesignEdgeOperandDraft {
     /// Preceding edge slots that the owning feature deletes across its whole transition, whatever face they bound.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transition_deleted_edge_slots: Vec<i64>,
+    /// Edges that the endpoint clauses of the recipe bind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clause_edge_slots: Vec<i64>,
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+    /// when the reading of the operand assumes the rule of the tail.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_two_clause_edge_slot"
+    )]
+    pub two_clause_edge_slot: Option<i64>,
     /// Preceding boundary-edge slots assigned a different record revision by
     /// the owning feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -990,6 +1010,8 @@ impl From<DesignEdgeOperand> for DesignEdgeOperandDraft {
             changed_boundary_edge_slots: value.changed_boundary_edge_slots,
             deleted_boundary_edge_slots: value.deleted_boundary_edge_slots,
             transition_deleted_edge_slots: value.transition_deleted_edge_slots,
+            clause_edge_slots: value.clause_edge_slots,
+            two_clause_edge_slot: value.two_clause_edge_slot,
             updated_boundary_edge_slots: value.updated_boundary_edge_slots,
             treatment_radius_candidates: value.treatment_radius_candidates,
             changed_boundary_edge_contexts: value.changed_boundary_edge_contexts,
@@ -1104,6 +1126,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_recipe_state_id, i64, "recipe_state_id");
 
 cadmpeg_core::named_optional_field!(
+    deserialize_two_clause_edge_slot,
+    i64,
+    "two_clause_edge_slot"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_resolved_axis_origin,
     FinitePoint3,
     "resolved_axis_origin"
@@ -1114,3 +1142,6 @@ cadmpeg_core::named_optional_field!(
     FiniteVector3,
     "resolved_axis_direction"
 );
+
+#[cfg(test)]
+mod tests;
