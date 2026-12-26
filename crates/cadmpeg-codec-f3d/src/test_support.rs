@@ -48,6 +48,7 @@ pub(crate) mod path_carrier;
 pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
+pub(crate) mod recipe_prefix;
 pub(crate) mod record_archive;
 pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;

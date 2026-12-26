@@ -53,6 +53,18 @@ pub(super) fn bind_member(
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_member_of(scope, members, operand, (previous, result), updated, &[])
+}
+
+/// [`bind_member`] with the construction recipes `recipes`.
+pub(super) fn bind_member_of(
+    scope: &DesignParameterScope,
+    members: &[u32],
+    operand: DesignFaceOperand,
+    (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
+    updated: &[i64],
+    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let state = |state_id, link, topology| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
         state.1 = Some(topology);
@@ -92,7 +104,7 @@ pub(super) fn bind_member(
             &mut operands,
             std::slice::from_ref(scope),
             std::slice::from_ref(&group),
-            &[],
+            recipes,
             std::slice::from_ref(&history),
             &HashMap::from([(scope.id.clone(), history.id.clone())]),
         )

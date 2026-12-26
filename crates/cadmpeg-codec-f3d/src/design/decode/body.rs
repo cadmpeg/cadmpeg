@@ -5,9 +5,9 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
-use crate::design::decode::body_recipe_table;
 use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::text::design_record_id;
+use crate::design::decode::{body_recipe_table, own_reference};
 use crate::design::RECIPES;
 use crate::layout::indexed_design_record_header;
 use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
@@ -337,6 +337,7 @@ pub(super) fn decode_stream(
                 .flatten()
                 .or_else(|| prefix_design_id(bytes, offset))
                 .or_else(|| ascii_id_at(bytes, offset + name.len() + 8));
+            let record_index_at = own_reference::offset(bytes, previous_end, offset);
             previous_end = offset + name.len();
             let design = parsed_design_id
                 .map(|(value, design_id_at)| -> Result<_, CodecError> {
@@ -363,11 +364,7 @@ pub(super) fn decode_stream(
             let counter = counters.entry(key).or_default();
             let recipe_index = *counter;
             *counter += 1;
-            // The record index word precedes the family marker by sixteen
-            // bytes. A marker within the first sixteen bytes of the stream has
-            // no such word, so the stream states no record index for it; the
-            // word itself always lies inside `bytes` when the marker does.
-            let record_index = offset.checked_sub(16).and_then(|at| {
+            let record_index = record_index_at.and_then(|at| {
                 Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: View::i32_le_at(bytes, at)?,
                     offset: u64_from_index(at),

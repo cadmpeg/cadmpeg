@@ -11,6 +11,7 @@ use super::face_operand_history::{
 };
 use super::feature_states::FeatureStates;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -61,6 +62,7 @@ pub(crate) fn bind_datum_face_history(
                 && operand.group_record_index().is_none()
                 && operand.resolved_face_slots.is_empty()
                 && operand.alternate_selector_candidate_faces.is_empty()
+                && !precedes_closing_table(&operand.recipe_prefix_bytes)
         })
         .filter_map(|(position, operand)| {
             let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;

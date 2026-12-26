@@ -193,11 +193,16 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
         0, 0, -1,
     ];
     for kind in [DesignFeatureKind::Fillet, DesignFeatureKind::Chamfer] {
-        for (second_edges, truncate, missing, expected) in [
-            (vec![31, 32], false, false, Some(31)),
-            (vec![30, 31], false, false, None),
-            (vec![31, 32], true, false, None),
-            (vec![31, 32], false, true, None),
+        // The own reference 50 of a recipe with a closing table names both
+        // faces.
+        let closing =
+            crate::test_support::recipe_prefix::recipe_prefix(&[&[("1", &[50])]], &[&[("", &[9])]]);
+        for (second_edges, truncate, missing, prefix, own, expected) in [
+            (vec![31, 32], false, false, Vec::new(), 23, Some(31)),
+            (vec![31, 32], false, false, closing, 50, Some(31)),
+            (vec![30, 31], false, false, Vec::new(), 23, None),
+            (vec![31, 32], true, false, Vec::new(), 23, None),
+            (vec![31, 32], false, true, Vec::new(), 23, None),
         ] {
             let stream = "f3d:Design/BulkStream.dat";
             let mut scope = DesignParameterScope::try_empty(
@@ -237,6 +242,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                     "next_record_index": 24,
                     "next_byte_offset": 160
                 })).unwrap();
+            operand.recipe_prefix_bytes = prefix.into();
             operand.recipe_structure =
                 crate::design::decode::operands::recipe_structure::edge_recipe_structure(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -342,7 +348,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 design: None,
                 recipe_index: 0,
                 record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                    value: 23,
+                    value: own,
                     offset: 32,
                 }),
             };

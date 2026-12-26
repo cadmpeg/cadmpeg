@@ -3,6 +3,7 @@
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
+use crate::design::decode::own_reference::joining_faces;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
@@ -31,8 +32,8 @@ pub(crate) fn bind_face_operand_candidates(
         operand.alternate_selector_candidate_faces.clear();
         let design_reference = recipes
             .get(operand.recipe_id.as_str())
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
+            .and_then(|recipe| joining_faces(recipe, &operand.recipe_prefix_bytes))
+            .map(i64::from)
             .filter(|value| *value >= 0);
         let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
         for reference in &mut operand.recipe_references {
@@ -98,8 +99,8 @@ pub(crate) fn bind_past_datum_faces(
         }
         let Some(design_reference) = recipes
             .get(operand.recipe_id.as_str())
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
+            .and_then(|recipe| joining_faces(recipe, &operand.recipe_prefix_bytes))
+            .map(i64::from)
             .filter(|value| *value >= 0)
         else {
             continue;
