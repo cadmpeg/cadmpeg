@@ -13,6 +13,8 @@ const TARGET: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 const SKETCH: u32 = 60;
 
+type Spoil = fn(&mut Document);
+
 fn selection(record_index: u32) -> DesignProfileCurveSelection {
     DesignProfileCurveSelection {
         id: format!("{STREAM}:design-profile-curve-selection#{record_index}"),
@@ -102,7 +104,7 @@ fn a_target_behind_the_sketch_of_a_curve_selection_turns_the_travel() {
 
 #[test]
 fn selections_that_name_no_one_planar_sketch_give_no_plane() {
-    let spoil: [(&str, fn(&mut Document)); 6] = [
+    let spoil: [(&str, Spoil); 6] = [
         ("another owner", |document| {
             second_member(document).owner_text = "43".to_owned();
         }),
