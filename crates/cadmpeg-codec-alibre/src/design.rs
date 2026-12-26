@@ -64,31 +64,24 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, NonzeroVector, UnitVector3};
 
 use crate::autograph::Autograph;
+use crate::dimension_check::DimensionAnnotation;
 use crate::equation;
-use crate::history::{
-    Constraint, Curve, DimensionAnnotation, End, Feature as HistoryFeature, Frame, History,
-    Operation, Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support,
-    Vec2, Vec3,
-};
+use crate::frame::{Frame, Vec2, Vec3};
+use crate::history::{End, Feature as HistoryFeature, History, Operation, Parameter};
+use crate::ids::mint;
 use crate::loft_shape;
 use crate::loss::AlibreLossCode;
 use crate::parameters::design_parameter;
 use crate::part21::Value;
 use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
+use crate::sketch::{Constraint, Curve, PointRole, Sketch as HistorySketch, SketchAxis, Support};
 use crate::stored_body::{faces_of, Unproven};
 use crate::sweep_shape::{self, SweepShape};
+use crate::units::ParameterKind;
 
 fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
-}
-
-pub(crate) fn mint<I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
-    kind: &str,
-    record: impl std::fmt::Display,
-) -> Result<I, CodecError> {
-    I::try_from(format!("alibre:step:{kind}#{record}"))
-        .map_err(|_| invalid("a generated identity is invalid"))
 }
 
 fn point3(value: Vec3) -> Result<FinitePoint3, CodecError> {

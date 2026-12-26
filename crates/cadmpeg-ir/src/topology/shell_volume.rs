@@ -3,6 +3,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
 
 /// A volume of at most this part of the largest volumes that its triangles can
@@ -80,7 +81,7 @@ pub fn turn_about(triangle: [Point3; 3], point: Point3) -> f64 {
     let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
     let half = a
         .dot(b.cross(c))
-        .atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
+        .portable_atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
     half / (2.0 * std::f64::consts::PI)
 }
 
@@ -109,6 +110,7 @@ fn mean_point(points: &[Point3]) -> Option<Point3> {
 #[cfg(test)]
 mod tests {
     use super::{mean_chart_point, turn_about, ShellVolume};
+    use crate::math::portable::Portable;
     use crate::math::{Point2, Point3};
 
     fn square() -> Vec<Point3> {

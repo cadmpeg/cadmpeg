@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Headers of the section tables that carry no name.
 
-use crate::decode::uniqueness::exactly_one;
 use crate::psb;
+use crate::uniqueness::exactly_one;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TableHeader<'a> {

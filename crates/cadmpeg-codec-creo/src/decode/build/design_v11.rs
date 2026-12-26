@@ -414,7 +414,7 @@ fn active_features(
     timeline: &[&FeatureRecord],
     names: &names::Names,
 ) -> BTreeSet<FeatureId> {
-    use crate::decode::uniqueness::exactly_one;
+    use crate::uniqueness::exactly_one;
     use cadmpeg_ir::design::names::NameKind;
 
     let held: BTreeSet<_> = (ir.geometry.bodies.iter())

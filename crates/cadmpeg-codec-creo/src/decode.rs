@@ -41,7 +41,7 @@ mod sketch_transfer;
 mod source_carriers;
 mod surfaces;
 mod sweep;
-pub(crate) mod uniqueness;
+mod uniqueness;
 
 use crate::decode::build::ir::{build_container_ir, build_ir, BuiltIr};
 use crate::decode::build::report::build_report;
@@ -66,7 +66,7 @@ pub(crate) fn decode(
     let mut scan = container::scan_bytes(ctx, root.window())?;
     surfaces::cap_envelopes::withhold_unresolved_cap_envelopes(ctx, &mut scan)?;
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
-    scan.plane_candidates = analytic::planes::PlaneCandidateMemo::on();
+    scan.plane_candidates = crate::plane::PlaneCandidateMemo::on();
     let classification = crate::dialect::classify(&scan)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
@@ -163,7 +163,7 @@ fn root_definition<'ir>(
 fn give_up_unexpanded_section(
     ctx: &DecodeContext<'_>,
     scan: &container::ContainerScan<'_>,
-    expansion: &container::SectionExpansionLoss,
+    expansion: &crate::compress::SectionExpansionLoss,
 ) -> Result<GivenUpPart, CodecError> {
     let bytes = scan
         .framing

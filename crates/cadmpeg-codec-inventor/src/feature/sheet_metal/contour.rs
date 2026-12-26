@@ -20,9 +20,10 @@ use crate::feature::edge_selection::historical;
 use crate::feature::operation::operands::PlateSide;
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureLabel,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex,
+    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
 
 pub(in crate::feature) mod attachment;

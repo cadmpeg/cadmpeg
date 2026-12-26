@@ -26,7 +26,7 @@ pub struct DependencyEdge {
 }
 
 /// The nodes and stored states reached by a dependency query.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct DependencyImpact {
     /// Reached features, including feature seeds.
@@ -289,8 +289,10 @@ impl DesignDependencies {
         }
     }
 
+    /// The features and parameters that `features` name and that are neither
+    /// among them nor in `kept`.
     #[must_use]
-    pub(crate) fn named_outside(
+    pub fn named_outside(
         &self,
         features: &[FeatureId],
         kept: &BTreeSet<FeatureId>,

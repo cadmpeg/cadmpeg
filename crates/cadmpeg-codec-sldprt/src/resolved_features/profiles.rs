@@ -176,6 +176,8 @@ pub(crate) struct ExactProfiles {
     /// The references of points that the walk of each lane read.
     point_references: HashMap<String, Vec<crate::carchive::reader::WalkedPoint>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
+    /// The fill patterns that the walk of each lane read.
+    fills: HashMap<String, Vec<crate::carchive::reader::WalkedFill>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     edge_radii: HashMap<String, Vec<crate::carchive::reader::WalkedRadius>>,
@@ -534,6 +536,28 @@ impl ExactProfiles {
         places
     }
 
+    /// The feature whose object holds the byte `at` after the end of an object that stands in
+    /// place in it, where `start` lies in that inner object and no other feature starts between.
+    pub(crate) fn holder_after_nested(&self, lane: &str, start: usize, at: usize) -> Option<u32> {
+        let nested = self.nested.get(lane)?.iter();
+        let around = nested.filter(|own| !own.headed && own.at <= start && start < own.end);
+        let ended = around.filter(|own| own.end <= at);
+        ended.max_by_key(|own| own.end).map(|own| own.parent)
+    }
+
+    /// Whether an object that stands in place in the object of `feature` lies in `span`.
+    pub(crate) fn nests_before(
+        &self,
+        lane: &str,
+        feature: u32,
+        span: std::ops::Range<usize>,
+    ) -> bool {
+        let mut nested = self.nested.get(lane).into_iter().flatten();
+        nested.any(|own| {
+            own.parent == feature && !own.headed && span.start < own.at && own.end <= span.end
+        })
+    }
+
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
         self.children.insert(lane.to_owned(), children);
     }
@@ -783,6 +807,24 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedPoint> {
         let points = self.point_references.get(lane)?.iter();
         sole::sole(points.filter(|point| span.contains(&point.end)))
+    }
+
+    pub(crate) fn insert_fills(
+        &mut self,
+        lane: &str,
+        fills: Vec<crate::carchive::reader::WalkedFill>,
+    ) {
+        self.fills.insert(lane.to_owned(), fills);
+    }
+
+    /// The one fill pattern whose object stands in `span` of the lane `lane`.
+    pub(crate) fn fill(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        let fills = self.fills.get(lane)?.iter();
+        sole::sole(fills.filter(|fill| span.contains(&fill.at)))
     }
 
     pub(crate) fn insert_mirrors(

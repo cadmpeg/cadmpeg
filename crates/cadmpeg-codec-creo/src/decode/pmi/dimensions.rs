@@ -22,8 +22,8 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::CreoLossCode;
 
-use super::attributes::{Attribute, Value};
 use super::elements::Element;
+use crate::attributes::{Attribute, Value};
 
 const SYMMETRIC_LENGTH_LIMIT_ROUNDING_TOLERANCE_MM: f64 = 1.0e-9;
 const SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD: f64 = 1.0e-12;

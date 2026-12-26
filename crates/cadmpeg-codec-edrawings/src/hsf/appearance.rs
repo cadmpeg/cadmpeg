@@ -1602,7 +1602,7 @@ fn build_texture_mapping(
 ) -> TextureMap2d {
     let mut mapping = TextureMap2d {
         coordinates: Some(cadmpeg_core::nonblank_const!("uv")),
-        ..TextureMap2d::default()
+        ..TextureMap2d::new()
     };
     if let Some(m) = matrix {
         let [r0, r1, r2, r3, r4, r5, r6, r7, _, tx, ty, _] = m.map(f64::from);

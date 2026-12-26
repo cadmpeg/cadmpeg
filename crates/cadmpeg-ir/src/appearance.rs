@@ -138,7 +138,7 @@ pub enum TextureAssetId {
 }
 
 /// One texture asset connected to an appearance shader slot.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TextureRef {
@@ -173,7 +173,7 @@ pub struct TextureRef {
 /// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where
 /// `(u, v)` are the texture coordinates and `R` rotates them counterclockwise.
 /// A control that is absent is not stated.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TextureMap2d {
@@ -288,7 +288,7 @@ pub struct TextureMap2d {
 }
 
 /// Bump-map interpretation and amplitudes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BumpMap {

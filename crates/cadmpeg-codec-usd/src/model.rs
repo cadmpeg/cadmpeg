@@ -1377,7 +1377,7 @@ impl Builder<'_, '_, '_, '_> {
                     repeat_u: Some(texture.repeat[0]),
                     repeat_v: Some(texture.repeat[1]),
                     coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
-                    ..TextureMap2d::default()
+                    ..TextureMap2d::new()
                 },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),

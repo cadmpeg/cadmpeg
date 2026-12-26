@@ -314,7 +314,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
         real_world_scale_y: distances[3],
-        ..TextureMap2d::default()
+        ..TextureMap2d::new()
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {
