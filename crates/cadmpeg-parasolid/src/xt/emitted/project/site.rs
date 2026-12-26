@@ -1738,7 +1738,7 @@ fn surface_foot(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         super::super::evaluate::solved_surface_partials(ctx, surface, u.get(), v.get())
             .map(|partials| partials.map(FootJet::from))
     })?;

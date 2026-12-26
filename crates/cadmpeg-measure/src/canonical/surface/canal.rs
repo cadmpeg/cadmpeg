@@ -13,11 +13,14 @@
 
 use std::sync::Arc;
 
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::procedural::{refine, refine_with_cache, skipped, RefineCache};
+use super::procedural::{refine, skipped, RefineCache};
 use super::{Chart, Partials, SecondPartials};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::placement::Placement;
@@ -35,6 +38,9 @@ const MAX_CANAL_CENTRE_STEPS: usize = 32;
 
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
+
+// resource-cap: CANAL_FOOT_TRIALS = 4
+const CANAL_FOOT_TRIALS: usize = 8;
 
 const CANAL_INVERSION_SPINE_GRID: u32 = 16;
 
@@ -362,7 +368,7 @@ fn nearest_parameter(
         (None, Some(period), Some([low, _])) => low + (t - low).rem_euclid(period),
         _ => t,
     };
-    let mut t = match (seed, curve.closed_form_parameter(point), interval) {
+    let seed = match (seed, curve.closed_form_parameter(point), interval) {
         (Some(seed), _, _) | (None, Some(seed), _) => seed,
         (None, None, Some([low, high])) => {
             let mut best = (NearestDist::None, low);
@@ -375,29 +381,27 @@ fn nearest_parameter(
         }
         (None, None, None) => 0.0,
     };
-    let width = interval.map_or(1.0, |[low, high]| (high - low).max(f64::MIN_POSITIVE));
-    let clamp = |t: f64| match (curve.closed_period(), curve.domain()) {
-        (None, Some([low, high])) => t.clamp(low, high),
-        _ => t,
+    let Some(seed) = FiniteReal::new(seed) else {
+        return Ok(seed);
     };
-    for _ in 0..MAX_CANAL_FOOT_STEPS {
-        let (curve_point, tangent) = curve.point_and_tangent(eval, wrap_eval(t))?;
-        let speed = tangent.dot(tangent);
-        if !speed.is_finite() || speed <= 0.0 {
-            break;
-        }
-        let step = point.vector_from(curve_point).dot(tangent) / speed;
-        let next = clamp(t + step);
-        if !next.is_finite() {
-            break;
-        }
-        let moved = (next - t).abs();
-        t = next;
-        if moved <= INVERSION_PARAMETER_RESOLUTION * width {
-            break;
-        }
-    }
-    Ok(t)
+    let search = FootSearch {
+        axes: [match (curve.period(), curve.closed_period(), interval) {
+            (Some(_), ..) | (.., None) => FootAxis::Free,
+            (None, Some(_), Some(ends)) => FootAxis::around(ends),
+            (None, None, Some(ends)) => FootAxis::between(ends),
+        }],
+        steps: MAX_CANAL_FOOT_STEPS,
+        trials: CANAL_FOOT_TRIALS,
+        reach: 0.0,
+    };
+    let foot = curve_foot(&search, point, seed, |t| {
+        let (point, tangent) = curve.point_and_tangent(eval, t.get())?;
+        Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
+            point,
+            partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(foot.map_or(seed, |foot| foot.parameters[0]).get())
 }
 
 impl<'ir> CanalChart<'ir> {
@@ -513,16 +517,8 @@ impl<'ir> CanalChart<'ir> {
                     Some(start) => start,
                     None => self.grid_start(eval, index, chart, x)?,
                 };
-                let Some((uv, reached)) = refine_with_cache(
-                    chart,
-                    eval,
-                    x,
-                    start,
-                    [cadmpeg_ir::eval::foot::FootAxis::Free; 2],
-                    None,
-                    cache,
-                )?
-                else {
+                let axes = [FootAxis::Free; 2];
+                let Some((uv, reached)) = refine(chart, eval, x, start, axes, 0.0, cache)? else {
                     return Err(no_value("a blend support has no foot point"));
                 };
                 Ok(Foot {
@@ -1167,21 +1163,26 @@ impl<'ir> CanalChart<'ir> {
         let spine = self.spine()?;
         let period = spine.closed_period();
         let domain = spine.domain();
-        let u_axis = match (period, domain) {
+        let along = match (period, domain) {
             (Some(period), _) => {
                 let low = domain.map_or(0.0, |[low, _]| low);
-                cadmpeg_ir::topology::ParameterInterval::new([low, low + period]).map_or(
-                    cadmpeg_ir::eval::foot::FootAxis::Free,
-                    cadmpeg_ir::eval::foot::FootAxis::Around,
-                )
+                FootAxis::around([low, low + period])
             }
-            (None, Some(bounds)) => cadmpeg_ir::eval::foot::FootAxis::between(bounds),
-            (None, None) => cadmpeg_ir::eval::foot::FootAxis::Free,
+            (None, bounds) => bounds.map_or(FootAxis::Free, FootAxis::between),
         };
-        let axes = [u_axis, cadmpeg_ir::eval::foot::FootAxis::Free];
-        let slack = Some(self.point_resolution(point));
+        let axes = [along, FootAxis::Free];
+        let noise = self.point_resolution(point);
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let Some((mut uv, reached)) = refine(chart, eval, point, start, axes, slack)? else {
+            let Some((mut uv, reached)) = refine(
+                chart,
+                eval,
+                point,
+                start,
+                axes,
+                noise,
+                &mut RefineCache::default(),
+            )?
+            else {
                 return Ok(None);
             };
             if reached.distance(point) > tolerance {

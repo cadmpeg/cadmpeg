@@ -450,7 +450,7 @@ impl<'ir> NurbsChart<'ir> {
         };
         let mut span_hint: Option<(usize, usize)> = None;
         let mut patch: Option<super::column::LocalSurfacePatch> = None;
-        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+        let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials =
                 self.partials_with_patch(eval, u.get(), v.get(), &mut span_hint, &mut patch)?;
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {

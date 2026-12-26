@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use super::admission;
 use super::admit_point;
 use super::edge_range::closure;
+use super::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
@@ -27,6 +28,7 @@ use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometr
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
@@ -1062,8 +1064,8 @@ fn supported_section(
     Ok(section.filter(|section| hold_contacts(&supports, section)))
 }
 
-/// The closest point on a NURBS surface and its parameters, refined by Hessian
-/// or Gauss-Newton steps from `start` or from the nearest control point.
+/// The closest point on a NURBS surface and its parameters, from `start` or
+/// from the nearest control point.
 fn closest_nurbs_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -1071,74 +1073,47 @@ fn closest_nurbs_point(
     point: Point3,
     start: Option<[f64; 2]>,
 ) -> Result<Option<(Point3, [f64; 2])>, EvaluationFailure<Point3>> {
-    let Some(u_degree) = usize::try_from(nurbs.u_degree()).ok() else {
-        return Ok(None);
-    };
-    let Some(v_degree) = usize::try_from(nurbs.v_degree()).ok() else {
-        return Ok(None);
-    };
-    let (Some(u_domain), Some(v_domain)) = (
-        nurbs.u_knots().span(u_degree, nurbs.u_count()),
-        nurbs.v_knots().span(v_degree, nurbs.v_count()),
-    ) else {
-        return Ok(None);
-    };
     let nearest_pole = || nurbs.nearest_pole_parameters(point).map(|at| [at.u, at.v]);
-    let Some([seed_u, seed_v]) = start.or_else(nearest_pole) else {
-        return Ok(None);
-    };
-    let (Some(seed_u), Some(seed_v)) = (
-        crate::scalar::FiniteReal::new(seed_u),
-        crate::scalar::FiniteReal::new(seed_v),
+    let (Some(axes), Some([Some(u), Some(v)])) = (
+        FootAxis::over_nurbs(nurbs),
+        start
+            .or_else(nearest_pole)
+            .map(|at| at.map(FiniteReal::new)),
     ) else {
         return Ok(None);
     };
-    let search = super::foot::FootSearch {
-        axes: [
-            super::foot::FootAxis::over(u_domain, nurbs.u_periodic()),
-            super::foot::FootAxis::over(v_domain, nurbs.v_periodic()),
-        ],
+    let search = FootSearch {
+        axes,
         steps: NURBS_ITERATIONS,
         trials: 16,
         reach: 0.0,
     };
-    let foot = super::foot::surface_foot_with(
-        &search,
-        point,
-        [seed_u, seed_v],
-        super::foot::FootMode::Hessian,
-        0.0,
-        |[u, v], _, _| {
-            let jet = match surface_jet(admission, geometry, u.get(), v.get()) {
-                Ok(jet) => jet,
-                Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => {
-                    return Ok(None);
-                }
-                Err(failure) => return Err(failure),
-            };
-            let partials = match jet.first {
-                Ok(first) => Some(first),
-                Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => None,
-                Err(failure) => return Err(failure.map(|()| UNREACHED_POINT)),
-            };
-            let second = match jet.second {
-                Ok(second) => Some(second),
-                Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => None,
-                Err(failure) => return Err(failure.map(|()| UNREACHED_POINT)),
-            };
-            Ok(Some(super::foot::SurfaceFootJet {
-                point: jet.point,
-                partials,
-                second,
-            }))
-        },
-    )?;
-    Ok(foot.filter(|foot| foot.settled).map(|foot| {
-        (
-            foot.point.get(),
-            foot.parameters.map(crate::scalar::FiniteReal::get),
-        )
-    }))
+    let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
+        let jet = match surface_jet(admission, geometry, u.get(), v.get()) {
+            Ok(jet) => jet,
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
+        Ok(Some(SecondOrderJet {
+            point: jet.point,
+            partials: present(jet.first)?,
+            second: present(jet.second)?,
+            noise: 0.0,
+        }))
+    })?;
+    Ok(foot
+        .filter(|foot| foot.settled)
+        .map(|foot| (foot.point.get(), foot.parameters.map(FiniteReal::get))))
+}
+
+fn present<T>(
+    partials: Result<T, EvaluationFailure<()>>,
+) -> Result<Option<T>, EvaluationFailure<Point3>> {
+    match partials {
+        Ok(partials) => Ok(Some(partials)),
+        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => Ok(None),
+        Err(failure) => Err(failure.map(|()| UNREACHED_POINT)),
+    }
 }
 
 enum SpineSeeds<'a> {
@@ -1388,7 +1363,7 @@ mod tests {
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface};
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-    use crate::ids::CurveId;
+    use crate::ids::{CurveId, SurfaceId};
     use crate::math::{Point3, Vector3};
     use crate::units::FinitePoint3;
 
@@ -2685,5 +2660,97 @@ mod tests {
             (skew_params[0] - 1.0).abs() < 1.0e-9 && (skew_params[1] - 0.9).abs() < 1.0e-9,
             "expected (1.0, 0.9), got {skew_params:?}"
         );
+    }
+
+    #[test]
+    fn support_geometry_unwraps_stacked_offsets_over_linear_sweep() {
+        use crate::document::CadIr;
+        use crate::geometry::analytic::LineCurve;
+        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use crate::geometry::surface_payloads::{
+            LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
+        };
+        use crate::geometry::{Curve, CurveGeometry, ProceduralSurface, Surface};
+        use crate::ids::ProceduralSurfaceId;
+        use crate::index::ModelIndex;
+        use crate::scalar::FiniteReal;
+
+        let mut ir = CadIr::empty();
+        let directrix = CurveId::mint("test:ir:curve#directrix").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: directrix.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            )),
+            parameter_range: None,
+            source_object: None,
+        });
+        let sweep_id = SurfaceId::mint("test:ir:surface#sweep").unwrap();
+        let sweep_proc = ProceduralSurfaceId::mint("test:ir:proc#sweep").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: sweep_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: sweep_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            sweep_proc,
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0))
+                    .unwrap(),
+            ),
+            None,
+        ));
+        let inner_id = SurfaceId::mint("test:ir:surface#offset-1").unwrap();
+        let inner_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-1").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: inner_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: inner_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            inner_proc,
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                sweep_id,
+                FiniteReal::new(0.5).unwrap(),
+            )),
+            None,
+        ));
+        let outer_id = SurfaceId::mint("test:ir:surface#offset-2").unwrap();
+        let outer_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-2").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: outer_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: outer_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            outer_proc,
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                inner_id,
+                FiniteReal::new(1.0).unwrap(),
+            )),
+            None,
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let support =
+            super::support_geometry(EvaluationAdmission::Standard, &index, &outer_id).unwrap();
+        match support {
+            super::SectionSupport::Sweep { distance, .. } => {
+                assert!(
+                    (distance - 1.5).abs() < 1.0e-12,
+                    "expected total offset 1.5, got {distance}"
+                );
+            }
+            _ => panic!("expected 2-layer stacked offset over LinearSweep to unwrap to Sweep"),
+        }
     }
 }

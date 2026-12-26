@@ -686,7 +686,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             trials: PROJECTION_TRIALS,
             reach: 0.0,
         };
-        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+        let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             Ok::<_, Refusal>(self.partials([u.get(), v.get()])?.and_then(foot_jet))
         })?;
         Ok(foot.map(|foot| foot.parameters.map(FiniteReal::get)))

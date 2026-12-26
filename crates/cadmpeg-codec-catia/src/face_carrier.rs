@@ -390,7 +390,7 @@ fn offset_search(
         trials: OFFSET_SEARCH_TRIALS,
         reach: allowance,
     };
-    let foot = surface_foot(&search, point, start.coordinates(), |[u, v]| {
+    let foot = surface_foot(&search, point, start.coordinates(), |[u, v], _| {
         let partials = finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get()))?;
         Ok::<_, ResourceLimit>(partials.and_then(|partials| {
             let normal = UnitVector3::normalized_by_largest_component(

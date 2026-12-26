@@ -3,11 +3,10 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
-use cadmpeg_ir::eval::foot::{surface_foot_with, FootAxis, FootMode, FootSearch, SurfaceFootJet};
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::ParameterInterval;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::{Chart, Partials};
@@ -18,6 +17,9 @@ use crate::reason::UnavailableReason;
 
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
+
+// resource-cap: PROCEDURAL_INVERSION_TRIALS = 4
+const PROCEDURAL_INVERSION_TRIALS: usize = 8;
 
 // resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4
 const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
@@ -62,11 +64,9 @@ impl ProceduralChart<'_> {
         std::array::from_fn(|axis| {
             if let Some(period) = self.periods[axis] {
                 let low = self.seeds[axis][0];
-                ParameterInterval::new([low, low + period]).map_or(FootAxis::Free, FootAxis::Around)
-            } else if let Some(bounds) = self.clamps[axis] {
-                FootAxis::between(bounds)
+                FootAxis::around([low, low + period])
             } else {
-                FootAxis::Free
+                self.clamps[axis].map_or(FootAxis::Free, FootAxis::between)
             }
         })
     }
@@ -79,7 +79,8 @@ impl ProceduralChart<'_> {
         start: [f64; 2],
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
-        let found = refine(chart, eval, point, start, self.axes(), None)?;
+        let mut cache = RefineCache::default();
+        let found = refine(chart, eval, point, start, self.axes(), 0.0, &mut cache)?;
         Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
     }
 
@@ -128,107 +129,66 @@ impl ProceduralChart<'_> {
     }
 }
 
-/// Gauss–Newton steps on `chart` from `start` toward the foot point of
-/// `point` via the shared IR surface foot search.
 #[derive(Default)]
 pub(super) struct RefineCache {
     pub(super) span_hint: Option<(usize, usize)>,
     pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch>,
 }
 
+/// The foot of `point` on `chart` from `start`, whose points are exact to
+/// `noise`: its parameters and its surface point. `None` when the chart has no
+/// value at `start`.
 pub(super) fn refine(
     chart: &Chart<'_>,
     eval: &Eval<'_, '_>,
     point: Point3,
     start: [f64; 2],
     axes: [FootAxis; 2],
-    slack: Option<f64>,
+    noise: f64,
+    RefineCache { span_hint, patch }: &mut RefineCache,
 ) -> Measure<Option<([f64; 2], Point3)>> {
-    let mut cache = RefineCache::default();
-    refine_with_cache(chart, eval, point, start, axes, slack, &mut cache)
-}
-
-pub(super) fn refine_with_cache(
-    chart: &Chart<'_>,
-    eval: &Eval<'_, '_>,
-    point: Point3,
-    start: [f64; 2],
-    axes: [FootAxis; 2],
-    slack: Option<f64>,
-    cache: &mut RefineCache,
-) -> Measure<Option<([f64; 2], Point3)>> {
-    let (Some(seed_u), Some(seed_v)) = (FiniteReal::new(start[0]), FiniteReal::new(start[1]))
-    else {
+    let [Some(u), Some(v)] = start.map(FiniteReal::new) else {
         return Ok(None);
     };
     let search = FootSearch {
         axes,
         steps: MAX_PROCEDURAL_INVERSION_STEPS,
-        trials: 8,
+        trials: PROCEDURAL_INVERSION_TRIALS,
         reach: 0.0,
     };
-    let span_hint = &mut cache.span_hint;
-    let patch = &mut cache.patch;
-    let foot = surface_foot_with(
-        &search,
-        point,
-        [seed_u, seed_v],
-        FootMode::GaussNewton,
-        slack.unwrap_or(0.0),
-        |[u, v], _, accept_point| {
-            let partials = match (chart, accept_point) {
-                (Chart::Nurbs(nurbs), accept) => {
-                    match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch) {
-                        Ok(partials) => {
-                            let Some(fp) = FinitePoint3::new(partials.point) else {
-                                return Ok(None);
-                            };
-                            if accept.is_some_and(|pred| !pred(fp)) {
-                                return Ok(None);
-                            }
-                            partials
-                        }
-                        Err(failure) if skipped(&failure) => return Ok(None),
-                        Err(failure) => return Err(failure),
-                    }
-                }
-                (_, Some(accept)) => match chart.partials_unless_with_hint(
-                    eval,
-                    u.get(),
-                    v.get(),
-                    span_hint,
-                    &mut |reached| FinitePoint3::new(reached).is_none_or(|fp| !accept(fp)),
-                ) {
-                    Ok(Some(partials)) => partials,
-                    Ok(None) => return Ok(None),
-                    Err(failure) if skipped(&failure) => return Ok(None),
-                    Err(failure) => return Err(failure),
-                },
-                (_, None) => match chart.partials_with_hint(eval, u.get(), v.get(), span_hint) {
-                    Ok(partials) => partials,
-                    Err(failure) if skipped(&failure) => return Ok(None),
-                    Err(failure) => return Err(failure),
-                },
-            };
-            let Some(fp) = FinitePoint3::new(partials.point) else {
-                return Ok(None);
-            };
-            let derivs = FiniteVector3::new(partials.du)
-                .zip(FiniteVector3::new(partials.dv))
-                .map(|(du, dv)| [du, dv]);
-            Ok(Some(SurfaceFootJet {
-                point: fp,
-                partials: derivs,
+    let foot = surface_foot(&search, point, [u, v], |[u, v], limit| {
+        let (u, v) = (u.get(), v.get());
+        let found = match chart {
+            Chart::Nurbs(nurbs) => nurbs
+                .partials_with_patch(eval, u, v, span_hint, patch)
+                .map(Some),
+            _ => chart.partials_unless_with_hint(eval, u, v, span_hint, |reached| {
+                reached.distance(point) > limit
+            }),
+        };
+        let partials = match found {
+            Ok(Some(partials)) => partials,
+            Ok(None) => return Ok(None),
+            Err(failure) if skipped(&failure) => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
+        Ok(
+            FinitePoint3::new(partials.point).map(|point| SecondOrderJet {
+                point,
+                partials: FiniteVector3::new(partials.du)
+                    .zip(FiniteVector3::new(partials.dv))
+                    .map(|(du, dv)| [du, dv]),
                 second: None,
-            }))
-        },
-    )?;
+                noise,
+            }),
+        )
+    })?;
     Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::refine;
+    use super::{refine, RefineCache};
     use crate::budget::PassAllowance;
     use crate::canonical::surface::{Chart, PlaneChart};
     use crate::context::Eval;
@@ -261,17 +221,13 @@ mod tests {
         });
         let target = Point3::new(-5.0, 0.5, 1.0);
         let axes = [FootAxis::between([0.0, 1.0]); 2];
-        let (uv_no_slack, pt_no_slack) = refine(&chart, &eval, target, [0.0, 0.5], axes, None)
-            .unwrap()
-            .unwrap();
-        let (uv_slack, pt_slack) = refine(&chart, &eval, target, [0.0, 0.5], axes, Some(1.0e-9))
-            .unwrap()
-            .unwrap();
-        assert_eq!(uv_no_slack[0].to_bits(), 0.0_f64.to_bits());
-        assert_eq!(uv_no_slack[1].to_bits(), 0.5_f64.to_bits());
-        assert_eq!(pt_no_slack.x.to_bits(), 0.0_f64.to_bits());
-        assert_eq!(uv_slack[0].to_bits(), 0.0_f64.to_bits());
-        assert_eq!(uv_slack[1].to_bits(), 0.5_f64.to_bits());
-        assert_eq!(pt_slack.y.to_bits(), 0.5_f64.to_bits());
+        for noise in [0.0, 1.0e-9] {
+            let mut cache = RefineCache::default();
+            let (uv, reached) = refine(&chart, &eval, target, [0.0, 0.5], axes, noise, &mut cache)
+                .unwrap()
+                .unwrap();
+            assert_eq!(uv, [0.0, 0.5]);
+            assert_eq!((reached.x, reached.y), (0.0, 0.5));
+        }
     }
 }

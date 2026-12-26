@@ -1280,7 +1280,7 @@ pub(super) fn model_surface_foot_by(
         trials: 8,
         reach,
     };
-    surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         if !geometry_budget.charge() {
             return Err(EvaluationRefusal::WorkExhausted);
         }

@@ -7,6 +7,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
@@ -141,6 +142,8 @@ pub fn nurbs_surface_partials(
 
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
+// resource-cap: LOCAL_FOOT_TRIALS = 4
+const LOCAL_FOOT_TRIALS: usize = 8;
 /// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
 /// foot projection switches to Hessian steps.
 const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
@@ -161,115 +164,65 @@ pub(super) fn local_nurbs_surface_foot(
     )>,
     CodecError,
 > {
-    let (Some(u_domain), Some(v_domain)) = (
-        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.u_degree(),
-            nurbs.u_knots(),
-            nurbs.u_count(),
-        ),
-        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.v_degree(),
-            nurbs.v_knots(),
-            nurbs.v_count(),
-        ),
+    let (Some(axes), Some(seed)) = (
+        FootAxis::over_nurbs(nurbs),
+        cadmpeg_ir::units::FinitePoint2::new(seed),
     ) else {
         return Ok(None);
     };
-    let (Some(seed_u), Some(seed_v)) = (
-        cadmpeg_ir::scalar::FiniteReal::new(seed.u),
-        cadmpeg_ir::scalar::FiniteReal::new(seed.v),
-    ) else {
-        return Ok(None);
-    };
-    let search = cadmpeg_ir::eval::foot::FootSearch {
-        axes: [
-            cadmpeg_ir::eval::foot::FootAxis::over(u_domain.into(), nurbs.u_periodic()),
-            cadmpeg_ir::eval::foot::FootAxis::over(v_domain.into(), nurbs.v_periodic()),
-        ],
+    let search = FootSearch {
+        axes,
         steps: MAX_LOCAL_FOOT_STEPS,
-        trials: 8,
+        trials: LOCAL_FOOT_TRIALS,
         reach: 0.0,
     };
-    let mode = cadmpeg_ir::eval::foot::FootMode::HessianAdaptive {
-        start_with_hessian,
-        off_surface_ratio_sq: LOCAL_FOOT_OFF_SURFACE_RATIO_SQ,
-        settled_move: LOCAL_FOOT_SETTLED_MOVE_MM,
-    };
-    let Some(foot) = cadmpeg_ir::eval::foot::surface_foot_with(
-        &search,
-        point,
-        [seed_u, seed_v],
-        mode,
-        0.0,
-        |[u, v], want_second, _| {
-            if want_second {
-                let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(
-                        ctx,
-                        nurbs,
-                        u.get(),
-                        v.get(),
-                        span_hint,
-                    ),
-                )?
-                else {
-                    return Ok::<_, CodecError>(None);
-                };
-                if let Some(second) = jet.second {
-                    return Ok(Some(cadmpeg_ir::eval::foot::SurfaceFootJet {
-                        point: jet.point,
-                        partials: Some([jet.du, jet.dv]),
-                        second: Some(second),
-                    }));
-                }
-                let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
-                        ctx,
-                        nurbs,
-                        u.get(),
-                        v.get(),
-                        span_hint,
-                    ),
-                )?
-                else {
-                    return Ok(Some(cadmpeg_ir::eval::foot::SurfaceFootJet {
-                        point: jet.point,
-                        partials: Some([jet.du, jet.dv]),
-                        second: None,
-                    }));
-                };
-                Ok(Some(cadmpeg_ir::eval::foot::SurfaceFootJet {
-                    point: exact.point,
-                    partials: Some([exact.du, exact.dv]),
-                    second: Some([exact.duu, exact.duv, exact.dvv]),
-                }))
-            } else {
-                let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
-                        ctx,
-                        nurbs,
-                        u.get(),
-                        v.get(),
-                        span_hint,
-                    ),
-                )?
-                else {
-                    return Ok(None);
-                };
-                Ok(Some(cadmpeg_ir::eval::foot::SurfaceFootJet {
-                    point: partials.point,
-                    partials: Some([partials.du, partials.dv]),
-                    second: None,
-                }))
+    let mut second_order = start_with_hessian;
+    let mut settling = false;
+    let mut last: Option<(cadmpeg_ir::math::Point3, f64)> = None;
+    let foot = surface_foot(&search, point, seed.coordinates(), |[u, v], _| {
+        let mut jet = if second_order && !settling {
+            local_foot_jet(ctx, nurbs, [u, v], span_hint)?
+        } else {
+            cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
+                    ctx,
+                    nurbs,
+                    u.get(),
+                    v.get(),
+                    span_hint,
+                ),
+            )?
+            .map(|partials| FootJet::from(partials).into())
+        };
+        let Some(SecondOrderJet {
+            point: at,
+            partials: Some(partials),
+            second,
+            ..
+        }) = jet
+        else {
+            return Ok(jet);
+        };
+        let at = at.get();
+        let arm = at.vector_from(point);
+        let [du, dv] = partials.map(cadmpeg_ir::units::FiniteVector3::get);
+        let slope = du.dot(arm).powi(2) + dv.dot(arm).powi(2);
+        if second.is_none() {
+            let off_surface =
+                arm.dot(arm) > LOCAL_FOOT_OFF_SURFACE_RATIO_SQ * (du.dot(du) + dv.dot(dv));
+            let stalled = last.is_some_and(|(_, known)| slope > 0.25 * known);
+            second_order |= off_surface || stalled;
+            if stalled || (off_surface && last.is_none()) {
+                jet = local_foot_jet(ctx, nurbs, [u, v], span_hint)?;
             }
-        },
-    )?
-    else {
+        }
+        settling = last.is_some_and(|(known, _)| at.distance(known) < LOCAL_FOOT_SETTLED_MOVE_MM);
+        last = Some((at, slope));
+        Ok::<_, CodecError>(jet)
+    })?;
+    let Some(foot) = foot.filter(|foot| foot.settled) else {
         return Ok(None);
     };
-    if !foot.settled {
-        return Ok(None);
-    }
     let Some([du, dv]) = foot.partials else {
         return Ok(None);
     };
@@ -283,6 +236,41 @@ pub(super) fn local_nurbs_surface_foot(
         cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
         cadmpeg_ir::math::Point2::new(foot.parameters[0].get(), foot.parameters[1].get()),
     )))
+}
+
+/// The point and partials of `nurbs`, with the fast second partials where they
+/// are sound and the exact ones elsewhere.
+fn local_foot_jet(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    [u, v]: [cadmpeg_ir::scalar::FiniteReal; 2],
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<Option<SecondOrderJet>, CodecError> {
+    let (u, v) = (u.get(), v.get());
+    let Some(fast) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(ctx, nurbs, u, v, span_hint),
+    )?
+    else {
+        return Ok(None);
+    };
+    let jet = SecondOrderJet {
+        point: fast.point,
+        partials: Some([fast.du, fast.dv]),
+        second: fast.second,
+        noise: 0.0,
+    };
+    if jet.second.is_some() {
+        return Ok(Some(jet));
+    }
+    let exact = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(ctx, nurbs, u, v, span_hint),
+    )?;
+    Ok(Some(exact.map_or(jet, |exact| SecondOrderJet {
+        point: exact.point,
+        partials: Some([exact.du, exact.dv]),
+        second: Some([exact.duu, exact.duv, exact.dvv]),
+        noise: 0.0,
+    })))
 }
 
 pub(crate) fn nurbs_surface_foot_seeded_hinted(

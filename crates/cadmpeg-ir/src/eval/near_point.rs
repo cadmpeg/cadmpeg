@@ -68,7 +68,7 @@ fn nurbs_surface_foot(
     search: &FootSearch<2>,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, EvaluationRefusal> {
     let mut patch: Option<LocalSpanPatch> = None;
-    let foot = surface_foot(search, point, start.coordinates(), |[u, v]| {
+    let foot = surface_foot(search, point, start.coordinates(), |[u, v], _| {
         let at = FinitePoint2::from_coordinates(u, v);
         value_or_refusal(nurbs_surface_partials_with_patch(
             admission,

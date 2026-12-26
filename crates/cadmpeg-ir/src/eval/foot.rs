@@ -7,11 +7,12 @@
 //! does not end the search. Near the foot the distance changes by less than
 //! its rounding and cannot tell which place is nearer; there the search
 //! follows its steps while they contract, so the parameters are those of the
-//! foot to rounding. A surface that gives its second partial derivatives takes
-//! Newton steps instead, which stay quadratic far from the surface. The caller keeps what belongs to its carrier: the seeds,
-//! the evaluators with their resource limits, the bounds of the parameters,
-//! and the tolerance that admits the foot. A search is local. It does not
-//! prove that its foot is the nearest one.
+//! foot to rounding. On a surface that gives its second partial derivatives
+//! the steps are Newton steps, which also converge fast far from the surface.
+//! The caller keeps what belongs to its carrier: the seeds, the evaluators
+//! with their resource limits, the bounds of the parameters, and the tolerance
+//! that admits the foot. A search is local. It does not prove that its foot is
+//! the nearest one.
 
 use super::{decode, finite_or_refusal, pcurve_point_and_tangent, SurfacePartials};
 use crate::geometry::nurbs::{KnotVector, NurbsSurface};
@@ -23,6 +24,7 @@ use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use std::iter::successors;
 
 /// How far a search may go along one parameter.
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +43,13 @@ impl FootAxis {
     #[must_use]
     pub fn between(ends: [f64; 2]) -> Self {
         ParameterInterval::new(ends).map_or(Self::Free, Self::Within)
+    }
+
+    /// The axis around the period between `ends`, a free one where they are not
+    /// finite and in order.
+    #[must_use]
+    pub fn around(ends: [f64; 2]) -> Self {
+        ParameterInterval::new(ends).map_or(Self::Free, Self::Around)
     }
 
     /// The axis over `domain`, one period of it when `periodic`.
@@ -74,6 +83,15 @@ impl FootAxis {
                 surface.v_periodic(),
             )?,
         ])
+    }
+
+    /// The ends of the axis, none for a free one.
+    #[must_use]
+    pub fn domain(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Free => None,
+            Self::Within(domain) | Self::Around(domain) => Some(domain.endpoints()),
+        }
     }
 
     #[inline]
@@ -131,7 +149,7 @@ impl From<SurfacePartials<FinitePoint3, FiniteVector3>> for FootJet<2> {
 
 /// A surface at one parameter place.
 #[derive(Clone, Copy, Debug)]
-pub struct SurfaceFootJet {
+pub struct SecondOrderJet {
     /// The point.
     pub point: FinitePoint3,
     /// The first partial derivatives. Without them the search ends here.
@@ -143,7 +161,7 @@ pub struct SurfaceFootJet {
     pub noise: f64,
 }
 
-impl From<FootJet<2>> for SurfaceFootJet {
+impl From<FootJet<2>> for SecondOrderJet {
     fn from(jet: FootJet<2>) -> Self {
         Self {
             point: jet.point,
@@ -228,7 +246,7 @@ pub fn stored_curve_foot(
 /// # Errors
 ///
 /// Returns the first refusal of `jet`.
-pub fn surface_foot<J: Into<SurfaceFootJet>, E>(
+pub fn surface_foot<J: Into<SecondOrderJet>, E>(
     search: &FootSearch<2>,
     target: Point3,
     seed: [FiniteReal; 2],
@@ -236,7 +254,7 @@ pub fn surface_foot<J: Into<SurfaceFootJet>, E>(
 ) -> Result<Option<Foot<2>>, E> {
     foot(search, target, seed, |parameters, limit| {
         Ok(jet(parameters, limit)?.map(|jet| {
-            let SurfaceFootJet {
+            let SecondOrderJet {
                 point,
                 partials,
                 second,
@@ -244,7 +262,9 @@ pub fn surface_foot<J: Into<SurfaceFootJet>, E>(
             } = jet.into();
             let first = FootJet { point, partials };
             Place::new(target, parameters, first, noise, |partials, residual| {
-                surface_step(search.axes, parameters, partials, second, residual)
+                surface_step(search.axes, parameters, partials, second, residual).or_else(|| {
+                    longer_partial_step(search.axes, parameters, partials, residual, point)
+                })
             })
         }))
     })
@@ -292,6 +312,29 @@ fn surface_step(
             })
         }
     }
+}
+
+/// The step along the longer partial, for a place where the partials are not
+/// independent, such as a pole. `None` where that step is within the rounding of
+/// `point`: a nearer place can lie in the direction without a partial.
+fn longer_partial_step(
+    axes: [FootAxis; 2],
+    parameters: [FiniteReal; 2],
+    [du, dv]: [FiniteVector3; 2],
+    residual: Vector3,
+    point: FinitePoint3,
+) -> Option<[FiniteReal; 2]> {
+    let (du, dv) = (du.get(), dv.get());
+    let (axis, partial) = if du.norm() > dv.norm() {
+        (0, du)
+    } else {
+        (1, dv)
+    };
+    let step = projection_step(partial, residual)?;
+    let mut steps = [FiniteReal::ZERO; 2];
+    steps[axis] = axes[axis].cut(parameters[axis], step).unwrap_or(step);
+    let length = partial.norm();
+    (steps[axis].get().abs() * length > rounding_at(point.get(), length.min(1.0))).then_some(steps)
 }
 
 /// The step to the least of the squared distance to second order, `None` where
@@ -500,26 +543,30 @@ fn foot<const N: usize, E>(
         } else {
             (distance, 0.0)
         };
-        let mut next = None;
-        let mut scale = FiniteReal::ONE;
-        for _ in 0..if here.way <= rounding {
-            0
-        } else {
-            search.trials
-        } {
-            if let Some(parameters) = stepped(&search.axes, here.foot.parameters, scale, step)
+        let mut scales = successors(Some(FiniteReal::ONE), |scale| Some(scale.halved())).take(
+            if here.way <= rounding {
+                0
+            } else {
+                search.trials
+            },
+        );
+        let next = loop {
+            let Some(scale) = scales.next() else {
+                break None;
+            };
+            let Some(parameters) = stepped(&search.axes, here.foot.parameters, scale, step)
                 .filter(|parameters| *parameters != here.foot.parameters)
-            {
-                next = place_at(parameters, limit)?.filter(|next| {
-                    next.foot.distance < distance
-                        || (next.foot.distance <= limit && next.way < contraction)
-                });
-                if next.is_some() {
-                    break;
-                }
+            else {
+                continue;
+            };
+            let next = place_at(parameters, limit)?.filter(|next| {
+                next.foot.distance < distance
+                    || (next.foot.distance <= limit && next.way < contraction)
+            });
+            if next.is_some() {
+                break next;
             }
-            scale = scale.halved();
-        }
+        };
         let Some(next) = next else {
             here.foot.settled = true;
             return Ok(Some(here.foot));

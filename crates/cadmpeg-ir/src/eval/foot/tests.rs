@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::convert::Infallible;
+use std::f64::consts::FRAC_PI_2;
 
 use super::*;
 use crate::geometry::pcurve::PcurveNurbs;
@@ -100,24 +101,54 @@ fn a_search_that_runs_out_of_steps_is_not_settled() {
     assert!(foot.distance < Point3::new(0.0, 0.0, 0.0).distance(target));
 }
 
-#[test]
-fn a_surface_without_two_independent_partials_keeps_its_seed_unsettled() {
-    let foot = surface_foot(
+/// The unit sphere by longitude and latitude. Its poles have no first partial.
+fn sphere_foot(target: Point3, seed: [f64; 2]) -> Foot<2> {
+    surface_foot(
         &search([FootAxis::Free, FootAxis::Free]),
-        Point3::new(1.0, 0.0, 0.0),
-        [FiniteReal::ZERO; 2],
-        |_| {
-            let along = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+        target,
+        seed.map(|value| FiniteReal::new(value).unwrap()),
+        |[u, v], _| {
+            let ((su, cu), (sv, cv)) = (u.get().sin_cos(), v.get().sin_cos());
+            let cv = if v.get() == FRAC_PI_2 { 0.0 } else { cv };
+            let finite = |x, y, z| FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
             Ok::<_, Infallible>(Some(FootJet {
-                point: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                partials: Some([along, along]),
+                point: FinitePoint3::new(Point3::new(cv * cu, cv * su, sv)).unwrap(),
+                partials: Some([
+                    finite(-cv * su, cv * cu, 0.0),
+                    finite(-sv * cu, -sv * su, cv),
+                ]),
             }))
         },
     )
     .unwrap()
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_search_leaves_a_pole_along_the_partial_that_it_has() {
+    let target = Point3::new(0.72, 0.96, 0.3);
+    let foot = sphere_foot(target, [0.0, FRAC_PI_2]);
+    let nearest = target
+        .vector_from(Point3::new(0.0, 0.0, 0.0))
+        .unit()
+        .unwrap();
+    assert!(foot.settled);
+    assert!(
+        foot.point
+            .get()
+            .vector_from(Point3::new(0.0, 0.0, 0.0))
+            .cross(nearest)
+            .norm()
+            < 1.0e-9
+    );
+    assert!((foot.distance - (target.x.hypot(target.y).hypot(target.z) - 1.0)).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_pole_without_a_nearer_place_along_its_partial_is_not_settled() {
+    let foot = sphere_foot(Point3::new(0.0, 2.0, 0.0), [0.0, FRAC_PI_2]);
     assert!(!foot.settled);
-    assert_eq!(foot.parameters, [FiniteReal::ZERO; 2]);
+    assert_eq!(foot.parameters.map(FiniteReal::get), [0.0, FRAC_PI_2]);
 }
 
 #[test]
@@ -171,7 +202,7 @@ fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
             &search([FootAxis::Within(unit), FootAxis::Within(unit)]),
             Point3::new(1.9, 0.3, 0.0),
             [real(0.5); 2],
-            |parameters| {
+            |parameters, _| {
                 let [u, v] = ordered(parameters.map(FiniteReal::get));
                 let (du, dv) = (along(1.0, 0.0), along(0.8, 0.6));
                 Ok::<_, Infallible>(Some(FootJet {
@@ -221,14 +252,18 @@ fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
                     let target = middle
                         .translated(du, reach * angle.cos())
                         .translated(Vector3::new(0.0, 1.0, 0.0), reach * angle.sin());
-                    let foot = surface_foot(&search, target, [real(u), real(v)], |parameters| {
-                        Ok::<_, Infallible>(Some(FootJet {
-                            point: FinitePoint3::new(at(parameters.map(FiniteReal::get))).unwrap(),
-                            partials: Some([du, dv].map(|way| FiniteVector3::new(way).unwrap())),
-                        }))
-                    })
-                    .unwrap()
-                    .unwrap();
+                    let foot =
+                        surface_foot(&search, target, [real(u), real(v)], |parameters, _| {
+                            Ok::<_, Infallible>(Some(FootJet {
+                                point: FinitePoint3::new(at(parameters.map(FiniteReal::get)))
+                                    .unwrap(),
+                                partials: Some(
+                                    [du, dv].map(|way| FiniteVector3::new(way).unwrap()),
+                                ),
+                            }))
+                        })
+                        .unwrap()
+                        .unwrap();
                     assert!(foot.settled);
                     let miss = foot.distance - nearest(target);
                     assert!(

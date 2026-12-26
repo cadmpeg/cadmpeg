@@ -2070,7 +2070,9 @@ fn boundary_surface_foot(
         steps: 24,
         trials: 8,
     };
-    let eval_jet = |params: [FiniteReal; 2]| -> Result<Option<cadmpeg_ir::eval::foot::FootJet<2>>, CodecError> {
+    let eval_jet = |params: [FiniteReal; 2],
+                    _: f64|
+     -> Result<Option<cadmpeg_ir::eval::foot::FootJet<2>>, CodecError> {
         let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
         let point = match model_surface_point_by_id(
             admission,
