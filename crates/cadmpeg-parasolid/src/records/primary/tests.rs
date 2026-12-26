@@ -684,3 +684,51 @@ fn a_description_without_a_body_role_frames_and_a_deltas_description_does_not() 
     .unwrap()
     .is_none());
 }
+
+#[test]
+fn strip_user_fields_removes_per_node_trailer_and_flags_nonzero_words() {
+    let nodes = closed_sheet();
+    let plain = described(": TRANSMIT FILE created by test", &nodes);
+    assert!(super::strip_user_fields(&plain).unwrap().is_none());
+
+    let parsed = PrimaryRecords::read(&plain).unwrap().unwrap();
+    let header_end = crate::xt::stream::read(&plain, crate::xt::stream::TransmitForm::Transmit)
+        .unwrap()
+        .body_offset();
+    let uf_words = 2u32;
+    let build_with_uf = |nonzero: bool| {
+        let mut out = plain[..header_end - 4].to_vec();
+        out.extend_from_slice(&uf_words.to_be_bytes());
+        let mut cursor = header_end;
+        let mut first = true;
+        for node in parsed.nodes() {
+            let end = node.range().end;
+            out.extend_from_slice(&plain[cursor..end]);
+            let mut trailer = vec![0u8; usize::try_from(uf_words).unwrap() * 4];
+            if nonzero && first {
+                trailer[3] = 7;
+                first = false;
+            }
+            out.extend_from_slice(&trailer);
+            cursor = end;
+        }
+        out.extend_from_slice(&END);
+        out
+    };
+
+    let zeroed = build_with_uf(false);
+    let stripped = super::strip_user_fields(&zeroed).unwrap().unwrap();
+    assert_eq!(stripped.user_field_words, uf_words);
+    assert!(!stripped.any_nonzero);
+    assert_eq!(stripped.bytes, plain);
+
+    let with_nonzero = build_with_uf(true);
+    let stripped_nz = super::strip_user_fields(&with_nonzero).unwrap().unwrap();
+    assert_eq!(stripped_nz.user_field_words, uf_words);
+    assert!(stripped_nz.any_nonzero);
+    assert_eq!(stripped_nz.bytes, plain);
+
+    let mut truncated = with_nonzero;
+    truncated.truncate(truncated.len() - 5);
+    assert!(super::strip_user_fields(&truncated).unwrap().is_none());
+}

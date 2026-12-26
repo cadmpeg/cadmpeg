@@ -34,7 +34,6 @@ use crate::pmi_words;
 
 use super::decode_text;
 use super::geometry::GeometryData;
-use super::topology::TopologyData;
 use super::StageOutcome;
 
 mod annotations;
@@ -47,7 +46,8 @@ mod presentations;
 mod zones;
 
 use annotations::{AnnotationDraft, Annotations};
-use aspects::{unresolved, Aspects};
+use aspects::unresolved;
+pub(super) use aspects::Aspects;
 use dimensions::Sides;
 pub(super) use frames::place_on_drawings;
 pub(super) use presentations::settle_strokes;
@@ -77,8 +77,8 @@ fn collect_pmi_references(
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
-    topology: &TopologyData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    aspects: &mut Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
@@ -95,7 +95,6 @@ pub(super) fn decode(
     let mut annotations = Annotations::default();
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
-    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -419,7 +418,7 @@ pub(super) fn decode(
         if name_is_kind && definition.dimension == kind {
             name = None;
         }
-        let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
+        let dimension_targets = dimension_targets(id, record, aspects, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
             let path = match dimensions::path(record) {
@@ -773,7 +772,7 @@ pub(super) fn decode(
                 datum_system_parameter(record)?,
                 exchange,
                 &annotations,
-                &aspects,
+                aspects,
             )?;
             typed.extend(records);
             let system = PmiId::from(ids::presentation(kind!("datum-system"), id));
@@ -792,7 +791,7 @@ pub(super) fn decode(
             record,
             products,
             &annotations,
-            &mut aspects,
+            aspects,
             &mut losses,
             ctx,
         )?;
@@ -866,7 +865,7 @@ pub(super) fn decode(
         geometry,
         ir,
         &annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         ctx,
     )?);
@@ -880,7 +879,7 @@ pub(super) fn decode(
         },
         ir,
         &mut annotations,
-        &mut aspects,
+        aspects,
         &mut typed,
         &mut losses,
         ctx,
@@ -888,7 +887,7 @@ pub(super) fn decode(
     for (id, statements) in &statements {
         statements.apply_format(*id, ir, &mut typed, &mut losses);
     }
-    let (claims, aspect_losses) = aspects.finish();
+    let (claims, aspect_losses) = aspects.take_outcome();
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
