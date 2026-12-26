@@ -408,3 +408,28 @@ fn topology_structured_attribute_values_preserve_serialized_lanes() {
         [Some(AttributeValue::String("μ".into()))]
     );
 }
+
+#[test]
+fn system_colour_applies_to_body_and_preserves_existing_color() {
+    use cadmpeg_ir::attributes::AttributeTarget;
+    use cadmpeg_ir::topology::Color;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let positions = super::TopologyPositions::default();
+    let fields = [AttributeFieldValue::Real(vec![0.25, 0.5, 0.75])];
+    let target = AttributeTarget::Body(body_id);
+
+    super::apply_system_attribute(&mut ir, &positions, super::SYSTEM_COLOUR, &fields, &target);
+    assert_eq!(
+        ir.geometry.bodies[0].color,
+        Color::new(0.25, 0.5, 0.75, 1.0)
+    );
+
+    let second = [AttributeFieldValue::Real(vec![1.0, 0.0, 0.0])];
+    super::apply_system_attribute(&mut ir, &positions, super::SYSTEM_COLOUR, &second, &target);
+    assert_eq!(
+        ir.geometry.bodies[0].color,
+        Color::new(0.25, 0.5, 0.75, 1.0)
+    );
+}

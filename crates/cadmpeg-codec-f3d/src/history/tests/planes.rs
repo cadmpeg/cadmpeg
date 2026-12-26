@@ -841,7 +841,7 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
 }
 
 #[test]
-fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption() {
+fn a_construction_plane_identity_names_its_work_plane_without_an_assumption() {
     let meta = "f3d:Design/MetaStream.dat";
     let history = crate::test_support::history::history(
         "history".into(),
@@ -913,7 +913,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                     "stitch_tolerance_offset": 0, "seed_group_record_index": 20,
                     "plane_group_record_index": 30, "plane_selection_record_index": 40
                 });
-                if plane_scope != 369 {
+                if plane_scope == 500 {
                     construction["plane_scope_record_index"] = cadmpeg_core::json!(plane_scope);
                     construction["plane_reference_offset"] = cadmpeg_core::json!(0);
                 }
@@ -944,7 +944,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                     reference: None,
                     work_plane_construction: None,
                     input_selections: None,
-                    work_plane_entity: None,
+                    work_plane_entity: (plane_scope == 371).then_some(368),
                 },
             );
         }
@@ -991,6 +991,8 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
         types
     };
     assert_eq!(bound(plane_types(), 369), (Some((369, 21)), false, false));
+    // The plane entity 368 references the scope 371.
+    assert_eq!(bound(plane_types(), 371), (Some((371, 21)), false, false));
     // The binding does not need the history states of the Mirror.
     assert_eq!(
         bound_in(&[], plane_types(), 369),

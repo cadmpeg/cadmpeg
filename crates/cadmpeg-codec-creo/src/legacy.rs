@@ -15,6 +15,7 @@ use serde::{Serialize, Serializer};
 
 pub(crate) mod canonical;
 pub(crate) mod compressed;
+mod euc_jp;
 mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;
@@ -420,7 +421,14 @@ pub(crate) enum StringValue {
         /// Decoded text. An empty string is a stored empty value.
         text: String,
     },
-    /// A byte string whose character encoding is not UTF-8.
+    /// A byte string that the persistence's kana evidence selects as EUC-JP.
+    EucJp {
+        /// Decoded text.
+        text: String,
+        /// Exact source bytes.
+        bytes: NativeBytes<Vec<u8>>,
+    },
+    /// A byte string whose character encoding is not known.
     Bytes {
         /// Exact uninterpreted source bytes.
         bytes: NativeBytes<Vec<u8>>,
@@ -428,6 +436,13 @@ pub(crate) enum StringValue {
 }
 
 impl StringValue {
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::Utf8 { text } | Self::EucJp { text, .. } => Some(text),
+            Self::Null | Self::Bytes { .. } => None,
+        }
+    }
+
     pub(crate) fn undecoded_encoding_count(&self) -> usize {
         usize::from(matches!(self, Self::Bytes { .. }))
     }
@@ -479,6 +494,19 @@ impl Serialize for StringPayload {
 }
 
 impl StringPayload {
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut StringValue> {
+        let (scalar, array) = match self {
+            Self::Scalar { value } => (Some(value), None),
+            Self::Array { values, .. } => (None, Some(values)),
+        };
+        scalar.into_iter().chain(
+            array
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value.as_mut().ok()),
+        )
+    }
+
     fn has_wrong_element_count(&self) -> bool {
         let Self::Array {
             dimensions,
@@ -658,13 +686,10 @@ impl Persistence {
                 below_p_object == dependencies
             })
             .filter_map(|record| {
-                let StringPayload::Scalar {
-                    value: StringValue::Utf8 { text },
-                } = &record.payload
-                else {
+                let StringPayload::Scalar { value } = &record.payload else {
                     return None;
                 };
-                let text = text.trim();
+                let text = value.text()?.trim();
                 (!text.is_empty()).then_some((record, text))
             })
             .collect()
@@ -804,7 +829,7 @@ impl Persistence {
         let unit_type = self.unique_integer_scalar(first.offset, "unit_type")?;
         if unit_type != LEGACY_LENGTH_UNIT_TYPE
             || self
-                .unique_utf8_scalar(first.offset, "name")
+                .unique_text_scalar(first.offset, "name")
                 .is_none_or(str::is_empty)
         {
             return None;
@@ -836,11 +861,11 @@ impl Persistence {
                 .all(|value| scope.declaration_of(value).name != name)
     }
 
-    fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
+    pub(crate) fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
         unique_scalar(&self.real_values.rows, parent, name).map(|value| value.value())
     }
 
-    fn unique_utf8_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
+    fn unique_text_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
         let mut matches = self
             .string_values
             .iter()
@@ -848,10 +873,8 @@ impl Persistence {
         let record = matches.next()?;
         matches.next().is_none().then_some(())?;
         match &record.payload {
-            StringPayload::Scalar {
-                value: StringValue::Utf8 { text },
-            } => Some(text),
-            _ => None,
+            StringPayload::Scalar { value } => value.text(),
+            StringPayload::Array { .. } => None,
         }
     }
 }
@@ -1613,15 +1636,32 @@ pub(crate) fn scan(
     let (objects, incomplete_object_array_count, unresolved_object_value_count) =
         object_records(data, &scopes);
     let (
-        string_values,
+        mut string_values,
         incomplete_string_array_count,
         unresolved_string_value_count,
         unread_string_scalars,
     ) = string_records(data, &scopes);
-    let type_3_values =
+    let mut type_3_values =
         scalar_string_records(data, &scopes, ValueKind::TYPE3, NullToken::RepresentsNull);
-    let type_4_values =
+    let mut type_4_values =
         scalar_string_records(data, &scopes, ValueKind::TYPE4, NullToken::RepresentsBytes);
+    euc_jp::decode(
+        string_values
+            .iter_mut()
+            .flat_map(|record| record.payload.values_mut())
+            .chain(
+                type_3_values
+                    .rows
+                    .iter_mut()
+                    .map(|record| &mut record.payload),
+            )
+            .chain(
+                type_4_values
+                    .rows
+                    .iter_mut()
+                    .map(|record| &mut record.payload),
+            ),
+    );
     let real = ScalarGrammar {
         read: compact_real,
         written: is_compact_real,

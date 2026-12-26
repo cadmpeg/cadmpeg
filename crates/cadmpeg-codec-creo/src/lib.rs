@@ -71,6 +71,7 @@ mod legacy_feature;
 mod legacy_geometry;
 mod loop_array;
 mod loss;
+mod model_accuracy;
 mod placement;
 mod primdata;
 mod psb;

@@ -247,3 +247,73 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
         assert_eq!(decode(unknowns, true), (kept, charged));
     }
 }
+
+#[test]
+fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_derived_fields() {
+    use super::{annotate, annotate_direct, AnnotationRecord, AnnotationTag};
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::StreamName;
+
+    // Exceed ANNOTATE_PARALLEL_SORT_THRESHOLD (16_384) and include duplicate IDs + multiple streams.
+    const UNIQUE: usize = 16_500;
+    let mut records = Vec::with_capacity(UNIQUE + 100);
+    for i in (0..UNIQUE).rev() {
+        let stream = if i % 3 == 0 {
+            "BREP.a.smbh"
+        } else {
+            "BREP.b.smbh"
+        };
+        let id = CurveId::mint(format!(
+            "f3d:brep/BREP.00000000-0000-0000-0000-000000000000.smbh/brep:curve#{i:06}"
+        ))
+        .unwrap()
+        .into();
+        let derived_fields = if i % 17 == 0 {
+            vec!["geometry.value.direction"]
+        } else {
+            Vec::new()
+        };
+        records.push(AnnotationRecord {
+            id,
+            stream: stream.to_owned(),
+            offset: u64::try_from(i * 10).unwrap(),
+            tag: AnnotationTag::Record(format!("straight_{i}")),
+            derived_fields,
+        });
+    }
+    // Append duplicate IDs later in input order with new offsets/tags and additional derived fields.
+    for i in (0..100).step_by(2) {
+        let id = CurveId::mint(format!(
+            "f3d:brep/BREP.00000000-0000-0000-0000-000000000000.smbh/brep:curve#{i:06}"
+        ))
+        .unwrap()
+        .into();
+        records.push(AnnotationRecord {
+            id,
+            stream: "BREP.override.smbh".to_owned(),
+            offset: u64::try_from(900_000 + i).unwrap(),
+            tag: AnnotationTag::ProceduralCurve,
+            derived_fields: vec!["carrier.param_range"],
+        });
+    }
+
+    let make_stream = |s: &str| StreamName::try_from(format!("f3d:{s}")).unwrap();
+
+    let mut direct = AnnotationBuilder::new();
+    annotate_direct(&mut direct, &records, make_stream).unwrap();
+    let expected = direct.build();
+
+    let serial = cadmpeg_core::parallelism::serially(|| {
+        let mut builder = AnnotationBuilder::new();
+        annotate(&mut builder, &records, make_stream).unwrap();
+        builder.build()
+    });
+
+    let mut parallel_builder = AnnotationBuilder::new();
+    annotate(&mut parallel_builder, &records, make_stream).unwrap();
+    let parallel = parallel_builder.build();
+
+    assert_eq!(serial, expected);
+    assert_eq!(parallel, expected);
+}
