@@ -5,6 +5,8 @@ use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 
+use crate::decode::uniqueness::UniqueById;
+
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -899,18 +901,6 @@ pub(in super::super) fn transfer_positional_spline_replays(
     Ok(transferred)
 }
 
-fn legacy_carrier_counts(ids: impl IntoIterator<Item = u32>) -> BTreeMap<u32, usize> {
-    let mut counts = BTreeMap::new();
-    for id in ids {
-        if let Some(count) = counts.get_mut(&id) {
-            *count += 1;
-        } else {
-            counts.insert(id, 1);
-        }
-    }
-    counts
-}
-
 pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -925,22 +915,35 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ) {
         return Ok(0);
     }
-    let carrier_counts = legacy_carrier_counts(
-        scan.surfaces
-            .legacy_carriers
-            .iter()
-            .map(|carrier| carrier.surface_id),
-    );
+    let [visible, nonvisible] = [
+        LegacySurfaceNamespace::Visible,
+        LegacySurfaceNamespace::NonVisible,
+    ]
+    .map(|namespace| {
+        let carriers = scan.surfaces.legacy_carriers.iter();
+        UniqueById::new(
+            carriers.filter(|carrier| carrier.namespace == namespace),
+            |carrier| carrier.surface_id,
+        )
+    });
 
     let mut transferred = 0;
     for carrier in &scan.surfaces.legacy_carriers {
-        if carrier_counts.get(&carrier.surface_id) != Some(&1) {
+        let (carriers, rows, namespace) = match carrier.namespace {
+            LegacySurfaceNamespace::Visible => (
+                &visible,
+                &scan.surfaces.rows,
+                &crate::identity::VISIBGEOM_SURFACE,
+            ),
+            LegacySurfaceNamespace::NonVisible => (
+                &nonvisible,
+                &scan.surfaces.nonvisible_rows,
+                &crate::identity::NOVISGEOM_SURFACE,
+            ),
+        };
+        if carriers.get(carrier.surface_id).is_none() {
             continue;
         }
-        let rows = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &scan.surfaces.rows,
-            LegacySurfaceNamespace::NonVisible => &scan.surfaces.nonvisible_rows,
-        };
         let Some(row) = crate::surface::unique_surface_row(rows, carrier.surface_id) else {
             continue;
         };
@@ -1081,10 +1084,6 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
             }
             _ => continue,
-        };
-        let namespace = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &crate::identity::VISIBGEOM_SURFACE,
-            LegacySurfaceNamespace::NonVisible => &crate::identity::NOVISGEOM_SURFACE,
         };
         let id = crate::identity::compose_checked::<SurfaceId>(namespace, carrier.surface_id)?;
         transferred += usize::from(source_carriers.admit_row_surface(

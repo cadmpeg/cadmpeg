@@ -677,3 +677,58 @@ fn a_legacy_spline_carrier_whose_poles_overflow_stays_native_and_charges_its_cod
     assert_eq!(charged.len(), 1);
     assert!(charged[0].message.contains("42"));
 }
+
+#[test]
+fn legacy_carriers_of_the_two_sections_may_share_an_id() {
+    use crate::legacy_geometry::{
+        LegacySurfaceCarrier, LegacySurfaceGeometry, LegacySurfaceNamespace,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::test_support::legacy_layout();
+    let row = crate::test_support::surface_row(5, crate::surface::SurfaceKind::Plane, 1, 0);
+    scan.surfaces.rows.push(row.clone());
+    scan.surfaces.nonvisible_rows.push(row);
+    let carrier = |namespace, height| LegacySurfaceCarrier {
+        namespace,
+        surface_id: 5,
+        geometry: LegacySurfaceGeometry::Plane {
+            frame: crate::test_support::positional_cylinder_frame(
+                [0.0, 0.0, height],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                None,
+            )
+            .frame()
+            .clone(),
+        },
+        offset: 0,
+    };
+    scan.surfaces.legacy_carriers.extend([
+        carrier(LegacySurfaceNamespace::Visible, 1.0),
+        carrier(LegacySurfaceNamespace::NonVisible, 2.0),
+    ]);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_legacy_ascii_surface_carriers(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer legacy carriers");
+    let ids: Vec<_> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["creo:visibgeom:surface#5", "creo:novisgeom:surface#5"]
+    );
+}
