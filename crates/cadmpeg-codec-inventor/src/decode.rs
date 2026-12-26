@@ -4054,8 +4054,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::RecordRetained(RetainedKind::Edge) => {
             InventorLossCode::GeometryEdgeToleranceUnresolved
         }
-        AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Unnamed)
-        | AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordRetained(RetainedKind::Shell) => InventorLossCode::TopologyShellUnprojected,
+        AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
+            InventorLossCode::KernelRecordNameUnresolved
+        }
+        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
         AsmLoss::UnmappedSupportChart { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }

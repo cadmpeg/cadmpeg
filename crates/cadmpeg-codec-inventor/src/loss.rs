@@ -46,6 +46,7 @@ pub(crate) enum InventorLossCode {
     GeometryTolerantCoedgeExtensionTailUnread,
     TopologyFaceBoundaryUnstated,
     TopologyFacesNotEmitted,
+    TopologyShellUnprojected,
     TopologyBodyOutsideFinalSolid,
     RseSegmentPairUntyped,
     RseAuxiliarySectionUntyped,
@@ -324,6 +325,7 @@ pub(crate) enum InventorLossCode {
     KernelDialectUnverified,
     KernelCarrierUnparseable,
     KernelRecordsUnread,
+    KernelRecordNameUnresolved,
     KernelHeaderMetadataUnresolved,
     KernelHeaderToleranceUnresolved,
     ContainerNoncanonical,
@@ -390,6 +392,7 @@ impl InventorLossCode {
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
+            Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
@@ -699,6 +702,7 @@ impl InventorLossCode {
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
             Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::KernelRecordNameUnresolved => "source.kernel-record-name-unresolved",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -766,6 +770,7 @@ impl InventorLossCode {
             | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
             Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
+            | Self::TopologyShellUnprojected
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
@@ -787,6 +792,7 @@ impl InventorLossCode {
                 LossTaxonomy::RecordNotTyped
             }
             Self::KernelHeaderMetadataUnresolved
+            | Self::KernelRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
@@ -1085,6 +1091,7 @@ mod tests {
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
                 "topology.faces-not-emitted",
+                "topology.shell-unprojected",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",
@@ -1324,6 +1331,7 @@ mod tests {
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
                 "source.kernel-records-unread",
+                "source.kernel-record-name-unresolved",
                 "source.kernel-header-metadata-unresolved",
                 "source.kernel-header-tolerance-unresolved",
                 "container.noncanonical",

@@ -725,7 +725,7 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
 }
 
 #[test]
-fn a_refused_vertex_or_edge_tolerance_has_its_own_loss() {
+fn each_kind_of_retained_kernel_record_has_its_own_loss() {
     let mut brep = cadmpeg_asm::brep::AsmBrep::default();
     let cases = [
         (
@@ -738,7 +738,11 @@ fn a_refused_vertex_or_edge_tolerance_has_its_own_loss() {
         ),
         (
             "inventor:brep:shell#3",
-            InventorLossCode::KernelRecordsUnread,
+            InventorLossCode::TopologyShellUnprojected,
+        ),
+        (
+            "inventor:brep:untyped-record#4",
+            InventorLossCode::KernelRecordNameUnresolved,
         ),
     ];
     for (id, _) in &cases {
