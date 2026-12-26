@@ -778,6 +778,103 @@ fn transform_frame_point(
         .then(|| Point3::new(world[0], world[1], world[2]))
 }
 
+pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    frame: crate::surface::PositionalFrame,
+    profile: &crate::legacy_geometry::LegacyHermiteSpline,
+    u_bounds: [f64; 2],
+) -> Result<Option<NurbsSurface>, CodecError> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
+
+    let [u0, u1] = u_bounds;
+    let sweep = u1 - u0;
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+        return Ok(None);
+    }
+    let segment_count_f64 = (sweep / REVOLUTION_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
+    };
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
+    let half = 0.5 * delta;
+    let w_mid = half.cos();
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
+        return Ok(None);
+    }
+    let inv_w_mid = 1.0 / w_mid;
+
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
+    u_knots.extend([u0, u0, u0]);
+    for segment in 1..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
+        u_knots.push(knot);
+        u_knots.push(knot);
+    }
+    u_knots.extend([u1, u1, u1]);
+
+    let u_count = 2 * segments + 1;
+    let mut u_profile = Vec::with_capacity(u_count);
+    for segment in 0..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
+        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
+        u_profile.push((
+            w_mid,
+            mid_angle.cos() * inv_w_mid,
+            mid_angle.sin() * inv_w_mid,
+        ));
+    }
+    u_profile.push((1.0, u1.cos(), u1.sin()));
+
+    let Some(stations) = normalized_hermite_knots(profile) else {
+        return Ok(None);
+    };
+    let Some((v_poles, v_knots)) = hermite_bezier_poles_and_knots(profile, &stations) else {
+        return Ok(None);
+    };
+    let v_count = v_poles.len();
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    for (weight, cos_u, sin_u) in u_profile {
+        let mut row = Vec::with_capacity(v_count);
+        for pole in &v_poles {
+            let local = [
+                pole[0] * cos_u - pole[1] * sin_u,
+                pole[0] * sin_u + pole[1] * cos_u,
+                pole[2],
+            ];
+            let Some(world) = transform_frame_point(frame, local) else {
+                return Ok(None);
+            };
+            row.push(world);
+        }
+        pole_rows.push(row);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo revolved spline weights")?);
+    }
+    let Ok(surface) = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
+        false,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(surface))
+}
+
 pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
     frame: crate::surface::PositionalFrame,
     directrix: &crate::legacy_geometry::LegacyHermiteSpline,
@@ -1478,6 +1575,48 @@ mod tests {
                     "ruled_srf mismatch at ({u}, {frac})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn legacy_revolved_spline_matches_revolved_hermite_profile() {
+        let frame = crate::surface::PositionalFrame::new(
+            [1.0, -2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+        )
+        .expect("frame");
+        let profile = crate::legacy_geometry::LegacyHermiteSpline {
+            points: vec![[2.0, 0.0, 0.0], [3.0, 0.0, 1.0]],
+            tangents: vec![[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]],
+            params: vec![0.0, 1.0],
+        };
+        let nurbs = crate::decode::with_service_context(|ctx| {
+            super::legacy_revolved_spline_nurbs_surface(
+                ctx,
+                frame,
+                &profile,
+                [0.0, std::f64::consts::PI],
+            )
+        })
+        .expect("revolved spline NURBS")
+        .expect("valid revolved NURBS");
+        for (u, v, expected) in [
+            (0.0, 0.0, [3.0, -2.0, 3.0]),
+            (std::f64::consts::FRAC_PI_2, 0.5, [1.0, 0.5, 3.5]),
+            (std::f64::consts::PI, 1.0, [-2.0, -2.0, 4.0]),
+        ] {
+            let pt = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &nurbs,
+                u,
+                v,
+            )
+            .expect("surface point")
+            .get();
+            assert!((pt.x - expected[0]).abs() < 1.0e-7);
+            assert!((pt.y - expected[1]).abs() < 1.0e-7);
+            assert!((pt.z - expected[2]).abs() < 1.0e-7);
         }
     }
 }

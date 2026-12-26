@@ -2001,9 +2001,11 @@ Parsed by:
 | 0 | `nominal_size` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 1 | `designation` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 2 | `standard` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
-| 3 | `controls` | `u32[6]` | little | spec | six u32 controls |
-| 4 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
-| 5 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
+| 3 | `controls_prefix` | `u32[4]` | little | spec | four u32 controls |
+| 4 | `control_text` | `lp_utf16` | little | spec | a counted UTF-16LE control text |
+| 5 | `controls_suffix` | `u32` | little | spec | one u32 control |
+| 6 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
+| 7 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
 
 ## `pm_dc_coil_property_slots`
 

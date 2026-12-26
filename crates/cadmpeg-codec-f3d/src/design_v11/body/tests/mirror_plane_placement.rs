@@ -133,6 +133,7 @@ fn construction(
                 )
             })
             .flatten(),
+        plane_frame: None,
         construction_plane_scope: None,
         assumed_plane_scope: None,
         combine: None,
@@ -342,5 +343,72 @@ fn the_pick_of_a_mirror_plane_states_the_component_that_holds_it() {
             assert!(near(origin, moved.0), "{origin:?}");
             assert!(near(normal, moved.1), "{normal:?}");
         }
+    }
+}
+
+/// f3d.md: a plane selection that binds no plane is read as the frame that it
+/// stores, moved by the relative placement of the plane group.
+#[test]
+fn a_mirror_plane_that_is_not_bound_is_the_stored_frame_of_its_selection() {
+    use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorPlaneFrame;
+    let frame = DesignMirrorPlaneFrame {
+        record_index: 70,
+        origin_offset: 0,
+        origin: FinitePoint3::new(Point3::new(0.5, 0.0, 0.0)).unwrap(),
+        u_axis: UnitVector3::X_AXIS,
+        v_axis: UnitVector3::Y_AXIS,
+    };
+    let own = ([5.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let moved = ([17.0, 0.0, 7.0], [0.0, -1.0, 0.0]);
+    for (group, plane_frame, expected, unplaced) in [
+        (
+            plane_group(false, None, Some(true)),
+            Some(frame),
+            Some(own),
+            false,
+        ),
+        (plane_group(true, None, None), Some(frame), Some(own), true),
+        (
+            plane_group(true, None, Some(true)),
+            Some(frame),
+            Some(own),
+            false,
+        ),
+        (
+            plane_group(true, Some(RELATIVE), None),
+            Some(frame),
+            Some(moved),
+            false,
+        ),
+        (plane_group(false, None, Some(true)), None, None, false),
+    ] {
+        let mut construction = construction(None);
+        construction.plane = None;
+        construction.plane_frame = plane_frame;
+        let stated = Document::new([mirror_scope(construction)])
+            .groups([
+                super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
+                group,
+            ])
+            .stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorPlaneStoredFrameAssumed),
+            expected.is_some()
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorPlaneUnresolved),
+            expected.is_none()
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorWorkPlaneFrameAssumed),
+            unplaced
+        );
+        let Some((origin, normal)) = expected else {
+            assert!(mirror_layout(&stated.operation).plane.resolved.is_none());
+            continue;
+        };
+        let (stated_origin, stated_normal) = mirror_plane(&stated.operation);
+        assert!(near(stated_origin, origin), "{stated_origin:?}");
+        assert!(near(stated_normal, normal), "{stated_normal:?}");
     }
 }

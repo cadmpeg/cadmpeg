@@ -462,6 +462,41 @@ fn keep_changed_candidates(
     );
 }
 
+/// Whether `operand` selects the plane of the Mirror `scope`.
+fn is_mirror_plane(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+) -> bool {
+    cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        == cadmpeg_f3d_native::ids::native_stream(&operand.id)
+        && scope.mirror_construction().is_some_and(|construction| {
+            construction.plane_selection_record_index == Some(operand.record_index())
+        })
+}
+
+/// Keep the selected faces of a simple recipe that repeat every stored name of
+/// it in full, where one of them does.
+fn keep_repeated_names(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    let work =
+        cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+    match super::face_recipe::own_name::repeated_names(operand, topology, &work) {
+        Ok(faces) if faces.is_empty() => {}
+        Ok(faces) => operand
+            .resolved_face_slots
+            .retain(|slot| faces.contains(slot)),
+        Err(cadmpeg_core::decode::BudgetExhausted) => withdrawals.losses.push(
+            crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
+                operand.id
+            )),
+        ),
+    }
+}
+
 fn own_name_face(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
@@ -1578,6 +1613,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 &changed_faces,
                 withdrawals,
             );
+        } else if is_mirror_plane(operand, scope) {
+            keep_repeated_names(operand, topology, withdrawals);
         }
         return Ok(());
     }

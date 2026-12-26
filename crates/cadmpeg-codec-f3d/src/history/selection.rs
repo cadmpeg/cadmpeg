@@ -1477,9 +1477,6 @@ pub(super) fn prepare_mirror_selection_planes(
                 crate::design::decode::meta::OriginClassification::NotOrigin
                     if construction_plane_identity =>
                 {
-                    if history_context.is_none() {
-                        continue;
-                    }
                     let Some(scope_record_index) = u32::try_from(operand.primary_identity)
                         .ok()
                         .and_then(|identity| identity.checked_add(1))
