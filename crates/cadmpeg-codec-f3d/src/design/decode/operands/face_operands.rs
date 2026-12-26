@@ -351,9 +351,14 @@ pub(crate) fn decode_face_operands(
         {
             continue;
         }
-        if group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
-            && scope.extrude_profile().is_some()
-        {
+        let sketch_profile = scope
+            .extrude_profile()
+            .filter(|_| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile))
+            .map(|profile| profile.record_index);
+        if sketch_profile.is_some_and(|record| {
+            let mut members = group.members().iter();
+            members.all(|member| member.value == record)
+        }) {
             continue;
         }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
@@ -386,6 +391,9 @@ pub(crate) fn decode_face_operands(
                         )
                     })
             }) {
+                continue;
+            }
+            if sketch_profile == Some(*record_index) {
                 continue;
             }
             if !seen.insert((stream, scope.record_index, *record_index)) {

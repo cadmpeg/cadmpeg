@@ -675,6 +675,7 @@ fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
 mod metadata;
 mod null_locus;
 mod null_owner_parameter;
+mod registered_frame;
 mod registered_null_locus;
 mod unscoped_owner;
 

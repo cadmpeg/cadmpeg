@@ -7,6 +7,9 @@
 //! that result and replays the resource operations it recorded; a solve
 //! whose recorded operations the decode would refuse runs again. The decoded
 //! output, losses and resource charges do not change.
+//!
+//! The parameters of a stored chart are the exception. A reused result takes no
+//! geometry work, so a decode near that limit can state more charts.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -37,7 +40,9 @@ use crate::xt::emitted::blend_fit::{
     self, BlendFit, FacePoints, FitFailure, KeyAliases, Side, SolvedSpines,
 };
 use crate::xt::emitted::blend_patches::SpineExtent;
-use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
+use crate::xt::emitted::blend_surface::{
+    self, BlendCache, BlendInputs, ProjectedSpine, SolvedBlend, StretchFit,
+};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::RefinedChart;
 use crate::xt::emitted::project::nurbs::inverse::{
@@ -62,6 +67,8 @@ const PARSED_NURBS_CACHE_BYTES: u64 = 1024 * 1024;
 const PARSED_NURBS_CACHE_ENTRIES: usize = 512;
 const SUPPORT_UV_MEMO_BYTES: u64 = 1024 * 1024;
 const SUPPORT_UV_MEMO_ENTRIES: usize = 2048;
+const POINT_CHART_MEMO_BYTES: u64 = 8 * 1024 * 1024;
+const POINT_CHART_MEMO_ENTRIES: usize = 8192;
 #[cfg(test)]
 const KEY_WORDS: usize = 32 * 1024;
 
@@ -77,6 +84,14 @@ pub struct ReplaySolves {
     shared: Arc<SharedSolves>,
     state: Option<StateVersion>,
 }
+
+/// The native parameters of a chart that stores points alone, where its
+/// supports give them.
+pub(crate) type PointChartSolve = Option<Arc<[f64]>>;
+
+/// The ends of the edge that uses a pcurve: its two points, and the interval of
+/// the pcurve between them where the use or the edge states one.
+pub(crate) type EdgeSpan = ([Point3; 2], Option<[f64; 2]>);
 
 type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
 type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
@@ -116,6 +131,8 @@ struct SharedSolves {
     parsed_nurbs_budget: Budget,
     intersection_support_uvs: RwLock<Memo<(SupportUv, usize), CompactInputKey>>,
     intersection_support_uv_budget: Budget,
+    point_charts: RwLock<Memo<PointChartSolve, CompactInputKey>>,
+    point_chart_budget: Budget,
     waiting_flights: Arc<AtomicUsize>,
     fin_dispatch_shift: AtomicUsize,
     compact_state: AtomicU64,
@@ -167,6 +184,8 @@ impl Default for SharedSolves {
                 SUPPORT_UV_MEMO_BYTES,
                 SUPPORT_UV_MEMO_ENTRIES,
             ),
+            point_charts: RwLock::default(),
+            point_chart_budget: Budget::with_caps(POINT_CHART_MEMO_BYTES, POINT_CHART_MEMO_ENTRIES),
             waiting_flights: Arc::default(),
             fin_dispatch_shift: AtomicUsize::default(),
             compact_state: AtomicU64::default(),
@@ -1114,6 +1133,7 @@ impl ReplaySolves {
             &self.shared.compact_edges,
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
+            &self.shared.point_chart_budget,
         ] {
             visit(budget);
         }
@@ -1257,7 +1277,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(inputs.spine)?;
+            key.curve(inputs.spine.curve)?;
             for support in inputs.supports {
                 key.surface(support)?;
             }
@@ -1372,12 +1392,12 @@ impl ReplaySolves {
     pub(crate) fn pcurve_on_cache(
         &self,
         ctx: &DecodeContext<'_>,
-        (chart, geometry, cache, allowed, ends): (
+        (chart, geometry, cache, allowed, span): (
             &CurveGeometry,
             &PcurveGeometry,
             &NurbsSurface,
             f64,
-            Option<[Point3; 2]>,
+            Option<EdgeSpan>,
         ),
         run: impl FnOnce() -> Result<Option<PcurveGeometry>, CodecError>,
     ) -> Result<Option<Arc<PcurveGeometry>>, CodecError> {
@@ -1387,10 +1407,11 @@ impl ReplaySolves {
             key.pcurve(geometry)?;
             key.nurbs_surface(cache)?;
             key.numbers(&[allowed])?;
-            match ends {
-                Some(ends) => {
-                    key.add([1].into_iter())?;
+            match span {
+                Some((ends, interval)) => {
+                    key.add([1, u64::from(interval.is_some())].into_iter())?;
                     key.points(&ends)?;
+                    key.numbers(&interval.unwrap_or_default())?;
                 }
                 None => key.add([0].into_iter())?,
             }
@@ -1524,11 +1545,27 @@ impl ReplaySolves {
         }
     }
 
+    pub(crate) fn point_chart<E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<PointChartSolve, E>,
+    ) -> Result<PointChartSolve, E> {
+        let memo = &self.shared.point_charts;
+        self.shared
+            .point_chart_budget
+            .solve(ctx, &[memo], memo, key, run, |parameters| {
+                parameters.as_ref().map_or(Some(0), |parameters| {
+                    u64_from_index(parameters.len()).checked_mul(8)
+                })
+            })
+    }
+
     pub(crate) fn covers(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         points: &[Point3],
         allowed: f64,
     ) -> Result<Option<bool>, CodecError> {
@@ -1538,7 +1575,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.numbers(&[cache.fit_tolerance, allowed])?;
             key.points(points)?;
@@ -1551,7 +1588,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         vertices: &[Point3],
     ) -> Result<Option<f64>, CodecError> {
         let run = || blend_surface::vertex_miss(ctx, cache, spine, vertices);
@@ -1560,7 +1597,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.points(vertices)?;
             Some(key)
@@ -1574,8 +1611,9 @@ impl ReplaySolves {
         surface: &NurbsSurface,
         curve: &NurbsCurve,
         range: [f64; 2],
+        measured: bool,
     ) -> Result<Result<NurbsPcurveResolution, NurbsError>, CodecError> {
-        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range) {
+        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range, measured) {
             Ok(resolution) => Ok(Ok(resolution)),
             Err(NurbsPcurveFailure::Carrier(error)) => Ok(Err(error)),
             Err(NurbsPcurveFailure::Resource(error)) => Err(error),
@@ -1588,6 +1626,7 @@ impl ReplaySolves {
             key.nurbs_surface(surface)?;
             key.nurbs_curve(curve)?;
             key.numbers(&range)?;
+            key.add([u64::from(measured)].into_iter())?;
             Some(key)
         })();
         solves.edge(
@@ -1840,7 +1879,9 @@ fn curve_bytes(curve: Option<&NurbsCurve>) -> Option<u64> {
 }
 
 fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
-    curve_bytes(chart.map(|chart| &chart.curve))
+    let left_points = chart.map_or(0, |chart| chart.left_points.len());
+    curve_bytes(chart.map(|chart| &chart.curve))?
+        .checked_add(u64_from_index(left_points).checked_mul(16)?)
 }
 
 pub(crate) trait KeySink {
@@ -2081,7 +2122,7 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
         vertices,
         tolerance,
     } = *inputs;
-    key.curve(spine)?;
+    key.curve(spine.curve)?;
     key.surface(first)?;
     key.surface(second)?;
     key.numbers(&[radius, tolerance])?;
@@ -2091,14 +2132,16 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
 }
 
 type SurfaceDigestMap = HashMap<usize, (u64, [u64; 4]), FastBuildHasher>;
+type SurfaceDigests = (usize, usize, SurfaceDigestMap);
 
 thread_local! {
-    static SURFACE_DIGEST_CACHE: RefCell<Option<(usize, usize, SurfaceDigestMap)>> =
+    static SURFACE_DIGEST_CACHE: RefCell<Option<SurfaceDigests>> =
         const { RefCell::new(None) };
 }
 
 pub(crate) struct SurfaceDigestScope {
     active: bool,
+    outer: Option<SurfaceDigests>,
 }
 
 impl SurfaceDigestScope {
@@ -2115,16 +2158,26 @@ impl SurfaceDigestScope {
                 false
             }
         });
-        Self { active }
+        Self {
+            active,
+            outer: None,
+        }
+    }
+
+    pub(crate) fn for_surface(surface: &NurbsSurface) -> Self {
+        let range = std::slice::from_ref(surface).as_ptr_range();
+        let digests = (range.start.addr(), range.end.addr(), HashMap::default());
+        Self {
+            active: true,
+            outer: SURFACE_DIGEST_CACHE.replace(Some(digests)),
+        }
     }
 }
 
 impl Drop for SurfaceDigestScope {
     fn drop(&mut self) {
         if self.active {
-            SURFACE_DIGEST_CACHE.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
+            SURFACE_DIGEST_CACHE.set(self.outer.take());
         }
     }
 }
