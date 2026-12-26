@@ -4,7 +4,7 @@ use super::{var_blend_spl_sur, EmbeddedBlendSurface, SupportCaches};
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::toks::SubtypeTable;
 use crate::test_support::{
-    variable_blend::{tokens, tokens_with_support_sense},
+    variable_blend::{reversed_support_tokens, tokens},
     with_service_context,
 };
 use cadmpeg_ir::geometry::variable_blends::{VariableBlendRadii, VariableBlendValuePayload};
@@ -80,7 +80,12 @@ fn a_contradictory_support_or_unrepresentable_bound_keeps_the_cache() {
         (false, false, true, false),
         (false, false, true, true),
     ] {
-        let tokens = tokens_with_support_sense(contradiction, incomplete, finite_upper, reversed);
+        let build = if reversed {
+            reversed_support_tokens
+        } else {
+            tokens
+        };
+        let tokens = build(contradiction, incomplete, finite_upper);
         let table = SubtypeTable::from_definitions(Vec::new());
         with_service_context(&[], |ctx| {
             let parsed = var_blend_spl_sur(ctx, &tokens, SupportCaches::Resolve(ctx, Some(&table)))
@@ -96,7 +101,12 @@ fn a_contradictory_support_or_unrepresentable_bound_keeps_the_cache() {
 #[test]
 fn two_owned_variable_blend_matches_keep_both_native() {
     for reversed in [false, true] {
-        let mut tokens = tokens_with_support_sense(false, false, false, reversed);
+        let build = if reversed {
+            reversed_support_tokens
+        } else {
+            tokens
+        };
+        let mut tokens = build(false, false, false);
         tokens.extend(tokens.clone());
         let table = SubtypeTable::from_definitions(Vec::new());
         with_service_context(&[], |ctx| {
@@ -111,7 +121,7 @@ fn two_owned_variable_blend_matches_keep_both_native() {
 
 #[test]
 fn a_reversed_spline_support_uses_the_extrusion_chart() {
-    let tokens = tokens_with_support_sense(false, false, false, true);
+    let tokens = reversed_support_tokens(false, false, false);
     let table = SubtypeTable::from_definitions(Vec::new());
     with_service_context(&[], |ctx| {
         let parsed = var_blend_spl_sur(ctx, &tokens, SupportCaches::Resolve(ctx, Some(&table)))

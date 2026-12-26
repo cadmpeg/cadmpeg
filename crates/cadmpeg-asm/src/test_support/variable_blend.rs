@@ -92,19 +92,25 @@ fn value(out: &mut Vec<Token>, name: &str, lengths: &[f64]) {
 }
 
 /// A ruled chamfer on a cacheless extrusion and a plane.
-pub(crate) fn tokens(
+/// The tokens of [`tokens`] with a reversed `spline` wrapper on the support.
+pub(crate) fn reversed_support_tokens(
     contradiction: bool,
     incomplete_interval: bool,
     finite_upper: bool,
 ) -> Vec<Token> {
-    tokens_with_support_sense(contradiction, incomplete_interval, finite_upper, false)
+    let mut out = tokens(contradiction, incomplete_interval, finite_upper);
+    let wrapper = out
+        .iter()
+        .position(|token| *token == ident("spline"))
+        .expect("support wrapper");
+    out[wrapper + 1] = Token::True;
+    out
 }
 
-pub(crate) fn tokens_with_support_sense(
+pub(crate) fn tokens(
     contradiction: bool,
     incomplete_interval: bool,
     finite_upper: bool,
-    reversed: bool,
 ) -> Vec<Token> {
     let mut out = vec![
         Token::SubtypeOpen,
@@ -112,7 +118,7 @@ pub(crate) fn tokens_with_support_sense(
         Token::Long(22000),
         Token::Str("blend_support_surface".into()),
         ident("spline"),
-        if reversed { Token::True } else { Token::False },
+        Token::False,
     ];
     extrusion(&mut out, incomplete_interval);
     out.extend(std::iter::repeat_n(Token::False, 4));
