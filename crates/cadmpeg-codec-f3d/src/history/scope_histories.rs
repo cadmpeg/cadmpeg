@@ -230,7 +230,7 @@ impl<'a> ScopeBodies<'a> {
         }
     }
 
-    fn group(&self, scope: &DesignParameterScope) -> &[&'a DesignBodyBinding] {
+    fn group(&self, scope: &'a DesignParameterScope) -> &[&'a DesignBodyBinding] {
         self.bindings
             .get(&cadmpeg_f3d_native::ids::member_key(&scope.id))
             .map_or(&[][..], Vec::as_slice)
@@ -240,7 +240,7 @@ impl<'a> ScopeBodies<'a> {
     /// suffix between `scope` and the next scope.
     fn suffix_history<'h>(
         &self,
-        scope: &DesignParameterScope,
+        scope: &'a DesignParameterScope,
         candidates: &[&'h AsmHistory],
     ) -> Option<&'h str> {
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);

@@ -151,16 +151,6 @@ const ONE_TWO_THREE: &[Stored] = &[Stored {
     states: &[1, 2, 3],
 }];
 
-const ONE_TWO: &[Stored] = &[Stored {
-    name: "BREP.x",
-    states: &[1, 2],
-}];
-
-const ONE_TWO_THREE: &[Stored] = &[Stored {
-    name: "BREP.x",
-    states: &[1, 2, 3],
-}];
-
 #[test]
 fn a_held_item_between_equal_stored_identities_takes_no_loss() {
     let kinds = vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))];
