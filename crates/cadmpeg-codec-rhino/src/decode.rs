@@ -816,6 +816,7 @@ impl<'a> DecodeContext<'a> {
                                 self.scan.data,
                                 &extra,
                                 self.archive(),
+                                self.scan.metadata.properties.writer_version,
                                 scale,
                                 subd_id,
                                 fingerprint,
@@ -1971,6 +1972,7 @@ impl<'a> DecodeContext<'a> {
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
+            self.scan.metadata.properties.writer_version,
             scale,
             id,
         ) {

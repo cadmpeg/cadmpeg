@@ -36,8 +36,10 @@ struct Fixture {
     omit_vertex_edge: bool,
     vertex_tag: u8,
     edge_tag: u8,
+    start_sharpness: f64,
     end_sharpness: f64,
     level_count: usize,
+    level_minor: i32,
     render_mesh: bool,
     future_additions: bool,
     saved_limit_points: bool,
@@ -58,8 +60,10 @@ impl Default for Fixture {
             omit_vertex_edge: false,
             vertex_tag: 1,
             edge_tag: 1,
-            end_sharpness: 0.25,
+            start_sharpness: 0.0,
+            end_sharpness: 0.0,
             level_count: 1,
+            level_minor: 1,
             render_mesh: false,
             future_additions: false,
             saved_limit_points: false,
@@ -241,7 +245,7 @@ fn edge(bytes: &mut Vec<u8>, fixture: Fixture, archive_id: u32, endpoints: [u32;
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&0.125_f64.to_le_bytes());
     bytes.extend_from_slice(&0.875_f64.to_le_bytes());
-    bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+    bytes.extend_from_slice(&fixture.start_sharpness.to_le_bytes());
     bytes.extend_from_slice(&2_u16.to_le_bytes());
     let first = if fixture.null_endpoint && archive_id == 5 {
         0
@@ -289,7 +293,7 @@ fn face(bytes: &mut Vec<u8>, fixture: Fixture, level: u16) {
 fn level(fixture: Fixture, level: u16) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&1_i32.to_le_bytes());
-    body.extend_from_slice(&1_i32.to_le_bytes());
+    body.extend_from_slice(&fixture.level_minor.to_le_bytes());
     body.extend_from_slice(&level.to_le_bytes());
     body.extend([4, 4, 4]);
     for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
@@ -317,9 +321,8 @@ fn level(fixture: Fixture, level: u16) -> Vec<u8> {
     edge(&mut body, fixture, 7, [3, 4], level);
     edge(&mut body, fixture, 8, [4, 1], level);
     face(&mut body, fixture, level);
-    body.push(u8::from(fixture.render_mesh));
-    if fixture.render_mesh {
-        body.extend(anonymous(&[1, 0, 0, 0]));
+    if fixture.level_minor >= 1 {
+        body.push(u8::from(fixture.render_mesh));
     }
     anonymous(&body)
 }
@@ -419,6 +422,7 @@ fn decode_fixture(
         &bytes,
         0..bytes.len(),
         fixture.archive,
+        None,
         scale,
         "rhino:test:subd#0".try_into().expect("valid identity"),
     )
@@ -508,6 +512,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:proxy-subd#0"
             .try_into()
@@ -524,6 +529,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:proxy-subd#0"
             .try_into()
@@ -544,6 +550,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:proxy-subd#0"
             .try_into()
@@ -558,6 +565,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:proxy-subd#0"
             .try_into()
@@ -578,6 +586,7 @@ fn nested_crc_mismatch_warns_without_discarding_subd() {
         &bytes,
         0..bytes.len(),
         fixture.archive,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:subd#0".try_into().expect("valid identity"),
     )
@@ -673,12 +682,18 @@ fn rejects_pointer_type_null_and_reciprocity_errors() {
 }
 
 #[test]
-fn maps_scalar_and_preserves_v8_two_ended_sharpness() {
-    let Some(DecodedSubd { surface, .. }) = decode_fixture(
-        Fixture::default(),
+fn only_archives_from_version_80_state_edge_sharpness() {
+    let Some(DecodedSubd {
+        surface, unmapped, ..
+    }) = decode_fixture(
+        Fixture {
+            start_sharpness: 0.25,
+            ..Fixture::default()
+        },
         crate::settings::MillimeterScale::IDENTITY,
     )
-    .expect("required invariant") else {
+    .expect("required invariant")
+    else {
         panic!("expected old surface");
     };
     assert_eq!(
@@ -686,11 +701,16 @@ fn maps_scalar_and_preserves_v8_two_ended_sharpness() {
             &(wire::field::<Vec<subd::SubdEdge>>(&(surface.cage), "edges")[0]),
             "sharpness"
         ),
-        [0.25, 0.25]
+        [0.0, 0.0]
+    );
+    assert_eq!(
+        unmapped.into_iter().collect::<Vec<_>>(),
+        [super::UnmappedSubdContent::EdgeSharpness]
     );
     let Some(DecodedSubd { surface, .. }) = decode_fixture(
         Fixture {
             archive: ArchiveVersion::V8,
+            start_sharpness: 0.25,
             end_sharpness: 0.75,
             ..Fixture::default()
         },
@@ -709,9 +729,72 @@ fn maps_scalar_and_preserves_v8_two_ended_sharpness() {
 }
 
 #[test]
+fn a_level_ends_with_its_faces_or_with_one_unused_flag() {
+    let expected = decode_surface(Fixture::default(), MillimeterScale::IDENTITY);
+    for (level_minor, render_mesh) in [(0, false), (1, true)] {
+        let fixture = Fixture {
+            level_minor,
+            render_mesh,
+            ..Fixture::default()
+        };
+        assert_eq!(
+            decode_surface(fixture, MillimeterScale::IDENTITY).cage,
+            expected.cage,
+            "level minor {level_minor}"
+        );
+    }
+}
+
+#[test]
+fn coefficients_at_a_corner_are_not_kept_from_writers_before_7_17() {
+    let version = |minor: i64| 0x8000_0000 | ((7 * 128 + minor) << 18);
+    for (vertex_tag, writer_version, kept) in [
+        (3, Some(version(16)), false),
+        (3, Some(version(17)), true),
+        (2, Some(version(16)), true),
+        (3, None, true),
+    ] {
+        let fixture = Fixture {
+            archive: ArchiveVersion::V7,
+            vertex_tag,
+            ..Fixture::default()
+        };
+        let bytes = payload(fixture);
+        let decoded = decode(
+            &bytes,
+            0..bytes.len(),
+            fixture.archive,
+            writer_version,
+            MillimeterScale::IDENTITY,
+            "rhino:test:subd#0".try_into().expect("valid identity"),
+        )
+        .expect("the payload decodes")
+        .expect("a SubDimple");
+        let case = format!("vertex tag {vertex_tag}, writer {writer_version:?}");
+        assert!(
+            decoded
+                .surface
+                .cage
+                .edges()
+                .iter()
+                .all(|edge| edge.sector_coefficients().is_some() == kept),
+            "{case}"
+        );
+        let codes = decoded.warnings.iter().map(|loss| loss.code);
+        let expected = (!kept).then_some(Some(crate::loss::RhinoLossCode::RedundantFieldRepaired));
+        assert!(codes.eq(expected), "{case}: {:?}", decoded.warnings);
+    }
+}
+
+#[test]
 fn scales_control_points_once_without_scaling_edge_metadata() {
     let surface = decode_surface(
-        Fixture::default(),
+        Fixture {
+            archive: ArchiveVersion::V8,
+            start_sharpness: 0.25,
+            end_sharpness: 0.75,
+            ..Fixture::default()
+        },
         crate::test_support::millimeter_scale(25.4),
     );
     assert_eq!(
@@ -723,7 +806,7 @@ fn scales_control_points_once_without_scaling_edge_metadata() {
             &(wire::field::<Vec<subd::SubdEdge>>(&(surface.cage), "edges")[0]),
             "sharpness"
         ),
-        [0.25, 0.25]
+        [0.25, 0.75]
     );
     assert_eq!(
         wire::field::<[f64; 2]>(
@@ -747,6 +830,7 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
         &bytes,
         0..bytes.len(),
         ArchiveVersion::V5,
+        None,
         MillimeterScale::IDENTITY,
         "rhino:test:subd#0".try_into().expect("valid identity"),
     )
@@ -767,6 +851,7 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
             &future,
             0..future.len(),
             ArchiveVersion::V5,
+            None,
             MillimeterScale::IDENTITY,
             "rhino:test:subd#0".try_into().expect("valid identity")
         ),
@@ -983,6 +1068,7 @@ fn with_symmetry(symmetry: &[u8], scale: MillimeterScale) -> DecodedSubd {
         &bytes,
         0..bytes.len(),
         fixture.archive,
+        None,
         scale,
         "rhino:test:subd#0".try_into().expect("valid identity"),
     )

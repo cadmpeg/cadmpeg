@@ -4535,7 +4535,8 @@ kind and counts how often it was read:
 The bounds, saved limit points, render mesh, content serials, and topology and
 geometry hashes are caches that the control cage determines, and have no loss.
 
-Each level is anonymous version 1.1:
+Each level is anonymous version 1.0 or later. The render-mesh byte exists from
+minor 1 on. Its value has no use, and no payload belongs to it:
 
 ```
 u16 level index
@@ -4566,9 +4567,19 @@ edge pointers, face pointers, and a V5/V6 zero end marker. Tags are 0 unset,
 
 Edge records contain tag, face count, two sector coefficients, start
 sharpness, two vertex pointers, face pointers, the pre-V7 zero marker, and in
-V8 an optional eight-byte end sharpness addition. V5 through V7 map scalar
-sharpness to both endpoints; V8 stores `[start,end]`. Edge tags are 0
-unset, 1 smooth, 2 crease, and 4 smooth-X.
+V8 an optional eight-byte end sharpness addition. V8 stores `[start,end]`. The
+class does not use the scalar sharpness of V5 through V7, so an edge of those
+archives has no sharpness, and a stored value other than zero has a loss. Edge
+tags are 0 unset, 1 smooth, 2 crease, and 4 smooth-X.
+
+The sector coefficient at an edge end is 0 on a crease edge and at a smooth
+vertex. At another end of a smooth edge it is `1/2 + cos(a / n) / 3`, held to
+the interval from 1/6 to 5/6. `n` is the number of faces in the sector, which
+the crease edges at the vertex bound. `a` is a full turn at a dart and a half
+turn at a crease. At a corner, `a` is the angle between the two crease edges,
+rounded to a multiple of 5 degrees from 5 to 180 degrees. Writers before
+openNURBS 7.17 store a wrong coefficient on a smooth edge that ends at a corner.
+The decoder leaves the coefficients of such an edge out and reports them.
 
 Face records contain level-zero ancestor ID, obsolete parent ID, directed edge
 count and edge pointers, then pre-V7 zero marker or V7+ additions including
@@ -5614,6 +5625,7 @@ archive >= 80:
   u8 end_sharpness_size
   if 255: no end sharpness; end = start
   if 8: f64 sharpness_end
+archive < 80: the class does not use sharpness_start
 archive >= 70: component additions
 ```
 

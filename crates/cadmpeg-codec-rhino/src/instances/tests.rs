@@ -560,7 +560,7 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
             &(wire::field::<Vec<subd::SubdEdge>>(&(subd.cage), "edges")[0]),
             "sharpness"
         ),
-        [0.25, 0.25]
+        [0.0, 0.0]
     );
     assert_eq!(
         wire::field::<[f64; 2]>(
