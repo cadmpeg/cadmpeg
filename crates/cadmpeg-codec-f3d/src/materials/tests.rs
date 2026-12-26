@@ -472,20 +472,19 @@ fn appearance_connected_to(texture_guid: &str) -> cadmpeg_protein::DecodedRecord
 }
 
 #[test]
-fn conflicting_duplicate_texture_guids_reject_in_both_orders() {
+fn the_first_of_the_textures_that_share_a_guid_is_used() {
     let guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
-    let first = texture_record(guid, "textures/first.png");
-    let second = texture_record(guid, "textures/second.png");
-    for textures in [[first.clone(), second.clone()], [second, first]] {
-        let error = schema_appearances(&[
-            appearance_connected_to(guid),
-            textures[0].clone(),
-            textures[1].clone(),
-        ])
-        .expect_err("one texture GUID cannot select conflicting payloads");
-
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-    }
+    let catalog = super::appearances_from_schema_records(&[
+        appearance_connected_to(guid),
+        texture_record(guid, "textures/first.png"),
+        texture_record(guid, "textures/second.png"),
+    ])
+    .expect("a shared GUID does not cost the other appearances");
+    assert_eq!(
+        catalog.appearances[0].textures[0].paths,
+        ["textures/first.png"]
+    );
+    assert_eq!(catalog.ambiguous_textures, [guid]);
 }
 
 #[test]

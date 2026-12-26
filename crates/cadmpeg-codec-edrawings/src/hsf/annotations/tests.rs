@@ -932,7 +932,7 @@ fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annota
 }
 
 #[test]
-fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
+fn does_not_guess_ambiguous_axis_to_node_link_and_uses_the_first_of_duplicate_images() {
     let mut s = Stream::new();
     s.header(2)
         .open("config0")
@@ -1013,7 +1013,15 @@ fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
         .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
     assert!(losses
         .iter()
-        .any(|l| l.code == EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+        .all(|l| l.code != EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+    let [picture] = ir.model.assets.as_slice() else {
+        panic!("one picture: {:?}", ir.model.assets);
+    };
+    assert!(matches!(
+        &picture.content,
+        cadmpeg_ir::assets::AssetContent::Embedded { data }
+            if data.as_bytes() == b"\xff\xd8\xff\xe0aaa"
+    ));
 }
 
 #[test]

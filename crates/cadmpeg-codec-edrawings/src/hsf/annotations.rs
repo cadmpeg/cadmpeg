@@ -52,6 +52,7 @@ use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector3, NonzeroVector, ProperRigidTransform, UnitVector3,
 };
 
+use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{
     column_transform, compose_row, first_segment_matrix, is_identity_matrix, is_numbered,
@@ -61,7 +62,7 @@ use super::tree::{
     apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
     ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
 };
-use super::walk::{Image, Record};
+use super::walk::Record;
 use crate::loss::EdrawingsLossCode;
 
 const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
@@ -126,11 +127,6 @@ struct Counters {
     config_name_texts: usize,
 }
 
-struct ImageTable<'a> {
-    by_name: BTreeMap<String, Option<(u32, Image<'a>)>>,
-    duplicate_count: usize,
-}
-
 struct Projector<'a, 'r> {
     ctx: &'r DecodeContext<'a>,
     active_config: Option<SegmentId>,
@@ -188,8 +184,8 @@ pub(super) fn apply<'a>(
             cadmpeg_core::decode::insert_unique(&mut axis_to_node, axis, idx);
         }
     }
-    let images = collect_images(tree);
-    let duplicate_images = images.duplicate_count;
+    let mut images = ImageTable::default();
+    images.insert_reopened(tree);
     let mut projector = Projector {
         ctx,
         active_config: structure.active_config,
@@ -210,7 +206,6 @@ pub(super) fn apply<'a>(
         pending_entities: 0,
         counters: Counters {
             assumed_encoding: structure.assumed_option_encodings,
-            duplicate_images,
             ..Counters::default()
         },
     };
@@ -1014,19 +1009,20 @@ impl Projector<'_, '_> {
         let (matrix, extra_mats) = first_segment_matrix(tree, segment);
         self.counters.extra_matrices += extra_mats;
         let image_name = find_texture_image_name(tree, seg_id);
-        let Some((reopened_id, image)) = image_name
+        let Some(found) = image_name
             .as_deref()
-            .and_then(|name| self.images.by_name.get(name).copied())
-            .flatten()
+            .and_then(|name| self.images.in_stream(name))
         else {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
         };
+        let image = found.value.image;
         let Some(media_type) = image_media_type(image.data) else {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
         };
-        claimed.objects.insert(reopened_id);
+        self.counters.duplicate_images += usize::from(found.contested);
+        claimed.objects.extend(found.value.reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
@@ -1131,7 +1127,7 @@ impl Projector<'_, '_> {
             }
             if c.duplicate_images > 0 {
                 parts.push(format!(
-                    "{} duplicate image names with differing payloads",
+                    "{} sketch pictures whose image name has differing payloads (the first was used)",
                     c.duplicate_images
                 ));
             }
@@ -1768,41 +1764,6 @@ fn classify_dimension_text(
     }
     let val = parse_strict_decimal(s)?;
     PmiValue::new(val * scale, PmiQuantity::Length).map(|value| (PmiDimensionKind::Linear, value))
-}
-
-fn collect_images<'a>(tree: &SegmentTree<'a>) -> ImageTable<'a> {
-    let mut by_name: BTreeMap<String, Option<(u32, Image<'a>)>> = BTreeMap::new();
-    let mut duplicate_count = 0_usize;
-    for (&id, reopened) in &tree.reopened {
-        for record in &reopened.records {
-            if let RecordKind::Image(span) = record.kind {
-                if let Some(Record::Image(image)) = tree.parse_record(span) {
-                    let name = latin1(image.name);
-                    if !name.is_empty() {
-                        by_name
-                            .entry(name)
-                            .and_modify(|slot| {
-                                if let Some((_, existing)) = slot {
-                                    if existing.compression != image.compression
-                                        || existing.data != image.data
-                                    {
-                                        *slot = None;
-                                        duplicate_count += 1;
-                                    }
-                                } else {
-                                    duplicate_count += 1;
-                                }
-                            })
-                            .or_insert(Some((id, image)));
-                    }
-                }
-            }
-        }
-    }
-    ImageTable {
-        by_name,
-        duplicate_count,
-    }
 }
 
 #[cfg(test)]

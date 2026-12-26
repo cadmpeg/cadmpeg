@@ -1389,10 +1389,12 @@ fn intern_image_asset_charges_before_copying_bytes() {
     let raw_pixels = [1_u8; 16];
     let image = ParsedImage {
         offset: 0,
-        name: "raw".to_owned(),
-        compression: 0,
-        data: &raw_pixels,
-        alpha: None,
+        image: crate::hsf::walk::Image {
+            name: b"raw",
+            compression: 0,
+            data: &raw_pixels,
+            alpha: None,
+        },
         reopened_id: None,
     };
     let mut admitted = 0_u64;
@@ -1431,10 +1433,12 @@ fn rollback_assets_since_resets_running_entity_total() {
     let jpg = sample_jpeg(5);
     let image = ParsedImage {
         offset: 1,
-        name: "img".to_owned(),
-        compression: 2,
-        data: &jpg,
-        alpha: None,
+        image: crate::hsf::walk::Image {
+            name: b"img",
+            compression: 2,
+            data: &jpg,
+            alpha: None,
+        },
         reopened_id: None,
     };
     let asset = app_ctx

@@ -828,8 +828,15 @@ fn decode_protein_entry<'a>(
             untyped_distances,
             untyped_distance_textures: untyped,
             unresolved_textures,
+            ambiguous_textures,
             ..
         } = appearances_from_schema_records(&records)?;
+        if !ambiguous_textures.is_empty() {
+            losses.push(F3dLossCode::MaterialTextureAmbiguous.note(format!(
+                "{} Protein texture GUID(s) name textures that differ; the first of each was used",
+                ambiguous_textures.len()
+            )));
+        }
         if !unresolved_textures.is_empty() {
             losses.push(F3dLossCode::MaterialTextureUnresolved.note(format!(
                 "{} Protein texture connection(s) name no readable texture asset and were omitted",
@@ -1409,11 +1416,6 @@ fn appearances_from_schema_records(
             &record.guid,
         )?))
     })?;
-    if let Some(guid) = catalog.ambiguous_textures.first() {
-        return Err(CodecError::malformed(format_args!(
-            "Protein texture asset {guid} has conflicting payloads"
-        )));
-    }
     if let Some(guid) = catalog.invalid_transparencies.first() {
         return Err(CodecError::malformed(format_args!(
             "Protein asset {guid} generic_transparency must be a scalar in [0, 1]"

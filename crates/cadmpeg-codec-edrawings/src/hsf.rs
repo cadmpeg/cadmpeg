@@ -12,6 +12,7 @@ mod annotations;
 mod appearance;
 mod drawings;
 mod emit;
+mod images;
 mod mesh_decode;
 mod shape;
 mod structure;

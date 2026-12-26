@@ -1832,7 +1832,7 @@ fn decode_container<'a>(
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
