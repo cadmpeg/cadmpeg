@@ -179,3 +179,9 @@ id = "jt"
 names = ["JtCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls JtCodec directly"
+
+[[crate]]
+id = "dwg"
+names = ["DwgCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DwgCodec directly"

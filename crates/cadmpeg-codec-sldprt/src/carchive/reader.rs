@@ -639,6 +639,19 @@ pub(crate) struct NestedFeature {
     pub(crate) headed: bool,
 }
 
+/// The turn words of a helix (`moHelix_c`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HelixWords {
+    /// The number of the helix feature.
+    pub(crate) feature: u32,
+    /// Whether the helix advances along the normal of its sketch, or against it.
+    pub(crate) along_normal: bool,
+    /// Whether it turns clockwise about that normal.
+    pub(crate) clockwise: bool,
+    /// The advance per turn, in metres.
+    pub(crate) pitch_m: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
@@ -1050,6 +1063,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) drafts: Vec<WalkedDraft>,
     /// The references of the planes that constraints place, in stream order.
     pub(crate) plane_references: Vec<WalkedPlane>,
+    /// The turn words of each helix read, in stream order.
+    pub(crate) helices: Vec<HelixWords>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1228,6 +1243,7 @@ pub(crate) struct Snapshot {
     wraps: usize,
     drafts: usize,
     plane_references: usize,
+    helices: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1333,6 +1349,7 @@ impl<'b> Reader<'b> {
             wraps: Vec::new(),
             drafts: Vec::new(),
             plane_references: Vec::new(),
+            helices: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1479,6 +1496,7 @@ impl<'b> Reader<'b> {
             wraps: self.wraps.len(),
             drafts: self.drafts.len(),
             plane_references: self.plane_references.len(),
+            helices: self.helices.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1573,6 +1591,7 @@ impl<'b> Reader<'b> {
         self.wraps.truncate(snapshot.wraps);
         self.drafts.truncate(snapshot.drafts);
         self.plane_references.truncate(snapshot.plane_references);
+        self.helices.truncate(snapshot.helices);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);

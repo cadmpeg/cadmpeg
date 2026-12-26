@@ -377,6 +377,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     let (parameters, _, _) = entries.parameters(
         &definition,
         &super::super::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded: super::super::parameters::Decoded::new(
                 &part.stated().parameters,
                 &[],

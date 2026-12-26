@@ -112,6 +112,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
+| [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
 | [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |

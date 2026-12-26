@@ -721,7 +721,7 @@ fn through<K: ConstructionKind>(
 /// The class of a reference to the axis that a feature turns about.
 const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
-const NATIVE_TO_IR: f64 = 1000.0;
+pub(super) const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
 const VERTEX_FACES: usize = 3;

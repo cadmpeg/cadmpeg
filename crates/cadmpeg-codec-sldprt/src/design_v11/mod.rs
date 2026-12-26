@@ -640,6 +640,7 @@ pub(crate) fn project(
     }
     readings.bound = typed.bound;
     readings.conic_ratio = typed.conic_ratio;
+    readings.turns = typed.turns;
     for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries)
         .into_iter()
         .chain(hem::lengths(&hems, &timeline, &entries))

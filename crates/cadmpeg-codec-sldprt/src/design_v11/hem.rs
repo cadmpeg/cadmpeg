@@ -269,7 +269,7 @@ fn adjacent(brep: &TopologyRecords<'_>, face: &FaceId, others: &[&FaceId]) -> bo
             .into_iter()
             .flat_map(cadmpeg_ir::topology::FaceBoundary::iter)
             .filter_map(|item| brep.loops(item.as_str()))
-            .flat_map(|item| item.coedges())
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
             .filter_map(|item| brep.coedges(item.as_str()))
             .map(|item| item.edge.as_str())
             .collect::<HashSet<_>>()
