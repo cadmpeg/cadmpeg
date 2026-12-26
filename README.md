@@ -111,6 +111,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
+| [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
 
