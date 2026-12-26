@@ -311,8 +311,7 @@ impl Tally {
         }
         if self.selections > 0 {
             losses.push(SolidcraftLossCode::SelectionUnread.note(format!(
-                "{} selections hold a name that does not state one face, edge, or body, or no \
-                 name, and are native text",
+                "{} selections hold a name that is not read, or no name",
                 self.selections
             )));
         }

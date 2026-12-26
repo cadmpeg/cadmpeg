@@ -46,7 +46,8 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection, Unordered,
+    Anchor, MemberOrder, NativeOwner, Ordered, PickTarget, Picked, Picks, PrincipalEntity,
+    Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
@@ -285,10 +286,14 @@ impl Inputs<'_> {
         let start = record
             .get("face_names")
             .filter(|names| !names.is_null() && *names != &json!([]))
-            .and_then(|names| self.faces(&json!({"faces": [position], "face_names": names})));
+            .and_then(|names| self.faces(&json!({"faces": [position], "face_names": names})))
+            .filter(|start| start.picks != Picks::Unread);
         let targets = match record.get("body").filter(|body| !body.is_null()) {
             None => make::body_targets(record, self.bodies),
-            Some(body) => Targets::Selected(self.bodies(body)?),
+            Some(body) => match self.bodies(body)? {
+                read if read.picks != Picks::Unread => Targets::Selected(read),
+                _ => Targets::unread(Anchor::Input),
+            },
         };
         let extent = match record.get("depth") {
             None | Some(Value::Null) => Limit::ThroughAll,
