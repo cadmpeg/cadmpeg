@@ -403,24 +403,27 @@ enum PreparedOutcome {
 
 pub(crate) struct PreparedScope {
     outcome: PreparedOutcome,
+    #[cfg(test)]
     scope_index: Option<Arc<ScopeCurrentIndex>>,
 }
 
 impl PreparedScope {
     fn projected(
         projection: PreparedScopeProjection,
-        scope_index: Option<Arc<ScopeCurrentIndex>>,
+        _scope_index: Option<Arc<ScopeCurrentIndex>>,
     ) -> Self {
         Self {
             outcome: PreparedOutcome::Projected(projection),
-            scope_index,
+            #[cfg(test)]
+            scope_index: _scope_index,
         }
     }
 
-    fn unread(loss: LossNote, scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+    fn unread(loss: LossNote, _scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
         Self {
             outcome: PreparedOutcome::Unread(loss),
-            scope_index,
+            #[cfg(test)]
+            scope_index: _scope_index,
         }
     }
 
@@ -881,6 +884,7 @@ pub(crate) fn replay_spilled_pass1(
         read.outcome.is_ok(),
         "spilled Pass-1 replay must succeed on pre_checkpoint"
     );
+    #[cfg(any(test, debug_assertions))]
     debug_assert!(
         receipt.matches_materialized(&read.projection),
         "spilled Pass-1 replay must match ReplayReceipt"
@@ -933,6 +937,7 @@ pub(crate) fn owns_states(
         .is_empty()
 }
 
+#[cfg(test)]
 pub(crate) fn add_owned_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -961,6 +966,7 @@ pub(crate) fn add_owned_states(
     Ok(out)
 }
 
+#[cfg(test)]
 fn with_owned<'a>(
     ctx: &DecodeContext<'_>,
     owned: owned::Items<'a>,
@@ -994,6 +1000,7 @@ fn with_owned<'a>(
     })
 }
 
+#[cfg(test)]
 fn keeps(found: &[Evaluation], read: &[Evaluation]) -> bool {
     let stated = read
         .iter()
@@ -1022,7 +1029,9 @@ const OWNED_STATES_RESERVE: u64 = 8 << 20;
 
 struct Attempt {
     outcome: Result<DecodeTrace, String>,
+    #[cfg(test)]
     left: u64,
+    #[cfg(test)]
     spare: bool,
     projection: PreparedScopeProjection,
 }
@@ -1220,19 +1229,25 @@ fn attempt(
         Ok(Err(reason)) => Err(reason),
         Ok(Ok(())) => Ok(local.take_trace()),
     };
+    #[cfg(test)]
     let left = local.retained_bytes_available();
-    let entities = local.policy().limits.max_entities;
-    let spare = local
-        .charge_entities(
-            entities - entities / OWNED_STATES_SHARE,
-            "reserve entities for the steps after the states",
-        )
-        .is_ok();
+    #[cfg(test)]
+    let spare = {
+        let entities = local.policy().limits.max_entities;
+        local
+            .charge_entities(
+                entities - entities / OWNED_STATES_SHARE,
+                "reserve entities for the steps after the states",
+            )
+            .is_ok()
+    };
     Ok((
         unread,
         Attempt {
             outcome,
+            #[cfg(test)]
             left,
+            #[cfg(test)]
             spare,
             projection: PreparedScopeProjection {
                 evaluations,
