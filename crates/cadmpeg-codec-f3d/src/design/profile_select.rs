@@ -222,6 +222,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+mod in_plane_regions;
 pub(crate) mod named_curves;
 mod own_rings;
 mod picked_loops;
@@ -495,6 +496,7 @@ pub(crate) fn bind_extrude_profile_selections(
             Ok::<(), CodecError>(())
         },
     )?;
+    in_plane_regions::bind(extrusions, inputs, &mut losses)?;
     Ok(losses)
 }
 
@@ -982,6 +984,7 @@ fn bind_one_extrude_profile_selection_indexed(
         properties,
     } = extrusion;
     let assumptions = resolution.profile_work.assumptions();
+    let counts = resolution.profile_work.counts();
     let coincident = resolution.profile_work.coincident_selections();
     let scope = *scope;
     let travel = &*travel;
@@ -2304,6 +2307,7 @@ fn bind_one_extrude_profile_selection_indexed(
             resolution.profile_work.discard_island_assumptions();
         }
         resolution.profile_work.finish_selection();
+        resolution.profile_work.name_counted(&scope.id, counts);
         *inferred |= resolution.profile_work.assumptions() != assumptions;
         losses.extend(
             resolution

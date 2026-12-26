@@ -381,6 +381,12 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/threedxml_codec", "minimal", &synthetic_3dxml_seed()?)?;
     write_seed("seeds/skp_codec", "minimal", &synthetic_skp_vff_seed()?)?;
     write_seed("seeds/skp_codec", "classic", &synthetic_skp_classic_seed())?;
+    let prc = synthetic_prc_seed()?;
+    write_seed("seeds/prc_codec", "minimal", &prc)?;
+    write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
+    write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
+    write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
+    write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -671,6 +677,18 @@ fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
     )
 }
 
+fn synthetic_rvt_seed() -> std::io::Result<Vec<u8>> {
+    synthetic_storage_cfb(
+        1,
+        [0_u8; 16],
+        &[
+            (1, "BasicFileInfo", NO_SECTOR, 2),
+            (2, "RevitPreview4.0", NO_SECTOR, 3),
+            (3, "TransmissionData", NO_SECTOR, NO_SECTOR),
+        ],
+    )
+}
+
 fn synthetic_shapr3d_seed() -> std::io::Result<Vec<u8>> {
     let mut page = vec![0_u8; 512];
     page[..16].copy_from_slice(b"SQLite format 3\0");
@@ -837,6 +855,136 @@ fn synthetic_skp_classic_seed() -> Vec<u8> {
     out.extend_from_slice(&1200_u32.to_le_bytes());
     out.extend_from_slice(&0_u32.to_le_bytes());
     out
+}
+
+fn synthetic_prc_seed() -> std::io::Result<Vec<u8>> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let zlib = |payload: &[u8]| -> std::io::Result<Vec<u8>> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(payload)?;
+        enc.finish()
+    };
+
+    // Valid zlib payloads opening with PRC section entity tags (303..307 and 301).
+    let globals = zlib(&[0x4b, 0xe0, 0x28])?;
+    let tree = zlib(&[0x98, 0x40, 0x4c])?;
+    let tess = zlib(&[0x98, 0xc0, 0x48])?;
+    let geom = zlib(&[0x99, 0x40, 0x4c])?;
+    let extra = zlib(&[0x99, 0xc0, 0x4c])?;
+    let model_file = zlib(&[0x4b, 0x60, 0x28, 0x00])?;
+
+    let mut fs_header = Vec::with_capacity(47);
+    fs_header.extend_from_slice(b"PRC");
+    push_u32(&mut fs_header, 8137);
+    push_u32(&mut fs_header, 8137);
+    for word in [0x0102_0304_u32, 0x0506_0708, 1, 0xa5a5_5a5a] {
+        push_u32(&mut fs_header, word);
+    }
+    for _ in 0..4 {
+        push_u32(&mut fs_header, 0);
+    }
+    push_u32(&mut fs_header, 0);
+
+    let off0 = 107_usize;
+    let off1 = off0 + fs_header.len();
+    let off2 = off1 + globals.len();
+    let off3 = off2 + tree.len();
+    let off4 = off3 + tess.len();
+    let off5 = off4 + geom.len();
+    let mf_off = off5 + extra.len();
+    let file_size = mf_off + model_file.len();
+
+    let mut out = Vec::with_capacity(file_size);
+    out.extend_from_slice(b"PRC");
+    push_u32(&mut out, 8137);
+    push_u32(&mut out, 8137);
+    for word in [0x0102_0304_u32, 0x0506_0708, 2, 0xa5a5_5a5a] {
+        push_u32(&mut out, word);
+    }
+    for _ in 0..4 {
+        push_u32(&mut out, 0);
+    }
+    push_u32(&mut out, 1);
+    for word in [0x0102_0304_u32, 0x0506_0708, 1, 0xa5a5_5a5a] {
+        push_u32(&mut out, word);
+    }
+    push_u32(&mut out, 0);
+    push_u32(&mut out, 6);
+    for offset in [off0, off1, off2, off3, off4, off5] {
+        push_u32(
+            &mut out,
+            u32::try_from(offset).map_err(|_| std::io::Error::other("PRC offset fits u32"))?,
+        );
+    }
+    push_u32(
+        &mut out,
+        u32::try_from(mf_off).map_err(|_| std::io::Error::other("PRC offset fits u32"))?,
+    );
+    push_u32(
+        &mut out,
+        u32::try_from(file_size).map_err(|_| std::io::Error::other("PRC size fits u32"))?,
+    );
+    push_u32(&mut out, 0);
+    out.extend_from_slice(&fs_header);
+    out.extend_from_slice(&globals);
+    out.extend_from_slice(&tree);
+    out.extend_from_slice(&tess);
+    out.extend_from_slice(&geom);
+    out.extend_from_slice(&extra);
+    out.extend_from_slice(&model_file);
+    Ok(out)
+}
+
+fn synthetic_3d_pdf_seed(prc: &[u8]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /PRC /Length ");
+    pdf.extend_from_slice(prc.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(prc);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf
+}
+
+fn synthetic_dwg_seed() -> Vec<u8> {
+    // Minimal valid AC1015 (AutoCAD 2000) header with 3 section locators, CRC-16, and sentinel.
+    const LOCATOR_COUNT: usize = 3;
+    const CRC_OFF: usize = 0x19 + LOCATOR_COUNT * 9;
+    const TOTAL_LEN: usize = 0x80;
+    const SENTINEL: [u8; 16] = [
+        0x95, 0xA0, 0x4E, 0x28, 0x99, 0x82, 0x1A, 0xE5, 0x5E, 0x41, 0xE0, 0x5F, 0x9D, 0x3A, 0x4D,
+        0x00,
+    ];
+    let mut file = [0_u8; TOTAL_LEN];
+    file[0x00..0x06].copy_from_slice(b"AC1015");
+    file[0x0B] = 0x0F;
+    file[0x0C] = 0x01;
+    file[0x13..0x15].copy_from_slice(&30_u16.to_le_bytes());
+    file[0x15..0x19].copy_from_slice(&3_u32.to_le_bytes());
+    let mut off = 0x19;
+    for (rec_no, seeker, size) in [(0_u8, 0x50_u32, 16_u32), (1, 0x60, 16), (2, 0x70, 16)] {
+        file[off] = rec_no;
+        file[off + 1..off + 5].copy_from_slice(&seeker.to_le_bytes());
+        file[off + 5..off + 9].copy_from_slice(&size.to_le_bytes());
+        off += 9;
+    }
+    let mut crc: u16 = 0;
+    for &byte in &file[..CRC_OFF] {
+        crc ^= u16::from(byte);
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc ^= 0xA598;
+    file[CRC_OFF..CRC_OFF + 2].copy_from_slice(&crc.to_le_bytes());
+    file[CRC_OFF + 2..CRC_OFF + 18].copy_from_slice(&SENTINEL);
+    file.to_vec()
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
@@ -1215,6 +1363,57 @@ fn directory_entry(
     entry[116..120].copy_from_slice(&start_sector.to_le_bytes());
     entry[120..128].copy_from_slice(&size.to_le_bytes());
     Ok(())
+}
+
+fn synthetic_jt_seed() -> Result<Vec<u8>, SeedError> {
+    let lsg_id: [u8; 16] = [
+        0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0,
+        0x01,
+    ];
+    let mut lsg = Vec::new();
+    // Minimal end-terminated LSG + empty property atoms + empty property table.
+    lsg.extend_from_slice(&16_u32.to_le_bytes());
+    lsg.extend_from_slice(&[0xff_u8; 16]);
+    lsg.extend_from_slice(&16_u32.to_le_bytes());
+    lsg.extend_from_slice(&[0xff_u8; 16]);
+    lsg.extend_from_slice(&1_u16.to_le_bytes());
+    lsg.extend_from_slice(&0_u32.to_le_bytes());
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&lsg)?;
+    let compressed = encoder.finish()?;
+
+    let mut seg_payload = Vec::with_capacity(9 + compressed.len());
+    seg_payload.extend_from_slice(&2_u32.to_le_bytes());
+    seg_payload.extend_from_slice(
+        &u32::try_from(compressed.len() + 1)
+            .map_err(|_| std::io::Error::other("jt seed length exceeds u32"))?
+            .to_le_bytes(),
+    );
+    seg_payload.push(2);
+    seg_payload.extend_from_slice(&compressed);
+
+    let seg_len = u32::try_from(24 + seg_payload.len())
+        .map_err(|_| std::io::Error::other("jt segment length exceeds u32"))?;
+
+    let mut out = Vec::new();
+    out.extend_from_slice(format!("{:<80}", "Version 9.5 JT").as_bytes());
+    out.push(0); // little-endian
+    out.extend_from_slice(&0_u32.to_le_bytes()); // reserved
+    out.extend_from_slice(&105_u32.to_le_bytes()); // toc_offset
+    out.extend_from_slice(&lsg_id);
+    // TOC (1 entry = 4 + 28 = 32 bytes; segment starts at 137)
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&lsg_id);
+    out.extend_from_slice(&137_u32.to_le_bytes());
+    out.extend_from_slice(&seg_len.to_le_bytes());
+    out.extend_from_slice(&[0, 0, 0, 1]);
+    // Segment 0
+    out.extend_from_slice(&lsg_id);
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&seg_len.to_le_bytes());
+    out.extend_from_slice(&seg_payload);
+    Ok(out)
 }
 
 #[cfg(test)]

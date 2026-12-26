@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge operand history candidates, transitions, and active edge operands.
 
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::face_boundaries::{
@@ -37,7 +37,7 @@ pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
-    histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<
     Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
@@ -403,7 +403,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<
     (
@@ -413,13 +413,13 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     cadmpeg_core::CodecError,
 > {
     let Some((plan, jobs)) =
-        prepare_edge_operand_history(operands, scopes, recipes, histories.get(), scope_histories)?
+        prepare_edge_operand_history(operands, scopes, recipes, histories, scope_histories)?
     else {
         return Ok((Vec::new(), Vec::new()));
     };
     let independent = plan.independent;
     let results = visit_histories_with_topology(
-        histories.reborrow(),
+        histories,
         jobs,
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
@@ -461,7 +461,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             );
         },
     );
-    plan.finish(results, operands, scopes, histories.get(), scope_histories)
+    plan.finish(results, operands, scopes, histories, scope_histories)
 }
 
 pub(super) fn keep_first_error(
