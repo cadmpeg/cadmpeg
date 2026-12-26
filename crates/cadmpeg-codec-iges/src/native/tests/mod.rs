@@ -14,10 +14,10 @@ use crate::IgesCodec;
 
 #[test]
 fn native_macro_instance_keeps_parameter_wire_fields() {
-    let tokens = [crate::parameter::Token {
-        value: crate::parameter::TokenValue::String(b"abc".to_vec().into()),
-        span: 0..3,
-    }];
+    let tokens = [crate::parameter::Token::from_test(
+        crate::parameter::TokenValue::string(b"abc".to_vec()),
+        0..3,
+    )];
     let instance = super::NativeMacroInstance {
         id: "iges:native:macro-instance#D3".into(),
         source_entity: "iges:entity:directory#3".into(),
@@ -124,10 +124,10 @@ fn native_parameter_record_keeps_bytes_comment_and_line_wire_fields_without_toke
         1..2,
         b"abc".to_vec(),
         1,
-        vec![crate::parameter::Token {
-            value: crate::parameter::TokenValue::String(b"d".to_vec().into()),
-            span: 0..1,
-        }],
+        vec![crate::parameter::Token::from_test(
+            crate::parameter::TokenValue::string(b"d".to_vec()),
+            0..1,
+        )],
         b"e".to_vec(),
     );
     let wire = native_entity_wire(

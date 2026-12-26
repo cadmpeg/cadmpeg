@@ -3,6 +3,7 @@
 //! parameter plane and in model space.
 
 use crate::{fast_map, FastMap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
@@ -98,14 +99,42 @@ pub(crate) struct Piece<'ir> {
     held: [Option<(f64, f64)>; 2],
     knot_crossings: [OnceLock<Vec<f64>>; 2],
     sample_cache: Mutex<FastMap<u64, Sample>>,
+    sample_count: AtomicUsize,
+    nurbs_span_hint: AtomicU64,
     pcurve_power: Mutex<Option<PcurveSpanPower>>,
 }
 
 // resource-cap: MAX_KEPT_SAMPLES = N
 const MAX_KEPT_SAMPLES: usize = 512;
 
+#[inline]
+fn pack_span_hint(hint: Option<(usize, usize)>) -> u64 {
+    let Some((u, v)) = hint else {
+        return 0;
+    };
+    let (Some(u), Some(v)) = (
+        u.checked_add(1).and_then(|n| u32::try_from(n).ok()),
+        v.checked_add(1).and_then(|n| u32::try_from(n).ok()),
+    ) else {
+        return 0;
+    };
+    u64::from(u) | (u64::from(v) << 32)
+}
+
+#[inline]
+fn unpack_span_hint(packed: u64) -> Option<(usize, usize)> {
+    if packed == 0 {
+        return None;
+    }
+    let u = usize::try_from((packed & 0xffff_ffff).checked_sub(1)?).ok()?;
+    let v = usize::try_from((packed >> 32).checked_sub(1)?).ok()?;
+    Some((u, v))
+}
+
 impl Clone for Piece<'_> {
     fn clone(&self) -> Self {
+        let samples = self.samples().clone();
+        let count = samples.len();
         Self {
             coedge: self.coedge,
             source: self.source.clone(),
@@ -119,7 +148,9 @@ impl Clone for Piece<'_> {
             alpha: self.alpha,
             held: self.held,
             knot_crossings: self.knot_crossings.clone(),
-            sample_cache: Mutex::new(self.samples().clone()),
+            sample_cache: Mutex::new(samples),
+            sample_count: AtomicUsize::new(count),
+            nurbs_span_hint: AtomicU64::new(self.nurbs_span_hint.load(Ordering::Relaxed)),
             pcurve_power: Mutex::new(
                 *self
                     .pcurve_power
@@ -185,6 +216,8 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            sample_count: AtomicUsize::new(0),
+            nurbs_span_hint: AtomicU64::new(0),
             pcurve_power: Mutex::new(None),
         }
     }
@@ -212,6 +245,8 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            sample_count: AtomicUsize::new(0),
+            nurbs_span_hint: AtomicU64::new(0),
             pcurve_power: Mutex::new(None),
         }
     }
@@ -377,6 +412,8 @@ impl<'ir> Piece<'ir> {
             held,
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            sample_count: AtomicUsize::new(0),
+            nurbs_span_hint: AtomicU64::new(0),
             pcurve_power: Mutex::new(None),
         })))
     }
@@ -458,15 +495,21 @@ impl<'ir> Piece<'ir> {
         point: Point3,
     ) -> Measure<([f64; 2], Option<Partials>)> {
         let seed = domain_seed(chart, self.periods, reference);
-        chart
-            .invert_with_partials(eval, point, Some(seed), self.alpha)?
+        let mut span_hint = unpack_span_hint(self.nurbs_span_hint.load(Ordering::Relaxed));
+        let found = chart
+            .invert_with_partials_hinted(eval, point, Some(seed), self.alpha, &mut span_hint)?
             .ok_or_else(|| {
                 MeasureFailure::unavailable(
                     UnavailableReason::BoundaryInversionFailed,
                     None,
                     "a boundary point does not invert onto the surface",
                 )
-            })
+            })?;
+        if let Some(hint) = span_hint {
+            self.nurbs_span_hint
+                .store(pack_span_hint(Some(hint)), Ordering::Relaxed);
+        }
+        Ok(found)
     }
 
     /// The magnitude of the Gauss–Newton step, per parameter, that remains
@@ -560,7 +603,11 @@ impl<'ir> Piece<'ir> {
                 })
             }
             Source::Curve(curve) => {
-                let cached = self.samples().get(&t.to_bits()).copied();
+                let cached = if self.sample_count.load(Ordering::Relaxed) == 0 {
+                    None
+                } else {
+                    self.samples().get(&t.to_bits()).copied()
+                };
                 let unshifted = match cached {
                     Some(cached) => cached,
                     None => {
@@ -581,14 +628,20 @@ impl<'ir> Piece<'ir> {
     }
 
     pub(crate) fn keep_sample(&self, t: f64, sample: Sample) {
+        if self.sample_count.load(Ordering::Relaxed) >= MAX_KEPT_SAMPLES {
+            return;
+        }
         let mut samples = self.samples();
         if samples.len() < MAX_KEPT_SAMPLES {
             samples.insert(t.to_bits(), sample);
+            self.sample_count.store(samples.len(), Ordering::Relaxed);
         }
     }
 
     pub(crate) fn keeps_sample(&self, t: f64) -> bool {
-        matches!(self.source, Source::Curve(_)) && self.samples().contains_key(&t.to_bits())
+        matches!(self.source, Source::Curve(_))
+            && self.sample_count.load(Ordering::Relaxed) > 0
+            && self.samples().contains_key(&t.to_bits())
     }
 
     pub(crate) fn sample_ahead(
@@ -668,9 +721,13 @@ impl<'ir> Piece<'ir> {
                         "the surface partials are singular at a boundary point",
                     )
                 })?;
-                let rem = solver
-                    .solve(residual)
-                    .map_or([f64::INFINITY; 2], |(ru, rv)| [ru.get(), rv.get()]);
+                let rem = if residual.x == 0.0 && residual.y == 0.0 && residual.z == 0.0 {
+                    [0.0, 0.0]
+                } else {
+                    solver
+                        .solve(residual)
+                        .map_or([f64::INFINITY; 2], |(ru, rv)| [ru.get(), rv.get()])
+                };
                 ([du.get(), dv.get()], rem)
             }
         };
