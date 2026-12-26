@@ -1330,6 +1330,12 @@ pub(super) fn decode(
                 .get(&basis_step)
                 .copied()
                 .unwrap_or(0.0);
+            let master_representation = master_representation.unwrap_or_else(|| {
+                losses.push(StepLossCode::TrimSelectorAssumed.note(format!(
+                    "TRIMMED_CURVE #{id} states no master_representation; it is read as .UNSPECIFIED."
+                )));
+                TrimMasterRepresentation::Unspecified
+            });
             let (start, end) = {
                 let mut trim_context = TrimParameterContext {
                     points: &points,
@@ -3258,14 +3264,18 @@ struct TrimParameterContext<'a> {
     ctx: &'a DecodeContext<'a>,
 }
 
-fn trimmed_curve_attributes(parameters: &[Value]) -> Option<(u64, bool, TrimMasterRepresentation)> {
+/// The basis, the sense and the master representation, which is `None` where
+/// the attribute holds no value of its type.
+fn trimmed_curve_attributes(
+    parameters: &[Value],
+) -> Option<(u64, bool, Option<TrimMasterRepresentation>)> {
     let basis = parameters.get(1).and_then(Value::reference)?;
     let sense = parameters.get(4).and_then(Value::logical)?;
-    let master_representation = match parameters.get(5).and_then(Value::enumeration)? {
-        "PARAMETER" => TrimMasterRepresentation::Parameter,
-        "CARTESIAN" => TrimMasterRepresentation::Cartesian,
-        "UNSPECIFIED" => TrimMasterRepresentation::Unspecified,
-        _ => return None,
+    let master_representation = match parameters.get(5).and_then(Value::enumeration) {
+        Some("PARAMETER") => Some(TrimMasterRepresentation::Parameter),
+        Some("CARTESIAN") => Some(TrimMasterRepresentation::Cartesian),
+        Some("UNSPECIFIED") => Some(TrimMasterRepresentation::Unspecified),
+        _ => None,
     };
     Some((basis, sense, master_representation))
 }
@@ -4354,55 +4364,48 @@ fn trim_cartesian_parameter(
     curve_parameter_at_point(context.ctx, geometry, point.get(), context.tolerance)
 }
 
+/// The parameter of a trim select. `master_representation` chooses only
+/// between two forms that are both stated, and a preferred form that gives no
+/// parameter leaves the choice to the other.
 fn select_trim_parameter(
     parameter: Option<&Value>,
     cartesian: Option<&Value>,
     context: &mut TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    match context.master_representation {
-        TrimMasterRepresentation::Parameter => {
-            if let Some(value) = parameter {
-                trim_parameter_value(value, context)
-            } else {
-                if cartesian.is_some() {
-                    context.losses.push(StepLossCode::DecodeWarning.note(format!(
-                            "TRIMMED_CURVE #{} fell back to a Cartesian trim selector because master_representation is .PARAMETER.",
-                            context.record_id
-                        )));
-                }
-                match cartesian {
-                    Some(value) => trim_cartesian_parameter(value, context),
-                    None => Ok(None),
-                }
-            }
-        }
-        TrimMasterRepresentation::Cartesian => {
-            if let Some(value) = cartesian {
-                trim_cartesian_parameter(value, context)
-            } else {
-                if parameter.is_some() {
-                    context.losses.push(StepLossCode::DecodeWarning.note(format!(
-                            "TRIMMED_CURVE #{} fell back to a parameter trim selector because master_representation is .CARTESIAN.",
-                            context.record_id
-                        )));
-                }
-                match parameter {
-                    Some(value) => trim_parameter_value(value, context),
-                    None => Ok(None),
-                }
-            }
-        }
-        TrimMasterRepresentation::Unspecified => {
-            if let Some(value) = parameter {
-                trim_parameter_value(value, context)
-            } else {
-                match cartesian {
-                    Some(value) => trim_cartesian_parameter(value, context),
-                    None => Ok(None),
-                }
-            }
-        }
+    let master = context.master_representation;
+    let point_first = matches!(master, TrimMasterRepresentation::Cartesian);
+    let read = |point: bool, context: &TrimParameterContext<'_>| match (point, parameter, cartesian)
+    {
+        (true, _, Some(value)) => trim_cartesian_parameter(value, context),
+        (false, Some(value), _) => trim_parameter_value(value, context),
+        _ => Ok(None),
+    };
+    if let Some(preferred) = read(point_first, context)? {
+        return Ok(Some(preferred));
     }
+    let other = read(!point_first, context)?;
+    let id = context.record_id;
+    let (preferred, preference, used) = if point_first {
+        (cartesian, "CARTESIAN", "parameter")
+    } else {
+        (parameter, "PARAMETER", "Cartesian")
+    };
+    if preferred.is_some() {
+        if other.is_some() {
+            context
+                .losses
+                .push(StepLossCode::TrimSelectorAssumed.note(format!(
+                    "TRIMMED_CURVE #{id} has a {preference} trim selector that gives no parameter of its basis curve; the {used} trim selector is used"
+                )));
+        }
+    } else if !matches!(master, TrimMasterRepresentation::Unspecified)
+        && parameter.or(cartesian).is_some()
+    {
+        context.losses.push(StepLossCode::DecodeWarning.note(format!(
+            "TRIMMED_CURVE #{id} fell back to a {used} trim selector because master_representation is .{preference}."
+        )));
+    }
+    Ok(other)
 }
 
 fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
@@ -5172,16 +5175,15 @@ fn decode_pcurve_geometry(
                     } else {
                         1.0
                     };
-                    let start =
-                        geometry_or_none!(named_parameter(record, "TRIMMED_CURVE", 2)
-                            .and_then(pcurve_trim_parameter))
-                        .get()
-                            * scale;
-                    let end =
-                        geometry_or_none!(named_parameter(record, "TRIMMED_CURVE", 3)
-                            .and_then(pcurve_trim_parameter))
-                        .get()
-                            * scale;
+                    let (start, first) =
+                        geometry_or_none!(pcurve_trim(record, 2, &basis, points, scale, ctx)?);
+                    let (end, second) =
+                        geometry_or_none!(pcurve_trim(record, 3, &basis, points, scale, ctx)?);
+                    for code in BTreeSet::from([first, second]).into_iter().flatten() {
+                        losses.push(code.note(format!(
+                            "TRIMMED_CURVE #{id} of a parameter space has a trim that its master_representation does not state as preferred"
+                        )));
+                    }
                     for record in basis_records {
                         records.insert(record);
                     }
@@ -5236,6 +5238,53 @@ fn decode_pcurve_geometry(
     result
 }
 
+/// The parameter of the trim at `index` of a planar `TRIMMED_CURVE`, and the
+/// loss where it is not the form that `master_representation` prefers.
+fn pcurve_trim(
+    record: &RawRecord,
+    index: usize,
+    basis: &PcurveGeometry,
+    points: &BTreeMap<u64, Point2>,
+    scale: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<(f64, Option<StepLossCode>)>, CodecError> {
+    let Some(value) = named_parameter(record, "TRIMMED_CURVE", index) else {
+        return Ok(None);
+    };
+    let raw_parameter = pcurve_trim_parameter(value);
+    let parameter = raw_parameter
+        .map(|parameter| parameter.get() * scale)
+        .filter(|parameter| parameter.is_finite());
+    let point = match value {
+        Value::List(values) => values.iter().find_map(Value::reference),
+        value => value.reference(),
+    };
+    let at_point = || match point.and_then(|point| points.get(&point)) {
+        Some(point) => pcurve_parameter_at_point(ctx, basis, *point),
+        None => Ok(None),
+    };
+    let master = named_parameter(record, "TRIMMED_CURVE", 5).and_then(Value::enumeration);
+    let cartesian = master == Some("CARTESIAN");
+    let preferred = if cartesian { at_point()? } else { parameter };
+    let absent = !matches!(master, Some("PARAMETER" | "CARTESIAN" | "UNSPECIFIED"));
+    let assumed = absent.then_some(StepLossCode::TrimSelectorAssumed);
+    if let Some(preferred) = preferred {
+        return Ok(Some((preferred, assumed)));
+    }
+    let other = if cartesian { parameter } else { at_point()? };
+    let stated = if cartesian {
+        point.is_some()
+    } else {
+        raw_parameter.is_some()
+    };
+    let loss = match master {
+        _ if stated => Some(StepLossCode::TrimSelectorAssumed),
+        Some("PARAMETER" | "CARTESIAN") => Some(StepLossCode::DecodeWarning),
+        _ => assumed,
+    };
+    Ok(other.map(|other| (other, loss)))
+}
+
 fn pcurve_trim_parameter(value: &Value) -> Option<FiniteReal> {
     fn bare_number(value: &Value) -> Option<f64> {
         match value {
@@ -5263,6 +5312,53 @@ fn pcurve_trim_parameter(value: &Value) -> Option<FiniteReal> {
         _ => None,
     }
     .and_then(FiniteReal::new)
+}
+
+/// The parameter of `point` on a line, a circle or an ellipse, in radians on
+/// the last two.
+fn pcurve_parameter_at_point(
+    ctx: &DecodeContext<'_>,
+    basis: &PcurveGeometry,
+    point: Point2,
+) -> Result<Option<f64>, CodecError> {
+    let along = |origin: Point2, axis: &Point2| {
+        (point.u - origin.u) * axis.u + (point.v - origin.v) * axis.v
+    };
+    let parameter = match basis {
+        PcurveGeometry::Line(line) => {
+            let direction = line.direction().as_raw();
+            let squared = direction.u * direction.u + direction.v * direction.v;
+            along(line.origin().get(), direction) / squared
+        }
+        PcurveGeometry::Circle(circle) => {
+            let center = circle.center().get();
+            along(center, &circle.y_axis().get()).atan2(along(center, &circle.x_axis().get()))
+        }
+        PcurveGeometry::Ellipse(ellipse) => {
+            let center = ellipse.center().get();
+            let major = along(center, &ellipse.x_axis().get()) / ellipse.major_radius().get();
+            let minor = along(center, &ellipse.y_axis().get()) / ellipse.minor_radius().get();
+            minor.atan2(major)
+        }
+        _ => return Ok(None),
+    };
+    if !parameter.is_finite() {
+        return Ok(None);
+    }
+    let evaluated = match cadmpeg_ir::eval::decode::pcurve_uv(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+        basis,
+        parameter,
+    ) {
+        Ok(point) => point.get(),
+        Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        Err(_) => return Ok(None),
+    };
+    let error = (evaluated.u - point.u).hypot(evaluated.v - point.v);
+    let scale = point.u.abs().max(point.v.abs()).max(1.0);
+    Ok((error <= EPS_GEOMETRY_READ_GEOMETRY * scale).then_some(parameter))
 }
 
 fn trimmed_pcurve_parameterization(

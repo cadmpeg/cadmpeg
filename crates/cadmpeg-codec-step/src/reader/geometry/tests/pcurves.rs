@@ -1200,3 +1200,87 @@ fn a_trim_of_a_trim_reads_its_selects_from_the_first_select_of_its_basis() {
         assert_valid(decoded.ir());
     }
 }
+
+/// The parameter range of the pcurve on the first edge, a line of 10 mm for
+/// each unit of its parameter, under the trims and the master `trims`.
+fn trimmed_first_pcurve(trims: &str) -> (DecodeResult, [f64; 2]) {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            &format!(
+                "#54=TRIMMED_CURVE('',#71,{trims});
+#71=LINE('',#51,#53);
+#72=CARTESIAN_POINT('',(10.,0.));
+#73=CARTESIAN_POINT('',(10.,3.));"
+            ),
+        );
+    let decoded = decode_source(source);
+    let pcurves = &decoded.ir().geometry.pcurves;
+    let pcurve = pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("trimmed pcurve");
+    let PcurveGeometry::Trimmed(trimmed) = &pcurve.geometry else {
+        panic!("{:?}", pcurve.geometry)
+    };
+    let range = trimmed.parameter_range().endpoints();
+    assert_valid(decoded.ir());
+    (decoded, range)
+}
+
+/// A point at 10 mm is the parameter 10 / 10 of the line.
+#[test]
+fn a_planar_trim_takes_the_form_that_its_master_prefers_or_reports_the_other() {
+    let warning = StepLossCode::DecodeWarning;
+    let assumed = StepLossCode::TrimSelectorAssumed;
+    for (trims, end, code) in [
+        ("(#51),(#72),.T.,.CARTESIAN.", 1.0, None),
+        ("(#51),(#72),.T.,.UNSPECIFIED.", 1.0, None),
+        ("(#51),(#72),.T.,.PARAMETER.", 1.0, Some(warning)),
+        ("(#51),(#72),.T.,$", 1.0, Some(assumed)),
+        (
+            "(#51,PARAMETER_VALUE(0.)),(#72,PARAMETER_VALUE(2.)),.T.,.CARTESIAN.",
+            1.0,
+            None,
+        ),
+        (
+            "(#51,PARAMETER_VALUE(0.)),(#52,PARAMETER_VALUE(1.)),.T.,.CARTESIAN.",
+            1.0,
+            Some(assumed),
+        ),
+        (
+            "(#51,PARAMETER_VALUE(0.)),(#73,PARAMETER_VALUE(1.)),.T.,.CARTESIAN.",
+            1.0,
+            Some(assumed),
+        ),
+        (
+            "(#51,PARAMETER_VALUE(0.)),(#72,PARAMETER_VALUE(2.)),.T.,.PARAMETER.",
+            2.0,
+            None,
+        ),
+    ] {
+        let (decoded, range) = trimmed_first_pcurve(trims);
+        assert!(range[0].abs() < EPS_PCURVE_PARAMETERS, "{trims}");
+        assert!((range[1] - end).abs() < EPS_PCURVE_PARAMETERS, "{trims}");
+        for expected in [warning, assumed] {
+            let reported = has_loss(&decoded.report().losses, expected.kind(), &[]);
+            assert_eq!(reported, code == Some(expected), "{trims}");
+        }
+    }
+}
+
+#[test]
+fn cartesian_trims_of_a_planar_circle_use_radians_in_a_degree_context() {
+    let decoded = half_circle_sheet_in_degrees(
+        "#54=TRIMMED_CURVE('',#75,(#51),(#76),.T.,.CARTESIAN.);
+#75=CIRCLE('',#72,5.);
+#76=CARTESIAN_POINT('',(10.,0.));",
+    );
+    assert_kept_trim(
+        &decoded,
+        [std::f64::consts::PI, std::f64::consts::TAU],
+        true,
+    );
+    assert_valid(decoded.ir());
+}

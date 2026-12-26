@@ -87,6 +87,9 @@ pub(crate) enum StepLossCode {
     SurfaceSideInvalid,
     SurfaceTransparencyConflict,
     SurfaceTransparencyMisplaced,
+    /// A transparency is outside `0.0..=1.0`. A sole value is read as the
+    /// nearer end of that range; beside a value inside it, it is not read.
+    SurfaceTransparencyOutOfRange,
     DrawingFactUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
@@ -257,6 +260,9 @@ pub(crate) enum StepLossCode {
     CsgDesignUnscoped,
     TorusSheetUnresolved,
     TorusSheetAssumed,
+    /// A trim of a `TRIMMED_CURVE` is read from the selector that the source
+    /// does not prefer, or without a stated preference.
+    TrimSelectorAssumed,
     CalloutTextApart,
     PmiNoteUnread,
     PmiDimensionTextUnread,
@@ -359,6 +365,7 @@ impl StepLossCode {
             Self::SurfaceSideInvalid => "presentation.surface-side-invalid",
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
+            Self::SurfaceTransparencyOutOfRange => "presentation.surface-transparency-out-of-range",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
@@ -521,6 +528,7 @@ impl StepLossCode {
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
+            Self::TrimSelectorAssumed => "geometry.trim-selector-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiNoteUnread => "pmi.note-unread",
             Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
@@ -650,6 +658,7 @@ impl StepLossCode {
             | Self::SurfaceSideInvalid
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
+            | Self::SurfaceTransparencyOutOfRange
             | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
@@ -775,7 +784,8 @@ impl StepLossCode {
             | Self::OccurrencePlacementInferred
             | Self::TorusSheetUnresolved
             | Self::RevolvedSphereUnresolved
-            | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::TorusSheetAssumed
+            | Self::TrimSelectorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
             | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -961,6 +971,7 @@ mod tests {
                 "presentation.surface-side-invalid",
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
+                "presentation.surface-transparency-out-of-range",
                 "drawing.fact-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
@@ -1111,6 +1122,7 @@ mod tests {
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
+                "geometry.trim-selector-assumed",
                 "pmi.callout-text-apart",
                 "pmi.note-unread",
                 "pmi.dimension-text-unread",
