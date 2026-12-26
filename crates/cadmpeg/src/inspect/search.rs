@@ -206,19 +206,6 @@ fn long_enough(run: &str, min_len: usize) -> bool {
     run.chars().count() >= min_len
 }
 
-pub(super) fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ascii_pattern, extract_strings, find_all, parse_pattern, StringScan};

@@ -26,7 +26,8 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
         args.file != args.output && args.file != args.report && args.output != args.report,
         "input, output and report must be separate files"
     );
-    let source = std::fs::read(&args.file)?;
+    let limits = DecodeOptions::default().policy.limits;
+    let source = crate::application::artifact_store::read_bounded(&args.file, limits)?;
     let (output, report) = cadmpeg_codec_sldprt::scrub::scrub(&source)?;
     let before = SldprtCodec.decode(&mut Cursor::new(&source), &DecodeOptions::default())?;
     let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;

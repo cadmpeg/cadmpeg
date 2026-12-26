@@ -1015,3 +1015,39 @@ fn cmp_json_refuses_over_the_input_limit_and_names_the_file() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("input.bin"), "{stderr}");
 }
+
+#[test]
+fn find_strings_and_extract_refuse_over_the_input_limit() {
+    let dir = tempdir().unwrap();
+    let input = write(dir.path(), "input.bin", b"12345");
+    let file = input.to_str().unwrap();
+    let extracted = dir.path().join("member.bin");
+    for args in [
+        &["find", file, "123", "--encoding", "ascii"][..],
+        &["strings", file],
+        &["extract", file, "member", "-o", extracted.to_str().unwrap()],
+    ] {
+        let output = cadmpeg()
+            .arg("inspect")
+            .args(args)
+            .args(["--max-input-bytes", "4"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("complete input"), "{args:?}: {stderr}");
+        assert!(stderr.contains("input.bin"), "{args:?}: {stderr}");
+    }
+    assert!(!extracted.exists());
+    let output = cadmpeg()
+        .args(["inspect", "find", file, "123", "--encoding", "ascii"])
+        .args(["--json", "--max-input-bytes", "4"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["subcommand"], "find");
+    assert_eq!(value["refusal"]["code"], "resource_limit");
+    assert_eq!(value["refusal"]["resource"]["limit"], 4);
+}

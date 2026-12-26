@@ -25,12 +25,13 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::application::artifact_store::{OptionalFileDestination, ReportFile};
+use crate::application::artifact_store::{read_bounded, OptionalFileDestination, ReportFile};
+use crate::query::escape_with;
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use clap::{Args, Subcommand, ValueEnum};
 
-use crate::LimitProfile;
+use crate::LimitArgs;
 use numeric::{parse_offset, Endian, ScalarType};
 
 const DEFAULT_HEX_LEN: u64 = 256;
@@ -51,12 +52,8 @@ pub(crate) struct SummaryArgs {
     pub(crate) json: bool,
     #[command(flatten)]
     pub(crate) report: ReportFile,
-    /// Resource-limit profile applied during inspection.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    pub(crate) limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    pub(crate) max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    pub(crate) limits: LimitArgs,
     /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
@@ -314,6 +311,8 @@ pub(crate) struct FindArgs {
     /// Write the JSON command report to standard output.
     #[arg(long, conflicts_with = "context")]
     json: bool,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
 #[derive(Debug)]
@@ -422,6 +421,8 @@ pub(crate) struct StringsArgs {
     #[arg(long, value_enum, default_value_t = search::StringScan::Ascii)]
     encoding: search::StringScan,
     #[command(flatten)]
+    limits: LimitArgs,
+    #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
@@ -451,12 +452,8 @@ pub(crate) struct ContainerArgs {
     /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading the central directory.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
 /// Arguments for `cadmpeg inspect extract`.
@@ -469,9 +466,8 @@ pub(crate) struct ExtractArgs {
     /// Extracted-byte destination.
     #[command(flatten)]
     output: OptionalFileDestination,
-    /// Resource-limit profile applied while reading the archive.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
+    #[command(flatten)]
+    limits: LimitArgs,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
@@ -498,12 +494,8 @@ pub(crate) struct CmpArgs {
     /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading both files.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    limits: LimitArgs,
 }
 
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
@@ -590,8 +582,8 @@ fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     Ok(buffer)
 }
 
-fn read_whole(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).with_context(|| format!("reading {}", path.display()))
+fn read_whole(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
+    read_bounded(path, limits).with_context(|| format!("reading {}", path.display()))
 }
 
 fn hex(args: &HexArgs) -> Result<()> {
@@ -654,7 +646,7 @@ fn find(args: &FindArgs) -> Result<()> {
         FindEncoding::Utf16le => (search::utf16le_pattern(text), format!("utf16le {text:?}")),
     };
     let pattern = pattern.map_err(|message| anyhow::anyhow!(message))?;
-    let bytes = read_whole(file)?;
+    let bytes = read_whole(file, args.limits.resource_limits())?;
     let probe = args.max.and_then(|max| max.checked_add(1));
     let mut hits = search::find_all(&bytes, &pattern, probe);
     let truncated = args.max.is_some_and(|max| hits.len() > max.get());
@@ -711,13 +703,13 @@ fn find(args: &FindArgs) -> Result<()> {
 }
 
 fn strings(args: &StringsArgs) -> Result<()> {
-    let bytes = read_whole(args.file.path())?;
+    let bytes = read_whole(args.file.path(), args.limits.resource_limits())?;
     for found in search::extract_strings(&bytes, args.min, args.encoding) {
         println!(
             "0x{:08x}  {:<8}  \"{}\"",
             found.offset,
             found.encoding.label(),
-            search::escape(&found.text)
+            escape_with(&found.text, &[('"', "\\\""), ('\\', "\\\\"), ('\t', "\\t")])
         );
     }
     Ok(())
@@ -769,15 +761,8 @@ fn structure(args: &StructArgs) -> Result<()> {
 
 fn container_list(args: &ContainerArgs) -> Result<()> {
     let file_path = args.file.path();
-    let limits = args.limits.limits(args.max_input_bytes);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let mut file =
-        File::open(file_path).with_context(|| format!("reading {}", file_path.display()))?;
-    let mut bytes = Vec::new();
-    ctx.complete_input(&mut file, &mut bytes)?;
-    ctx.finish_session()?;
+    let limits = args.limits.resource_limits();
+    let bytes = read_whole(file_path, limits)?;
     let listing = container::list(&bytes, limits).with_context(|| {
         format!(
             "cannot list {} as a ZIP or CFB container; `cadmpeg inspect {}` reads \
@@ -802,8 +787,9 @@ fn container_list(args: &ContainerArgs) -> Result<()> {
 }
 
 fn extract_entry(args: &ExtractArgs) -> Result<()> {
-    let bytes = read_whole(&args.file)?;
-    let payload = container::extract(&bytes, args.limits.limits(None), &args.member)
+    let limits = args.limits.resource_limits();
+    let bytes = read_whole(&args.file, limits)?;
+    let payload = container::extract(&bytes, limits, &args.member)
         .with_context(|| format!("extracting from {}", args.file.display()))?;
     match &args.output.0 {
         None => write_payload_to_stdout(&payload),
@@ -819,22 +805,10 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
-fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut bytes = Vec::new();
-    ctx.complete_input(&mut file, &mut bytes)
-        .and_then(|()| ctx.finish_session())
-        .with_context(|| format!("reading {}", path.display()))?;
-    Ok(bytes)
-}
-
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
-    let limits = args.limits.limits(args.max_input_bytes);
-    let a_bytes = read_bounded(&args.a, limits)?;
-    let b_bytes = read_bounded(&args.b, limits)?;
+    let limits = args.limits.resource_limits();
+    let a_bytes = read_whole(&args.a, limits)?;
+    let b_bytes = read_whole(&args.b, limits)?;
     let a = cmp::Input {
         path: &args.a,
         bytes: &a_bytes,

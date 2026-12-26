@@ -2,11 +2,11 @@
 //! Container member listing (ZIP or CFB) and exact member extraction.
 
 use anyhow::{Context, Result};
-use cadmpeg_container::compound::{CompoundAllocation, CompoundEntry, CompoundSnapshot};
+use cadmpeg_container::compound::{
+    CompoundAllocation, CompoundEntry, CompoundSnapshot, CompoundStreamEntry,
+};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
-
-const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContainerKind {
@@ -24,7 +24,7 @@ impl ContainerKind {
 }
 
 pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
-    if bytes.starts_with(&CFB_MAGIC) {
+    if bytes.starts_with(&cadmpeg_container::compound::MAGIC) {
         ContainerKind::Cfb
     } else {
         ContainerKind::Zip
@@ -46,6 +46,71 @@ pub(in crate::inspect) enum Listing {
     Cfb(Vec<CompoundEntry>),
 }
 
+/// One opened container.
+pub(super) enum Container<'a> {
+    Cfb(CompoundSnapshot<'a>),
+    Zip(ArchiveSnapshot<'a>),
+}
+
+/// Reads the directory of the container that `root` holds.
+///
+/// # Errors
+///
+/// Returns an error when the ZIP central directory or the CFB directory does
+/// not parse.
+pub(super) fn open<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    kind: ContainerKind,
+) -> Result<Container<'a>> {
+    match kind {
+        ContainerKind::Cfb => CompoundSnapshot::new(ctx, root)
+            .map(Container::Cfb)
+            .context("reading the CFB directory"),
+        ContainerKind::Zip => ArchiveSnapshot::new(ctx, root)
+            .map(Container::Zip)
+            .context("reading the ZIP central directory"),
+    }
+}
+
+/// The payload of one CFB stream.
+pub(super) fn open_stream<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    stream: &CompoundStreamEntry,
+) -> Result<&'a [u8]> {
+    let view = snapshot
+        .open(ctx, stream)
+        .with_context(|| format!("opening stream {}", shell_quote(stream.path())))?;
+    Ok(view.window())
+}
+
+/// The payload of one ZIP entry.
+pub(super) fn open_entry<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &ArchiveSnapshot<'a>,
+    name: &str,
+) -> Result<&'a [u8]> {
+    let view = snapshot
+        .open(ctx, name)
+        .with_context(|| format!("opening entry {}", shell_quote(name)))?;
+    Ok(view.window())
+}
+
+/// Opens the container in `bytes` for as long as `read` runs.
+fn with_container<T>(
+    bytes: &[u8],
+    limits: ResourceLimits,
+    read: impl for<'a> FnOnce(&DecodeContext<'a>, Container<'a>) -> Result<T>,
+) -> Result<T> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy { limits };
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
+        .context("the file does not fit the resource-limit profile")?;
+    let container = open(&ctx, root, detect(bytes))?;
+    read(&ctx, container)
+}
+
 /// Lists ZIP entries or CFB directory members in `bytes`.
 ///
 /// # Errors
@@ -53,32 +118,18 @@ pub(in crate::inspect) enum Listing {
 /// Returns an error when the bytes exceed the resource-limit profile or the
 /// ZIP central directory or CFB directory does not parse.
 pub(super) fn list(bytes: &[u8], limits: ResourceLimits) -> Result<Listing> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .context("the file does not fit the resource-limit profile")?;
-    match detect(bytes) {
-        ContainerKind::Cfb => {
-            let snapshot =
-                CompoundSnapshot::new(&ctx, root).context("reading the CFB directory")?;
-            Ok(Listing::Cfb(snapshot.entries().to_vec()))
-        }
-        ContainerKind::Zip => {
-            let snapshot =
-                ArchiveSnapshot::new(&ctx, root).context("reading the ZIP central directory")?;
-            Ok(Listing::Zip {
+    with_container(bytes, limits, |_, container| {
+        Ok(match container {
+            Container::Cfb(snapshot) => Listing::Cfb(snapshot.entries().to_vec()),
+            Container::Zip(snapshot) => Listing::Zip {
                 entries: snapshot.entries().to_vec(),
                 recovered: snapshot.recovery_note(),
-            })
-        }
-    }
+            },
+        })
+    })
 }
 
 /// Extracts one ZIP entry or CFB stream.
-///
-/// The archive `ctx` and arena stay alive in this scope until the view's
-/// bytes are copied out; `list` drops them, which is why extraction cannot
-/// reuse it.
 ///
 /// # Errors
 ///
@@ -86,34 +137,23 @@ pub(super) fn list(bytes: &[u8], limits: ResourceLimits) -> Result<Listing> {
 /// limit profile, when no stream or entry has exactly `name`, or when opening
 /// the member fails structural, size, or integrity checks.
 pub(super) fn extract(bytes: &[u8], limits: ResourceLimits, name: &str) -> Result<Vec<u8>> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits };
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .context("the file does not fit the resource-limit profile")?;
-    match detect(bytes) {
-        ContainerKind::Cfb => {
-            let snapshot =
-                CompoundSnapshot::new(&ctx, root).context("reading the CFB directory")?;
-            let entry = snapshot.stream(name).ok_or_else(|| {
-                anyhow::anyhow!("{}", missing_compound_member_message(&snapshot, name))
-            })?;
-            let view = snapshot
-                .open(&ctx, entry)
-                .with_context(|| format!("opening stream {}", shell_quote(name)))?;
-            Ok(view.window().to_vec())
-        }
-        ContainerKind::Zip => {
-            let snapshot =
-                ArchiveSnapshot::new(&ctx, root).context("reading the ZIP central directory")?;
-            let entry = snapshot
-                .entry(name)
-                .ok_or_else(|| anyhow::anyhow!("{}", missing_member_message(&snapshot, name)))?;
-            let view = snapshot
-                .open(&ctx, &entry.name)
-                .with_context(|| format!("opening entry {}", shell_quote(name)))?;
-            Ok(view.window().to_vec())
-        }
-    }
+    with_container(bytes, limits, |ctx, container| {
+        let payload = match container {
+            Container::Cfb(snapshot) => {
+                let stream = snapshot.stream(name).ok_or_else(|| {
+                    anyhow::anyhow!("{}", missing_compound_member_message(&snapshot, name))
+                })?;
+                open_stream(ctx, &snapshot, stream)
+            }
+            Container::Zip(snapshot) => {
+                let entry = snapshot.entry(name).ok_or_else(|| {
+                    anyhow::anyhow!("{}", missing_member_message(&snapshot, name))
+                })?;
+                open_entry(ctx, &snapshot, &entry.name)
+            }
+        };
+        payload.map(<[u8]>::to_vec)
+    })
 }
 
 fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) -> String {

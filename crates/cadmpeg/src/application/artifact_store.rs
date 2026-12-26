@@ -212,18 +212,25 @@ pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
     }
 }
 
-pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
+/// Reads the whole file, and stops at the input ceiling of `limits`.
+pub(crate) fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>, CodecError> {
     let mut file = File::open(path)?;
     let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::default();
-    policy.limits.max_input_bytes = max_bytes;
+    let policy = DecodePolicy { limits };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut bytes = Vec::new();
     ctx.complete_input(&mut file, &mut bytes)?;
-    let text =
-        String::from_utf8(bytes).map_err(|_| CodecError::Malformed("input is not UTF-8".into()))?;
     ctx.finish_session()?;
-    Ok(text)
+    Ok(bytes)
+}
+
+pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
+    let limits = ResourceLimits {
+        max_input_bytes: max_bytes,
+        ..ResourceLimits::default()
+    };
+    String::from_utf8(read_bounded(path, limits)?)
+        .map_err(|_| CodecError::Malformed("input is not UTF-8".into()))
 }
 
 #[derive(Debug)]
