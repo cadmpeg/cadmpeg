@@ -32,7 +32,7 @@ fn trailing_hash_slot(id: &str) -> Option<i64> {
     while i > 0 {
         i -= 1;
         if bytes[i] == b'#' {
-            return crate::history::body_closures::parse_ascii_i64(&bytes[i + 1..]);
+            return cadmpeg_f3d_native::ids::parse_ascii_i64(&bytes[i + 1..]);
         }
     }
     None

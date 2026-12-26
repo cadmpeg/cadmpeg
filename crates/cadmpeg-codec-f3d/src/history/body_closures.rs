@@ -13,35 +13,6 @@ use cadmpeg_f3d_native::history_records::{
 use std::collections::BTreeSet;
 
 #[inline]
-pub(crate) fn parse_ascii_i64(bytes: &[u8]) -> Option<i64> {
-    let (neg, digits) = match bytes {
-        [b'-', rest @ ..] => (true, rest),
-        [b'+', rest @ ..] => (false, rest),
-        rest => (false, rest),
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let mut acc: i64 = 0;
-    if neg {
-        for &b in digits {
-            if !b.is_ascii_digit() {
-                return None;
-            }
-            acc = acc.checked_mul(10)?.checked_sub(i64::from(b - b'0'))?;
-        }
-    } else {
-        for &b in digits {
-            if !b.is_ascii_digit() {
-                return None;
-            }
-            acc = acc.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
-        }
-    }
-    Some(acc)
-}
-
-#[inline]
 pub(crate) fn stable_ref(id: &str) -> Option<i64> {
     let bytes = id.as_bytes();
     let mut i = bytes.len();
@@ -58,7 +29,7 @@ pub(crate) fn stable_ref(id: &str) -> Option<i64> {
     while end < tail.len() && tail[end] != b':' {
         end += 1;
     }
-    parse_ascii_i64(&tail[..end])
+    cadmpeg_f3d_native::ids::parse_ascii_i64(&tail[..end])
 }
 
 pub(crate) fn changed_topology_family_refs(
