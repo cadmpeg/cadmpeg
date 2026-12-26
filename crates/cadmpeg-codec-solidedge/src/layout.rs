@@ -753,6 +753,8 @@ pub(crate) mod hole_2d {
 ///
 /// Spec §7.2. Record length 1073 B.
 pub(crate) mod hole_thread {
+    /// Offset of `nominal_diameter` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const NOMINAL_DIAMETER: usize = 1045;
     /// Offset of `minor_diameter` (`f64`, little-endian). Spec §7.2.
     pub(crate) const MINOR_DIAMETER: usize = 1053;
     /// Offset of `major_diameter` (`f64`, little-endian). Spec §7.2.
@@ -2559,7 +2561,7 @@ pub(crate) mod helix_first_limit {
 
 /// Byte offsets for the `extent_slots` record.
 ///
-/// Spec §6.1. Record length 188 B.
+/// Spec §6.1. Record length 412 B.
 ///
 /// ```text
 /// Offsets are relative to the end of the function name.
@@ -2573,6 +2575,12 @@ pub(crate) mod extent_slots {
     pub(crate) const SIDE: usize = 128;
     /// Offset of `depth` (`u32`, little-endian). Spec §6.1.
     pub(crate) const DEPTH: usize = 184;
+    /// Offset of `second_kind` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const SECOND_KIND: usize = 352;
+    /// Offset of `second_side` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const SECOND_SIDE: usize = 380;
+    /// Offset of `second_depth` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const SECOND_DEPTH: usize = 408;
 }
 
 /// Byte offsets for the `revolve_slots` record.
@@ -2611,6 +2619,10 @@ pub(crate) mod hole_slots {
     pub(crate) const SIDE: usize = 236;
     /// Offset of `depth` (`u32`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 264;
+    /// Offset of `from_plane` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const FROM_PLANE: usize = 292;
+    /// Offset of `to_plane` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const TO_PLANE: usize = 320;
     /// Offset of `thread_depth` (`u32`, little-endian). Spec §7.2.
     pub(crate) const THREAD_DEPTH: usize = 460;
     /// Offset of `diameter` (`u32`, little-endian). Spec §7.2.
@@ -3543,4 +3555,20 @@ pub(crate) mod point_set {
     pub(crate) const LEN: usize = 412;
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
+}
+
+/// Byte offsets for the `hole_thread_names_prefix` record.
+///
+/// Spec §7.2. Record length 98 B.
+pub(crate) mod hole_thread_names_prefix {
+    /// Record length in bytes. Spec §7.2.
+    pub(crate) const LEN: usize = 98;
+}
+
+/// Byte offsets for the `hole_thread_drill_prefix` record.
+///
+/// Spec §7.2. Record length 64 B.
+pub(crate) mod hole_thread_drill_prefix {
+    /// Record length in bytes. Spec §7.2.
+    pub(crate) const LEN: usize = 64;
 }

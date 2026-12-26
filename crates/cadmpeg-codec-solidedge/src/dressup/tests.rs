@@ -63,6 +63,7 @@ fn props(kind: u32, diameter: f64) -> HoleProps {
         depth: 0.0,
         thread_depth: 0.0,
         thread: None,
+        tap_drill: None,
     }
 }
 
@@ -465,7 +466,8 @@ fn side_three_hole_states_both_sides_of_the_profile_plane() {
         assert!(near(Vector3::from(direction).z, -1.0));
         match &hole(&result).extent {
             Some(Limit::Amount(Dimension::Literal(depth))) if kind == 13.0 => {
-                assert!(near(depth.get(), 5.0));
+                assert!(near(depth.get(), 10.0));
+                assert!(near(hole_extents::placed(hole(&result))[0][2], 5.0));
             }
             Some(Limit::Next) if kind == 14.0 => {}
             Some(Limit::ThroughAll) if kind == 16.0 => {}
@@ -474,14 +476,18 @@ fn side_three_hole_states_both_sides_of_the_profile_plane() {
         assert_eq!(hole_side(&result), Some("both"));
         assert_eq!(
             result.ir().design.features[0].unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
+            if kind == 13.0 {
+                None
+            } else {
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            }
         );
         assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
             .unwrap()
             .is_ok());
         let codes = codes(&result);
         let charged = |code: &str| codes.iter().filter(|found| *found == code).count();
-        assert_eq!(charged("feature.hole-side-assumed"), 1);
+        assert_eq!(charged("feature.hole-side-assumed"), usize::from(kind != 13.0));
         assert_eq!(charged("feature.dressup-unread"), 0);
     }
 }
@@ -830,3 +836,5 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
         FeatureOperation::Unresolved { .. }
     ));
 }
+
+mod hole_extents;

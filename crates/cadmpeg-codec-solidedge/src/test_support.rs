@@ -1171,6 +1171,47 @@ fn extent_document_in_form(
     feature_with_streams(body, extra, &classes, streams)
 }
 
+pub(crate) fn two_extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    extents: [(Slot, Slot, Slot); 2],
+    count: usize,
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, run_profile(0));
+    let end = body.len() - 76;
+    let shift = 20 * (count - 1);
+    body.resize(end + shift + 412, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = run_profile(index) - 1;
+        let at = end + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, set + 100, &square()));
+    }
+    let mut classes = EXTENT_CLASSES.to_vec();
+    number_profile_classes(&mut extra, &mut classes);
+    let [first, second] = extents;
+    for (index, (after, value)) in [
+        (100, first.0),
+        (128, first.1),
+        (184, first.2),
+        (352, second.0),
+        (380, second.1),
+        (408, second.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        if let Some(object) = slot_object(id, value) {
+            let at = end + shift + after;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &classes)
+}
+
 pub(crate) fn multi_profile_extent_document(
     function: &str,
     count: usize,
@@ -1337,6 +1378,7 @@ pub(crate) struct HoleProps {
     /// The thread block at object offset 1053: minor and major diameter in
     /// millimetres and the designation. `None` leaves the object 80 bytes.
     pub(crate) thread: Option<(f64, f64, &'static str)>,
+    pub(crate) tap_drill: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1363,6 +1405,11 @@ pub(crate) enum Dress {
     },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    ModifiedProps(HoleProps, fn(&mut Vec<u8>)),
+    Plane {
+        point: [f64; 3],
+        normal: [f64; 3],
+    },
     /// The object that the bytes hold, from its 8-byte frame.
     Proxied(fn() -> Vec<u8>),
 }
@@ -1475,7 +1522,18 @@ fn slotted_document(
                 flags: 0,
                 body: bytes().split_off(8),
             }),
-            Dress::Props(props) => {
+            Dress::Plane { point, normal } => {
+                let mut bytes = vec![0; 61 - 8];
+                put_reals(&mut bytes, 13, point);
+                put_reals(&mut bytes, 37, normal);
+                Some(Object {
+                    id,
+                    form: 0,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Props(props) | Dress::ModifiedProps(props, _) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
                 put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
@@ -1494,6 +1552,22 @@ fn slotted_document(
                         let at = 1073 - 8 + index * 2;
                         bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
                     }
+                    if let Some((nominal, drill)) = props.tap_drill {
+                        put_reals(&mut bytes, 1045, &[nominal]);
+                        bytes.resize(bytes.len() + 98, 0);
+                        for name in ["ISO Metric", "Standard Thread", designation] {
+                            let units: Vec<u16> = name.encode_utf16().collect();
+                            bytes.extend_from_slice(
+                                &u32::try_from(units.len()).unwrap().to_le_bytes(),
+                            );
+                            bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+                        }
+                        bytes.resize(bytes.len() + 64, 0);
+                        bytes.extend_from_slice(&drill.to_le_bytes());
+                    }
+                }
+                if let Dress::ModifiedProps(_, modify) = dress {
+                    modify(&mut bytes);
                 }
                 Some(Object {
                     id,

@@ -132,11 +132,11 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1281. Side value 6
 
-**Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
+**Question.** How does the side value `6` differ from the side value `3`?
 
-**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. Holes can store value `3`, which the decoder reads as both sides with `feature.hole-side-assumed` (§7.2). A hole of finite depth with side `3` keeps its stored depth on the side against the profile normal.
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. A finite hole with a plain head and side `3` uses its depth on each side (§7.2).
 
-**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives. One hole of finite depth to both sides, with its profile plane inside the material, and a copy with only the depth changed.
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
 ### DR-1027. Tapped hole with counterbore
 
@@ -898,3 +898,20 @@ bytes, operand entries and trailing value block.
 **Known.** Section 8.1 states the `JMFastMirrorFunction` seed list at function-name end `+ 88` and the `JMFastPatternFunction` seed list at `+ 116` (header `0x80000010`, `u32` count, mark `0x80000000` or `0x10` when count is zero, entries at stride `20`). When count is `0` with mark `0x10`, the wrapper group slot still names an earlier feature, while the carrier stores no seed and the feature leaves no surviving faces; the decoder refuses the empty list with `feature.pattern-unread`. For multi-seed `JMFastMirrorFunction` and `JMFastPatternFunction` carriers, `SolidEdge/MNKR_ATTR_CID` names only the carrier object and `MONIKER/MONIKER_DATA_ATTRIB` carries only the body GUID index and creation-order face index, so faces emit `TopoName::Generated` and the document charges `face.pattern-copy-unstated` (§12.1).
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
+
+### DR-TODO. Second protrusion extent and headed hole side
+
+**Question.** Do protrusions use the second extent slots of cutouts, and what
+solid does a headed hole with side `3` remove?
+
+**Known.** A cutout stores a second extent kind, opposite side and finite
+depth at name-end +352, +380 and +408, with the profile shift of §6.1.
+A hole stores its side at name-end +236. The decoder reads a protrusion with
+these second-extent slots with `feature.second-extent-assumed`. It keeps the
+stored extent of a headed side-3 hole against the normal with
+`feature.hole-side-assumed`.
+
+**Need.** Save a protrusion with a finite depth on each side, then change only
+the second depth. Compare the three second-extent slots. Save a counterbore
+and a countersink with their profile plane inside material and each available
+side control. Compare the side slots and the removed material.

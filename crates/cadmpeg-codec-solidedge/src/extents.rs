@@ -67,7 +67,7 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
-const KIND_FROM_TO: f64 = 15.0;
+pub(crate) const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
@@ -624,6 +624,72 @@ fn between_planes(
     Ok((Span::between(start, stop), note))
 }
 
+fn second_limit(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    against: bool,
+) -> Result<Option<Limit<Length>>, String> {
+    let Some(kind) = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        extent_slots::SECOND_KIND,
+        "second extent kind",
+    )
+    .ok()
+    .filter(|kind| {
+        [
+            KIND_FINITE,
+            KIND_THROUGH_NEXT,
+            KIND_FROM_TO,
+            KIND_THROUGH_ALL,
+            KIND_KEY_POINT,
+        ]
+        .iter()
+        .any(|code| is(*kind, *code))
+    }) else {
+        return Ok(None);
+    };
+    let side = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        extent_slots::SECOND_SIDE,
+        "second side",
+    )?;
+    let opposite = if against { SIDE_ALONG } else { SIDE_AGAINST };
+    if !is(side, opposite) {
+        return Err(format!(
+            "the second side value {side} is not opposite to the first side"
+        ));
+    }
+    let limit = if is(kind, KIND_FINITE) {
+        let depth = measure_slot(
+            cluster,
+            types,
+            object,
+            end,
+            extent_slots::SECOND_DEPTH,
+            "second depth",
+        )?;
+        if depth <= 0.0 {
+            return Err(format!("the second depth {depth} is not positive"));
+        }
+        Limit::Amount(length(depth)?)
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Limit::Next
+    } else if is(kind, KIND_THROUGH_ALL) {
+        Limit::ThroughAll
+    } else {
+        return Err(format!("the second extent kind {kind} is not 13, 14 or 16"));
+    };
+    Ok(Some(limit))
+}
+
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
     geometry: &'a [Profile],
@@ -698,6 +764,7 @@ fn extrude(
     end: usize,
     selection: OrderedSelection,
     run: &ProfileRun<'_>,
+    read_second: bool,
 ) -> Result<ReadExtrude, String> {
     let ProfileRun {
         geometry: profile_geometry,
@@ -763,7 +830,7 @@ fn extrude(
     if !both && !against && !is(side, SIDE_ALONG) {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
     }
-    let span = if is(kind, KIND_FINITE) {
+    let mut span = if is(kind, KIND_FINITE) {
         finite_span(cluster, types, object, end, DEPTH_AFTER_NAME, both)?
     } else if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
@@ -788,10 +855,23 @@ fn extrude(
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
+    let second = if read_second && !both {
+        second_limit(cluster, types, object, end, against)?
+    } else {
+        None
+    };
+    let limit_note = (second.is_some() && !cut).then(|| {
+        SolidEdgeLossCode::FeatureSecondExtentAssumed.note(format!(
+            "feature object {:#x}: the second extent slots of a protrusion are assumed to use the cutout layout", object.id
+        ))
+    });
+    if let (Some(second), Span::Between { start, .. }) = (second, &mut span) {
+        *start = Box::new(second);
+    }
     Ok(ReadExtrude {
         operation: extrusion(selection, span, against, output(cut)),
         profile_side_unread,
-        limit_note: None,
+        limit_note,
         draft_note,
     })
 }
@@ -1217,7 +1297,15 @@ pub(crate) fn project(
                     profile_side_unread,
                     limit_note,
                     draft_note,
-                } = extrude(cluster, types, &object, end, selection, &run)?;
+                } = extrude(
+                    cluster,
+                    types,
+                    &object,
+                    end,
+                    selection,
+                    &run,
+                    function != crate::features::SHEET_CUTOUT_FUNCTION,
+                )?;
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);

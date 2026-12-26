@@ -269,6 +269,7 @@ fn feature_using_one_of_two_profiles_in_a_set_selects_only_its_own_entities() {
         depth: 10.0,
         thread_depth: 0.0,
         thread: None,
+        tap_drill: None,
     };
     let doc = build_doc(
         &[10, 11],
@@ -488,6 +489,7 @@ fn shared_profile_set_preserves_rollback_before_first_claimer() {
                 depth: 10.0,
                 thread_depth: 0.0,
                 thread: None,
+                tap_drill: None,
             }),
         ),
         obj(91, "CLSID_JProfile", profile_body(&XY, 92, 1)),
