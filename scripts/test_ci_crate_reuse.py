@@ -134,7 +134,7 @@ class WorkflowTests(unittest.TestCase):
             if dep.startswith('dep:cadmpeg-codec-')
         }
         self.assertEqual(set(reuse.CODECS), registry_codecs - {'step', 'usd'})
-        self.assertEqual(len(reuse.CODECS), 22)
+        self.assertEqual(len(reuse.CODECS), 26)
         self.assertEqual(reuse.BUILD_CODECS, ('f3d', 'sldprt'))
         self.assertIn('cadmpeg-codec-usd', reuse.UNDER_TEST)
         self.assertIn('cadmpeg-codec-solidcraft', reuse.UNDER_TEST)

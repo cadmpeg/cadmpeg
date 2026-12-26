@@ -79,7 +79,7 @@ pub(crate) fn bind_datum_face_history(
         .collect::<Vec<_>>();
     let shared: &[DesignFaceOperand] = operands;
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |_histories,

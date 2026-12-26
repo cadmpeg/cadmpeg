@@ -234,5 +234,32 @@ pub(super) fn check_fallback_faces<'a>(
     withdrawals.faces.insert(operand.id.clone(), fallback);
 }
 
+/// Withdraw the one fallback face of a bounded-face operand that no name of its
+/// recipe gives, where the first prefix operand names other faces.
+pub(super) fn withdraw_unnamed_face(
+    operand: &mut DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    withdrawals: &mut Withdrawals,
+) {
+    let [face] = operand.resolved_face_slots[..] else {
+        return;
+    };
+    if !super::face_recipe::own_name::names_other_faces(operand, topology, face) {
+        return;
+    }
+    operand.resolved_face_slots.clear();
+    for lane in [
+        &mut operand.preceding_candidate_faces,
+        &mut operand.changed_candidate_faces,
+    ] {
+        lane.retain(|candidate| stable_ref(candidate.as_str()) != Some(face));
+    }
+    withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
+        "Face operand {} withdraws face {face} that its history fallback selects: the first prefix operand of its recipe names other faces, and no prefix operand names face {face}.",
+        operand.id,
+    )));
+    withdrawals.faces.insert(operand.id.clone(), vec![face]);
+}
+
 #[cfg(test)]
 mod tests;

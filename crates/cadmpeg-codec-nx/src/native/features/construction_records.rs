@@ -35,6 +35,7 @@ use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
+use crate::om::delete_references::DeleteReferences;
 use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -587,6 +588,33 @@ pub(in crate::native) fn feature_skin_parameter_classes(
         },
     )?;
     Ok(classes)
+}
+
+/// The operation labels of the `DELETE` records that hold no construction: the
+/// parameter class is `UGS::CM_STUB_PARMS` and every reference slot is null.
+pub(in crate::native) fn feature_empty_delete_stubs(
+    container: &Container,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut stubs = BTreeSet::new();
+    visit_feature_history_operation_records(
+        container,
+        |section, section_key, _entry_offset, operation_ordinal, record| {
+            let Some(references) = DeleteReferences::read(record.payload_view()) else {
+                return;
+            };
+            let class = std::num::NonZeroU8::new(references.control())
+                .and_then(|index| class_declared_once(&section.types, index));
+            if class == Some("UGS::CM_STUB_PARMS") && references.names_no_object() {
+                stubs.insert(format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ));
+            }
+        },
+    )?;
+    Ok(stubs)
 }
 
 pub(in crate::native) fn swp104_parameter_class<'a>(
