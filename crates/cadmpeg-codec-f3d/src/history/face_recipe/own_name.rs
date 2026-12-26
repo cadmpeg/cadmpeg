@@ -132,6 +132,58 @@ pub(in crate::history) fn own_operand_names(
     })
 }
 
+/// The one face of `topology` that repeats in full every name of the first
+/// prefix operand of `operand`, also where the nodes of its recipe do not read.
+pub(in crate::history) fn face_with_every_full_name(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<Option<i64>, BudgetExhausted> {
+    let Some(references) = own_references(operand) else {
+        return Ok(None);
+    };
+    let faces = topology.faces.iter().copied().collect();
+    let names = own_names(&references);
+    let mut carrying = carried_names(&faces, &names, topology, work)?
+        .into_iter()
+        .filter(|(_, repeated)| repeated.len() == names.len())
+        .map(|(face, _)| face);
+    Ok(carrying.next().filter(|_| carrying.next().is_none()))
+}
+
+/// Whether the first prefix operand of `operand` names faces of `topology` and
+/// none of the resolved faces, also where the nodes of its recipe do not read.
+pub(in crate::history) fn contradicts_resolved_faces(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+) -> bool {
+    let named = own_references(operand)
+        .into_iter()
+        .flatten()
+        .flat_map(effective_faces)
+        .filter_map(|face| stable_ref(face.as_str()))
+        .filter(|slot| topology.faces.contains(slot))
+        .collect::<BTreeSet<_>>();
+    let resolved = &operand.resolved_face_slots;
+    !named.is_empty() && !resolved.is_empty() && !resolved.iter().any(|slot| named.contains(slot))
+}
+
+/// The references of the first prefix operand of a recipe with a standard
+/// prefix.
+fn own_references(operand: &DesignFaceOperand) -> Option<Vec<&DesignRecipeReference>> {
+    if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
+        return None;
+    }
+    let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
+    let references = operand.recipe_references.iter().zip(ordinals);
+    Some(
+        references
+            .filter(|(_, ordinal)| *ordinal == 0)
+            .map(|(reference, _)| reference)
+            .collect(),
+    )
+}
+
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
     let mut names = Vec::<OwnName<'a>>::new();
     for reference in references {

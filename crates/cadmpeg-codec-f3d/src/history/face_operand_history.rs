@@ -138,7 +138,7 @@ fn earlier_features_loss(operand: &str, face: i64) -> cadmpeg_ir::report::loss::
 }
 
 /// Select `face`, the one that the first prefix operand of the recipe names.
-fn select_own_face(
+pub(super) fn select_own_face(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     face: i64,
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -554,6 +554,52 @@ fn own_name_face(
         index.resolve_own_name(operand, topology, &work),
         withdrawals,
     )
+}
+
+/// The face that the names of the first prefix operand of `operand` give: its
+/// own face, or where its nodes give none, the one that repeats every name.
+fn face_of_own_names(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    own_name_face(operand, topology, index, withdrawals).or_else(|| {
+        let work =
+            cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+        let named =
+            super::face_recipe::own_name::face_with_every_full_name(operand, topology, &work);
+        own_name_within_work(operand, named, withdrawals)
+    })
+}
+
+/// Whether the names of a recipe replace the faces that the candidate rules
+/// select for an operation of this kind. The other operations have a rule of
+/// their own for the names or for the faces that they change.
+fn names_replace_candidates(
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    is_extrude_profile: bool,
+) -> bool {
+    use crate::design::DesignFeatureFamily as Family;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
+    match crate::design::design_feature_family(kind) {
+        Some(Family::Extrude) => is_extrude_profile,
+        Some(
+            Family::Fillet
+            | Family::Chamfer
+            | Family::Split
+            | Family::SilhouetteSplit
+            | Family::Hole
+            | Family::Thread,
+        ) => false,
+        _ => {
+            !super::face_recipe::operation_binds(kind)
+                && !matches!(
+                    kind,
+                    Kind::DeleteFace | Kind::SurfaceDeleteFace | Kind::SplitFace
+                )
+        }
+    }
 }
 
 /// The face of `named`, or none under a loss where its search exhausted its
@@ -2039,6 +2085,28 @@ let mut groups=matching_groups();
     }
     if is_treated_face && recipe_face.is_none() && own_face.is_none() {
         super::fallback_face::withdraw_neighbor_faces(operand, &changed_faces, withdrawals);
+    }
+    if recipe_face.is_none()
+        && own_face.is_none()
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+        && grouped_reference_face_candidates.is_none()
+        && operand.alternate_selector_candidate_faces.is_empty()
+        && operand.resolved_face_slots == fallback_slots
+        && names_replace_candidates(
+            &scope.kind(),
+            is_profile_operand(operand, scope, operand_groups),
+        )
+        && super::face_recipe::own_name::contradicts_resolved_faces(operand, topology)
+    {
+        // The plane of a drafted face turns, and no named face does.
+        let named = if feature_family == Some(crate::design::DesignFeatureFamily::Draft) {
+            None
+        } else {
+            let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+            face_of_own_names(operand, topology, recipe_index, withdrawals)
+        };
+        super::fallback_face::replace_contradicted_faces(operand, named, withdrawals);
     }
     if operand.resolved_face_slots.is_empty()
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
