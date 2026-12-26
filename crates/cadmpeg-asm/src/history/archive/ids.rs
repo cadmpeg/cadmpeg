@@ -34,7 +34,7 @@ impl RevisionId {
     }
 
     pub(super) fn index(self) -> usize {
-        usize::try_from(self.0).unwrap_or(usize::MAX)
+        cadmpeg_core::decode::index_from_u32(self.0)
     }
 
     /// The stream's revision identifier: active records are `0..active_count`
