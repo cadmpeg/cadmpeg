@@ -7,9 +7,10 @@ use cadmpeg_core::container::ContainerRole;
 
 use super::{
     identify_variant, outer_container_declarations, parse_directory_region,
-    reconstruct_logical_stream, scan_bytes, summarize, Census, ContainerScan, Descriptor, Extent,
-    InnerDir, PointRunSolid, OUTER_MAGIC,
+    reconstruct_logical_stream, scan_bytes, Census, ContainerScan, Descriptor, Extent, InnerDir,
+    PointRunSolid, OUTER_MAGIC,
 };
+use crate::summary::summarize;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, Confidence};

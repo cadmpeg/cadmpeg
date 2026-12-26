@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
     blind_extrusion_from_carriers, generated_nurbs_translation_extent,
@@ -9,6 +8,7 @@ use crate::decode::sweep::extent::{
 use crate::decode::sweep::planes::{
     generated_cap_plane_extent, ordered_parallel_cap_extent, plane_travel,
 };
+use crate::plane::PlaneEquation;
 use crate::test_support::feature_entity_table;
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::table_entry;

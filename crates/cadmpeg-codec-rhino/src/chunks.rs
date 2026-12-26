@@ -200,16 +200,6 @@ impl fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
-impl crate::wire::DecoderBound for FramingError {
-    fn decoder_bound(self) -> Self {
-        match self {
-            Self::Structural { offset, message } => Self::Unsupported { offset, message },
-            Self::Unpositioned { message } => Self::Unbound { message },
-            other => other,
-        }
-    }
-}
-
 pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     // resource-cap: MAX_HEADER_SEARCH = 1
     const MAX_HEADER_SEARCH: usize = 33_554_432 + MAGIC.len();
@@ -423,6 +413,14 @@ pub(crate) fn checked_count_bytes(
         return Err(FramingError::OutOfBounds { offset, end, bound });
     }
     Ok(bytes)
+}
+
+pub(crate) fn bounded_count(
+    reader: &crate::chunks::BoundedReader<'_>,
+    count: i32,
+    width: usize,
+) -> Result<usize, FramingError> {
+    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

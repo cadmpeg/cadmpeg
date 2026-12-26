@@ -162,13 +162,12 @@ pub(crate) fn counted_rotation_parameter_bounds(
 ) -> Option<[[f64; 2]; 2]> {
     let (id, owner, offset) = identity;
     let rows = super::counted_row_bounds(payload);
-    let (row, frame_end) =
-        crate::decode::uniqueness::exactly_one(rows.iter().filter(|(row, _)| {
-            row.id == id
-                && row.feature_id == owner
-                && row.offset == offset
-                && row.kind == super::SurfaceKind::Cylinder
-        }))?;
+    let (row, frame_end) = crate::uniqueness::exactly_one(rows.iter().filter(|(row, _)| {
+        row.id == id
+            && row.feature_id == owner
+            && row.offset == offset
+            && row.kind == super::SurfaceKind::Cylinder
+    }))?;
     let end = rows
         .iter()
         .filter(|(next, _)| next.offset > row.offset && next.offset < *frame_end)
@@ -453,7 +452,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
     let close =
         |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::decode::uniqueness::exactly_one(
+    let axis_index = crate::uniqueness::exactly_one(
         (0..3).filter(|axis| spans[*axis].is_some_and(|span| close(span.abs(), parameter_span))),
     )?;
     let [first_radial, second_radial] = match axis_index {
@@ -481,7 +480,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     let radius = f64::midpoint(spans[first_radial]?.abs(), spans[second_radial]?.abs());
     (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
 
-    let (first_axial, second_axial, axis_sign) = crate::decode::uniqueness::exactly_one(
+    let (first_axial, second_axial, axis_sign) = crate::uniqueness::exactly_one(
         [
             (
                 corners[0][axis_index] - first_parameter,
@@ -566,7 +565,7 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
     (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
     let close =
         |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::decode::uniqueness::exactly_one(
+    let axis_index = crate::uniqueness::exactly_one(
         (0..3).filter(|axis| close(spans[*axis].abs(), parameter_span)),
     )?;
     let radial_axes = match axis_index {
@@ -580,7 +579,7 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
     let radius = f64::midpoint(spans[first_radial].abs(), spans[second_radial].abs());
     (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
 
-    let (first_axial, second_axial, axis_sign) = crate::decode::uniqueness::exactly_one(
+    let (first_axial, second_axial, axis_sign) = crate::uniqueness::exactly_one(
         [
             (
                 corners[0][axis_index] - first_parameter,
@@ -1204,14 +1203,10 @@ fn decode_local_system_cylinder_frame(
         cursor = next;
     }
     let (radius_start, radius) = unique_terminal_positive_scalar(body, cursor)?;
-    let slots =
-        crate::decode::uniqueness::exactly_one((cursor..radius_start).filter_map(|start| {
-            scalar::decode_positional_plane_local_system_slots(
-                body.get(start..radius_start)?,
-                cache,
-            )
+    let slots = crate::uniqueness::exactly_one((cursor..radius_start).filter_map(|start| {
+        scalar::decode_positional_plane_local_system_slots(body.get(start..radius_start)?, cache)
             .map(cadmpeg_ir::units::FiniteVector::get)
-        }))?;
+    }))?;
     let length = envelope[0];
     let scale = envelope
         .iter()
@@ -1220,7 +1215,7 @@ fn decode_local_system_cylinder_frame(
         .map(|value| value.abs())
         .fold(1.0, f64::max);
     let close = |first: f64, second: f64| (first - second).abs() <= EPS_SURFACE_AGREEMENT * scale;
-    let axis_index = crate::decode::uniqueness::exactly_one(
+    let axis_index = crate::uniqueness::exactly_one(
         (0..2).filter(|index| close((envelope[1 + index] - envelope[4 + index]).abs(), length)),
     )?;
     let radial_index = 1 - axis_index;
@@ -1278,7 +1273,7 @@ fn decode_zero_support_cylinder_frame(
         .fold(1.0, f64::max);
     let close = |first: f64, second: f64| (first - second).abs() <= EPS_SURFACE_AGREEMENT * scale;
     let (axis_index, radial_index) =
-        crate::decode::uniqueness::exactly_one((0..2).filter_map(|axis_index| {
+        crate::uniqueness::exactly_one((0..2).filter_map(|axis_index| {
             let radial_index = 1 - axis_index;
             (close(
                 (envelope[1 + axis_index] - envelope[4 + axis_index]).abs(),
@@ -1341,7 +1336,7 @@ fn decode_signed_zero_support_cylinder_frame(
         .fold(1.0, f64::max);
     let close = |left: f64, right: f64| (left - right).abs() <= EPS_SURFACE_AGREEMENT * scale;
     let (axis_index, diameter_index, radius_index) =
-        crate::decode::uniqueness::exactly_one((0..3).filter_map(|axis_index| {
+        crate::uniqueness::exactly_one((0..3).filter_map(|axis_index| {
             let [first_radial, second_radial] = match axis_index {
                 0 => [1, 2],
                 1 => [0, 2],
@@ -1591,16 +1586,15 @@ fn decode_precise_center_edge_cylinder_frame(
     let scale = values.iter().map(|value| value.abs()).fold(1.0, f64::max);
     let close =
         |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let (first_radial, second_radial, axis_index) = crate::decode::uniqueness::exactly_one(
-        [(0, 1, 2), (0, 2, 1), (1, 2, 0)].into_iter().filter_map(
+    let (first_radial, second_radial, axis_index) =
+        crate::uniqueness::exactly_one([(0, 1, 2), (0, 2, 1), (1, 2, 0)].into_iter().filter_map(
             |(first_radial, second_radial, axis_index)| {
                 (close(spans[first_radial], spans[second_radial])
                     && spans[first_radial] > EPS_CYLINDER_GEOMETRY_MIN * scale
                     && spans[axis_index] > spans[first_radial])
                     .then_some((first_radial, second_radial, axis_index))
             },
-        ),
-    )?;
+        ))?;
     let radius = spans[first_radial];
     let origin_axial = second[axis_index] + signed_length;
     let lower = origin_axial.min(second[axis_index]);
@@ -1692,7 +1686,7 @@ pub(super) fn decode_local_system_suffix_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, 1)?;
-    let slots = crate::decode::uniqueness::exactly_one(
+    let slots = crate::uniqueness::exactly_one(
         (0..radius_start)
             .filter_map(|start| {
                 scalar::decode_positional_cylinder_local_system_slots(
@@ -1795,7 +1789,7 @@ fn decode_zero_support_cylinder_origin_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<([f64; 3], f64)> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, start)?;
-    let origin = crate::decode::uniqueness::exactly_one(
+    let origin = crate::uniqueness::exactly_one(
         (start + zero_support.len()..radius_start).filter_map(|origin_start| {
             (body.get(origin_start - zero_support.len()..origin_start) == Some(zero_support)).then(
                 || decode_positional_cylinder_origin(body, origin_start, radius_start, cache),
@@ -1806,7 +1800,7 @@ fn decode_zero_support_cylinder_origin_radius(
 }
 
 pub(super) fn unique_terminal_positive_scalar(body: &[u8], start: usize) -> Option<(usize, f64)> {
-    crate::decode::uniqueness::exactly_one((start..body.len()).filter_map(|offset| {
+    crate::uniqueness::exactly_one((start..body.len()).filter_map(|offset| {
         let (value, end) = scalar::decode(body, offset)?;
         (end == body.len() && value.is_finite() && value > 0.0).then_some((offset, value))
     }))

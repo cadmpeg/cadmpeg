@@ -2,8 +2,8 @@
 //! The straight edge between two patches of one stored cylinder.
 
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
-use crate::decode::uniqueness::exactly_one;
 use crate::surface::PositionalCylinderFrame;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use cadmpeg_ir::geometry::{analytic::LineCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};

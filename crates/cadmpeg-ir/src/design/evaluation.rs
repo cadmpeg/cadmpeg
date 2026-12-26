@@ -26,7 +26,7 @@ use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
 /// feature's tool body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -115,7 +115,7 @@ pub enum StateBase {
 /// `removed`, with each record of `records` inserted or replacing the base's
 /// record of the same id; each map sets (`Some`) or removes (`None`) entries
 /// relative to the base's.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -155,7 +155,7 @@ pub struct StateDelta {
 }
 
 /// A state held in full: its records and its name table.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::New)]
 pub struct HeldState {
     /// The state's records, each arena sorted by id.
     pub records: Topology,
@@ -325,7 +325,7 @@ impl HeldChain {
 
 /// A current state of a scope: a position and the bodies of `CadIr.geometry`
 /// that belong to the state there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

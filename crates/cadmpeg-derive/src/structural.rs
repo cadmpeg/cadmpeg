@@ -141,7 +141,7 @@ fn parse(
     if matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
         let end = closing_angle(&tokens, at)
             .map_err(|_| format!("StructuralOrd cannot read the generic parameters of {name}"))?;
-        (declared, arguments) = generics(&name, &tokens[at + 1..end], trait_name)?;
+        (declared, arguments) = generics(&name, &tokens[at + 1..end], Some(trait_name))?;
         at = end + 1;
     }
     let rest = &tokens[at..];
@@ -196,7 +196,7 @@ fn before_semicolon(tokens: &[TokenTree]) -> &[TokenTree] {
     tokens.split_last().map_or(tokens, |(_, head)| head)
 }
 
-fn clause(tokens: &[TokenTree]) -> String {
+pub(super) fn clause(tokens: &[TokenTree]) -> String {
     match tokens.split_first() {
         Some((TokenTree::Ident(keyword), predicates)) if keyword.to_string() == "where" => {
             let text = predicates
@@ -215,10 +215,10 @@ fn clause(tokens: &[TokenTree]) -> String {
     }
 }
 
-fn generics(
+pub(super) fn generics(
     owner: &str,
     tokens: &[TokenTree],
-    trait_name: &str,
+    trait_name: Option<&str>,
 ) -> Result<(String, String), String> {
     let mut declared = Vec::new();
     let mut arguments = Vec::new();
@@ -245,11 +245,11 @@ fn generics(
             }
             Some(TokenTree::Ident(parameter)) => {
                 arguments.push(parameter.to_string());
-                if part.len() > 1 {
-                    declared.push(format!("{text} + {trait_name}"));
-                } else {
-                    declared.push(format!("{parameter}: {trait_name}"));
-                }
+                declared.push(match trait_name {
+                    None => text,
+                    Some(bound) if part.len() > 1 => format!("{text} + {bound}"),
+                    Some(bound) => format!("{parameter}: {bound}"),
+                });
             }
             _ => {
                 return Err(format!(
@@ -266,14 +266,18 @@ fn generics(
 
 /// Advances `at` past the outer attributes at `tokens[*at..]` and returns
 /// whether one of them is a serde argument that leaves the item unwritten.
-fn skip_attributes(tokens: &[TokenTree], at: &mut usize, macro_name: &str) -> Result<bool, String> {
+pub(super) fn skip_attributes(
+    tokens: &[TokenTree],
+    at: &mut usize,
+    macro_name: &str,
+) -> Result<bool, String> {
     let serde = outer_serde_attrs(tokens, at, macro_name)?;
     Ok(serde.into_iter().flat_map(|attr| attr.items).any(|item| {
         item.value.is_none() && matches!(item.key.as_str(), "skip" | "skip_serializing")
     }))
 }
 
-fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
+pub(super) fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
     if matches!(tokens.get(*at).map(unwrapped), Some(TokenTree::Ident(ident)) if ident.to_string() == "pub")
     {
         *at += 1;

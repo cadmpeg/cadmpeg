@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::{
     cluster_and_map, document, navigator_body, part_body, profile_group, type_table, Member2d,
     Object, ProfileFrame, SKETCH_CLASSES,

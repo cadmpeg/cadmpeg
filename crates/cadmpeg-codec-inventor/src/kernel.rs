@@ -19,10 +19,6 @@ use cadmpeg_asm::sab::{self, PartitionEnd, Record, SolvedPartition, Token};
 use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
 use crate::layout::kernel_carrier_header_class_offsets as class_offset_header;
-use crate::records::RseRecordFrame;
-use crate::rse::{
-    DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
-};
 
 pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
@@ -267,79 +263,6 @@ fn frame_kernel_records(
                 ))
             })
         })
-}
-
-pub(crate) fn select_assembly_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-) -> ActiveCarrierState<'a> {
-    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
-}
-
-pub(crate) fn select_active_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    document_kind: &DocumentKind,
-) -> ActiveCarrierState<'a> {
-    if !matches!(document_kind, DocumentKind::Part) {
-        return ActiveCarrierState::NotApplicable;
-    }
-    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
-}
-
-fn select_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    kind: &SegmentKind,
-    document: &str,
-    name: &str,
-) -> ActiveCarrierState<'a> {
-    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
-    let brep_count = segments.iter().filter(is_brep).count();
-    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{document} document has {brep_count} {name} segments; expected one"
-        ));
-    };
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
-    };
-    let table = match &bulk.records {
-        RecordFrameState::Framed(table) => table,
-        RecordFrameState::Unavailable(_) => {
-            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
-        }
-    };
-    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
-    let carrier_count = table.records.iter().filter(is_carrier).count();
-    let Some(record) = table
-        .records
-        .iter()
-        .rfind(is_carrier)
-        .filter(|_| carrier_count == 1)
-    else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
-        ));
-    };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
-        ));
-    };
-    match parse_carrier(
-        record.payload,
-        segment.pair.token.key(),
-        record.ordinal,
-        record.payload_offset,
-        version,
-    ) {
-        Ok(carrier) => ActiveCarrierState::Selected(carrier),
-        Err(error) => ActiveCarrierState::Unreadable {
-            segment_token: segment.pair.token.key().clone(),
-            record_ordinal: record.ordinal,
-            payload_offset: record.payload_offset,
-            payload: record.payload,
-            detail: error.to_string(),
-        },
-    }
 }
 
 pub(crate) fn parse_carrier<'a>(

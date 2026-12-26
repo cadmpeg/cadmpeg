@@ -22,7 +22,7 @@ struct ClassOffsetLayout {
     trailing: &'static [usize],
 }
 
-const fn type_id(hex: &str) -> [u8; 16] {
+pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
     let digits = hex.as_bytes();
     let mut result = [0_u8; 16];
     let mut index = 0;
@@ -445,25 +445,6 @@ pub(crate) fn without_class_offsets<'a>(
         return Ok(None);
     }
     ctx.concat_views(&pieces).map(Some)
-}
-
-pub(crate) fn take_derived_issues(
-    document: &crate::rse::RseInventory<'_>,
-    issues: &mut Vec<crate::record_issue::RecordIssue>,
-) -> usize {
-    let derived = document
-        .segments
-        .iter()
-        .filter(|segment| {
-            segment
-                .registry
-                .is_some_and(|join| stores_class_offsets(join.version_major))
-        })
-        .map(|segment| segment.pair.token.key())
-        .collect::<Vec<_>>();
-    let before = issues.len();
-    issues.retain(|issue| !derived.contains(&&issue.segment_token));
-    before - issues.len()
 }
 
 #[cfg(test)]

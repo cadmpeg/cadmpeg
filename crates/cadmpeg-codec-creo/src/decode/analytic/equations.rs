@@ -3,10 +3,10 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve};
+use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
-    plane_cone, plane_cylinder, plane_plane, CylinderSection, CylinderSectionLimits,
+    plane_cone, plane_cylinder, CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::planar::line_circle_intersections;
@@ -15,6 +15,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
+use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, normalize, unit_direction};
 
 use super::planes::point_on_carrier;
@@ -25,30 +26,9 @@ const EPS_PARAM_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
-
-#[derive(Debug, Clone, Copy)]
-pub(in crate::decode) struct PlaneEquation {
-    pub(in crate::decode) origin: [f64; 3],
-    pub(in crate::decode) normal: [f64; 3],
-}
-
-impl PlaneEquation {
-    pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
-        Some((Point3::from(self.origin), unit_direction(self.normal)?))
-    }
-
-    pub(in crate::decode) fn line_with(self, other: Self) -> Option<LineCurve> {
-        plane_plane(
-            self.directed()?,
-            other.directed()?,
-            EPS_PARALLEL_PLANES_SINE,
-        )
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderEquation {
@@ -1495,10 +1475,11 @@ pub(in crate::decode) fn circle_parameters(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, PlaneEquation,
-        SphereEquation, TorusEquation,
+        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, SphereEquation,
+        TorusEquation,
     };
     use crate::decode::quadratic::Coefficient;
+    use crate::plane::PlaneEquation;
     use cadmpeg_ir::scalar::PositiveLength;
     use std::f64::consts::FRAC_PI_2;
 

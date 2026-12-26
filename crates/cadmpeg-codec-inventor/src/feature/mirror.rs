@@ -13,10 +13,12 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
-    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::pmdc::PmDcReference;
+use crate::record_identity::history_feature_id;
 use crate::sketch::PmDcTransform;
 
 pub(crate) mod body_result;
@@ -323,7 +325,9 @@ impl<'a> MirrorIndex<'a> {
             || label.header.owner.record_ordinal() != Some(source.identity.record_ordinal)
             || label.identity.segment_token != source.identity.segment_token
             || label.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::FEATURE_LABEL_TYPE)
+                != crate::record_identity::RecordTypeId::from_bytes(
+                    crate::label::FEATURE_LABEL_TYPE,
+                )
             || label.class_id() != MIRROR_CLASS
         {
             return None;
