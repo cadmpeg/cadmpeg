@@ -953,6 +953,32 @@ fn record_anomaly(report: &mut WalkReport, detail: String) -> Result<(), CodecEr
     Ok(())
 }
 
+/// Trim trailing pad bytes after a known PNG `IEND` chunk or JPEG `EOI` marker
+/// when present at the very tail of an embedded image slice (within 16 bytes).
+pub(crate) fn trim_image_tail<'a>(bytes: &'a [u8], media_type: &str) -> &'a [u8] {
+    if media_type == "image/png" {
+        const IEND: &[u8] = b"IEND\xae\x42\x60\x82";
+        if let Some(pos) = memchr::memmem::rfind(bytes, IEND) {
+            let end = pos + IEND.len();
+            if bytes.len() - end <= 16 {
+                return &bytes[..end];
+            }
+        }
+    } else if media_type == "image/jpeg" {
+        let back_limit = if bytes.len() > 16 {
+            bytes.len() - 16
+        } else {
+            0
+        };
+        for end in (back_limit + 2..=bytes.len()).rev() {
+            if bytes[end - 2] == 0xff && bytes[end - 1] == 0xd9 {
+                return &bytes[..end];
+            }
+        }
+    }
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};

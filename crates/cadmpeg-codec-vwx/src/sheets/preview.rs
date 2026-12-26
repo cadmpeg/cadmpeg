@@ -8,10 +8,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::VwxLossCode;
-use crate::records::{kind, RecordTree};
+use crate::records::{kind, trim_image_tail, RecordTree};
 use crate::tables::Tdmd;
 
-use super::offsets::{image_media_type, trim_image_tail};
+use super::offsets::image_media_type;
 
 const PREVIEW_ASSET_ID: &str = "vwx:document:asset#preview";
 const PREVIEW_OP: &str = "vwx.preview";

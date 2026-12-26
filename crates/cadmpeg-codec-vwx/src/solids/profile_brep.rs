@@ -2951,7 +2951,7 @@ mod tests {
         ir.geometry.surfaces.sort_by(|a, b| a.id.cmp(&b.id));
         ir.geometry.curves.sort_by(|a, b| a.id.cmp(&b.id));
         let mut root = cadmpeg_ir::products::ProductDefinition::root(
-            crate::decode::root_definition_id(),
+            crate::dialect::root_definition_id(),
             cadmpeg_ir::products::ExternalDocument::default(),
         );
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();

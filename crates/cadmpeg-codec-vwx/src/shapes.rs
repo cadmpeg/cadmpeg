@@ -1525,7 +1525,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 if let Some(root) = ir.model.product_definitions.iter().find(|d| d.is_root()) {
                     root.id.clone()
                 } else {
-                    let root_id = crate::decode::root_definition_id();
+                    let root_id = crate::dialect::root_definition_id();
                     ir.model.product_definitions.push(ProductDefinition::root(
                         root_id.clone(),
                         ExternalDocument::default(),
@@ -2351,7 +2351,7 @@ mod tests {
         assert_eq!(ir.design.scopes.len(), 1);
         assert_eq!(
             ir.design.scopes[0].definition,
-            crate::decode::root_definition_id()
+            crate::dialect::root_definition_id()
         );
         crate::structure::ensure_root_body_ownership(&mut ir);
         let root_def = ir

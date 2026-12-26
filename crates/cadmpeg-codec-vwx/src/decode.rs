@@ -9,7 +9,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -54,13 +53,6 @@ struct PayloadInventory {
     parasolid_schemas: BTreeSet<String>,
     png_image_count: u64,
     capped: bool,
-}
-
-pub(crate) fn root_definition_id() -> ProductDefinitionId {
-    ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("vwx", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
-    )
 }
 
 pub(crate) fn decode(
@@ -136,7 +128,7 @@ pub(crate) fn decode(
                     );
                     if let Some(length) = doc_header.primary_units.to_length_symbol() {
                         let mut root_def = ProductDefinition::root(
-                            root_definition_id(),
+                            dialect::root_definition_id(),
                             ExternalDocument::default(),
                         );
                         root_def.units = Some(UnitSystem {

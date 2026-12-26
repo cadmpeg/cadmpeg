@@ -18,13 +18,13 @@ use cadmpeg_ir::units::FiniteVector;
 use serde_json::{Map, Value};
 
 use crate::loss::VwxLossCode;
-use crate::records::{kind, RecordTree};
+use crate::records::{kind, trim_image_tail, RecordTree};
 use crate::tables::DocumentTables;
 
 use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
     bitmap_layout, decode_utf16le_strict, hatch_layout, image_media_type, is_orthonormal,
-    matrix3_at, skip_dexa_prefix, trim_image_tail, worksheet_layout, BBox2,
+    matrix3_at, skip_dexa_prefix, worksheet_layout, BBox2,
 };
 
 const KIND_BITMAP: u8 = 14;

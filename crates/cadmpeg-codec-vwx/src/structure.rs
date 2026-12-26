@@ -321,7 +321,7 @@ pub(crate) fn ensure_root_body_ownership(ir: &mut CadIr) {
     } else {
         let idx = ir.model.product_definitions.len();
         ir.model.product_definitions.push(ProductDefinition::root(
-            crate::decode::root_definition_id(),
+            crate::dialect::root_definition_id(),
             ExternalDocument::default(),
         ));
         idx
@@ -404,7 +404,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         ir: &'a mut CadIr,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
-        let root_def_id = crate::decode::root_definition_id();
+        let root_def_id = crate::dialect::root_definition_id();
         let class_by_ref = inputs
             .tables
             .classes
@@ -2974,14 +2974,14 @@ pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str,
     };
     let tail = payload.get(IMAGE_DATA_START_IN_PAYLOAD..)?;
     if tail.starts_with(magic) {
-        let trimmed = crate::sheets::offsets::trim_image_tail(tail, media_type);
+        let trimmed = crate::records::trim_image_tail(tail, media_type);
         return (!trimmed.is_empty()).then_some((media_type, trimmed));
     }
     // Optional 16-byte metadata header flagged by `0xffff` at payload offset 0x98..0x9a.
     if payload.get(IMAGE_META_MARKER_OFFSET..IMAGE_META_MARKER_OFFSET + 2) == Some(&[0xff, 0xff]) {
         if let Some(candidate) = tail.get(IMAGE_META_CHUNK_LEN..) {
             if candidate.starts_with(magic) {
-                let trimmed = crate::sheets::offsets::trim_image_tail(candidate, media_type);
+                let trimmed = crate::records::trim_image_tail(candidate, media_type);
                 return (!trimmed.is_empty()).then_some((media_type, trimmed));
             }
         }

@@ -215,8 +215,6 @@ Payload offsets below use `ab_rel` and `(y, x)` point pairs from §5.1.
 
 ## 7. Document preview, sheets, viewports, annotations, and resources
 
-## 7. Document preview, sheets, viewports, annotations, and resources
-
 Payload offsets below are measured from the start of the record payload (`header_len`), sharing the plan bounding box rules from §5.1.
 
 ### 7.1 Document preview (`TDMD:dprv`)
