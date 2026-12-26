@@ -290,6 +290,7 @@ dependencies = [
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "encoding_rs",
  "regex",
  "serde",
  "serde_json",
