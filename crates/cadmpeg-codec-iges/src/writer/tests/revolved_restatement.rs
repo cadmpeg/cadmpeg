@@ -1033,6 +1033,21 @@ fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
 }
 
 #[test]
+fn a_pole_edge_within_the_document_tolerance_is_written_as_a_use_of_its_vertex() {
+    const OFF_POLE: f64 = 5.0e-5;
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-3).expect("a tolerance");
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id != id(PcurveId::mint, "pcurve", "north"));
+    let latitude = PI / 2.0 - OFF_POLE / SPHERE_RADIUS;
+    parameter_line(&mut ir, "north", [SECTOR, latitude], [-1.0, 0.0], SECTOR);
+    ir.finalize();
+    let read = read_back(ir, UNMOVED);
+    assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
+}
+
+#[test]
 fn a_pole_edge_whose_parameter_curve_states_no_interval_keeps_its_face() {
     let mut ir = sphere_lune_with_pole_edges(SECTOR);
     let north = ir

@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Su
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
+use cadmpeg_test_support::losses::charged_kind;
 
 fn rectangle() -> CadIr {
     let basis = NurbsSurface::from_lanes(
@@ -302,7 +303,7 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
 }
 
 #[test]
-fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses() {
+fn a_free_point_beside_faces_is_written_as_a_point() {
     for file in [
         crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
         crate::test_support::test_surface_fixtures::trimmed_plane_file(),
@@ -359,15 +360,34 @@ fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses()
                     vec![vertex.id],
                 ));
         }
-        let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-        assert!(generated.losses.iter().any(|loss| {
-            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-                && loss.message.contains("vertex")
-        }));
-        assert!(generated.losses.iter().any(|loss| {
-            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-                && loss.message.contains("test:model:point#free")
-        }));
+        let expected = ir.geometry.points.last().unwrap().position();
+        let (report, bytes) = write_at(&ir, IgesVersion::V5_3);
+        assert!(
+            charged_kind(
+                &report.losses,
+                &IgesLossCode::WriterFreeGeometryOmitted.kind()
+            )
+            .is_empty(),
+            "{:#?}",
+            report.losses
+        );
+        assert!(
+            charged_kind(
+                &report.losses,
+                &IgesLossCode::WriterUnownedTopologyOmitted.kind()
+            )
+            .is_empty(),
+            "{:#?}",
+            report.losses
+        );
+        assert!(!directory_cards(&bytes, b"116").is_empty());
+        let read = decode(bytes);
+        assert!(read
+            .ir()
+            .geometry
+            .points
+            .iter()
+            .any(|point| point.position() == expected));
     }
 }
 

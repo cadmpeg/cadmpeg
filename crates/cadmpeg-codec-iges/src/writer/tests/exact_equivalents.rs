@@ -2,6 +2,8 @@
 //! Documents that IGES states through an exact equivalent are written and
 //! read back.
 
+use super::body_placement::{shared_cubes, TOPOLOGY_KINDS};
+use super::covered_uses::{cube_with_pcurves, first_face_sheet};
 use super::positions;
 use super::written;
 use crate::test_support::decode;
@@ -12,12 +14,19 @@ use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solv
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::{
+    ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction,
+};
+use cadmpeg_ir::geometry::{
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeRecord;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 
@@ -683,5 +692,92 @@ fn a_conic_or_composite_under_a_shearing_map_writes_its_exact_image() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_forward_and_a_reversed_face_keep_the_parameter_curves_they_share() {
+    let single = first_face_sheet(cube_with_pcurves(false));
+    let expected = boundary_samples(&single);
+    let mut ir = shared_cubes(single, None, None, &TOPOLOGY_KINDS);
+    ir.geometry.faces[0].sense = Sense::Forward;
+    ir.geometry.faces[1].sense = Sense::Reversed;
+    let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+    assert!(
+        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 2);
+    let samples = boundary_samples(&read);
+    assert_eq!(samples.len(), 2 * expected.len());
+    assert_points_contain(&samples, &expected);
+    assert_points_contain(&expected, &samples);
+}
+
+#[test]
+fn the_parameter_curves_of_a_solved_construction_stay_in_the_solved_chart() {
+    let plain = first_face_sheet(cube_with_pcurves(false));
+    let expected = boundary_samples(&plain);
+    let directrix = plain
+        .geometry
+        .edges
+        .iter()
+        .find_map(|edge| edge.curve().cloned())
+        .expect("an edge curve");
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let axis = (
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("a finite point"),
+        UnitVector3::new(x).expect("a unit axis"),
+    );
+    let extrusion =
+        ExtrusionSurfaceConstruction::try_new(directrix.clone(), Some([0.0, 10.0]), x, None, None)
+            .expect("an extrusion");
+    let revolution = |angles, transposed| {
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                directrix.clone(),
+                axis,
+                [0.0, 1.0],
+                angles,
+                Some([0.0, 10.0]),
+                transposed,
+                None,
+            )
+            .expect("a revolution"),
+        )
+    };
+    for definition in [
+        ProceduralSurfaceDefinition::Extrusion(extrusion),
+        revolution(None, false),
+        revolution(None, true),
+        revolution(Some([0.0, 4.0]), false),
+    ] {
+        let mut ir = plain.clone();
+        let construction = ProceduralSurfaceId::mint("test:model:procedural_surface#solved")
+            .expect("identity grammar");
+        let surface = &mut ir.geometry.surfaces[0];
+        let owner = surface.id.clone();
+        let SurfaceGeometry::Solved(solved) = surface.geometry.clone() else {
+            panic!("the cube supports are solved planes");
+        };
+        surface.geometry = SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: Some(solved),
+        };
+        ir.geometry
+            .add_procedural_surface(
+                &owner,
+                ProceduralSurface::new(construction, definition, None),
+            )
+            .expect("the construction defines the surface");
+        let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+        assert!(
+            charged(&losses, "iges/writer.face-omitted").is_empty(),
+            "{losses:#?}"
+        );
+        let samples = boundary_samples(&decoded_with(&bytes, &[]));
+        assert_points_contain(&samples, &expected);
+        assert_points_contain(&expected, &samples);
     }
 }
