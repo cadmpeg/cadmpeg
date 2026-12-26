@@ -3,7 +3,7 @@
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::topology::{BodyKind, Coedge};
 
 use super::*;
 use crate::feature::history_states::StateRef;
@@ -84,7 +84,13 @@ fn a_stated_result_key_marks_the_sole_body_request_as_stated() {
     });
     let mut requested = Vec::new();
     let mut outcome = Outcome::default();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     let found = requested
         .iter()
         .map(|want| (want.record, want.role, want.key, want.stated))
@@ -94,6 +100,42 @@ fn a_stated_result_key_marks_the_sole_body_request_as_stated() {
         [(0, Role::Result, 9, true), (1, Role::Result, 9, false)]
     );
     assert_eq!(outcome.requested, 2);
+}
+
+#[test]
+fn a_step_that_changes_the_sole_part_solid_states_its_result() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    use crate::feature::step_effects::StepEffect;
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9],
+    });
+    for (effect, stored_key, stated) in [
+        (Some(StepEffect::ChangesSolid), None, true),
+        (Some(StepEffect::ChangesSolid), Some(11), false),
+        (Some(StepEffect::AttributesOnly), None, false),
+        (Some(StepEffect::NoPartSolidTouched), None, false),
+        (None, None, false),
+    ] {
+        let records = [record("rib", "rib", None, stored_key)];
+        let effects = effect
+            .map(|effect| ("rib".to_owned(), effect))
+            .into_iter()
+            .collect();
+        let mut requested = Vec::new();
+        let mut outcome = Outcome::default();
+        result_requests(&records, &index, &effects, &mut requested, &mut outcome);
+        let found = requested
+            .iter()
+            .map(|want| (want.role, want.key, want.stated))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [(Role::Result, 9, stated)],
+            "effect {effect:?} stored key {stored_key:?}"
+        );
+    }
 }
 
 #[test]
@@ -244,6 +286,56 @@ fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
+fn join_edges(geometry: &mut cadmpeg_ir::document::Topology, into: usize, from: usize) {
+    let [into, from] = [into, from].map(|index| geometry.edges[index].id.clone());
+    for coedge in &mut geometry.coedges {
+        if coedge.edge == from {
+            coedge.edge = into.clone();
+        }
+    }
+    geometry.edges.retain(|edge| edge.id != from);
+}
+
+fn first_edge_uses(geometry: &mut cadmpeg_ir::document::Topology) -> Vec<&mut Coedge> {
+    let edge = geometry.edges[0].id.clone();
+    geometry
+        .coedges
+        .iter_mut()
+        .filter(|coedge| coedge.edge == edge)
+        .collect()
+}
+
+#[test]
+fn a_solid_that_touches_itself_along_an_edge_is_closed() {
+    let mut geometry = cube();
+    join_edges(&mut geometry, 0, 1);
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+    let mut uses = first_edge_uses(&mut geometry);
+    assert_eq!(uses.len(), 4);
+    for coedge in &mut uses {
+        coedge.sense = Sense::Forward;
+    }
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_sheet_has_border_edges_and_no_edge_with_more_than_two_uses() {
+    let mut geometry = cube();
+    alone_on_first_edge(&mut geometry);
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+    geometry.bodies[0].kind = BodyKind::Sheet;
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+    join_edges(&mut geometry, 1, 2);
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_wire_body_is_not_closed() {
+    let mut geometry = cube();
+    geometry.bodies[0].kind = BodyKind::Wire;
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Kind)));
+}
+
 fn build_from(
     width: RefWidth,
     dangling: bool,
@@ -283,7 +375,7 @@ fn build_with_budget(
         crate::feature::history_states::StateIndex::default(),
         header.metadata.save_format_version,
     );
-    let built = build(&ctx, &carrier, &closed, records, features).expect("build");
+    let built = build(&ctx, &carrier, &closed, records, &BTreeMap::new(), features).expect("build");
     assert!(ctx.resource_refusal().is_none());
     built
 }
@@ -405,16 +497,34 @@ fn naming_bound_result_requires_one_live_body() {
     });
     let mut requested = Vec::new();
     let mut outcome = Outcome::default();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert_eq!(requested.len(), 1);
     assert_eq!(requested[0].key, 9);
     assert_eq!(requested[0].role, Role::Result);
     index.states[0].body_keys.push(10);
     requested.clear();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert!(requested.is_empty());
     index.states[0].body_keys.clear();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert!(requested.is_empty());
 }
 
@@ -430,14 +540,26 @@ fn stored_result_key_selects_a_body_in_a_multiple_body_state() {
     });
     let mut requested = Vec::new();
     let mut outcome = Outcome::default();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert_eq!(requested.len(), 1);
     assert_eq!(requested[0].key, 10);
     assert_eq!(requested[0].role, Role::LinkedResult);
     requested.clear();
     records[0].body_key = Some(11);
     index.states[0].body_keys = vec![9];
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert_eq!(requested.len(), 1);
     assert_eq!(requested[0].key, 9);
     assert_eq!(requested[0].role, Role::Result);
@@ -455,7 +577,13 @@ fn absent_stored_result_key_selects_no_body_in_a_multiple_body_state() {
     });
     let mut requested = Vec::new();
     let mut outcome = Outcome::default();
-    result_requests(&records, &index, &mut requested, &mut outcome);
+    result_requests(
+        &records,
+        &index,
+        &BTreeMap::new(),
+        &mut requested,
+        &mut outcome,
+    );
     assert!(requested.is_empty());
     assert_eq!(outcome.requested, 0);
 }
