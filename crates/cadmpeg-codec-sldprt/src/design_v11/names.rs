@@ -31,6 +31,7 @@
 //! identity that names no feature, keep their native name and have no
 //! structured name.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_index;
@@ -183,12 +184,20 @@ impl<'a> Names<'a> {
             let producer = features
                 .get(&record.id)
                 .map_or(Producer::Node, |feature| Producer::Feature(feature.clone()));
-            producers
-                .entry(source)
-                .and_modify(|joined| *joined = Producer::Ambiguous)
-                .or_insert(producer);
+            // A node of the tree, such as a folder, makes no geometry.
+            match (producers.entry(source), producer) {
+                (Entry::Vacant(entry), producer) => {
+                    entry.insert(producer);
+                }
+                (Entry::Occupied(_), Producer::Node) => {}
+                (Entry::Occupied(mut entry), producer) => {
+                    let node = matches!(entry.get(), Producer::Node);
+                    entry.insert(if node { producer } else { Producer::Ambiguous });
+                }
+            }
         }
         let records = histories.iter().flat_map(|history| &history.features);
+        let records = records.filter(|record| features.contains_key(&record.id));
         let copies = unique_index(
             records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
         )
@@ -614,6 +623,44 @@ mod tests {
             linked: HashSet::new(),
             generators: HashMap::new(),
         }
+    }
+
+    /// A folder of the tree can have the number of a feature. It is no feature of the design.
+    #[test]
+    fn a_feature_makes_the_face_where_a_node_has_its_number() {
+        let boss = mint::<FeatureId>("synthetic:test:feature#boss");
+        let hole = mint::<FeatureId>("synthetic:test:feature#hole");
+        let made = |order: &[&str], known: &[(&str, &FeatureId)]| {
+            let records = order
+                .iter()
+                .map(|name| format!(r#"<Feature Name="{name}" id="45"/>"#));
+            let records = records.collect::<String>();
+            let keywords = format!(r#"<Keywords Name="Part">{records}</Keywords>"#);
+            let ir = crate::design_v11::tests::part_with_history(keywords.as_bytes(), &[]);
+            let native = crate::test_support::native::sldprt_native(&ir);
+            let histories = &native.feature_histories;
+            let records = histories[0].features.iter();
+            let features = records.filter_map(|record| {
+                let (_, feature) = known.iter().find(|(name, _)| *name == record.name)?;
+                Some((record.id.clone(), (*feature).clone()))
+            });
+            let persistent = Persistent {
+                faces: &[],
+                wrapped: &[],
+                bodies: &[],
+            };
+            let names = Names::new(persistent, histories, &features.collect());
+            names.face(&[74, 45, 3, 0, 5], |_| true).is_some()
+        };
+        let own = [("boss", &boss)];
+        for order in [&["folder", "boss"][..], &["boss", "folder"], &["boss"]] {
+            assert!(made(order, &own));
+        }
+        assert!(!made(&["folder"], &own));
+        assert!(!made(
+            &["boss", "hole"],
+            &[("boss", &boss), ("hole", &hole)]
+        ));
     }
 
     #[test]
