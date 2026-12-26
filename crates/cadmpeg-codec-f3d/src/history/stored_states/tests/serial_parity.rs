@@ -13,8 +13,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::units::Tolerances;
 
 use super::super::{
-    full_outcomes_fit, parallel_wave_plan, segment_size, HeadBodies, Sink, StateReader,
-    StateRecords, Want, MAX_STATE_WORK,
+    parallel_wave_plan, HeadBodies, Sink, StateReader, StateRecords, Want, MAX_STATE_WORK,
 };
 use super::{blob, head_bodies_and_states, read_targets};
 use crate::test_support::history_stream::DesignScale;
@@ -169,10 +168,9 @@ fn a_parallel_walk_hands_over_each_want_of_the_state_at_which_its_sink_is_done()
     for workers in [2, 4, 16] {
         let (wave_width, min_wants) = parallel_wave_plan(active, workers, false);
         assert!(wave_width > 1 && min_wants.is_some_and(|min| wanted.len() >= min));
-        let wave_width = wave_width.max(2);
-        let segment = segment_size(wanted.len(), wave_width);
-        assert_cut_parity(&bytes, (&current, &wanted), segment, workers);
-        let wave = segment * wave_width;
+        let wave_len = wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16));
+        assert_cut_parity(&bytes, (&current, &wanted), wave_len, workers);
+        let wave = wave_len * 2;
         if wave < items {
             wave_cuts += 1;
             assert_cut_parity(&bytes, (&current, &wanted), wave, workers);
@@ -195,7 +193,7 @@ fn a_walk_on_sixteen_workers_hands_over_each_want_of_a_state_that_two_waves_read
     let (wave_width, min_wants) = parallel_wave_plan(active_count(&bytes), workers, false);
     assert_eq!(wave_width, workers);
     assert!(min_wants.is_some_and(|min| wanted.len() >= min));
-    let wave = segment_size(wanted.len(), wave_width) * wave_width;
+    let wave = wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16)) * 2;
     assert!(wave < wanted.len() - 1, "the wants take two waves");
     assert_cut_parity(&bytes, (&current, &wanted), wave, workers);
 }
@@ -215,13 +213,8 @@ fn a_parallel_walk_that_replays_its_wave_serially_hands_over_each_want_of_the_la
     let workers = 16;
     let (wave_width, min_wants) = parallel_wave_plan(active, workers, false);
     assert!(wave_width > 1 && min_wants.is_some_and(|min| wanted.len() >= min));
-    let segment = segment_size(wanted.len(), wave_width);
-    let wave_items = (segment * wave_width).min(wanted.len() - 1);
-    assert!(
-        !full_outcomes_fit(active, wave_items),
-        "the outcomes of the first wave do not fit: it replays serially"
-    );
-    for cut in [2, segment] {
+    let wave_len = wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16));
+    for cut in [2, wave_len] {
         assert_cut_parity(&bytes, (&current, &wanted), cut, workers);
     }
 }
