@@ -643,16 +643,19 @@ impl<'ir> CanalChart<'ir> {
         seeds: [Option<[f64; 2]>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let spine = self.spine()?;
-        self.frame_with_spine(eval, &spine, t, seeds)
+        let mut support_caches = [RefineCache::default(), RefineCache::default()];
+        self.frame_with_spine(eval, &spine, t, seeds, &mut support_caches)
     }
 
-    /// [`Self::frame_with_cache`] reusing an already constructed spine chart.
+    /// [`Self::frame_with_cache`] reusing an already constructed spine chart
+    /// and caller-owned support refine caches.
     fn frame_with_spine(
         &self,
         eval: &Eval<'_, '_>,
         spine: &CurveChart<'ir>,
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
+        support_caches: &mut [RefineCache; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let (anchor, anchor_rate) =
             spine.point_and_tangent(eval, Self::spine_parameter(spine, t))?;
@@ -666,7 +669,6 @@ impl<'ir> CanalChart<'ir> {
         let mut converged = None;
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
-        let mut support_caches = [RefineCache::default(), RefineCache::default()];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let feet = [
                 self.foot_with_cache(eval, 0, centre, seeds[0], &mut support_caches[0])?,
@@ -930,8 +932,9 @@ impl<'ir> CanalChart<'ir> {
                 || (period.is_none()
                     && domain.is_some_and(|[start, end]| low < start || high > end))
         };
-        let at = |param: f64| {
-            self.frame_with_spine(eval, &spine, param, centre.seeds)
+        let mut support_caches = [RefineCache::default(), RefineCache::default()];
+        let mut at = |param: f64| {
+            self.frame_with_spine(eval, &spine, param, centre.seeds, &mut support_caches)
                 .map(|(frame, _)| frame)
         };
         Ok(if blocked(eval_t - h, eval_t + h) {

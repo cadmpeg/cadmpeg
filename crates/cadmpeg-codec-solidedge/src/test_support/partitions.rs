@@ -15,6 +15,20 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes
 }
 
+/// Wraps the node stream `body` in the header of a partition.
+pub(crate) fn carrier_partition(body: Vec<u8>) -> Vec<u8> {
+    let mut bytes = b"PS".to_vec();
+    for text in [
+        b": TRANSMIT FILE (partition)".as_slice(),
+        b"SCH_999_999_13006",
+    ] {
+        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(text);
+    }
+    bytes.extend(body);
+    bytes
+}
+
 pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -810,15 +824,7 @@ pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
         nodes.trimmed_curve(31, 30, [[0.0; 3]; 2], [0.75, 0.25]);
     }
     nodes.edge(40, 1, if trimmed { 31 } else { 30 });
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend(nodes.stream_body());
-    bytes
+    carrier_partition(nodes.stream_body())
 }
 
 pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {

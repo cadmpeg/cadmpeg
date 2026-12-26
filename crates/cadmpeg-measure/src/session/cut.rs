@@ -291,8 +291,13 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                 };
                 let start = measured.len();
                 let wave_len = workers.min(items.len() - start);
-                let wave: Vec<(usize, &'i I)> =
+                let mut wave: Vec<(usize, &'i I)> =
                     items[start..start + wave_len].iter().enumerate().collect();
+                wave.sort_by(|&(left_idx, left_item), &(right_idx, right_item)| {
+                    weigh(right_item)
+                        .cmp(&weigh(left_item))
+                        .then_with(|| left_idx.cmp(&right_idx))
+                });
                 let tail_used = AtomicUsize::new(0);
                 let abort_at = AtomicUsize::new(usize::MAX);
                 let forks = ctx.fork_each(workers, &wave, |ctx, &(idx, item)| {
@@ -328,14 +333,22 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                             Err(actual) => total = actual,
                         }
                     }
-                    Some((result, slice_exhausted, item_used))
+                    Some((idx, result, slice_exhausted, item_used))
                 });
-                let mut committed = 0_usize;
+                let mut ordered_forks: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
                 for forked in forks {
+                    let orig_idx = forked.value.0;
+                    ordered_forks[orig_idx] = Some(forked);
+                }
+                let mut committed = 0_usize;
+                for slot in ordered_forks {
+                    let Some(forked) = slot else {
+                        break;
+                    };
                     if !ctx.commit_fork(&forked) {
                         break;
                     }
-                    let (result, slice_exhausted, item_used) = forked.value;
+                    let (_, result, slice_exhausted, item_used) = forked.value;
                     // discarded-value: the forks left at least a full slice of the pass.
                     let _ = pass.charge_committed(item_used);
                     measured.push((result, slice_exhausted));

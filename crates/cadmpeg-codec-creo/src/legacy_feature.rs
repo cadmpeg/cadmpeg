@@ -2,7 +2,8 @@
 //! Feature-owned joins from the legacy ASCII persistence graph.
 
 use crate::legacy::value_index;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_core::decode::unique_btree_index;
+use std::collections::BTreeSet;
 
 use crate::curve::CurveTopologyRow;
 use crate::feature::dimensions::RoundDimensionRadius;
@@ -97,8 +98,6 @@ pub(crate) fn scan(
         return LegacyFeatureScan::default();
     };
     let radius_rows = full_data_dimension_rows(&index);
-    let mut rounds = BTreeMap::new();
-    let mut ambiguous_feature_ids = BTreeSet::new();
     let feature_nodes = index
         .objects
         .children(Some(features_root.offset), "first_feat_ptr")
@@ -108,23 +107,14 @@ pub(crate) fn scan(
                 .objects
                 .children(Some(features_root.offset), "next_feat_ptr"),
         );
-    for feature in feature_nodes {
-        let Some(feature_id) = index
+    let rounds = feature_nodes.filter_map(|feature| {
+        let feature_id = index
             .unique_integer_scalar(feature.offset, "id")
-            .and_then(|value| u32::try_from(value).ok())
-        else {
-            continue;
-        };
-        let Some(feature_type_object) = index.objects.child(Some(feature.offset), "feat_type_ptr")
-        else {
-            continue;
-        };
-        let Some(schema_class) = index.unique_integer_scalar(feature_type_object.offset, "type")
-        else {
-            continue;
-        };
+            .and_then(|value| u32::try_from(value).ok())?;
+        let feature_type_object = index.objects.child(Some(feature.offset), "feat_type_ptr")?;
+        let schema_class = index.unique_integer_scalar(feature_type_object.offset, "type")?;
         if schema_class != ROUND_SCHEMA_CLASS {
-            continue;
+            return None;
         }
         let round = LegacyRoundFeature {
             feature_id,
@@ -136,22 +126,10 @@ pub(crate) fn scan(
             edge_ids: unique_feature_edge_ids(topology_rows, feature_id),
             offset: feature.offset,
         };
-        match rounds.entry(feature_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(round);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(round);
-                ambiguous_feature_ids.insert(feature_id);
-            }
-        }
-    }
-    let mut visible_rounds = Vec::new();
-    visible_rounds.extend(rounds.into_iter().filter_map(|(feature_id, round)| {
-        (!ambiguous_feature_ids.contains(&feature_id)).then_some(round)
-    }));
+        Some((feature_id, round))
+    });
     LegacyFeatureScan {
-        rounds: visible_rounds,
+        rounds: unique_btree_index(rounds).into_values().flatten().collect(),
     }
 }
 
