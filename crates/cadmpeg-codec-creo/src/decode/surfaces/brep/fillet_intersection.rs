@@ -26,7 +26,10 @@ fn analytic_face(surface: &SurfaceGeometry) -> Option<&SolvedSurfaceGeometry> {
         return None;
     };
     let solved = match surface {
-        SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Cylinder(_) => true,
+        SolvedSurfaceGeometry::Plane(_)
+        | SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_) => true,
         SolvedSurfaceGeometry::Cone(cone) => {
             let slope = cone.half_angle().get().tan();
             (cone.ratio().get() - 1.0).abs() <= EPS_CONE_RATIO
@@ -643,5 +646,30 @@ mod tests {
             Ok::<_, CodecError>(())
         })
         .expect("curve evaluation");
+    }
+
+    #[test]
+    fn analytic_face_admits_sphere_and_torus_residual_surfaces() {
+        let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("sphere"),
+        ));
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+                1.0,
+            )
+            .expect("torus"),
+        ));
+        assert!(analytic_face(&sphere).is_some());
+        assert!(analytic_face(&torus).is_some());
     }
 }

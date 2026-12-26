@@ -517,22 +517,31 @@ impl From<DesignTopologyRecipeEntry> for DesignTopologyRecipeEntryWire {
     into = "DesignTopologyRecipeTripletWire"
 )]
 pub struct DesignTopologyRecipeTriplet {
-    /// Equal positive first and third words, not exceeding the containing
-    /// entry's boundary-edge count.
+    /// Positive first word, not exceeding the containing entry's boundary-edge
+    /// count.
     pub outer: NonZeroU32,
     /// Signed middle word retained from the source triplet.
     pub middle: i32,
+    /// Third word, when it names another loop vertex than `outer`.
+    pub outer_end: Option<NonZeroU32>,
     /// Incident edge and its side at the encoded vertex, when derived.
     pub incident: Option<DesignTopologyIncident>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct DesignTopologyRecipeTripletWire {
-    /// Equal positive first and third words, not exceeding the containing
-    /// entry's boundary-edge count.
+    /// Positive first word, not exceeding the containing entry's boundary-edge
+    /// count.
     outer: NonZeroU32,
     /// Signed middle word retained from the source triplet.
     middle: i32,
+    /// Third word, when it differs from `outer`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_outer_end"
+    )]
+    outer_end: Option<NonZeroU32>,
     /// Zero-based loop vertex ordinal encoded by `outer`.
     vertex_ordinal: u32,
     /// Zero-based boundary-edge ordinal incident to `vertex_ordinal`.
@@ -568,8 +577,14 @@ impl TryFrom<DesignTopologyRecipeTripletWire> for DesignTopologyRecipeTriplet {
         let value = Self {
             outer: wire.outer,
             middle: wire.middle,
+            outer_end: wire.outer_end,
             incident,
         };
+        if value.outer_end == Some(value.outer)
+            || value.outer_end.is_some() && value.incident.is_some()
+        {
+            return Err("outer_end disagrees with its source fields".into());
+        }
         if value.vertex_ordinal() != wire.vertex_ordinal {
             return Err("vertex_ordinal disagrees with its source fields".into());
         }
@@ -583,6 +598,7 @@ impl From<DesignTopologyRecipeTriplet> for DesignTopologyRecipeTripletWire {
         Self {
             outer: value.outer,
             middle: value.middle,
+            outer_end: value.outer_end,
             incident_edge_ordinal: value.incident.map(|incident| incident.ordinal),
             incident_side: value.incident.map(|incident| incident.side),
             vertex_ordinal,
@@ -617,6 +633,8 @@ cadmpeg_core::named_optional_field!(
     u32,
     "common_incident_edge_ordinal"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_outer_end, NonZeroU32, "outer_end");
 
 cadmpeg_core::named_optional_field!(
     deserialize_incident_edge_ordinal,

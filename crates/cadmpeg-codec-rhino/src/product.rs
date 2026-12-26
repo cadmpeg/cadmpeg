@@ -111,7 +111,7 @@ struct ExternalReferenceRecord {
     links: Vec<String>,
 }
 
-fn definition_id(id: Uuid) -> String {
+pub(crate) fn definition_id(id: Uuid) -> String {
     format!("rhino:product:definition#{id}")
 }
 

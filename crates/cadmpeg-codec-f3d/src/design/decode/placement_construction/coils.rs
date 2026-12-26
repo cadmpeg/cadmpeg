@@ -64,7 +64,7 @@ fn resolved_placement<'a>(
     let references = scope.reference_members().len();
     let candidates: &[(usize, usize, u32)] = if scope.coil_has_short_compact_prologue() {
         &[(2, 3, 9), (0, 1, 16)]
-    } else if matches!(scope.frame_length(), 426 | 1186) && references == 8 {
+    } else if matches!(scope.frame_length(), 426 | 427 | 437 | 1186) && references == 8 {
         &[(0, 1, 4)]
     } else if scope.frame_length() == 448 && scope.coil_has_ten_reference_target() {
         &[(0, 1, 4), (2, 3, 4)]

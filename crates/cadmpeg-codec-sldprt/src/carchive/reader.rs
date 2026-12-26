@@ -620,6 +620,21 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) direction: Option<[f64; 3]>,
 }
 
+/// The datum features whose references, data and dimensions follow their object. Its end is not
+/// the end of what the feature holds.
+const HEADED_DATUMS: [&str; 3] = ["moRefPlane_c", "moRefAxis_c", "moRefLine_c"];
+
+/// The object of a feature that stands in place in the object of another feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NestedFeature {
+    /// The number of the feature that holds it.
+    pub(crate) parent: u32,
+    /// Where its tag stands.
+    pub(crate) at: usize,
+    /// Where it ends.
+    pub(crate) end: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
@@ -921,6 +936,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
+    /// The features that stand in place in the object of another feature, by where they end.
+    pub(crate) nested_features: Vec<NestedFeature>,
     pub(crate) extensions: Vec<WalkedExtension>,
     pub(crate) curve_contacts: Vec<WalkedCurveContact>,
     pub(crate) loft_merges: Vec<(String, u32)>,
@@ -1078,6 +1095,7 @@ pub(crate) struct Snapshot {
     handle_value: Option<f64>,
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
+    nested_features: usize,
     extensions: usize,
     curve_contacts: usize,
     loft_merges: usize,
@@ -1177,6 +1195,7 @@ impl<'b> Reader<'b> {
             handle_value: None,
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
+            nested_features: Vec::new(),
             extensions: Vec::new(),
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
@@ -1317,6 +1336,7 @@ impl<'b> Reader<'b> {
             handle_value: self.handle_value,
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
+            nested_features: self.nested_features.len(),
             extensions: self.extensions.len(),
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
@@ -1405,6 +1425,7 @@ impl<'b> Reader<'b> {
         self.handle_value = snapshot.handle_value;
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
+        self.nested_features.truncate(snapshot.nested_features);
         self.extensions.truncate(snapshot.extensions);
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
@@ -2190,6 +2211,23 @@ impl<'b> Reader<'b> {
         outcome
     }
 
+    /// Keep the end of the feature object of `class` at `at`, where it stands in place in the
+    /// object of another feature.
+    fn note_nested(&mut self, class: &str, at: usize) {
+        let numbers = &self.feature_numbers;
+        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+            return;
+        }
+        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        if let Some(parent) = holder.copied() {
+            self.nested_features.push(NestedFeature {
+                parent,
+                at,
+                end: self.p,
+            });
+        }
+    }
+
     fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_object_depth()?;
         if let Some(want) = want {
@@ -2226,6 +2264,7 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
             self.ends.insert(at, self.p);
         }
+        self.note_nested(&class, at);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
