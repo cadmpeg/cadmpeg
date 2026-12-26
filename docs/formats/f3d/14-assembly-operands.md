@@ -264,6 +264,27 @@ facing byte takes the sense of its placed frames. Where they do not give it,
 the offset is that of aligned frames, and `assembly.joint-offset-assumed` names
 the joint.
 
+The limits, the rest and the driven value of a joint freedom count from the
+offset position: the value 0 is the pose of the mate equation. For aligned
+frames, a translation value adds to the component of the offset along its axis, `x`, `y` or `z` of
+`C1`, also when the joint has a rotation. A rotation value about z adds to the
+angle, and the axis of a pin-slot or planar joint goes through the origin of
+`C0`. A rotation value about x or y of aligned frames, without an angle offset,
+is a right-handed turn of `C0` about that axis of `C1`. DR-4684 holds the forms without a settled
+reading.
+
+CADIR decision: limits and rest are stated in the coordinate of the joint
+offset, with the offset included. For an offset component `o` and a stored value
+`v` on one axis, the coordinate is `-(o + v)` for aligned frames. For opposed
+frames it is `o + v` on y and z, and `-(o + v)` on x. A change of sign exchanges
+the minimum and the maximum. Two kinds of values stay as stored: a translation
+of a joint that also turns about another axis, and a value on x or y of a joint
+with an angle offset. Their coordinate depends on the turn, and
+`assembly.joint-limits-assumed` names the joint. The same loss names a joint
+whose frames give no sense, where the coordinate on y or z is that of aligned
+frames, and a joint of opposed frames with a limited translation or a limited
+rotation about x or y (DR-4684). Native options and source settings keep the stored value.
+
 The expanded two-matrix version-5 `Assemble` scope with sixteen reference-table
 entries spans 945 bytes and uses the wide operand-frame form. It stores
 `u8 1` at offset 20, four zero bytes, the frame-sense byte at offset 25, and zero
