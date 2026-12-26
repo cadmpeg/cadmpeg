@@ -190,8 +190,8 @@ fn axis_fixture(selector: Vec<u8>) -> Fixture {
 
 fn line(origin: [f64; 3], span: [f64; 3]) -> Axis {
     Axis {
-        origin: Point3::new(origin[0], origin[1], origin[2]),
-        span: Vector3::new(span[0], span[1], span[2]),
+        origin: Point3::from(origin),
+        span: Vector3::from(span),
     }
 }
 
