@@ -51,7 +51,7 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
-use super::collection;
+use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,

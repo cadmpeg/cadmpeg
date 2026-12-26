@@ -251,7 +251,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::feature_list::feature_id;
     use crate::layout::reference_plane;
     use crate::psm::SpaceMap;
     use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};

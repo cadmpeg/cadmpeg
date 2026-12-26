@@ -429,7 +429,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::feature_list::feature_id;
     use crate::psm::SpaceMap;
     use crate::slots::DOUBLE_CLASS;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};

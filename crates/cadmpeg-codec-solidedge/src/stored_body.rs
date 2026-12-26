@@ -128,7 +128,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::feature_list::{feature_id, Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::psm::Cluster;
     use crate::test_support::{body_record, part_owner_bodies};
     use cadmpeg_ir::design::names::CodecName;

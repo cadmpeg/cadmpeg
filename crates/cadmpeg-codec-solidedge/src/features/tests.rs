@@ -1054,7 +1054,7 @@ fn the_containers_of_an_assembly_leave_the_sole_feature_of_the_part_timeline() {
     let result =
         crate::test_support::decode(feature_document(&[Feature::Part("JMCutoutFunction")]));
     let mut ir = result.ir().clone();
-    assert_eq!(super::sole_changing_feature(&ir), Some(0));
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
     let mut other = ir.design.containers[0].clone();
     let Container::Ordered {
         id,
@@ -1069,5 +1069,5 @@ fn the_containers_of_an_assembly_leave_the_sole_feature_of_the_part_timeline() {
     members.clear();
     *rollback = None;
     ir.design.containers.push(other);
-    assert_eq!(super::sole_changing_feature(&ir), Some(0));
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
 }
