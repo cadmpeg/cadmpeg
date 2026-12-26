@@ -197,7 +197,7 @@ fn om_entry_charge(length: usize) -> String {
                 [cadmpeg_core::decode::ArenaClass::Model],
             );
             ctx.give_up_part(
-                crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+                crate::container::within_retained_ceiling(ctx, part, bytes.len()),
                 Cause::Undecoded,
                 cadmpeg_core::CodecError::NotImplemented("entry".into()),
             )

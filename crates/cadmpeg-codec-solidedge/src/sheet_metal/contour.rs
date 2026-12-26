@@ -24,11 +24,12 @@ use super::millimetres;
 use super::option_key;
 use super::positive;
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{is, positive_depth, FeatureSlots, KIND_FINITE};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{positive_depth, FeatureSlots, KIND_FINITE};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
 
 mod side;
 

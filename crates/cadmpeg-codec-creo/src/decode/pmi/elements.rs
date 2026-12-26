@@ -5,7 +5,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::attributes::{integer, Integer};
+use crate::attributes::{integer, Integer};
 use crate::psb::expect;
 
 const PROTOTYPE_END: &[u8] = b"\xe0\x00AE_trf\0";

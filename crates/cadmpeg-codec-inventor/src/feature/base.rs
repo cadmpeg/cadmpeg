@@ -755,7 +755,7 @@ pub(crate) fn project(
 
 pub(crate) fn wrappers<'a>(
     source: &PmDcFeature,
-    class: super::ClassId,
+    class: crate::label::ClassId,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<(&'a PmDcFeatureProperty, &'a PmDcFeatureProperty)> {
     let slots = source.properties.references();

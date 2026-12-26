@@ -49,7 +49,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
     DesignArenaDispositions, MissingStateForm,
@@ -73,6 +72,8 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::freeze::{Effect, FreezeCut, Step, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::presentation::GeneratedDesignRegistry;
 use super::records::ParameterRecords;
@@ -763,11 +764,7 @@ pub(super) fn plan_with_expressions<'a>(
         .collect::<Vec<_>>();
     let freeze = if base_feature.has_item() && item.items().is_empty() {
         let end = stated_rollback(target, scope, &features).unwrap_or(features.len());
-        let held = features[..end]
-            .iter()
-            .filter_map(|id| records.get(id))
-            .filter(|feature| !names.contains_key(&feature.id));
-        held_by_base_feature(target, held, &item)
+        held_by_base_feature(target, scope, &features[..end], &names, &item)
     } else {
         None
     };
@@ -820,37 +817,42 @@ fn item_names<'a>(
     names
 }
 
-fn held_by_base_feature<'a>(
+/// The freeze that the Base Feature writes: Fusion builds no feature on its
+/// stored bodies here, so it stands behind the whole timeline.
+fn held_by_base_feature(
     target: &CadIr,
-    held: impl Iterator<Item = &'a &'a Feature>,
+    scope: &DesignScope,
+    features: &[&FeatureId],
+    names: &BTreeMap<&FeatureId, Vec<NonBlankString>>,
     decision: &Decision<'_>,
 ) -> Option<FreezeCut> {
-    let frozen = held
-        .filter(|feature| {
-            !feature.definition.operation.places_occurrences() && !is_stateless(target, &feature.id)
+    let steps = features
+        .iter()
+        .map(|&feature| Step {
+            feature,
+            effect: if names.contains_key(feature) {
+                Effect::Stated
+            } else {
+                Effect::of(target, feature, None)
+            },
         })
-        .map(|feature| feature.id.clone())
         .collect::<Vec<_>>();
     let cause = match decision {
         Decision::BaseFeature { cause, .. } => *cause,
         Decision::None | Decision::Items(_) => None,
     };
-    let trigger = cause
-        .or_else(|| {
-            frozen
-                .iter()
-                .find(|feature| item::carries(target, feature, true).is_err())
-        })
-        .or_else(|| frozen.first())?
-        .clone();
-    Some(FreezeCut {
-        targets: NonBlankString::new(base_feature::ITEM_NAME)
-            .into_iter()
-            .collect(),
-        trigger,
-        frozen,
-        downstream: Vec::new(),
-    })
+    let refused = steps.iter().position(|step| match cause {
+        Some(cause) => step.feature == cause,
+        None => step.effect == Effect::Builds && item::carries(target, step.feature, true).is_err(),
+    });
+    let boundary = Timeline::new(target, &scope.definition, None, steps).at_end(refused)?;
+    Some(
+        boundary.written_as(
+            NonBlankString::new(base_feature::ITEM_NAME)
+                .into_iter()
+                .collect(),
+        ),
+    )
 }
 
 fn rolled_back_items<'a>(

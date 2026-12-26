@@ -2,7 +2,7 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
-use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::approximation::linear_sweep_directrix;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -30,15 +30,15 @@ impl<'ir> Carrier<'ir> {
     ) -> Measure<Self> {
         let carrier = Self::resolve_procedural(owners, surface, body, true)?;
         if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
-            if let Some((geometry, fit)) = owners
+            if let Some(fit) = owners
                 .sampled
                 .and_then(|items| items.get(surface.id.as_str()))
             {
-                let mut sampled = Self::resolve_geometry(surface, geometry, body)?;
+                let mut sampled = Self::resolve_geometry(surface, fit.geometry(), body)?;
                 sampled.chain.insert(0, "procedural:sampled".to_owned());
                 sampled.kind = SurfaceKind::Procedural;
                 sampled.leaf = None;
-                sampled.fit = *fit;
+                sampled.fit = fit.error();
                 return Ok(sampled);
             }
         }
