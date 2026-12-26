@@ -362,10 +362,11 @@ impl<'a> Index<'a> {
         let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
         for curve in &records.sketch_curve_identities {
             if let Some(stream) = native_stream(&curve.id) {
-                by_record
-                    .entry((stream, curve.record_index))
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(curve));
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_record,
+                    (stream, curve.record_index),
+                    curve,
+                );
                 if let Some(owner) = curve.owner_reference {
                     by_owner
                         .entry((stream, owner, curve.primary_id.get()))
@@ -1146,7 +1147,7 @@ impl<'a> Read<'a> {
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         let stream = native_stream(&scope.id)
             .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
+            .and_then(cadmpeg_core::text::percent_decoded);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {

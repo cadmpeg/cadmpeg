@@ -777,10 +777,7 @@ fn body_map_carriers(
 
     let mut primary_by_entity = HashMap::<u64, Option<usize>>::new();
     for (ordinal, record) in meta.records.iter().enumerate() {
-        primary_by_entity
-            .entry(record.entity_id)
-            .and_modify(|record_ordinal| *record_ordinal = None)
-            .or_insert(Some(ordinal));
+        cadmpeg_core::decode::insert_unique(&mut primary_by_entity, record.entity_id, ordinal);
     }
 
     let mut out = BodyMapCarriers {

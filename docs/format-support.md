@@ -85,6 +85,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 | Siemens JT `.jt`                                   | L1    |
 | AutoCAD `.dwg`                                     | L0    |
+| ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -392,7 +393,7 @@ Connected Parasolid B-rep with structural validation across mainstream `nx:splms
 - **Tessellation (Partial):** Embedded JT 9 shape-LOD segments decode coordinates, normals, colors, texture coordinates, vertex flags, dual-mesh connectivity, and instance transforms. Body association remains open.
 - **Design intent (Partial):** Transfers ordered feature records, datum planes/CSYS, parameters, numeric expressions, arrangements/configurations, sketch lanes, and typed unite/subtract/intersect, sew, trim-body, surface-trim/extend, extrude, offset, thicken, blend/face-blend, block, simple-hole/hole-package, rib, chamfer, and pattern operations where operands resolve. Suppression and incomplete intermediate-body relations remain open.
 - **Product structure (Inspect):** Indexes `EXTREFSTREAM` records, persistent handles, child `.prt` references, and raw `assembly_placements` matrices (translation unit assignment and child-occurrence binding remain open).
-- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Colors and materials remain open.
+- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Transfers body and face colors. Materials remain open.
 - **Write:** None.
 
 See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-coverage.md`](formats/siemens_nx-coverage.md), and [`formats/siemens_nx-open-items.md`](formats/siemens_nx-open-items.md).
@@ -1070,6 +1071,33 @@ Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header 
 - **Write:** None.
 
 See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).
+
+## ZW3D `.z3`, `.z3prt`, and `.z3asm`
+
+**Container and kernel:** Custom binary container for ZWSOFT ZW3D Overdrive kernel models (`.z3` multi-object projects, `.z3prt` single-object parts, `.z3asm` single-object assemblies) and legacy VX CAD/CAM models (`.vx` and older `.z3`). Files open with a 768-byte asterisk-padded ASCII preamble (`Z3` or `VX`) or a `Z3******` variant prefix.
+
+<!-- generated: dialects zw3d -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `zw3d:z3`         | detected | none  |
+| `zw3d:z3-variant` | detected | none  |
+| `zw3d:vx-legacy`  | detected | none  |
+| `zw3d:unknown`    | refused  | none  |
+
+<!-- /generated: dialects zw3d -->
+
+Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3******` variant headers, ASCII preamble field extraction, bounded section-marker and embedded PNG/BMP preview scanning, and explicit pending losses establish L0. Preamble field semantics, multi-object directory framing, ZW3D-specific preview headers, and Overdrive body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Preamble and detection:** Detects 768-byte `Z3` and legacy `VX` asterisk-padded ASCII preambles (`0x000..0x300`) plus `Z3******` variant headers confirmed by a known marker or asterisk-padded line delimiter, rejecting Infocom Z-Code V3, `VXDS`, and plain text prefixes. Flags truncated or altered 768-byte `Z3` padding/delimiters as `zw3d/container.noncanonical`.
+- **Markers, previews, and pending losses:** Extracts trimmed printable ASCII slices from preamble lines 2–4, counts known internal markers (`CGAT`, `DMAT`, `PMIDMAT`, `WINDOWSNT`, `ZWSOFT`), catalogs well-formed embedded PNG (`IHDR`–`IEND`) and BMP preview images under `WorkBudget`, and reports `zw3d/directory.decode-pending`, `zw3d/metadata.decode-pending`, `zw3d/preview.decode-pending` (when no embedded preview is found), `zw3d/body.scan-capped`, and `zw3d/body.decode-pending`.
+- **Write:** None.
+
+See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
 
 ## Maintaining these profiles
 

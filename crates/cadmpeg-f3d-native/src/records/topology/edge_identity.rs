@@ -421,7 +421,8 @@ pub struct DesignEdgeOperand {
     /// Edges that the endpoint clauses of the recipe bind: for a treatment
     /// operand, among the edges that the owning transition deletes, and for an
     /// edge-flange or hem operand, the one edge among those that it deletes or
-    /// updates. Decode-only, omitted from the wire representation.
+    /// updates. For an operand whose record index the preceding state tags one
+    /// edge with, that edge. Decode-only, omitted from the wire representation.
     pub clause_edge_slots: Vec<i64>,
     /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
     /// when the reading of the operand assumes the rule of the tail.

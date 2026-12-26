@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::features::{feature_id, function_span, Kind};
 use crate::psm::SpaceMap;
 
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
@@ -45,14 +46,9 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
     let types = TypeTable::parse(&types).unwrap();
     let object = cluster.object(10).unwrap();
     let (_, end) = function_span(&object).unwrap();
-    assert_eq!(
-        double_slot(&cluster, &types, &object, end, scale_body::SX, "x").unwrap(),
-        2.0
-    );
-    assert_eq!(
-        double_slot(&cluster, &types, &object, end, scale_body::SZ, "z").unwrap(),
-        -4.0
-    );
+    let slots = FeatureSlots::new(&cluster, &types, &object, end);
+    assert_eq!(slots.scalar(scale_body::SX, "x", Double).unwrap(), 2.0);
+    assert_eq!(slots.scalar(scale_body::SZ, "z", Double).unwrap(), -4.0);
     let point = origin(cluster.object(21).unwrap().bytes).unwrap();
     assert_eq!(Point3::from(point), Point3::new(10.0, -20.0, 30.0));
     let listed = [Listed {
@@ -157,6 +153,39 @@ fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: SolidEdgeLossCode) ->
         .losses
         .iter()
         .any(|loss| loss.code == code.note("").code)
+}
+
+#[test]
+fn unresolved_target_body_marks_scale_feature_unstated() {
+    let (bytes, map, types) =
+        crate::test_support::scale::cluster([2.0, 3.0, 4.0], [0.01, -0.02, 0.03], 101);
+    let map = SpaceMap::parse(&map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&types).unwrap();
+    let listed = [Listed {
+        object: 10,
+        kind: Kind::Function(Some("JMScaleBodyFunction".into())),
+        suppressed: Some(false),
+    }];
+    let mut ir = CadIr::empty();
+    ir.design.features.push(unread_scale());
+    let mut losses = Vec::new();
+    project(
+        &cluster,
+        &types,
+        &listed,
+        &BTreeMap::new(),
+        &mut ir,
+        &mut losses,
+    );
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == SolidEdgeLossCode::ScaleBodyUnread.note("").code));
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
 
 #[test]
