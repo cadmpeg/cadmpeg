@@ -43,7 +43,8 @@ type ScanConstructor = fn(
     feature = "jt",
     feature = "dwg",
     feature = "zw3d",
-    feature = "plasticity"
+    feature = "plasticity",
+    feature = "dgn"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -120,7 +121,8 @@ pub(crate) enum FormatKind {
         feature = "jt",
         feature = "dwg",
         feature = "zw3d",
-        feature = "plasticity"
+        feature = "plasticity",
+        feature = "dgn"
     ))]
     Native(NativeDescriptor),
 }
@@ -204,7 +206,8 @@ impl FormatDescriptor {
                 feature = "jt",
                 feature = "dwg",
                 feature = "zw3d",
-                feature = "plasticity"
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -245,7 +248,8 @@ impl FormatDescriptor {
                 feature = "jt",
                 feature = "dwg",
                 feature = "zw3d",
-                feature = "plasticity"
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -284,7 +288,8 @@ impl FormatDescriptor {
                 feature = "jt",
                 feature = "dwg",
                 feature = "zw3d",
-                feature = "plasticity"
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -312,7 +317,8 @@ impl FormatDescriptor {
     feature = "jt",
     feature = "dwg",
     feature = "zw3d",
-    feature = "plasticity"
+    feature = "plasticity",
+    feature = "dgn"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -455,6 +461,10 @@ reader!(
     &["plasticity"],
     || { Box::new(cadmpeg_codec_plasticity::PlasticityCodec) }
 );
+#[cfg(feature = "dgn")]
+reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || {
+    Box::new(cadmpeg_codec_dgn::DgnCodec)
+});
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -719,6 +729,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &ZW3D,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
+    #[cfg(feature = "dgn")]
+    &DGN,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]
