@@ -355,7 +355,7 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     let entities = crate::writer::brep_entities(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-        topology,
+        &topology,
         &ignored,
         &mut std::collections::BTreeMap::new(),
         &mut Vec::new(),

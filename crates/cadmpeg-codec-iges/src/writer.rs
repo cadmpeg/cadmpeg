@@ -959,7 +959,7 @@ fn written_part(
         brep_entities(
             ctx,
             token,
-            validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
             &ignored,
             &mut presentations,
             &mut losses,
@@ -968,7 +968,7 @@ fn written_part(
         topology_entities(
             ctx,
             token,
-            validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
             &ignored,
             &seam_cuts,
             &mut presentations,
@@ -1920,8 +1920,8 @@ impl UsedTopology {
         Ok(validate_brep_pcurve_uses(&orientation, &coedge.pcurves)?)
     }
 
-    /// The records of `index` in use. Charges those that no written face uses
-    /// and that `ignored` does not hold either.
+    /// The records of `index` in use. Charges those that no written face uses,
+    /// that `ignored` does not hold, and that no free point states.
     fn validated<'a>(
         &self,
         index: &'a TopologyIndex<'a>,
@@ -1935,7 +1935,15 @@ impl UsedTopology {
             &self.loops,
             &self.coedges,
             &self.edges.union(&ignored.edges).cloned().collect(),
-            &self.vertices.union(&ignored.vertices).cloned().collect(),
+            &index
+                .ir
+                .geometry
+                .shells
+                .iter()
+                .flat_map(cadmpeg_ir::topology::Shell::free_vertices)
+                .map(|vertex| vertex.as_str().to_owned())
+                .chain(self.vertices.union(&ignored.vertices).cloned())
+                .collect(),
             &pcurves,
             losses,
         );
@@ -2426,7 +2434,7 @@ fn append_pcurves(
 fn brep_entities(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'_>,
     ignored_carriers: &IgnoredCarrierGeometry,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
@@ -2544,7 +2552,7 @@ fn brep_entities(
             .map(|pcurve_use| pcurve_use.pcurve.as_str())
     }));
 
-    let pcurve_indices = append_pcurves(ctx, &topology, &stored_pcurves, &mut entities)?;
+    let pcurve_indices = append_pcurves(ctx, topology, &stored_pcurves, &mut entities)?;
 
     let mut body_ids = bodies
         .iter()
@@ -3410,7 +3418,7 @@ fn undefined_bounded_surface(
 fn topology_entities(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'_>,
     ignored_carriers: &IgnoredCarrierGeometry,
     seam_cuts: &rational_support::SeamCuts,
     presentations: &mut BTreeMap<usize, Presentation>,
@@ -3575,7 +3583,7 @@ fn topology_entities(
         losses,
     )?;
 
-    let pcurve_indices = append_pcurves(ctx, &topology, &stored_pcurves, &mut entities)?;
+    let pcurve_indices = append_pcurves(ctx, topology, &stored_pcurves, &mut entities)?;
 
     let mut boundary_indices = BTreeMap::new();
     let mut curve_on_surface_indices = BTreeMap::new();

@@ -510,7 +510,7 @@ fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss(
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
     assert!(generated.losses.iter().any(|loss| {
         loss.code == IgesLossCode::ProceduralReduced.kind()
-            && loss.message.starts_with("1 procedural curve definition(s)")
+            && loss.message.contains("test:model:construction#wire")
     }));
     assert_eq!(
         loose_segments(decode(generated.bytes).ir()),

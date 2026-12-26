@@ -532,8 +532,21 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
     assert!(
         report.losses.iter().any(|loss| {
             loss.code == IgesLossCode::ProceduralReduced.kind()
-                && loss.message.contains("1 procedural surface definition(s)")
-                && loss.message.contains("2 procedural curve definition(s)")
+                && decoded
+                    .ir()
+                    .geometry
+                    .procedural_surfaces
+                    .iter()
+                    .map(|surface| surface.id.as_str())
+                    .chain(
+                        decoded
+                            .ir()
+                            .geometry
+                            .procedural_curves
+                            .iter()
+                            .map(|curve| curve.id.as_str()),
+                    )
+                    .all(|id| loss.message.contains(id))
         }),
         "{:#?}",
         report.losses

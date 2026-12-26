@@ -12,7 +12,9 @@ use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Su
 use cadmpeg_ir::ids::{LoopId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
+use cadmpeg_ir::topology::{
+    BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, ParameterInterval, PcurveUse,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
@@ -806,6 +808,16 @@ fn a_parameter_curve_that_bounds_a_surface_outlives_the_uses_of_its_face() {
     let mut curves = isoparametric_side();
     curves[0].2 = [FRAC_1_SQRT_2, FRAC_1_SQRT_2];
     let mut ir = open_cylinder(curves);
+    for edge in ir
+        .geometry
+        .edges
+        .iter_mut()
+        .filter(|edge| edge.param_range().is_none())
+    {
+        edge.set_param_range(Some(
+            ParameterInterval::new([0.0, TAU]).expect("one turn of the circle"),
+        ));
+    }
     let used = ir.geometry.pcurves[0].id.clone();
     let mut bounded = side_surface(&mut ir).clone();
     let support = std::mem::replace(
