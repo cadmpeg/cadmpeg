@@ -324,11 +324,15 @@ impl<'a> Container<'a> {
         bytes
     }
 
-    pub(crate) fn segment_index(&self) -> Option<(&DirEntry, SegmentIndex<'_>)> {
-        let entry = self
-            .entries
+    /// The directory entry of the part content.
+    pub(crate) fn part_entry(&self) -> Option<&DirEntry> {
+        self.entries
             .iter()
-            .find(|entry| entry.name == "/Root/UG_PART/UG_PART" && entry.file_span().is_some())?;
+            .find(|entry| entry.name == "/Root/UG_PART/UG_PART" && entry.file_span().is_some())
+    }
+
+    pub(crate) fn segment_index(&self) -> Option<(&DirEntry, SegmentIndex<'_>)> {
+        let entry = self.part_entry()?;
         let (_, payload) = entry.payload_in(&self.data)?;
         let row_one = payload.get(index_row::LEN..index_row::LEN * 2)?;
         let type_code = View::u32_le_at(row_one, index_row::TYPE_CODE)?;

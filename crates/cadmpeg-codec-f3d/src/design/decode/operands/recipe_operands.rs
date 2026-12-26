@@ -11,7 +11,7 @@ use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
 use crate::layout::indexed_design_record_header as indexed_header;
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::{indexed_record_offsets, next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -46,6 +46,16 @@ pub(crate) enum RecipeOperandTerminator {
     NextIndexedAfterRecipe {
         limit: u64,
     },
+    /// The first indexed header after the recipe that the nested record holds.
+    OwnRecord {
+        limit: u64,
+    },
+}
+
+/// Whether a recipe prefix lies in one record. A persistent name of three
+/// digits before a zero word reads as an indexed header of record zero.
+pub(crate) fn prefix_lies_in_one_record(prefix: &[u8]) -> bool {
+    indexed_record_offsets(prefix).all(|header| header.record_index == 0)
 }
 
 pub(crate) fn parse_vertex_recipe(
@@ -109,7 +119,8 @@ pub(crate) fn parse_recipe_operand(
                 .record_index
                 .checked_add(delta.checked_sub(NESTED_AFTER_MARKER)?)?,
         )?,
-        RecipeOperandTerminator::NextIndexedAfterRecipe { limit } => {
+        RecipeOperandTerminator::NextIndexedAfterRecipe { limit }
+        | RecipeOperandTerminator::OwnRecord { limit } => {
             let recipe_record_byte_offset = u64::try_from(nested.at).ok()?;
             let recipe = recipes
                 .iter()
@@ -131,9 +142,15 @@ pub(crate) fn parse_recipe_operand(
             {
                 return None;
             }
-            let recipe_program_at = usize::try_from(recipe.byte_offset)
-                .ok()?
-                .checked_add(family_name.len())?;
+            let recipe_at = usize::try_from(recipe.byte_offset).ok()?;
+            if matches!(terminator, RecipeOperandTerminator::OwnRecord { .. }) {
+                let (_, prefix) =
+                    recipe_record_prefix(bytes, nested.at, recipe_at, family_name.len())?;
+                if !prefix_lies_in_one_record(prefix) {
+                    return None;
+                }
+            }
+            let recipe_program_at = recipe_at.checked_add(family_name.len())?;
             let next = next_indexed_record_offset(bytes, recipe_program_at)?;
             (u64::try_from(next).ok()? <= limit).then_some(next)?
         }
@@ -197,52 +214,69 @@ pub(super) fn parse_edge_operand(
     scope: &DesignParameterScope,
     (scope_reference_ordinal, header): (u32, &DesignRecordHeader),
     recipes: &[ConstructionRecipe],
-    terminal_group_limit: Option<u64>,
+    (member_end, last_member): (Option<u64>, bool),
 ) -> Option<Result<DesignEdgeOperand, CodecError>> {
     let next_record_delta = edge_recipe_terminal_delta(&scope.kind());
     let stream = native_stream(&scope.id)?;
-    let parsed = parse_recipe_operand(
-        bytes,
-        records,
-        stream,
-        header,
-        recipes,
-        (
-            ConstructionRecipeKind::Edge,
-            RecipeOperandTerminator::RecordDelta(next_record_delta),
-        ),
-    )
-    .or_else(|| {
-        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
-        {
-            return None;
-        }
-        parse_recipe_operand(
-            bytes,
-            records,
-            stream,
-            header,
-            recipes,
-            (
-                ConstructionRecipeKind::Edge,
-                RecipeOperandTerminator::RecordDelta(5),
-            ),
-        )
-    })
-    .or_else(|| {
-        let limit = terminal_group_limit?;
-        parse_recipe_operand(
-            bytes,
-            records,
-            stream,
-            header,
-            recipes,
-            (
-                ConstructionRecipeKind::Edge,
-                RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
-            ),
-        )
-    })?;
+    let parsed = member_end
+        .and_then(|limit| {
+            parse_recipe_operand(
+                bytes,
+                records,
+                stream,
+                header,
+                recipes,
+                (
+                    ConstructionRecipeKind::Edge,
+                    RecipeOperandTerminator::OwnRecord { limit },
+                ),
+            )
+        })
+        .or_else(|| {
+            parse_recipe_operand(
+                bytes,
+                records,
+                stream,
+                header,
+                recipes,
+                (
+                    ConstructionRecipeKind::Edge,
+                    RecipeOperandTerminator::RecordDelta(next_record_delta),
+                ),
+            )
+        })
+        .or_else(|| {
+            if scope.kind()
+                != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+            {
+                return None;
+            }
+            parse_recipe_operand(
+                bytes,
+                records,
+                stream,
+                header,
+                recipes,
+                (
+                    ConstructionRecipeKind::Edge,
+                    RecipeOperandTerminator::RecordDelta(5),
+                ),
+            )
+        })
+        .or_else(|| {
+            let limit = member_end.filter(|_| last_member)?;
+            parse_recipe_operand(
+                bytes,
+                records,
+                stream,
+                header,
+                recipes,
+                (
+                    ConstructionRecipeKind::Edge,
+                    RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
+                ),
+            )
+        })?;
     let budget = cadmpeg_core::decode::WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let recipe_structure = match edge_recipe_structure_within(ctx, &budget, &parsed.recipe_program)
     {
