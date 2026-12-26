@@ -8,11 +8,11 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::test_support::extrusion::{distance, travel};
-use crate::test_support::history::{delta_state, history};
+use crate::test_support::history::{delta_state, edge_sample, history};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -104,6 +104,10 @@ pub(in crate::design::profile_select) fn body(blocks: &[Block]) -> AsmHistorical
                     .unit()
                     .unwrap(),
             });
+            topology.face_senses.push(AsmHistoricalFaceSense {
+                face,
+                forward: true,
+            });
             topology.face_loops.push(relation(face, vec![ring]));
             let mut coedges = Vec::new();
             for side in 0..4 {
@@ -190,17 +194,25 @@ fn picked_by(
     after: &[Block],
     travel: &ExtrudeTravel,
 ) -> Option<Vec<BTreeSet<String>>> {
+    let states = [before, after].map(|blocks| (body(blocks), Vec::new()));
+    picked_between(states, travel)
+}
+
+fn picked_between(
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<BTreeSet<String>>> {
     let states = [(2, after), (1, before)]
         .into_iter()
-        .map(|(state, blocks)| {
+        .map(|(state, (topology, versions))| {
             (
                 delta_state(
                     format!("synthetic:test:state#{state}"),
                     "synthetic:test:history#changed-material",
                     state,
                 ),
-                Some(body(blocks)),
-                Vec::new(),
+                Some(topology),
+                versions,
             )
         })
         .collect();
@@ -405,4 +417,220 @@ fn a_cut_that_adds_material_shows_no_region() {
         block(12, [2.0, 3.0], -1.0, 4.0),
     ];
     assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+/// The outer side wall of the last cell, and the slots of its surface and of
+/// one of its curves.
+const UNREAD: i64 = 13_003;
+const UNREAD_SURFACE: i64 = UNREAD + 300;
+const UNREAD_CURVE: i64 = 13_612;
+
+/// A body whose face `face` has no surface that is read, and no box.
+fn unread(blocks: &[Block], face: i64) -> AsmHistoricalTopology {
+    let mut topology = body(blocks);
+    topology
+        .surface_planes
+        .retain(|plane| plane.surface != face + 300);
+    topology
+}
+
+/// Three blocks over the three cells, the outer two with the given heights.
+fn row([first, last]: [[f64; 2]; 2]) -> [Block; 3] {
+    [
+        block(11, [0.0, 1.0], first[0], first[1]),
+        block(12, [1.0, 2.0], -1.0, 2.0),
+        block(13, [2.0, 3.0], last[0], last[1]),
+    ]
+}
+
+/// The bodies with and without the middle block, each with the unread face.
+fn full_and_open(outer: [[f64; 2]; 2]) -> [AsmHistoricalTopology; 2] {
+    let blocks = row(outer);
+    [
+        unread(&blocks, UNREAD),
+        unread(&[blocks[0], blocks[2]], UNREAD),
+    ]
+}
+
+fn picked_from(
+    states: [AsmHistoricalTopology; 2],
+    operation: DesignExtrudeOperation,
+) -> Option<Vec<BTreeSet<String>>> {
+    let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
+    picked_between(states.map(|topology| (topology, Vec::new())), &through)
+}
+
+#[test]
+fn a_face_that_a_cut_leaves_hides_no_change() {
+    assert_eq!(
+        picked_from(full_and_open([[-1.0, 2.0]; 2]), DesignExtrudeOperation::Cut),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_face_that_a_join_leaves_hides_no_change() {
+    let [full, open] = full_and_open([[-1.0, 1.0]; 2]);
+    assert_eq!(
+        picked_from([open, full], DesignExtrudeOperation::Join),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_region_without_a_face_in_the_reach_stays_open_under_an_unread_face() {
+    for outside in [[-3.0, -2.0], [3.0, 4.0]] {
+        for outer in [[[-1.0, 2.0], outside], [outside, [-1.0, 2.0]]] {
+            assert_eq!(
+                picked_from(full_and_open(outer), DesignExtrudeOperation::Cut),
+                None
+            );
+        }
+        let [full, open] = full_and_open([[-1.0, 1.0], outside]);
+        assert_eq!(
+            picked_from([open, full], DesignExtrudeOperation::Join),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_join_shows_no_region_beside_material_that_fills_its_reach() {
+    let [full, open] = full_and_open([[-1.0, 1.0], [-1.0, 2.0]]);
+    assert_eq!(
+        picked_from([open, full], DesignExtrudeOperation::Join),
+        None
+    );
+}
+
+#[test]
+fn a_change_under_an_unread_face_needs_the_direction_of_the_operation() {
+    let [full, open] = full_and_open([[-1.0, 2.0]; 2]);
+    assert_eq!(picked_from([open, full], DesignExtrudeOperation::Cut), None);
+    let states = full_and_open([[-1.0, 2.0]; 2]).map(|mut topology| {
+        topology.face_senses.retain(|row| row.face / 1000 != 12);
+        topology
+    });
+    assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
+}
+
+#[test]
+fn an_unread_face_that_the_step_changes_hides_the_change() {
+    let blocks = row([[-1.0, 2.0]; 2]);
+    let taken = [
+        unread(&blocks, 12_003),
+        unread(&[blocks[0], blocks[2]], 12_003),
+    ];
+    assert_eq!(picked_from(taken, DesignExtrudeOperation::Cut), None);
+
+    let changes: [fn(&mut AsmHistoricalTopology); 4] = [
+        |after| {
+            for row in &mut after.face_surfaces {
+                if row.entity == UNREAD {
+                    row.carrier += 50;
+                }
+            }
+        },
+        |after| {
+            for row in &mut after.loop_coedges {
+                if row.owner_ref == UNREAD + 400 {
+                    row.member_refs.rotate_left(1);
+                }
+            }
+        },
+        |after| {
+            for row in &mut after.edge_curves {
+                if row.carrier == Some(UNREAD_CURVE) {
+                    row.carrier = Some(UNREAD_CURVE + 50);
+                }
+            }
+        },
+        |after| {
+            after.edge_samples.push(edge_sample(
+                UNREAD_CURVE - 100,
+                Point3::new(3.0, 0.5, -1.0),
+                None,
+            ));
+        },
+    ];
+    for change in changes {
+        let [before, mut after] = full_and_open([[-1.0, 2.0]; 2]);
+        change(&mut after);
+        assert_eq!(
+            picked_from([before, after], DesignExtrudeOperation::Cut),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_revised_carrier_hides_the_change_under_an_unread_face() {
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let shown = |surface_revision, curve_revision| {
+        let mut revisions = [[1, 1], [surface_revision, curve_revision]].into_iter();
+        let states = full_and_open([[-1.0, 2.0]; 2]).map(|mut topology| {
+            topology.surfaces.push(UNREAD_SURFACE);
+            topology.curves.push(UNREAD_CURVE);
+            let [surface, curve] = revisions.next().unwrap();
+            let versions = [(UNREAD_SURFACE, surface), (UNREAD_CURVE, curve)]
+                .map(|(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .to_vec();
+            (topology, versions)
+        });
+        picked_between(states, &through)
+    };
+    assert_eq!(shown(1, 1), Some(middle_cell()));
+    assert_eq!(shown(2, 1), None);
+    assert_eq!(shown(1, 2), None);
+}
+
+#[test]
+fn two_changed_bodies_with_an_unread_face_show_no_region() {
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let [mut before, after] = full_and_open([[-1.0, 2.0]; 2]);
+    let faces = |of: fn(i64) -> bool| {
+        before
+            .faces
+            .iter()
+            .copied()
+            .filter(|face| of(face / 1000))
+            .collect::<Vec<_>>()
+    };
+    let shells = vec![
+        relation(SHELL, faces(|slot| slot != 12)),
+        relation(SHELL + 3, faces(|slot| slot == 12)),
+    ];
+    before.shell_faces = shells.into();
+    before.bodies.push(BODY + 3);
+    before.regions.push(REGION + 3);
+    before.shells.push(SHELL + 3);
+    before
+        .body_regions
+        .push(relation(BODY + 3, vec![REGION + 3]));
+    before
+        .region_shells
+        .push(relation(REGION + 3, vec![SHELL + 3]));
+    let revised = |record_ref| {
+        vec![AsmEntityVersion {
+            entity_ref: 11_000,
+            record_ref,
+        }]
+    };
+    assert_eq!(
+        picked_between([(before, revised(1)), (after, revised(2))], &through),
+        None
+    );
 }
