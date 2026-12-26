@@ -65,6 +65,9 @@ GENERATED_ID_OWNERS = {
     "inventor": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-inventor/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "jt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-jt/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
     "nx": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-nx/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
