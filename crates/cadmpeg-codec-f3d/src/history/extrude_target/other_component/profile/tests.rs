@@ -17,6 +17,9 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
+/// The role of a profile group.
+const PROFILE: u64 = 0x41 << 32;
+
 /// The faces of the profile group of `operands`, and whether the losses about
 /// the group and its first member are gone.
 fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
@@ -46,8 +49,9 @@ fn run_from(
         .iter()
         .map(DesignFaceOperand::record_index)
         .collect::<Vec<_>>();
-    let mut group: DesignConstructionOperandGroup =
-        json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &members)).unwrap();
+    let mut wire = operand_group_wire(GROUP, EXTRUDE_RECORD, &members);
+    wire["role"] = PROFILE.into();
+    let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
     group.record_index = 100;
     let mut groups = vec![group];
     if second_group {
