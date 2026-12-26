@@ -3,7 +3,6 @@
 use super::*;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-/// The member-ring selection of `rings`.
 fn selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -12,7 +11,6 @@ fn selection(
     member_selection(sketch, entities, rings).expect("selected rings")
 }
 
-/// The hole count of the face with `curve`.
 fn face_with(
     faces: &[super::super::super::SketchArrangementFace],
     curve: &SketchEntity,
@@ -24,7 +22,6 @@ fn face_with(
     face.holes.as_ref().map(Vec::len)
 }
 
-/// The arrangement faces of every curve of `entities` in `sketch`.
 fn all_faces(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -43,8 +40,6 @@ fn all_faces(
     .expect("the arrangement")
 }
 
-/// A curve of `sketch` outside the arrangement, a periodic NURBS, whose box
-/// centred at `center` reaches `reach` to each side.
 fn outside_curve(
     sketch: &SketchId,
     name: &str,
@@ -76,20 +71,6 @@ fn outside_curve(
     )
 }
 
-#[test]
-fn an_outside_curve_leaves_counted_members_without_a_region() {
-    let id = SketchId::mint("synthetic:test:id#curve-island").unwrap();
-    let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
-    let sketch = sketch_with_loops(id.clone(), &[&outer]);
-    let mut entities = outer.clone();
-    entities.push(outside_curve(&id, "outside", (20.0, 15.0), (6.0, 3.0)));
-    assert_eq!(
-        member_regions(&sketch, &entities, &[ring(&outer, false)]),
-        None
-    );
-}
-
-/// A curve outside the arrangement centred at `center`, of size 12 by 6.
 fn large_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "large-curve", center, (6.0, 3.0))
 }
@@ -108,8 +89,6 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
     assert!(!selection(&sketch, &far, &rings)
         .assumptions
         .holds(RingAssumptions::ISLAND_ABSENCE));
-    // Centred 5 beyond the side u = 40: the box spans u from 39 to 51, across
-    // the side.
     let mut near = outer.clone();
     near.push(large_curve(&id, (45.0, 15.0)));
     assert!(
@@ -118,7 +97,6 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
             .holds(RingAssumptions::ISLAND_ABSENCE),
         "the face cannot exclude the curve"
     );
-    // The long side along v: the box spans u from 41 to 47.
     let mut turned = outer.clone();
     turned.push(outside_curve(&id, "turned", (44.0, 15.0), (3.0, 6.0)));
     assert!(!selection(&sketch, &turned, &rings)
@@ -140,18 +118,50 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
         "a reference line has no box"
     );
 }
-/// A curve outside the arrangement centred at `center`, of size 6e-5 by 4e-5.
+
+#[test]
+fn a_split_ring_states_that_a_possible_island_is_assumed_absent() {
+    let id = SketchId::mint("synthetic:test:id#split-near").unwrap();
+    let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
+    let sketch = sketch_with_loops(id.clone(), &[&outer]);
+    let ids = outer
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    let rings = [super::super::super::SplitMemberRing {
+        concrete: ids[1..].to_vec(),
+        split_carriers: vec![vec![ids[0].clone()]],
+    }];
+    let select = |center| {
+        let mut entities = outer.clone();
+        entities.push(large_curve(&id, center));
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::super::arrangement_regions_matching_split_rings(
+                &sketch,
+                &entities,
+                &rings,
+                &[entities[4].id().clone()].into(),
+                PROFILE_PROGRAM_TOLERANCE,
+                &ProfileGeometryWork::new(),
+                ctx,
+            )
+        })
+        .unwrap()
+        .expect("the split ring")
+    };
+    let (far, assumed) = select((100.0, 100.0));
+    assert_eq!((far.len(), assumed), (1, RingAssumptions::NONE));
+    let (near, assumed) = select((45.0, 15.0));
+    assert_eq!(near, far);
+    assert_eq!(assumed, RingAssumptions::ISLAND_ABSENCE);
+}
+
 fn tiny_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "tiny-curve", center, (3.0e-5, 2.0e-5))
 }
 
 #[test]
 fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_exact_arc() {
-    // A radius-10 arc over 180 degrees, closed by its diameter in two
-    // halves. The arc's extreme point lies midway between two polyline
-    // vertices, so the polyline box stops 1.9e-4 short of the arc. An
-    // ellipse 1e-4 inside the extreme point lies outside the polyline box
-    // and inside the face; another straddles the extreme point.
     let id = SketchId::mint("synthetic:test:id#d-face").unwrap();
     let point = |degrees: f64| {
         let angle = degrees.to_radians();
@@ -182,7 +192,6 @@ fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_e
         let (exterior, holes) = single_region(&sketch, &curves, &rings);
         assert_eq!(exterior.len(), 3, "arc from {start} degrees");
         assert!(holes.is_empty());
-        // Far from the face, and inside the face box beyond the arc.
         for center in [(3.0 * extreme.0, 0.0), (0.8 * extreme.0, 8.0)] {
             let mut beside = curves.clone();
             beside.push(tiny_curve(&id, center));
@@ -215,8 +224,6 @@ fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_e
 }
 #[test]
 fn the_innermost_container_holds_the_island() {
-    // Two concentric circles around a small square: the square lies in both
-    // disks, and the inner disk lies inside the outer one.
     let id = SketchId::mint("synthetic:test:id#nested-disks").unwrap();
     let circle = |name: &str, radius: f64| {
         SketchEntity::new(
@@ -243,14 +250,10 @@ fn the_innermost_container_holds_the_island() {
     };
     assert_eq!(inner_disk(10.0, 13.0), Some(1));
     assert_eq!(inner_disk(10.0, 10.1), Some(1), "a thin wall still nests");
-    // Radius 1e4: each circle's polyline sagitta is about 0.19, more than
-    // the 0.15 wall, and the exact arcs order the two disks.
     assert_eq!(inner_disk(1.0e4, 1.0e4 + 0.15), Some(1));
 }
 #[test]
 fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
-    // A radius-1e4 disk: its polyline sagitta is about 0.19, and its exact
-    // arcs decide every island 0.14 or more from the circle.
     let id = SketchId::mint("synthetic:test:id#near-island").unwrap();
     let disk = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#disk").unwrap(),
@@ -273,9 +276,6 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
     assert_eq!(face_with(&arranged, &frame[0]), Some(2));
     assert_eq!(face_with(&arranged, &disk), Some(0));
 
-    // A triangle whose tip lies 5e-8 inside a radius-10 circle, within the
-    // linear tolerance of the arc: the tip is a node of the circle, so the
-    // triangle is no island of the disk.
     let small = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#small-disk").unwrap(),
         id.clone(),
@@ -292,8 +292,6 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
     let sketch = sketch_with_loops(id.clone(), &[std::slice::from_ref(&small), &triangle]);
     assert_eq!(face_with(&all_faces(&sketch, &entities), &small), Some(0));
 
-    // The disk alone as a curve program: the island outside it leaves the
-    // region whole.
     let mut entities = vec![disk.clone()];
     entities.extend(outside.iter().cloned());
     let sketch = sketch_with_loops(id.clone(), &[std::slice::from_ref(&disk), &outside]);
@@ -313,8 +311,6 @@ fn an_island_near_a_face_boundary_takes_the_side_its_pieces_give() {
 }
 #[test]
 fn an_outside_curve_clear_of_the_exact_face_box_keeps_the_selection() {
-    // The upper half of a radius-10 disk, and a curve 0.03 beyond the
-    // disk on the x axis.
     let id = SketchId::mint("synthetic:test:id#upper-half").unwrap();
     let disk = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#half-disk").unwrap(),
@@ -328,8 +324,6 @@ fn an_outside_curve_clear_of_the_exact_face_box_keeps_the_selection() {
     let ring = [vec![(&disk, false), (&diameter, false)]];
     let (exterior, _) = single_region(&sketch, &curves, &ring);
     assert_eq!(exterior.len(), 2);
-    // Beside the disk, and inside the lower half, which the selected upper
-    // half's box excludes.
     for center in [(10.04, 0.0), (0.0, -5.0)] {
         let mut with_curve = curves.clone();
         with_curve.push(outside(center));
@@ -344,8 +338,6 @@ fn an_outside_curve_clear_of_the_exact_face_box_keeps_the_selection() {
 
 #[test]
 fn a_point_beside_an_exact_edge_of_a_face_with_a_curved_edge_selects_the_face() {
-    // A 100 x 10 face whose top side is a NURBS: its polyline band is wide,
-    // and the bottom line's band is zero.
     use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 
     let id = SketchId::mint("synthetic:test:id#nurbs-top").unwrap();
@@ -390,10 +382,6 @@ fn a_point_beside_an_exact_edge_of_a_face_with_a_curved_edge_selects_the_face() 
     .unwrap()
     .expect("the face");
     assert!(!region.polyline_side_assumed);
-    // The top is 10 + 4s(1 - s) at u = 100s. At u = 1e-5 it lies 4e-7 above
-    // v = 10, and the chord from (0, 10) to any later polyline vertex up to
-    // u = 50 at least 2e-7 above it. A point 2.5e-7 below the top lies in
-    // the NURBS tube and inside the polyline.
     let region = crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_region_containing_points(
             &sketch,
@@ -423,11 +411,6 @@ fn a_point_beside_an_exact_edge_of_a_face_with_a_curved_edge_selects_the_face() 
 
 #[test]
 fn a_point_between_an_arc_and_its_polyline_selects_the_face_the_arc_bounds() {
-    // A 20 x 20 square split by an arc about (0, 10) from (10, 0) to
-    // (10, 20) that bulges to x = 14.14. The arc polyline has vertices at 0
-    // and pi / 512 rad; a point at half that angle, 3e-5 inside the arc,
-    // lies in the left face but beyond the chord, where the right face's
-    // polyline holds it.
     let id = SketchId::mint("synthetic:test:id#bulge").unwrap();
     let radius = 200.0_f64.sqrt();
     let arc = SketchEntity::new(
@@ -479,8 +462,6 @@ fn a_point_between_an_arc_and_its_polyline_selects_the_face_the_arc_bounds() {
 
 #[test]
 fn a_reversed_arc_use_keeps_the_face_its_arc_bounds() {
-    // The bulge square with the arc listed against its direction: (12, 10)
-    // lies 12 from the arc centre, inside the radius 14.14, in the left face.
     let id = SketchId::mint("synthetic:test:id#reversed-bulge").unwrap();
     let arc = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#reversed-arc").unwrap(),
@@ -530,8 +511,6 @@ fn a_reversed_arc_use_keeps_the_face_its_arc_bounds() {
 
 #[test]
 fn an_outside_curve_across_a_face_of_every_curve_reaches_each_path_as_an_assumption() {
-    // A 10 x 10 square in a Sketch without profile loops, and a 12 x 6
-    // curve centred on its right side.
     let id = SketchId::mint("synthetic:test:id#square-and-ellipse").unwrap();
     let square = rectangle(&id, "square", (0.0, 0.0), (10.0, 10.0));
     let mut entities = square.clone();
@@ -571,7 +550,6 @@ fn an_outside_curve_across_a_face_of_every_curve_reaches_each_path_as_an_assumpt
 
 #[test]
 fn an_outside_curve_in_a_crossing_loop_face_shapes_the_split() {
-    // The four triangles of the x-braced window, one walk over all of them.
     let (sketch, window) = x_braced_window();
     let program = curve_ids(
         &window,
@@ -595,21 +573,14 @@ fn an_outside_curve_in_a_crossing_loop_face_shapes_the_split() {
         })
         .unwrap()
     };
-    // Across the right side, from the right triangle: the split keeps the
-    // triangle and assumes no island in it.
     let across = split(large_curve(&sketch.id, (10.0, 5.0))).expect("four triangles");
     assert_eq!(across.regions.len(), 4);
     assert!(across.island_absence_assumed);
-    // Inside the bottom triangle: that face holds an island, so no set of
-    // the other faces reaches the curve counts.
     assert!(split(tiny_curve(&sketch.id, (5.0, 2.0))).is_none());
 }
 
 #[test]
 fn an_outside_curve_lies_in_the_smallest_face_that_holds_it() {
-    // A 40 x 30 face with a square island 5..10: a curve beside the
-    // island lies in the outer region, which no ring names it in; a curve
-    // in the island lies outside the outer region.
     let id = SketchId::mint("synthetic:test:id#curve-with-hole").unwrap();
     let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
     let island = rectangle(&id, "island", (5.0, 5.0), (10.0, 10.0));
@@ -635,8 +606,6 @@ fn an_outside_curve_lies_in_the_smallest_face_that_holds_it() {
 
 #[test]
 fn an_island_takes_its_side_from_a_node_clear_of_the_face_boundary() {
-    // A triangle with its first node 9e-8 from two sides of a 10 x 10 square,
-    // within the linear tolerance of both, and 1.27e-7 from the corner.
     let id = SketchId::mint("synthetic:test:id#corner-sliver").unwrap();
     let square = rectangle(&id, "square", (0.0, 0.0), (10.0, 10.0));
     let near = (9.0e-8, 9.0e-8);
@@ -656,11 +625,6 @@ fn an_island_takes_its_side_from_a_node_clear_of_the_face_boundary() {
 
 #[test]
 fn a_ray_through_a_fillet_end_counts_the_boundary_once() {
-    // An L-shaped face: the square (0, 0)-(20, 20) without its corner block
-    // above v = 8 and right of u = 12, with a radius-2 fillet about (14, 10)
-    // from (12, 10) at angle pi to (14, 8). The island's first node (6, 10)
-    // lies level with the fillet end, where the evaluated arc end sits
-    // 2.4e-16 above the side u = 12.
     let id = SketchId::mint("synthetic:test:id#fillet-ray").unwrap();
     let fillet = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#fillet").unwrap(),

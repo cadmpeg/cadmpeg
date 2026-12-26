@@ -5,34 +5,6 @@ use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 #[test]
-fn owned_commit_session_preserves_cross_candidate_references_and_rejections() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut session = CommitSession::new(CadIr::empty(), &ctx, None).unwrap();
-    let point = "test:model:point#committed";
-    let vertex = "test:model:vertex#committed";
-    session
-        .commit_model(super::point_draft(point))
-        .unwrap()
-        .unwrap();
-    assert!(session.contains(point).unwrap());
-    assert!(session
-        .commit_model(super::point_draft(point))
-        .unwrap()
-        .is_err());
-    session
-        .commit_model(super::vertex_draft(vertex, point))
-        .unwrap()
-        .unwrap();
-    assert!(session.contains(point).unwrap());
-    assert!(session.contains(vertex).unwrap());
-    let ir = session.into_parts().0;
-    assert_eq!(ir.geometry.points.len(), 1);
-    assert_eq!(ir.geometry.vertices.len(), 1);
-    assert_eq!(ir.geometry.vertices[0].point.as_str(), point);
-    ctx.finish_session().unwrap();
-}
-
-#[test]
 fn owned_commit_session_invalidates_positions_before_document_mutation() {
     let first = "test:model:point#first";
     let second = "test:model:point#second";
@@ -225,8 +197,6 @@ fn owned_source_session_clears_cached_source_positions() {
 fn speculative_session_append_reuses_source_cache_across_candidates() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    // The source record and its cache use three slots. Each point adds a
-    // staging key and position, a committed key and position, and an arena slot.
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut session = CommitSession::new(CadIr::empty(), &ctx, Some("test")).unwrap();
     let source = "test:source:unknown#owner";

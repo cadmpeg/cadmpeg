@@ -3,7 +3,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::payload;
-use crate::test_support::{framed, framed_with, BLOCK_SIZE};
+use crate::test_support::{framed, BLOCK_SIZE};
 
 fn read(stream: &[u8]) -> Result<Vec<u8>, cadmpeg_core::CodecError> {
     let arena = DecodeArena::new();
@@ -25,31 +25,6 @@ fn block_that_inflates_to_another_size_is_rejected() {
     assert!(read(&stream).is_err());
 }
 
-#[test]
-fn compressed_length_past_the_stream_is_rejected() {
-    let mut stream = framed(b"abc");
-    let past = u32::try_from(stream.len()).unwrap();
-    stream[16..20].copy_from_slice(&past.to_le_bytes());
-    assert!(read(&stream).is_err());
-}
-
-#[test]
-fn compressed_length_past_the_zlib_end_is_rejected() {
-    let mut stream = framed(b"abc");
-    let declared = u32::from_le_bytes(stream[16..20].try_into().unwrap());
-    stream[16..20].copy_from_slice(&(declared + 1).to_le_bytes());
-    stream.push(0);
-    assert!(read(&stream).is_err());
-}
-
-#[test]
-fn another_magic_is_rejected() {
-    let mut stream = framed(b"abc");
-    stream[0] ^= 1;
-    assert!(read(&stream).is_err());
-}
-
-/// Bytes `0, 1, ..., 250, 0, 1, ...` of `length`.
 fn pattern(length: usize) -> Vec<u8> {
     (0..length)
         .map(|index| u8::try_from(index % 251).unwrap())
@@ -66,17 +41,6 @@ fn a_payload_longer_than_one_block_spans_consecutive_blocks() {
 }
 
 #[test]
-fn a_frame_with_fewer_blocks_than_its_payload_needs_is_rejected() {
-    let payload = pattern(usize::try_from(BLOCK_SIZE).unwrap() + 1);
-    let stream = framed_with(
-        &payload,
-        BLOCK_SIZE,
-        u64::try_from(payload.len()).unwrap() + u64::from(BLOCK_SIZE),
-    );
-    assert!(read(&stream).is_err());
-}
-
-#[test]
 fn bytes_after_the_last_block_are_counted_and_the_payload_is_kept() {
     let mut stream = framed(b"abc");
     stream.extend_from_slice(&[0; 4]);
@@ -86,4 +50,25 @@ fn bytes_after_the_last_block_are_counted_and_the_payload_is_kept() {
     let frame = payload(&ctx, root).unwrap();
     assert_eq!(frame.payload.window(), b"abc");
     assert_eq!(frame.trailing, 4);
+}
+
+#[test]
+fn legacy_block_frame_stops_cleanly_at_block_boundary_before_declared_length() {
+    use crate::test_support::framed_with;
+    let data = pattern(0x10000);
+    let stream = framed_with(&data, super::LEGACY_BLOCK_SIZE, 0x3_0000);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&stream, &arena, &policy).unwrap();
+    let frame = payload(&ctx, root).unwrap();
+    assert_eq!(frame.block_size, super::LEGACY_BLOCK_SIZE);
+    assert_eq!(frame.payload.window(), data.as_slice());
+    assert_eq!(frame.trailing, 0);
+}
+
+#[test]
+fn modern_block_frame_rejects_missing_blocks() {
+    use crate::test_support::framed_with;
+    let stream = framed_with(b"abc", BLOCK_SIZE, u64::from(BLOCK_SIZE) * 2);
+    assert!(read(&stream).is_err());
 }

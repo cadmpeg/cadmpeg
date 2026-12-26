@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::holes::placement::ExtrusionSpan;
-use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::test_support::carriers;
+use crate::decode::section::test_support::entity;
+use crate::decode::section::test_support::forward;
+use crate::decode::section::test_support::section;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::extruded_nurbs_surface;
-use crate::decode::sweep::profiles::{
-    circular_pcurve, extrusion_cap_pcurve, extrusion_profile_signed_area, extrusion_side_uvs,
-    ordered_extrusion_profiles, oriented_arc_parameterization, oriented_full_turn_angles,
-    point_on_profile_arc, profile_arc, resolved_sketch_profiles, ProfileEntity,
-};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use crate::decode::sweep::profiles::circular_pcurve;
+use crate::decode::sweep::profiles::extrusion_cap_pcurve;
+use crate::decode::sweep::profiles::extrusion_profile_signed_area;
+use crate::decode::sweep::profiles::extrusion_side_uvs;
+use crate::decode::sweep::profiles::ordered_extrusion_profiles;
+use crate::decode::sweep::profiles::oriented_arc_range;
+use crate::decode::sweep::profiles::oriented_full_turn_angles;
+use crate::decode::sweep::profiles::point_on_profile_arc;
+use crate::decode::sweep::profiles::profile_arc;
+use crate::decode::sweep::profiles::resolved_sketch_profiles;
+use crate::decode::sweep::profiles::ProfileEntity;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::Length;
 
 #[test]
 fn spline_extrusion_preserves_directrix_basis_and_weights() {
@@ -58,21 +70,13 @@ fn spline_extrusion_preserves_directrix_basis_and_weights() {
 }
 
 #[test]
-fn reversed_arc_uses_opposite_axis_and_canonical_increasing_domain() {
-    let (axis_sign, range) = oriented_arc_parameterization(
-        true,
-        -std::f64::consts::FRAC_PI_2,
-        std::f64::consts::FRAC_PI_2,
-    );
-
-    assert_eq!(axis_sign, -1.0);
-    assert_eq!(
-        range,
-        [
-            3.0 * std::f64::consts::FRAC_PI_2,
-            5.0 * std::f64::consts::FRAC_PI_2
-        ]
-    );
+fn an_arc_that_starts_a_rounding_step_below_the_seam_starts_at_zero() {
+    for start in [-1.0e-15, 0.0, 1.0e-15] {
+        let [first, last] = oriented_arc_range(false, start, 1.0).expect("range");
+        assert!(first.abs() <= 1.0e-12 && (last - 1.0).abs() <= 1.0e-12);
+        let [first, last] = oriented_arc_range(true, -1.0, -start).expect("range");
+        assert!(first.abs() <= 1.0e-12 && (last - 1.0).abs() <= 1.0e-12);
+    }
 }
 
 #[test]
@@ -149,8 +153,7 @@ fn extrusion_profile_area_includes_oriented_arc_sector() {
             .expect("valid profile entity"),
     ];
     assert!(
-        (extrusion_profile_signed_area(&ctx, &counterclockwise)
-            .expect("compute the extrusion profile signed area")
+        (extrusion_profile_signed_area(&counterclockwise)
             .expect("positive area")
             .get()
             - std::f64::consts::FRAC_PI_2)
@@ -158,8 +161,7 @@ fn extrusion_profile_area_includes_oriented_arc_sector() {
             < 1.0e-12
     );
     assert!(
-        (extrusion_profile_signed_area(&ctx, &clockwise)
-            .expect("compute the extrusion profile signed area")
+        (extrusion_profile_signed_area(&clockwise)
             .expect("negative area")
             .get()
             + std::f64::consts::FRAC_PI_2)
@@ -204,12 +206,12 @@ fn full_turn_arc_remains_a_closed_extrusion_profile() {
     );
     assert!((area - 4.0 * std::f64::consts::PI).abs() < 1.0e-12);
     assert_eq!(
-        oriented_arc_parameterization(false, 0.0, std::f64::consts::TAU).1,
-        [0.0, std::f64::consts::TAU]
+        oriented_arc_range(false, 0.0, std::f64::consts::TAU),
+        Some([0.0, std::f64::consts::TAU])
     );
     assert_eq!(
-        oriented_arc_parameterization(true, 0.0, std::f64::consts::TAU).1,
-        [0.0, std::f64::consts::TAU]
+        oriented_arc_range(true, 0.0, std::f64::consts::TAU),
+        Some([0.0, std::f64::consts::TAU])
     );
 }
 

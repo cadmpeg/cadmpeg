@@ -15,9 +15,9 @@ use crate::layout::{
     pm_dc_hole_note_flags as hole_flags, pm_dc_naming_table_header as table_header,
 };
 use crate::pmdc::{
-    content_header, state_content_header, u32_list_with_context, Cursor, PmDcContentHeader,
-    PmDcReference,
+    content_header, state_content_header, u32_list, PmDcContentHeader, PmDcReference,
 };
+use crate::reader::Cursor;
 
 pub(super) const DIAMETER_OWNER: [u8; 16] = [
     0x75, 0x1a, 0xde, 0x16, 0x74, 0x4f, 0xe9, 0x4f, 0xc4, 0x98, 0xa8, 0xa8, 0xe8, 0x9f, 0x29, 0xdd,
@@ -36,6 +36,12 @@ pub(super) const HOLE_NOTE_OWNER: [u8; 16] = [
 ];
 pub(super) const LEADER_OWNER: [u8; 16] = [
     0xa7, 0xd4, 0xb0, 0x6f, 0x6d, 0x47, 0x2b, 0xf6, 0x57, 0xd3, 0x8b, 0xab, 0x5c, 0xe5, 0x90, 0x50,
+];
+pub(super) const LEADER_BOX: [u8; 16] = [
+    0x35, 0xdb, 0x12, 0x73, 0xd4, 0x11, 0x8c, 0xf8, 0x10, 0x00, 0xcd, 0xab, 0x7d, 0xd2, 0x47, 0xb5,
+];
+pub(super) const TEXT_TYPE: [u8; 16] = [
+    0x01, 0x3c, 0xbb, 0x1f, 0xd2, 0x11, 0x4d, 0x68, 0xa0, 0x00, 0x9e, 0x9a, 0x3c, 0x3a, 0xa0, 0x76,
 ];
 pub(super) const VALUE: [u8; 16] = [
     0x1f, 0x02, 0xe7, 0x8b, 0x32, 0x45, 0x48, 0xa6, 0xbd, 0x6d, 0x4c, 0x90, 0x71, 0x1d, 0xb6, 0xd0,
@@ -58,6 +64,9 @@ pub(super) const FRAME_ROW: [u8; 16] = [
 ];
 pub(super) const DATUM_FRAME: [u8; 16] = [
     0x11, 0x84, 0x70, 0x5b, 0xe7, 0x40, 0xb0, 0xfa, 0x1b, 0x2f, 0xce, 0xb7, 0x09, 0x8a, 0xf8, 0x7d,
+];
+pub(super) const DATUM_FRAME_ENTRY: [u8; 16] = [
+    0x7e, 0xd8, 0x4d, 0x53, 0x5d, 0x45, 0x1a, 0x94, 0xbf, 0x08, 0x07, 0xa4, 0x1d, 0x7d, 0x96, 0x66,
 ];
 pub(super) const TOLERANCE_FEATURE: [u8; 16] = [
     0xcf, 0x2b, 0x17, 0xde, 0x9c, 0x46, 0xa8, 0x94, 0xe0, 0x64, 0x59, 0xa7, 0x05, 0x46, 0xaa, 0x94,
@@ -108,26 +117,24 @@ pub(super) const FACE_SELECTOR: [u8; 16] = [
 pub(super) const EDGE_SELECTOR: [u8; 16] = [
     0x02, 0x2d, 0xa9, 0x6c, 0xd2, 0x11, 0x7c, 0x10, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
+pub(super) const AXIS_SELECTOR: [u8; 16] = [
+    0xb9, 0x01, 0xe9, 0x8e, 0xee, 0x4c, 0xfa, 0xe9, 0x6f, 0xef, 0x14, 0x84, 0xba, 0x2c, 0x28, 0x57,
+];
 pub(super) const NAMING_TABLE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0x00, 0x08, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 pub(super) const BODY: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
-/// Selector `state` of the edge selector.
-const EDGE_SELECTOR_STATE: i32 = -1;
-/// Selector `enabled` and `form` bytes.
+const ITEM_SELECTOR_STATE: i32 = -1;
 const SELECTOR_ENABLED: u8 = 1;
 const SELECTOR_FORM: u8 = 5;
-/// Face-selector states of an annotation or tolerance-feature face.
 pub(super) const ANNOTATION_STATES: [i32; 2] = [1, 2];
 
-/// One framed record.
 pub(super) struct Record<'a> {
     pub(super) type_id: [u8; 16],
     pub(super) payload: View<'a>,
 }
 
-/// The records of one `PmDc` segment by ordinal.
 pub(super) struct Segment<'a> {
     pub(super) token: String,
     pub(super) version: u8,
@@ -148,7 +155,6 @@ impl<'a> Segment<'a> {
             .map(|record| record.type_id)
     }
 
-    /// The byte length of a state content header in this segment.
     pub(super) const fn state_header_len(&self) -> usize {
         if self.version >= 28 {
             content_header_v28::LEN
@@ -157,7 +163,6 @@ impl<'a> Segment<'a> {
         }
     }
 
-    /// The content-header source index of a record.
     pub(super) fn source_index(&self, ordinal: u32) -> Option<u32> {
         let payload = self.records.get(&ordinal)?.payload;
         state_content_header(&mut Cursor::new(payload), self.version)
@@ -166,7 +171,6 @@ impl<'a> Segment<'a> {
     }
 }
 
-/// The dimension kinds of the owner types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Measure {
     Linear,
@@ -195,7 +199,6 @@ impl Measure {
         }
     }
 
-    /// Value-record measure code of the owner kind.
     pub(super) const fn code(self) -> u32 {
         match self {
             Self::Linear | Self::Angular => 0,
@@ -205,7 +208,6 @@ impl Measure {
     }
 }
 
-/// The content header of an annotation record and its `state = -1`.
 pub(super) fn header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -271,7 +273,6 @@ fn empty_list(cursor: &mut Cursor<'_>, field: &str) -> Result<(), CodecError> {
     }
 }
 
-/// The owner fields that the projection reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Owner {
     pub(super) value: u32,
@@ -327,7 +328,6 @@ pub(super) fn owner(
     Ok(Owner { value, intents })
 }
 
-/// A diameter owner, read through the section-13 table record of its version.
 fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, CodecError> {
     let bytes = payload.window();
     let body = bytes.get(segment.state_header_len()..).unwrap_or_default();
@@ -388,7 +388,6 @@ fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, Cod
     })
 }
 
-/// The value-record fields that the projection reads.
 #[derive(Debug, PartialEq)]
 pub(super) struct Value {
     pub(super) measure: u32,
@@ -399,22 +398,62 @@ pub(super) struct Value {
     pub(super) hole_fit: String,
     pub(super) shaft_fit: String,
     pub(super) nominal_parameter: u32,
-    /// The hole parameters follow an earlier unaligned run that also reads
-    /// as four parameter references.
     pub(super) hole_parameters_assumed: bool,
-    /// The major diameter, in millimetres, of a thread hole note.
-    pub(super) thread_diameter: Option<f64>,
+    pub(super) shown: Shown,
 }
 
-/// The hole tolerance form code that maps to an equal-bilateral value-record
-/// tolerance, and the one that maps to deviations.
+/// The diameter that a value record displays.
+#[derive(Debug, PartialEq)]
+pub(super) enum Shown {
+    /// The nominal parameter.
+    Nominal,
+    /// The entry recess of the hole whose bore is the nominal parameter.
+    Recess(Recess),
+    /// The size of the thread whose bore is the nominal parameter.
+    Thread(ThreadNote),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecessKind {
+    Counterbore,
+    Countersink,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Recess {
+    pub(super) kind: RecessKind,
+    pub(super) diameter: u32,
+    /// The depth of a counterbore or the included angle of a countersink.
+    pub(super) extent: u32,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct ThreadNote {
+    /// The major diameter, in millimetres.
+    pub(super) diameter: f64,
+    /// The pitch, in millimetres.
+    pub(super) pitch: f64,
+    pub(super) designation: String,
+    pub(super) tap_drill: String,
+    pub(super) class: String,
+    pub(super) hole_depth: u32,
+    pub(super) thread_depth: u32,
+    /// Whether the diameter has tolerance form 0 and zero deviations.
+    pub(super) untoleranced: bool,
+}
+
+const HOLE_KIND_COUNTERSINK: u32 = 1;
+const HOLE_KIND_COUNTERBORE: u32 = 2;
+/// The bore diameter, the recess diameter, the hole or thread depth, and the
+/// recess depth or angle, in the order of the tolerance forms and deviations.
+const HOLE_NOTE_VALUES: usize = 4;
+const HOLE_VALUE_BORE: usize = 0;
+const HOLE_VALUE_RECESS: usize = 1;
+
 const HOLE_SYMMETRIC: u32 = 3;
 const HOLE_DEVIATION: u32 = 4;
-/// Value-record tolerance codes of an equal-bilateral tolerance and of
-/// deviations.
 pub(super) const TOLERANCE_SYMMETRIC: u32 = 6;
 pub(super) const TOLERANCE_DEVIATION: u32 = 7;
-/// A tolerance code outside the established codes.
 pub(super) const TOLERANCE_UNKNOWN: u32 = u32::MAX;
 
 pub(super) fn value(
@@ -436,29 +475,28 @@ pub(super) fn value(
     cursor.u32_array::<2>("value tolerance controls")?;
     let hole_fit = cursor.utf16(ctx, "value hole fit")?;
     let shaft_fit = cursor.utf16(ctx, "value shaft fit")?;
-    cursor.take_array::<{ value_block::LEN }>("value block")?;
+    cursor.array::<{ value_block::LEN }>("value block")?;
     let nominal = cursor.reference("value nominal parameter")?;
     let nominal_parameter = expect_type(segment, nominal, &[PARAMETER], "nominal parameter")?;
     let reference = cursor.reference("value reference parameter")?;
     expect_type(segment, reference, &[PARAMETER], "reference parameter")?;
-    let (tolerance, upper, lower, hole_parameters_assumed, thread_diameter) =
-        if kind == Measure::HoleNote {
-            if tolerance != 0 {
-                return Err(CodecError::malformed(
-                    "Inventor hole-note value stores a dimension tolerance form",
-                ));
-            }
-            let tail = cursor.view().unread();
-            match hole_tolerance(ctx, segment, tail) {
-                Ok((form, upper, lower, assumed)) => (form, upper, lower, assumed, None),
-                Err(error) => match thread_diameter(ctx, segment, tail) {
-                    Some(diameter) => (0, 0.0, 0.0, false, Some(diameter)),
-                    None => return Err(error),
-                },
-            }
-        } else {
-            (tolerance, upper, lower, false, None)
-        };
+    let (tolerance, upper, lower, hole_parameters_assumed, shown) = if kind == Measure::HoleNote {
+        if tolerance != 0 {
+            return Err(CodecError::malformed(
+                "Inventor hole-note value stores a dimension tolerance form",
+            ));
+        }
+        let tail = cursor.view.unread();
+        match hole_note(ctx, segment, tail) {
+            Ok(note) => (note.form, note.upper, note.lower, note.assumed, note.shown),
+            Err(error) => match thread_note(ctx, segment, tail) {
+                Some(thread) => (0, 0.0, 0.0, false, Shown::Thread(thread)),
+                None => return Err(error),
+            },
+        }
+    } else {
+        (tolerance, upper, lower, false, Shown::Nominal)
+    };
     Ok(Value {
         measure,
         tolerance,
@@ -469,21 +507,11 @@ pub(super) fn value(
         shaft_fit,
         nominal_parameter,
         hole_parameters_assumed,
-        thread_diameter,
+        shown,
     })
 }
 
-/// The major diameter, in millimetres, of a thread hole note: the first run
-/// of four qualified parameter references follows a counted size text and a
-/// counted ISO metric designation `M<d>x<p>` that state the same
-/// `d`, and then three bytes, a counted tap-drill text, a counted
-/// thread-class text, a byte, a u32, and a counted text that shows
-/// `<THDCD>`.
-pub(super) fn thread_diameter(
-    ctx: &DecodeContext<'_>,
-    segment: &Segment<'_>,
-    tail: &[u8],
-) -> Option<f64> {
+fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> Option<ThreadNote> {
     let parameter_at = |offset: usize| {
         View::u32_le_at(tail, offset)
             .map(PmDcReference::from_packed)
@@ -498,24 +526,56 @@ pub(super) fn thread_diameter(
     let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
         return None;
     };
-    decimal(pitch)?;
+    let pitch = decimal(pitch)?;
     let diameter = decimal(diameter)?;
     if decimal(&size)? != diameter {
         return None;
     }
-    let mut thread = Cursor::new(View::over_retained(tail.get(start + 16..)?));
-    thread.take_array::<3>("thread-note bytes").ok()?;
-    thread.utf16(ctx, "thread-note tap drill").ok()?;
-    thread.utf16(ctx, "thread-note class").ok()?;
+    let mut thread = Cursor::new(View::over_retained(tail.get(start..)?));
+    let mut parameters = [0; 4];
+    for parameter in &mut parameters {
+        *parameter = thread
+            .reference("thread-note parameter")
+            .ok()?
+            .record_ordinal()?;
+    }
+    let [hole_depth, _, _, thread_depth] = parameters;
+    thread.array::<3>("thread-note bytes").ok()?;
+    let tap_drill = thread.utf16(ctx, "thread-note tap drill").ok()?;
+    let class = thread.utf16(ctx, "thread-note class").ok()?;
     thread.u8("thread-note byte").ok()?;
     thread.u32("thread-note value").ok()?;
     let text = thread.utf16(ctx, "thread-note text").ok()?;
-    text.contains("<THDCD>").then_some(diameter)
+    if !text.contains("<THDCD>") {
+        return None;
+    }
+    let untoleranced = hole_deviations(&mut thread, HOLE_VALUE_BORE)
+        .is_ok_and(|tolerance| tolerance == (0, 0.0, 0.0));
+    Some(ThreadNote {
+        diameter,
+        pitch,
+        designation,
+        tap_drill,
+        class,
+        hole_depth,
+        thread_depth,
+        untoleranced,
+    })
 }
 
-/// The counted UTF-16LE text that ends at `end` and the offset of its u32
-/// unit count, when exactly one unit count of at most
-/// `MAX_THREAD_TEXT_UNITS` frames such a text.
+/// The form, `upper`, and `lower` of one value of a hole note.
+fn hole_deviations(cursor: &mut Cursor<'_>, value: usize) -> Result<(u32, f64, f64), CodecError> {
+    let forms = cursor.u32_array::<HOLE_NOTE_VALUES>("hole-note tolerance forms")?;
+    for _ in 0..value {
+        cursor.array::<16>("hole-note deviations")?;
+    }
+    Ok((
+        forms[value],
+        cursor.f64("hole-note upper tolerance")?.get(),
+        cursor.f64("hole-note lower tolerance")?.get(),
+    ))
+}
+
 fn counted_text_before(
     ctx: &DecodeContext<'_>,
     tail: &[u8],
@@ -534,12 +594,9 @@ fn counted_text_before(
     texts.next().is_none().then_some(text)
 }
 
-/// Largest unit count of a thread-note size or designation text.
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
 
-/// The positive value of `text` written as decimal digits with at most one
-/// decimal point between digits.
 fn decimal(text: &str) -> Option<f64> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
@@ -551,14 +608,57 @@ fn decimal(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite() && *value > 0.0)
 }
 
-/// The diameter tolerance of a plain hole note, as a value-record tolerance
-/// code with its deviations, and whether its hole parameters follow an
-/// earlier unaligned run that also reads as four parameter references.
-pub(super) fn hole_tolerance(
+/// The hole kind of the structured prefix, and the offset of the hole
+/// parameters behind it.
+fn hole_prefix(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
     tail: &[u8],
-) -> Result<(u32, f64, f64, bool), CodecError> {
+) -> Option<(u32, usize)> {
+    let mut cursor = Cursor::new(View::over_retained(tail));
+    cursor.u32_array::<6>("hole-note prefix controls").ok()?;
+    let link = cursor.reference("hole-note prefix reference").ok()?;
+    if !link.qualified() || segment.target_type(link).is_none() {
+        return None;
+    }
+    cursor.utf16_max(ctx, "hole-note prefix text", 64).ok()?;
+    cursor.u32_array::<2>("hole-note prefix words").ok()?;
+    if cursor.u8("hole-note prefix state").ok()? != 0 {
+        return None;
+    }
+    crate::pmdc::reference_list(&mut cursor, 2, "hole-note prefix list").ok()?;
+    cursor.u32("hole-note prefix scalar header").ok()?;
+    for _ in 0..5 {
+        let bits = cursor.u32("hole-note prefix scalar").ok()?;
+        if !f32::from_bits(bits).is_finite() {
+            return None;
+        }
+    }
+    if segment.version >= 28 {
+        cursor.u32("hole-note prefix extension").ok()?;
+        crate::pmdc::reference_list(&mut cursor, 2, "hole-note prefix extension list").ok()?;
+    }
+    let kind = cursor.u32("hole-note kind").ok()?;
+    cursor.u32_array::<3>("hole-note prefix tail words").ok()?;
+    if cursor.u8("hole-note prefix trailer").ok()? != 0 {
+        return None;
+    }
+    Some((kind, cursor.position()))
+}
+
+struct HoleNote {
+    form: u32,
+    upper: f64,
+    lower: f64,
+    assumed: bool,
+    shown: Shown,
+}
+
+fn hole_note(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    tail: &[u8],
+) -> Result<HoleNote, CodecError> {
     let parameter_at = |offset: usize| {
         View::u32_le_at(tail, offset)
             .map(PmDcReference::from_packed)
@@ -576,26 +676,36 @@ pub(super) fn hole_tolerance(
         (0..4).all(|index| View::u32_le_at(tail, offset + 16 + 4 * index) == Some(plain[index]))
     };
     let candidate = |offset: &usize| (0..4).all(|index| parameter_at(offset + 4 * index));
-    let first = (0..tail.len())
-        .find(candidate)
-        .ok_or_else(|| CodecError::malformed("Inventor hole note has no hole parameters"))?;
-    let start = match (first..tail.len())
-        .filter(candidate)
-        .find(|offset| plain_at(*offset))
+    let (kind, start, assumed) = match hole_prefix(ctx, segment, tail)
+        .filter(|(_, offset)| candidate(offset) && plain_at(*offset))
     {
-        Some(start)
-            if (first..start)
+        Some((kind, offset)) => (Some(kind), offset, false),
+        None => {
+            let first = (0..tail.len()).find(candidate).ok_or_else(|| {
+                CodecError::malformed("Inventor hole note has no hole parameters")
+            })?;
+            let start = match (first..tail.len())
                 .filter(candidate)
-                .all(|earlier| (start - earlier) % 4 != 0) =>
-        {
-            start
+                .find(|offset| plain_at(*offset))
+            {
+                Some(start)
+                    if (first..start)
+                        .filter(candidate)
+                        .all(|earlier| (start - earlier) % 4 != 0) =>
+                {
+                    start
+                }
+                _ => first,
+            };
+            (None, start, start != first)
         }
-        _ => first,
     };
     let mut hole = Cursor::new(View::over_retained(tail.get(start..).unwrap_or_default()));
-    for _ in 0..4 {
-        hole.reference("hole-note parameter")?;
+    let mut parameters = [0; 4];
+    for parameter in &mut parameters {
+        *parameter = ordinal(hole.reference("hole-note parameter")?, "hole parameter")?;
     }
+    let [_, recess_diameter, recess_extent, _] = parameters;
     let flags = [
         hole.u32("hole-note flag word a")?,
         hole.u32("hole-note flag word b")?,
@@ -608,31 +718,52 @@ pub(super) fn hole_tolerance(
         ));
     }
     let text = hole.utf16(ctx, "hole-note text")?;
-    if !text.contains("<HDIA>") {
+    let recess = |kind| {
+        Shown::Recess(Recess {
+            kind,
+            diameter: recess_diameter,
+            extent: recess_extent,
+        })
+    };
+    let (value, shown) = if text.contains("<HDIA>") {
+        (HOLE_VALUE_BORE, Shown::Nominal)
+    } else if kind == Some(HOLE_KIND_COUNTERBORE) && text.contains("<CBDIA>") {
+        (HOLE_VALUE_RECESS, recess(RecessKind::Counterbore))
+    } else if kind == Some(HOLE_KIND_COUNTERSINK) && text.contains("<CSDIA>") {
+        (HOLE_VALUE_RECESS, recess(RecessKind::Countersink))
+    } else {
         return Err(CodecError::malformed(
-            "Inventor hole note shows no hole diameter",
+            "Inventor hole note shows no diameter of its hole",
         ));
-    }
-    let form = hole.u32("hole-note tolerance form")?;
-    hole.u32_array::<3>("hole-note tolerance controls")?;
-    let upper = hole.f64("hole-note upper tolerance")?.get();
-    let lower = hole.f64("hole-note lower tolerance")?.get();
+    };
+    let (form, upper, lower) = hole_deviations(&mut hole, value)?;
     let form = match form {
         0 => 0,
         HOLE_SYMMETRIC => TOLERANCE_SYMMETRIC,
         HOLE_DEVIATION => TOLERANCE_DEVIATION,
         _ => TOLERANCE_UNKNOWN,
     };
-    Ok((form, upper, lower, start != first))
+    Ok(HoleNote {
+        form,
+        upper,
+        lower,
+        assumed,
+        shown,
+    })
 }
 
-/// The intent of a frame or datum-identifier owner.
 pub(super) fn tolerance_owner(
     segment: &Segment<'_>,
     payload: View<'_>,
 ) -> Result<Option<u32>, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    header(&mut cursor, segment.version)?;
+    tolerance_owner_head(segment, &mut Cursor::new(payload))
+}
+
+fn tolerance_owner_head(
+    segment: &Segment<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<Option<u32>, CodecError> {
+    header(cursor, segment.version)?;
     cursor.u32("tolerance-owner first reference")?;
     let plane = cursor.reference("tolerance-owner work plane")?;
     expect_type(segment, plane, &[PLANE], "work plane")?;
@@ -641,19 +772,48 @@ pub(super) fn tolerance_owner(
     expect_optional(segment, intent, &[INTENT], "intent")
 }
 
-/// The frame row that the last u32 of a frame owner names as an
-/// unqualified, non-null reference.
-pub(super) fn trailing_reference(payload: View<'_>) -> Option<u32> {
-    let bytes = payload.window();
-    let reference =
-        PmDcReference::from_packed(View::u32_le_at(bytes, bytes.len().checked_sub(4)?)?);
-    if reference.qualified() {
-        return None;
-    }
-    reference.record_ordinal()
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FrameOwner {
+    pub(super) intent: Option<u32>,
+    /// The frame rows from top to bottom; at least one.
+    pub(super) rows: Vec<u32>,
 }
 
-/// The datum identifier owner and label of a datum feature.
+const FRAME_PLACEMENT_LEN_V25: usize = 76;
+const FRAME_PLACEMENT_LEN_V28: usize = 80;
+
+pub(super) fn frame_owner(
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<FrameOwner, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    let intent = tolerance_owner_head(segment, &mut cursor)?;
+    cursor.reference("frame-owner layout")?;
+    crate::pmdc::reference_list(&mut cursor, 2, "frame-owner callouts")?;
+    if segment.version >= 28 {
+        cursor.array::<FRAME_PLACEMENT_LEN_V28>("frame-owner placement")?;
+    } else {
+        cursor.array::<FRAME_PLACEMENT_LEN_V25>("frame-owner placement")?;
+    }
+    let list = crate::pmdc::reference_list(&mut cursor, 2, "frame-owner rows")?;
+    cursor.finish("frame owner")?;
+    let mut rows = Vec::new();
+    for reference in list.references() {
+        let row = ordinal(*reference, "frame row")?;
+        if reference.qualified() || segment.record(row, FRAME_ROW).is_none() || rows.contains(&row)
+        {
+            return Err(CodecError::malformed(
+                "Inventor frame owner row is no distinct frame row",
+            ));
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err(CodecError::malformed("Inventor frame owner has no row"));
+    }
+    Ok(FrameOwner { intent, rows })
+}
+
 pub(super) fn datum_feature(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -681,17 +841,33 @@ pub(super) fn datum_feature(
     Ok((owner, label))
 }
 
-/// The fields of a frame row that the projection reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RowDatum {
+    pub(super) datum: u32,
+    pub(super) material: u32,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct FrameRow {
     pub(super) characteristic: u32,
     pub(super) magnitude: u32,
     pub(super) secondary: [u32; 2],
-    pub(super) datums: Vec<u32>,
-    pub(super) plain: bool,
-    /// A version-28 datum reference frame.
+    pub(super) zone_modifiers: [u32; 3],
+    pub(super) datums: RowDatums,
     pub(super) frame_reference: Option<u32>,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RowDatums {
+    /// The compartments in order, each with its first datum and the second
+    /// datum of a common datum.
+    Compartments(Vec<(RowDatum, Option<RowDatum>)>),
+    /// A gap between compartments, a second datum without a first, or a
+    /// material condition without a datum.
+    Inconsistent,
+}
+
+const ROW_COMPARTMENTS: usize = 3;
 
 pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<FrameRow, CodecError> {
     let bytes = payload.window();
@@ -729,15 +905,22 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
             "frame third value",
         )?,
     ];
-    let mut datums = Vec::new();
-    for slot in 0..3 {
-        if let Some(datum) = expect_optional(
-            segment,
-            reference(row_v25::DATUMS + 4 * slot)?,
-            &[DATUM_FEATURE],
-            "frame datum",
-        )? {
-            datums.push(datum);
+    let mut slots = [[(None, 0); 2]; ROW_COMPARTMENTS];
+    for (index, compartment) in slots.iter_mut().enumerate() {
+        let columns = [
+            (row_v25::DATUMS, row_v25::DATUM_MODIFIERS),
+            (row_v25::COMMON_DATUMS, row_v25::COMMON_DATUM_MODIFIERS),
+        ];
+        for (slot, (datums, materials)) in compartment.iter_mut().zip(columns) {
+            *slot = (
+                expect_optional(
+                    segment,
+                    reference(datums + 4 * index)?,
+                    &[DATUM_FEATURE],
+                    "frame datum",
+                )?,
+                word(materials + 4 * index)?,
+            );
         }
     }
     let zone_modifiers = [
@@ -745,9 +928,6 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         word(row_v25::ZONE_MODIFIERS + 4)?,
         word(row_v25::ZONE_MODIFIERS + 8)?,
     ];
-    let datum_modifiers = bytes
-        .get(row_v25::DATUM_MODIFIERS..row_v25::LEN)
-        .unwrap_or_default();
     let frame_reference = if segment.version >= 28 {
         expect_optional(
             segment,
@@ -762,14 +942,194 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         characteristic: word(row_v25::CHARACTERISTIC)?,
         magnitude,
         secondary,
-        datums,
-        plain: zone_modifiers == [0; 3] && datum_modifiers.iter().all(|byte| *byte == 0),
+        zone_modifiers,
+        datums: row_datums(slots),
         frame_reference,
     })
 }
 
-/// The member tolerance features and the face collection of a tolerance
-/// feature.
+fn row_datums(slots: [[(Option<u32>, u32); 2]; ROW_COMPARTMENTS]) -> RowDatums {
+    let mut compartments = Vec::new();
+    let mut ended = false;
+    for [(first, first_material), (second, second_material)] in slots {
+        let second = second.map(|datum| RowDatum {
+            datum,
+            material: second_material,
+        });
+        let Some(first) = first else {
+            if first_material != 0 || second.is_some() || second_material != 0 {
+                return RowDatums::Inconsistent;
+            }
+            ended = true;
+            continue;
+        };
+        if ended || (second.is_none() && second_material != 0) {
+            return RowDatums::Inconsistent;
+        }
+        compartments.push((
+            RowDatum {
+                datum: first,
+                material: first_material,
+            },
+            second,
+        ));
+    }
+    RowDatums::Compartments(compartments)
+}
+
+pub(super) fn datum_frame(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<Vec<(u32, u32)>, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    cursor.u32("datum-frame index")?;
+    cursor.utf16(ctx, "datum-frame identifier")?;
+    let mut slots = Vec::new();
+    let mut saw_null = false;
+    for _ in 0..3 {
+        let entry_ref = cursor.reference("datum-frame entry")?;
+        let entry_ordinal = expect_type(
+            segment,
+            entry_ref,
+            &[DATUM_FRAME_ENTRY],
+            "datum-frame entry",
+        )?;
+        let entry_payload = segment
+            .record(entry_ordinal, DATUM_FRAME_ENTRY)
+            .ok_or_else(|| CodecError::malformed("datum-frame entry missing"))?;
+        let mut entry = Cursor::new(entry_payload);
+        entry.u32("datum-frame entry header value")?;
+        entry.u16("datum-frame entry header id")?;
+        let definition = entry.reference("datum-frame entry definition")?;
+        let definition = expect_optional(
+            segment,
+            definition,
+            &[DATUM_DEFINITION],
+            "datum-frame entry definition",
+        )?;
+        let prefix = entry.u32("datum-frame entry prefix")?;
+        let material_condition = entry.u32("datum-frame entry material condition")?;
+        let suffix = entry.u32("datum-frame entry suffix")?;
+        entry.finish("datum-frame entry")?;
+        if prefix != 0 || suffix != 0 {
+            return Err(CodecError::malformed(
+                "Inventor datum-frame entry carries non-zero reserved words",
+            ));
+        }
+        match definition {
+            None => {
+                if material_condition != 0 {
+                    return Err(CodecError::malformed(
+                        "Inventor null datum-frame entry carries a material condition",
+                    ));
+                }
+                saw_null = true;
+            }
+            Some(def_ordinal) => {
+                if saw_null {
+                    return Err(CodecError::malformed(
+                        "Inventor datum-frame entry follows a null slot",
+                    ));
+                }
+                let def_payload = segment
+                    .record(def_ordinal, DATUM_DEFINITION)
+                    .ok_or_else(|| CodecError::malformed("datum definition missing"))?;
+                let feature = datum_definition(segment, def_payload)?;
+                slots.push((feature, material_condition));
+            }
+        }
+    }
+    Ok(slots)
+}
+
+fn datum_definition(segment: &Segment<'_>, payload: View<'_>) -> Result<u32, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    let owner = cursor.reference("datum-definition owner")?;
+    if !owner.qualified() && owner.record_ordinal().is_some() {
+        return Err(CodecError::malformed(
+            "Inventor datum-definition owner reference is unqualified",
+        ));
+    }
+    let feature = cursor.reference("datum-definition feature")?;
+    let feature = expect_type(
+        segment,
+        feature,
+        &[DATUM_FEATURE],
+        "datum-definition feature",
+    )?;
+    if cursor.u32_array::<2>("datum-definition tail")? != [0, 0] {
+        return Err(CodecError::malformed(
+            "Inventor datum-definition tail is non-zero",
+        ));
+    }
+    cursor.finish("datum definition")?;
+    Ok(feature)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LeaderOwner {
+    pub(super) attached: Option<u32>,
+    pub(super) intent: Option<u32>,
+    pub(super) leader_box: u32,
+}
+
+const LEADER_BOX_PREFIX_LEN: usize = 95;
+const LEADER_TEXT_STYLE_LEN: usize = 73;
+
+pub(super) fn leader_owner(
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<LeaderOwner, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    let first = cursor.reference("leader first reference")?;
+    let attached = if first.record_ordinal().is_none() {
+        None
+    } else if first.qualified() {
+        first.record_ordinal()
+    } else {
+        return Err(CodecError::malformed(
+            "Inventor leader first reference is unqualified",
+        ));
+    };
+    let plane = cursor.reference("leader work plane")?;
+    expect_type(segment, plane, &[PLANE], "leader work plane")?;
+    cursor.u32("leader value")?;
+    let intent = cursor.reference("leader intent")?;
+    let intent = expect_optional(segment, intent, &[INTENT], "leader intent")?;
+    let leader_box = cursor.reference("leader box")?;
+    let leader_box = expect_type(segment, leader_box, &[LEADER_BOX], "leader box")?;
+    Ok(LeaderOwner {
+        attached,
+        intent,
+        leader_box,
+    })
+}
+
+pub(super) fn leader_box(segment: &Segment<'_>, payload: View<'_>) -> Result<u32, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    content_header(&mut cursor, segment.version)?;
+    cursor.array::<LEADER_BOX_PREFIX_LEN>("leader box prefix")?;
+    let text = cursor.reference("leader box text")?;
+    cursor.u32("leader box tail")?;
+    cursor.finish("leader box")?;
+    expect_type(segment, text, &[TEXT_TYPE], "leader text")
+}
+
+pub(super) fn leader_text(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<String, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    content_header(&mut cursor, segment.version)?;
+    cursor.array::<LEADER_TEXT_STYLE_LEN>("leader text style")?;
+    cursor.utf16(ctx, "leader text")
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ToleranceFeature {
     pub(super) members: Vec<u32>,
@@ -777,7 +1137,6 @@ pub(super) struct ToleranceFeature {
     pub(super) face_collection: Option<u32>,
 }
 
-/// Header flags of a tolerance feature.
 const TOLERANCE_FEATURE_FLAGS: u32 = 0x200;
 
 pub(super) fn tolerance_feature(
@@ -840,7 +1199,6 @@ pub(super) fn tolerance_feature(
     })
 }
 
-/// The selection items that a relation joins to an intent.
 pub(super) fn relation(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -865,12 +1223,10 @@ pub(super) fn relation(
     Ok((intent, items))
 }
 
-/// The byte offset of the intent reference of a relation.
 pub(super) const fn relation_intent_offset(segment: &Segment<'_>) -> usize {
     segment.state_header_len() + 8
 }
 
-/// The selection item and stored geometry that a geometry link joins.
 pub(super) fn geometry_link(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -887,19 +1243,27 @@ pub(super) fn geometry_link(
     Ok((item, geometry))
 }
 
-/// A naming selector: its source index, key, the naming table that its
-/// context names, and the item that it names.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Selected {
+    /// The face of the key. `boundary` holds the keys of the entities that
+    /// bound it.
+    Face {
+        boundary: Vec<u32>,
+    },
+    Edge,
+    /// The face of the key, a cylinder about the work axis `item`.
+    AxisFace,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Selector {
-    pub(super) face: bool,
+    pub(super) selected: Selected,
     pub(super) source: u32,
     pub(super) table: u32,
     pub(super) key: u32,
     pub(super) item: u32,
 }
 
-/// A face selector with `state` 1 or 2. `item_types` are the target types of
-/// its face-item reference.
 pub(super) fn face_selector(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -920,7 +1284,9 @@ pub(super) fn face_selector(
         ));
     }
     Ok(Selector {
-        face: true,
+        selected: Selected::Face {
+            boundary: parsed.entities().to_vec(),
+        },
         source: parsed.source_index(),
         table: expect_type(
             segment,
@@ -934,20 +1300,50 @@ pub(super) fn face_selector(
 }
 
 pub(super) fn edge_selector(
-    ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
     payload: View<'_>,
 ) -> Result<Selector, CodecError> {
     let mut cursor = Cursor::new(payload);
-    let header = state_content_header(&mut cursor, segment.version)?;
-    let body = if cursor.i32("selector state")? == EDGE_SELECTOR_STATE
+    let selector = item_selector(
+        segment,
+        &mut cursor,
+        Selected::Edge,
+        &[EDGE_ITEM, WORK_AXIS],
+    )?;
+    if cursor.u8("selector flag")? > 1 {
+        return Err(CodecError::malformed(
+            "Inventor edge selector flag exceeds 1",
+        ));
+    }
+    cursor.finish("edge selector")?;
+    Ok(selector)
+}
+
+pub(super) fn axis_selector(
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<Selector, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    let selector = item_selector(segment, &mut cursor, Selected::AxisFace, &[WORK_AXIS])?;
+    cursor.finish("axis selector")?;
+    Ok(selector)
+}
+
+fn item_selector(
+    segment: &Segment<'_>,
+    cursor: &mut Cursor<'_>,
+    selected: Selected,
+    item_types: &[[u8; 16]],
+) -> Result<Selector, CodecError> {
+    let header = state_content_header(cursor, segment.version)?;
+    let body = if cursor.i32("selector state")? == ITEM_SELECTOR_STATE
         && cursor.u8("selector enabled")? == SELECTOR_ENABLED
         && cursor.u8("selector form")? == SELECTOR_FORM
     {
         cursor.reference("selector body")?
     } else {
         return Err(CodecError::malformed(
-            "Inventor edge selector prefix differs",
+            "Inventor item selector prefix differs",
         ));
     };
     let body = expect_type(segment, body, &[BODY], "selector body")?;
@@ -957,11 +1353,11 @@ pub(super) fn edge_selector(
         || segment.source_index(body) != Some(topology)
     {
         return Err(CodecError::malformed(
-            "Inventor edge selector naming words differ",
+            "Inventor item selector naming words differ",
         ));
     }
-    u32_list_with_context(ctx, &mut cursor, 8, "selector generators")?;
-    u32_list_with_context(ctx, &mut cursor, 8, "selector secondary names")?;
+    u32_list(cursor, 8, "selector generators")?;
+    u32_list(cursor, 8, "selector secondary names")?;
     if cursor.u8("selector separator")? != 0 {
         return Err(CodecError::malformed(
             "Inventor selector separator is not 0",
@@ -970,22 +1366,15 @@ pub(super) fn edge_selector(
     let item = cursor.reference("selector item")?;
     let table = cursor.reference("selector context")?;
     let key = cursor.u32("selector key")?;
-    if cursor.u8("selector flag")? > 1 {
-        return Err(CodecError::malformed(
-            "Inventor edge selector flag exceeds 1",
-        ));
-    }
-    cursor.finish("edge selector")?;
     Ok(Selector {
-        face: false,
+        selected,
         source: header.source_index,
         table: expect_type(segment, table, &[NAMING_TABLE], "selector context")?,
         key,
-        item: expect_type(segment, item, &[EDGE_ITEM, WORK_AXIS], "selector item")?,
+        item: expect_type(segment, item, item_types, "selector item")?,
     })
 }
 
-/// The entries of a naming table: name identifier to record ordinal.
 pub(super) fn naming_table(payload: View<'_>) -> Result<HashMap<u32, u32>, CodecError> {
     let bytes = payload.window();
     let count = View::u32_le_at(bytes, table_header::COUNT)

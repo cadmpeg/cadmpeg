@@ -3,6 +3,7 @@
 //! the distance from an axis or the distance between two planes.
 
 use std::f64::consts::{PI, TAU};
+use std::ops::Sub;
 
 use crate::design::construction::FrameValue;
 use crate::design::ops::sketch::PlanarCurve;
@@ -57,6 +58,20 @@ impl Side {
     }
 }
 
+impl Sub for LinearForm {
+    type Output = Self;
+
+    fn sub(self, other: Self) -> Self {
+        Self {
+            constant: self.constant - other.constant,
+            slope: [
+                self.slope[0] - other.slope[0],
+                self.slope[1] - other.slope[1],
+            ],
+        }
+    }
+}
+
 impl LinearForm {
     /// The function on the plane of `frame` that has the `value` at its origin
     /// and changes by `gradient` in model space.
@@ -75,6 +90,34 @@ impl LinearForm {
         let gradient = Vector3::from(frame.z_axis).cross(direction);
         let offset = frame.origin.get().vector_from(origin);
         Self::on_plane(frame, gradient.dot(offset), gradient)
+    }
+
+    /// The distance along `travel` from a point of the plane of `frame` to the
+    /// plane through `origin` with a unit `normal`. `None` where the cosine
+    /// between the two is at most `least_cosine`: the travel does not cross
+    /// the plane.
+    pub fn along_to_plane(
+        frame: &FrameValue,
+        travel: Vector3,
+        (origin, normal): (Point3, Vector3),
+        least_cosine: f64,
+    ) -> Option<Self> {
+        let cosine = normal.dot(travel);
+        (cosine.abs() > least_cosine).then(|| {
+            let gradient = normal.scale(-1.0 / cosine);
+            let offset = frame.origin.get().vector_from(origin);
+            Self::on_plane(frame, gradient.dot(offset), gradient)
+        })
+    }
+
+    /// The distance from the line through `origin` with a unit `direction` in
+    /// the coordinates of the sketch, positive on the left of the direction.
+    pub fn left_of(origin: Point2, direction: [f64; 2]) -> Self {
+        let [along_u, along_v] = direction;
+        Self {
+            constant: along_v * origin.u - along_u * origin.v,
+            slope: [-along_v, along_u],
+        }
     }
 
     /// The value at `point`.
@@ -118,6 +161,21 @@ impl LinearForm {
         }
     }
 
+    /// The least and the greatest value on `curves`. `None` for no curve, and
+    /// where one has no [`Self::range`].
+    pub fn range_over<'a>(
+        self,
+        curves: impl IntoIterator<Item = &'a PlanarCurve>,
+    ) -> Option<[f64; 2]> {
+        curves
+            .into_iter()
+            .map(|curve| self.range(curve))
+            .reduce(|first, second| {
+                let ([low, high], [least, greatest]) = (first?, second?);
+                Some([low.min(least), high.max(greatest)])
+            })?
+    }
+
     /// The side of `curve`, where a value within `tolerance` of zero has no
     /// sign. `None` where the curve has no [`Self::range`], and for a spline
     /// with poles on both sides, which can itself be on one side.
@@ -134,9 +192,6 @@ impl LinearForm {
             .reduce(|[low, high], [value, _]| [low.min(value), high.max(value)])
     }
 
-    /// The range over the points of an ellipse, all of them or those from the
-    /// first to the second parameter. Equal parameters, and a second one that
-    /// is a turn or more after the first, take all of them.
     fn ellipse(
         self,
         center: FinitePoint2,
@@ -144,7 +199,6 @@ impl LinearForm {
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> [f64; 2] {
-        // The value at the parameter t is middle + cos * cos(t) + sin * sin(t).
         let middle = self.at(center.get());
         let cos = major_radius.get() * (self.slope[0] * major_u + self.slope[1] * major_v);
         let sin = minor_radius.get() * (self.slope[1] * major_u - self.slope[0] * major_v);

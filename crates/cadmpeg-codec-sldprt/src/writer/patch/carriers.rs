@@ -20,39 +20,27 @@ use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::parameters::typed_cache;
+use crate::equation;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
-use crate::history::parameters::{
-    evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
-};
+use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
 use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::suppression;
 
-/// A request to rewrite one serialized object name.
-///
-/// A stored `FeatureInputName::value` states the payload bytes at that
-/// record's offset and is never edited. A feature rename is this distinct
-/// input, which the writer splices into the payload it emits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureInputRename {
-    /// Identifier of the lane that owns the renamed object name.
     pub(crate) lane: String,
-    /// Position of the renamed record in that lane's `names` arena.
     pub(crate) name_index: usize,
-    /// The object name to write.
     pub(crate) value: NonBlankString,
 }
 
-/// The relative difference up to which a scalar holds a parameter's value.
 const SAME_VALUE: f64 = 1.0e-9;
 
-/// The place of a record in the native histories.
 type RecordPlace = (usize, usize);
 
 impl Patcher<'_> {
-    /// The place of the history record `id`.
     fn record(&self, id: &str) -> Option<RecordPlace> {
         self.native
             .feature_histories
@@ -64,7 +52,6 @@ impl Patcher<'_> {
             })
     }
 
-    /// The place of the history record of `feature`, which states no other.
     pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
         let place = feature
             .native_ref
@@ -82,14 +69,11 @@ impl Patcher<'_> {
         }
     }
 
-    /// The record that holds `parameter` and the name it holds it under.
     fn parameter_record<'p>(
         &self,
         parameter: &'p DesignParameter,
     ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
-        // The design states no owner of a global variable, whose record is
-        // that of the part's equations.
         let stated = self
             .source
             .parameters
@@ -108,7 +92,6 @@ impl Patcher<'_> {
             .then_some((place, name))
     }
 
-    /// The text the stored record of `parameter` holds.
     pub(super) fn stored_text(&self, parameter: &DesignParameter) -> Option<&str> {
         let (place, name) = self.parameter_record(parameter)?;
         self.native.feature_histories[place.0].features[place.1]
@@ -117,8 +100,6 @@ impl Patcher<'_> {
             .map(String::as_str)
     }
 
-    /// The place of the lane scalar that holds `parameter`'s value: the one
-    /// the decode binds, else the one of its name and value in its feature.
     fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
         let Some(id) = parameter
             .native_ref
@@ -175,7 +156,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// Whether a PMI record holds `parameter`'s value.
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
         self.source
             .parameters
@@ -183,9 +163,6 @@ impl Patcher<'_> {
             .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
     }
 
-    /// The text that states `expression` in the record of `parameter`, or
-    /// `None` where only a scalar or a PMI record states the parameter, which
-    /// holds a literal's value.
     pub(super) fn parameter_text(
         &self,
         parameter: &DesignParameter,
@@ -204,8 +181,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the value of `parameter`, and the text of its edited
-    /// definition, to the records that state them.
     pub(super) fn write_parameter(
         &mut self,
         before: &DesignParameter,
@@ -246,8 +221,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `value` to the value attribute and the scalar that state
-    /// `parameter`.
     fn write_value(
         &mut self,
         parameter: &DesignParameter,
@@ -268,9 +241,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes the value of each of `driven`, whose text the decoder's
-    /// evaluation reads and the design's does not. A parameter whose text has
-    /// another kind of value than the parameter keeps its stored value.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
         evaluate_parameters(
             self.ctx,
@@ -295,8 +265,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `name` to the record of `feature`, to the serialized object of
-    /// the record, and to the texts that name the feature's parameters.
     pub(super) fn write_feature_name(
         &mut self,
         feature: &Feature,
@@ -317,8 +285,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes the name `new` in place of `old` where a text names a parameter
-    /// of `feature` with its owner's name.
     fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
@@ -390,18 +356,17 @@ impl Patcher<'_> {
             if !refers {
                 continue;
             }
-            let aliases = expression_identifier_tokens(text)
-                .unwrap_or_default()
+            let aliases = equation::names(text)
                 .into_iter()
-                .filter_map(|token| {
-                    let base = token.value().strip_suffix(&format!("@{old}"))?;
-                    Some((token.value().to_owned(), format!("{base}@{new}")))
+                .flatten()
+                .filter_map(|name| {
+                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
+                    Some((name.text.into_owned(), renamed))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
                 *text = rewritten;
             }
-            // The design spells a reference that the decode does not bind.
             let replayed = self.replayed.design.parameters.get_mut(i);
             if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
                 replayed.map(|parameter| &mut parameter.definition)
@@ -417,13 +382,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the suppression `flag` of `feature` as the base suppression.
-    ///
-    /// The flag of the active configuration's lane carries the base where the
-    /// lane gives it and the feature tree does not suppress the feature;
-    /// otherwise the feature tree carries it, and it then holds in every
-    /// configuration. Each lane whose flag is the old base takes the new one.
-    /// A configuration whose own suppression is then the base states none.
     pub(super) fn write_suppressed(
         &mut self,
         feature: &Feature,
@@ -504,7 +462,6 @@ impl Patcher<'_> {
     }
 }
 
-/// Writes `number` to the scalar at `at` in the lane at `lane`.
 pub(super) fn write_scalar(
     native: &mut SldprtNative,
     lane: usize,
@@ -535,8 +492,6 @@ pub(super) fn write_scalar(
     Ok(())
 }
 
-/// The number a lane scalar stores for `value`: metres, radians, or the
-/// plain number.
 pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     match value {
         HistoryValue::Length(length) => Some(length.get() / 1000.0),
@@ -548,8 +503,6 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     }
 }
 
-/// Whether a parameter of the kind `kind` can have `value`. A whole real is an
-/// integer.
 fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
     match (kind, value) {
         (ValueKind::Integer, HistoryValue::Real(number)) => number.get().fract() == 0.0,
@@ -557,8 +510,6 @@ fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
     }
 }
 
-/// The decoder's form of `value`, of the kind `kind`. A number of no stated
-/// kind is a real.
 pub(super) fn history_value(
     kind: Option<&ValueKind>,
     value: &ParameterValue,
@@ -579,8 +530,6 @@ pub(super) fn history_value(
     })
 }
 
-/// The serialized object name to rewrite for the rename of `record` to
-/// `name`; `None` where the record states no serialized object.
 fn feature_input_rename(
     native: &SldprtNative,
     record: &crate::records::Feature,
@@ -608,8 +557,6 @@ fn feature_input_rename(
             }
         }
     }
-    // A later object of the class is a repeated-class record away from
-    // the declaration; it is linked when one lane name carries the name.
     if matches.is_empty() {
         matches = native
             .feature_input_lanes

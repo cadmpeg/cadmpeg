@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The display state of the curves, surfaces and points of a document. A
-//! carrier has no field for a colour, a flag or a name, so a binding and an
-//! attribute state them.
+//! The display state of the curves, surfaces and points of a document, and
+//! which of them stand alone. A carrier has no field for a colour, a flag or a
+//! name, so a binding and an attribute state them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::document::Topology;
+use crate::geometry::carrier_use::visit_supports;
 use crate::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, CurveId, Identity, IdentityKey,
     IdentityNamespace, PointId, SurfaceId,
@@ -15,7 +16,9 @@ use crate::ids::{
 use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::topology::ShellMember;
-use crate::SourceObjectAssociation;
+use crate::{SourceGeometryRole, SourceObjectAssociation};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 
 /// One curve, surface or point of a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +60,6 @@ impl<'a> CarrierRef<'a> {
         }
     }
 
-    /// The identity key of the records stated about this carrier.
     fn key(self) -> IdentityKey {
         match self {
             Self::Curve(id) => crate::identity_key!("curve.").then(id.key()),
@@ -97,14 +99,12 @@ impl<'a> CarrierRef<'a> {
             Self::Point(id) => AppearanceTarget::Point(id.clone()),
         };
         AppearanceBinding {
-            id: AppearanceBindingId::compose(namespace, self.key()),
-            target: target.into(),
-            appearance,
-            precedence: None,
-            source_entity_id: None,
             visible,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(namespace, self.key()),
+                target,
+                appearance,
+            )
         }
     }
 
@@ -174,9 +174,80 @@ impl<'a> UsedCarriers<'a> {
     }
 }
 
+/// The carriers that stand alone in a document: no topology uses them, and no
+/// other carrier is built from them.
+#[derive(Debug, Default)]
+pub struct LooseCarriers<'a>(HashSet<&'a str, FastBuildHasher>);
+
+impl<'a> LooseCarriers<'a> {
+    /// The loose curves, surfaces and points of `geometry`. `used` holds the
+    /// carriers that its topology uses.
+    ///
+    /// A carrier that its source states as a support is never loose. A carrier
+    /// that a composite curve, a construction or a parameter-space curve names
+    /// is loose only where its source states it as independent.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the nesting refusal of the reference walk.
+    pub fn of(
+        ctx: &DecodeContext<'_>,
+        geometry: &'a Topology,
+        used: &UsedCarriers<'a>,
+    ) -> Result<Self, CodecError> {
+        Self::beside_left_out(ctx, geometry, used, |_| false)
+    }
+
+    /// The loose carriers as [`Self::of`] states them, for a writer that leaves
+    /// out a part of the topology: a used carrier for which `left_out` holds is
+    /// loose too, unless its source states it as a support.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the nesting refusal of the reference walk.
+    pub fn beside_left_out(
+        ctx: &DecodeContext<'_>,
+        geometry: &'a Topology,
+        used: &UsedCarriers<'a>,
+        left_out: impl Fn(CarrierRef<'a>) -> bool,
+    ) -> Result<Self, CodecError> {
+        let mut loose = HashSet::default();
+        let mut independent = Vec::new();
+        for (carrier, source) in CarrierRef::all(geometry) {
+            let used = used.contains(carrier);
+            if used && !left_out(carrier) {
+                continue;
+            }
+            match source.and_then(|source| source.geometry_role) {
+                Some(SourceGeometryRole::Support) => {}
+                None if !used => {
+                    loose.insert(carrier.id().as_str());
+                }
+                None | Some(SourceGeometryRole::Independent) => {
+                    independent.push(carrier.id().as_str());
+                }
+            }
+        }
+        if !loose.is_empty() {
+            visit_supports(ctx, geometry, &mut |id| {
+                loose.remove(id);
+                Ok(())
+            })?;
+        }
+        loose.extend(independent);
+        Ok(Self(loose))
+    }
+
+    /// Whether `carrier` stands alone.
+    #[must_use]
+    pub fn contains(&self, carrier: CarrierRef<'_>) -> bool {
+        self.0.contains(carrier.id().as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CarrierRef, UsedCarriers, WireCarriers};
+    use super::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
     use crate::document::CadIr;
 
     #[test]
@@ -208,5 +279,70 @@ mod tests {
         };
         assert_eq!(free(WireCarriers::OfTheBody), []);
         assert_eq!(free(WireCarriers::Free), [CarrierRef::Curve(&named)]);
+    }
+
+    #[test]
+    fn a_carrier_is_loose_where_nothing_uses_it_or_its_source_states_it_alone() {
+        use crate::geometry::{
+            CompositeCurveSegment, CompositeCurveTransition, CurveGeometry, SolvedCurveGeometry,
+        };
+        use crate::ids::CurveId;
+        use crate::{SourceGeometryRole, SourceObjectAssociation};
+
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let mut curve = |name: &str, role: Option<SourceGeometryRole>| {
+            let mut curve = ir.geometry.curves[0].clone();
+            curve.id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
+            curve.source_object = role.map(|role| SourceObjectAssociation {
+                geometry_role: Some(role),
+                format: crate::codec_id!("rhino"),
+                object_id: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                instance_path: Vec::new(),
+            });
+            ir.geometry.curves.push(curve.clone());
+            curve.id
+        };
+        let independent = Some(SourceGeometryRole::Independent);
+        let support = Some(SourceGeometryRole::Support);
+        let alone = curve("alone", None);
+        curve("support", support);
+        let beside = curve("beside", None);
+        let pieces = [
+            curve("piece", None),
+            curve("support-piece", support),
+            curve("independent-piece", independent),
+        ];
+        ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
+            curve: beside.clone(),
+            parameter_range: crate::topology::ParameterInterval::UNIT,
+        });
+        let segments = pieces.clone().map(|curve| CompositeCurveSegment {
+            curve,
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        });
+        ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+            segments: Vec::from(segments).try_into().unwrap(),
+            self_intersect: None,
+        });
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
+        let all = |loose: LooseCarriers<'_>| {
+            CarrierRef::all(&ir.geometry)
+                .filter(|(carrier, _)| loose.contains(*carrier))
+                .map(|(carrier, _)| carrier)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            all(LooseCarriers::of(&ctx, &ir.geometry, &used).unwrap()),
+            [&alone, &pieces[2]].map(CarrierRef::Curve)
+        );
+        let left_out = |carrier: CarrierRef<'_>| carrier == CarrierRef::Curve(&beside);
+        let loose = LooseCarriers::beside_left_out(&ctx, &ir.geometry, &used, left_out);
+        assert_eq!(
+            all(loose.unwrap()),
+            [&alone, &beside, &pieces[2]].map(CarrierRef::Curve)
+        );
     }
 }

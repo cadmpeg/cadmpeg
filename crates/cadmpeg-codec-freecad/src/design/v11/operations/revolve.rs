@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use crate::design::operand::ReadMultiFace;
 use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve, ReadRevolveExtent};
 
+use cadmpeg_ir::design::construction::Relation;
+
 use super::{
-    face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm, Construction,
-    ConstructionInput, Dimension, FeatureOperation, InputReference, Limit, LoopNesting, LossNote,
-    NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
+    along_line, face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm,
+    Construction, ConstructionInput, Dimension, FeatureOperation, InputReference, Limit,
+    LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
 };
 
-/// The design revolution of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadRevolve,
     stating: &Stating<'_>,
@@ -29,26 +30,25 @@ pub(super) fn state(
         }
         None => unread(None, &stating.anchor),
     };
-    let axis = Construction::<kinds::Axis> {
-        inputs: read
-            .reference
+    let axis = Construction::<kinds::Axis>::new(
+        read.reference
             .iter()
-            .map(|selection| ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
+            .map(|selection| {
+                let mut input = ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
+                    value: None,
+                    reversed: None,
+                };
+                along_line(&mut input, selection, Relation::Coincident);
+                input
             })
             .collect(),
-        resolved: Some(AxisValue {
+        Some(AxisValue {
             origin: read.origin,
             direction: read.direction,
         }),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    };
+    );
     let span = match &read.extent {
         ReadRevolveExtent::OneSided(angular) => Span::one_side(limit(angular, stating, "Angle")),
         ReadRevolveExtent::TwoSided { first, second } => Span::between(
@@ -57,7 +57,7 @@ pub(super) fn state(
         ),
         ReadRevolveExtent::Symmetric(angular) => match limit(angular, stating, "Angle") {
             Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            limit => Span::between(limit.clone(), limit),
+            limit => Span::each_side(limit),
         },
     };
     let mut native_options = BTreeMap::new();
@@ -109,7 +109,6 @@ pub(super) fn state(
     (operation, false)
 }
 
-/// Where one side of the revolution ends.
 fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angle> {
     match angular {
         ReadAngular::Angle(angle) => {

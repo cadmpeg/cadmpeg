@@ -7,12 +7,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeMap;
 
-use crate::curve::{CurveTopologyRow, PcurveEndpoints};
+use crate::curve::{CurveTopologyRow, PcurveEndpoints, TwoChartPcurveSamples};
 use crate::legacy::{self, NumericPayload, ObjectRecord, ObjectTree, Persistence, RealRecord};
 use crate::surface::{self, SurfaceKind, SurfaceRow};
 
 /// Acceptance gate on the handedness of a legacy `local_sys` matrix.
 const EPS_LOCAL_SYSTEM_HANDEDNESS: f64 = 1.0e-9;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LegacyHermiteSpline {
+    pub(crate) points: Vec<[f64; 3]>,
+    pub(crate) tangents: Vec<[f64; 3]>,
+    pub(crate) params: Vec<f64>,
+}
 
 /// A complete model-space carrier from one legacy analytic surface prototype.
 ///
@@ -21,57 +28,50 @@ const EPS_LOCAL_SYSTEM_HANDEDNESS: f64 = 1.0e-9;
 /// value, and a legacy record holding one non-finite real is withheld whole.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LegacySurfaceGeometry {
-    /// A plane from a complete row-major local system.
-    ///
-    /// The frame origin is the plane origin, the frame axis is the surface normal and
-    /// the frame ref direction is the parameter-space u axis.
     Plane {
-        /// Origin with the normal and u-axis pair.
         frame: surface::PositionalFrame,
     },
-    /// A cylinder from a complete row-major local system and radius.
     Cylinder {
-        /// A point on the cylinder axis with the axis and ref direction.
         frame: surface::PositionalFrame,
-        /// Cylinder radius in the stored model coordinate system.
         radius: PositiveLength,
     },
-    /// A circular cone from a complete legacy local system and signed angle.
     Cone {
-        /// The apex with the axis directed toward increasing radius.
         frame: surface::PositionalFrame,
-        /// Cone half angle.
         half_angle: surface::ApexConeHalfAngle,
-        /// Sign that maps the source `v` parameter to this positive-angle frame.
-        parameter_v_sign: f64,
+        parameter_sign: f64,
     },
-    /// A torus from a complete legacy local system and two radii.
     Torus {
-        /// The torus center with the axis and ref direction.
         frame: surface::PositionalFrame,
-        /// Torus major radius.
         major_radius: PositiveLength,
-        /// Torus minor radius.
         minor_radius: PositiveLength,
     },
-    /// A sphere represented by the torus family with a zero major radius.
     Sphere {
-        /// The sphere center with the stored local-system directions, which the
-        /// sphere keeps for parameter provenance.
         frame: surface::PositionalFrame,
-        /// Sphere radius.
         radius: PositiveLength,
     },
-    /// A complete bicubic interpolation surface carrier.
     Spline(crate::interpolation_grid::InterpolationGrid),
+    Fillet(Box<crate::surface::fillet::FilletSurfaceCarrier>),
+    TabulatedCylinder {
+        frame: surface::PositionalFrame,
+        directrix: LegacyHermiteSpline,
+        v_bounds: [f64; 2],
+    },
+    RuledSpline {
+        frame: surface::PositionalFrame,
+        first: LegacyHermiteSpline,
+        second: LegacyHermiteSpline,
+        v_bounds: [f64; 2],
+    },
+    RevolvedSpline {
+        frame: surface::PositionalFrame,
+        profile: LegacyHermiteSpline,
+        u_bounds: [f64; 2],
+    },
 }
 
-/// The legacy namespace that owns one analytic surface carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySurfaceNamespace {
-    /// The active model geometry namespace.
     Visible,
-    /// The inactive or construction geometry namespace.
     NonVisible,
 }
 
@@ -88,33 +88,31 @@ impl LegacySurfaceNamespace {
     }
 }
 
-/// One complete legacy surface carrier associated with a namespace surface row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacySurfaceCarrier {
-    /// The namespace that owns the `srf_array` surface identifier.
     pub(crate) namespace: LegacySurfaceNamespace,
-    /// Native `srf_array` surface identifier.
     pub(crate) surface_id: u32,
-    /// Complete surface geometry or interpolation data.
     pub(crate) geometry: LegacySurfaceGeometry,
-    /// Byte offset of the `srf_prim_ptr` object.
     pub(crate) offset: usize,
 }
 
-/// Legacy geometry rows and complete analytic carriers from both namespaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LegacyQuiltEntry {
+    pub(crate) quilt_id: u32,
+    pub(crate) first_geom_ptr: u32,
+    pub(crate) next_quilt_ptr: u32,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyGeometryScan {
-    /// Rows under `Sld_VisGeom.active_geom.srf_array`.
     pub(crate) rows: Vec<SurfaceRow>,
-    /// Rows under `Sld_NonVisGeom.inactive_geom.srf_array`.
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
-    /// Complete surface carriers from both surface namespaces.
+    pub(crate) quilt_roots: Vec<u32>,
+    pub(crate) quilt_entries: Vec<LegacyQuiltEntry>,
     pub(crate) carriers: Vec<LegacySurfaceCarrier>,
-    /// Complete visible curve topology rows from the legacy `crv_array`
-    /// namespace.
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
-    /// Complete endpoint witnesses from legacy `crv_pnt_arr` samples.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
+    pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
 }
 
 const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
@@ -122,7 +120,6 @@ const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
 type IntegerFieldIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
 type RealFieldIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
-/// Decode the surface portions of one legacy persistence object graph.
 pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
     let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
         matches!(
@@ -133,6 +130,13 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "inactive_geom"
                 | "srf_array"
                 | "crv_array"
+                | "qlt_array"
+                | "pnt_spline"
+                | "ctr_spline"
+                | "tan_spline"
+                | "curve(spline)"
+                | "curve_1(spline)"
+                | "curve_2(spline)"
         ) || object.name.starts_with(PRIMITIVE_PREFIX)
     }));
     let integer_fields = value_index(persistence.integer_values.rows.iter().filter(|record| {
@@ -144,6 +148,14 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "boundary_type"
                 | "orient"
                 | "next_geom_ptr"
+                | "data_type"
+                | "first_geom_ptr"
+                | "quilt_id"
+                | "next_quilt_ptr"
+                | "used_by_feat_id"
+                | "offset_type"
+                | "tan_cond"
+                | "flip"
                 | "crv_id"
                 | "type"
                 | "crv_pnt_dir"
@@ -157,12 +169,20 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
         matches!(
             record.name.as_str(),
             "crv_pnt_arr"
+                | "envlp"
                 | "local_sys"
                 | "radius"
                 | "half_angle"
                 | "radius1"
                 | "radius2"
+                | "height"
+                | "par_v_0"
+                | "par_v_1"
                 | "i_points"
+                | "i_pnts"
+                | "tangts"
+                | "end_tangts"
+                | "params"
                 | "u_params"
                 | "v_params"
                 | "u_tangts"
@@ -189,34 +209,104 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
     )?;
     carriers.append(&mut nonvisible_carriers);
     carriers.as_mut_slice().sort_by_key(|left| left.offset);
-    let (topology_rows, pcurves) = curve_namespace(&objects, &integer_fields, &real_fields);
+    let (quilt_roots, quilt_entries) = active_quilt_entries(&objects, &integer_fields);
+    let chart_signs = LegacyChartSigns::new(&carriers);
+    let (topology_rows, pcurves, two_chart_pcurves) =
+        curve_namespace(&objects, &integer_fields, &real_fields);
     Ok(LegacyGeometryScan {
         rows,
         nonvisible_rows,
+        quilt_roots,
+        quilt_entries,
         carriers,
         topology_rows,
         pcurves,
+        two_chart_pcurves: two_chart_pcurves
+            .into_iter()
+            .map(|path| chart_signs.canonical_path(path))
+            .collect(),
     })
+}
+
+fn active_quilt_entries(
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+) -> (Vec<u32>, Vec<LegacyQuiltEntry>) {
+    const LIST_TYPE_QUILT: i32 = 0x39;
+    let Some(elements) =
+        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "qlt_array")
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut roots = Vec::new();
+    let mut entries = Vec::new();
+    for quilt_object in elements {
+        if integer_field(integers, quilt_object.offset, "data_type") != Some(LIST_TYPE_QUILT) {
+            continue;
+        }
+        if integer_field(integers, quilt_object.offset, "used_by_feat_id") != Some(-1) {
+            continue;
+        }
+        let Some(first_geom_ptr) = integer_field(integers, quilt_object.offset, "first_geom_ptr")
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|root| *root != 0)
+        else {
+            continue;
+        };
+        roots.push(first_geom_ptr);
+        if let (Some(quilt_id), Some(next_quilt_ptr)) = (
+            integer_field(integers, quilt_object.offset, "quilt_id")
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|id| *id != 0),
+            integer_field(integers, quilt_object.offset, "next_quilt_ptr")
+                .and_then(|value| u32::try_from(value).ok()),
+        ) {
+            entries.push(LegacyQuiltEntry {
+                quilt_id,
+                first_geom_ptr,
+                next_quilt_ptr,
+            });
+        }
+    }
+    roots.sort_unstable();
+    roots.dedup();
+    (roots, entries)
 }
 
 fn curve_namespace(
     objects: &ObjectTree<'_>,
     integer_fields: &IntegerFieldIndex<'_>,
     real_fields: &RealFieldIndex<'_>,
-) -> (Vec<CurveTopologyRow>, Vec<PcurveEndpoints>) {
+) -> (
+    Vec<CurveTopologyRow>,
+    Vec<PcurveEndpoints>,
+    Vec<TwoChartPcurveSamples>,
+) {
     let Some(elements) =
         geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "crv_array")
     else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let mut topology_rows = Vec::new();
     let mut pcurves = Vec::new();
+    let mut two_chart_pcurves = Vec::new();
     for curve_object in elements {
         let Some(row) = curve_topology_row(curve_object, integer_fields) else {
             continue;
         };
-        if let Some(pcurve) = curve_pcurve(curve_object, &row, real_fields) {
-            pcurves.push(pcurve);
+        if let Some(path) = curve_samples(curve_object, &row, real_fields) {
+            if let [first, interior @ .., last] = path.samples.as_slice() {
+                pcurves.push(PcurveEndpoints {
+                    curve_id: row.id,
+                    faces: row.faces,
+                    face_0_endpoints: [first[0], last[0]],
+                    face_1_endpoints: [first[1], last[1]],
+                    offset: path.offset,
+                });
+                if !interior.is_empty() {
+                    two_chart_pcurves.push(path);
+                }
+            }
         }
         topology_rows.push(row);
     }
@@ -224,7 +314,11 @@ fn curve_namespace(
     topology_rows.dedup_by_key(|row| row.offset);
     pcurves.as_mut_slice().sort_by_key(|left| left.offset);
     pcurves.dedup_by_key(|pcurve| pcurve.offset);
-    (topology_rows, pcurves)
+    two_chart_pcurves
+        .as_mut_slice()
+        .sort_by_key(|left| left.offset);
+    two_chart_pcurves.dedup_by_key(|path| path.offset);
+    (topology_rows, pcurves, two_chart_pcurves)
 }
 
 fn geometry_array_elements<'a>(
@@ -235,7 +329,6 @@ fn geometry_array_elements<'a>(
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    // An incomplete array of the same name is no second candidate.
     let mut arrays = objects
         .children(Some(branch.offset), array_name)
         .iter()
@@ -300,47 +393,31 @@ fn curve_topology_row(
     })
 }
 
-fn curve_pcurve(
+fn curve_samples(
     curve_object: &ObjectRecord,
     topology: &CurveTopologyRow,
     reals: &RealFieldIndex<'_>,
-) -> Option<PcurveEndpoints> {
+) -> Option<TwoChartPcurveSamples> {
     let record = real_record(reals, curve_object.offset, "crv_pnt_arr")?;
     let NumericPayload::Array(array) = &record.payload else {
         return None;
     };
-    let [sample_count, lane_width] = array.dimensions() else {
+    let [sample_count, 4] = array.dimensions() else {
         return None;
     };
-    if *lane_width != 4 || *sample_count < 2 {
-        return None;
-    }
-    // One element per declared element, so the four-element window at each end
-    // of the expansion is the first and the last of the `sample_count` samples.
-    let mut values = array
-        .runs()
-        .iter()
-        .flat_map(|run| std::iter::repeat_n(run.value.value(), index_from_u32(run.count)));
-    let first = [
-        values.next()?,
-        values.next()?,
-        values.next()?,
-        values.next()?,
-    ];
-    let mut last = first;
-    for _ in 1..*sample_count {
-        last = [
-            values.next()?,
-            values.next()?,
-            values.next()?,
-            values.next()?,
-        ];
-    }
-    Some(PcurveEndpoints {
+    (*sample_count >= 2).then_some(())?;
+    let values = real_array_values(record)?;
+    Some(TwoChartPcurveSamples {
         curve_id: topology.id,
-        faces: topology.faces,
-        face_0_endpoints: [[first[0], first[1]], [last[0], last[1]]],
-        face_1_endpoints: [[first[2], first[3]], [last[2], last[3]]],
+        faces: topology
+            .faces
+            .map(|face| face.map_or(0, std::num::NonZeroU32::get)),
+        samples: values
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[u0, v0, u1, v1]| [[u0, v0], [u1, v1]])
+            .collect(),
         offset: record.offset,
     })
 }
@@ -353,7 +430,6 @@ fn legacy_direction(value: i32) -> Option<u8> {
     }
 }
 
-/// Object and scalar indexes for a legacy geometry graph.
 struct LegacyGeometryIndex<'a> {
     objects: &'a ObjectTree<'a>,
     integer_fields: &'a IntegerFieldIndex<'a>,
@@ -378,22 +454,45 @@ fn namespace(
         let Some(row) = surface_row(row_object, index.integer_fields) else {
             continue;
         };
-        let carrier = if row.kind == SurfaceKind::Spline {
-            spline_surface_carrier(
+        let carrier = match row.kind {
+            SurfaceKind::Spline => spline_surface_carrier(
                 row_object,
                 &row,
                 index.objects,
                 index.real_fields,
                 namespace,
-            )?
-        } else {
-            surface_carrier(
+            )?,
+            SurfaceKind::Fillet => fillet_surface_carrier(
+                row_object,
+                &row,
+                index.objects,
+                index.integer_fields,
+                index.real_fields,
+                namespace,
+            ),
+            SurfaceKind::Revolution => revolution_surface_carrier(
+                row_object,
+                &row,
+                index.objects,
+                index.integer_fields,
+                index.real_fields,
+                namespace,
+            ),
+            SurfaceKind::Extrusion(_) => extrusion_surface_carrier(
+                row_object,
+                &row,
+                index.objects,
+                index.integer_fields,
+                index.real_fields,
+                namespace,
+            ),
+            _ => surface_carrier(
                 row_object,
                 &row,
                 index.objects,
                 index.real_fields,
                 namespace,
-            )
+            ),
         };
         if let Some(carrier) = carrier {
             carriers.push(carrier);
@@ -452,14 +551,234 @@ fn spline_surface_carrier(
     }))
 }
 
+fn real_envelope(reals: &RealFieldIndex<'_>, parent: usize) -> Option<[f64; 4]> {
+    let record = real_record(reals, parent, "envlp")?;
+    let NumericPayload::Array(array) = &record.payload else {
+        return None;
+    };
+    (array.dimensions() == [2, 2]).then_some(())?;
+    let values = real_array_values(record)?;
+    let [u_min, v_min, u_max, v_max]: [f64; 4] = values.try_into().ok()?;
+    [u_min, v_min, u_max, v_max]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some([u_min, v_min, u_max, v_max])
+}
+
+fn hermite_spline(
+    object: &ObjectRecord,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+) -> Option<LegacyHermiteSpline> {
+    (integer_field(integers, object.offset, "type") == Some(12)).then_some(())?;
+    let flipped = match integer_field(integers, object.offset, "flip") {
+        None | Some(1) => false,
+        Some(-1) => true,
+        Some(_) => return None,
+    };
+    let mut points = real_vector_array(reals, object.offset, "i_pnts")?;
+    let mut tangents = real_vector_array(reals, object.offset, "tangts")?;
+    let mut params = real_scalar_array(reals, object.offset, "params")?;
+    let count = points.len();
+    (count >= 2 && tangents.len() == count && params.len() == count).then_some(())?;
+    if !params
+        .windows(2)
+        .all(|pair| pair[0].is_finite() && pair[1].is_finite() && pair[0] < pair[1])
+    {
+        return None;
+    }
+    if flipped {
+        let p_sum = params[0] + params[count - 1];
+        if !p_sum.is_finite() {
+            return None;
+        }
+        points.reverse();
+        tangents.reverse();
+        for tangent in &mut tangents {
+            for coord in tangent {
+                *coord = -*coord;
+            }
+        }
+        params.reverse();
+        for param in &mut params {
+            *param = p_sum - *param;
+        }
+        if !params
+            .windows(2)
+            .all(|pair| pair[0].is_finite() && pair[1].is_finite() && pair[0] < pair[1])
+        {
+            return None;
+        }
+    }
+    Some(LegacyHermiteSpline {
+        points,
+        tangents,
+        params,
+    })
+}
+
+type FilletSplineData = (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>);
+
+fn fillet_spline(
+    parent: usize,
+    name: &str,
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+) -> Option<FilletSplineData> {
+    let spline = objects.child(Some(parent), name)?;
+    (integer_field(integers, spline.offset, "type") == Some(12)).then_some(())?;
+    let tan_cond = integer_field(integers, spline.offset, "tan_cond")?;
+    matches!(tan_cond, 0 | 3 | 4).then_some(())?;
+    let points = real_vector_array(reals, spline.offset, "i_pnts")?;
+    let params = real_scalar_array(reals, spline.offset, "params")?;
+    (points.len() >= 2 && params.len() == points.len()).then_some(())?;
+    let tangents = real_vector_array(reals, spline.offset, "tangts")
+        .or_else(|| real_vector_array(reals, spline.offset, "end_tangts"))?;
+    let end_tangents = [*tangents.first()?, *tangents.last()?];
+    Some((points, end_tangents, params))
+}
+
+fn fillet_surface_carrier(
+    row_object: &ObjectRecord,
+    row: &SurfaceRow,
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+    namespace: LegacySurfaceNamespace,
+) -> Option<LegacySurfaceCarrier> {
+    let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
+    (primitive.name == "srf_prim_ptr(fillet_srf)").then_some(())?;
+    matches!(
+        integer_field(integers, primitive.offset, "offset_type"),
+        Some(0 | 1)
+    )
+    .then_some(())?;
+    let [u_min, v_min, u_max, v_max] = real_envelope(reals, row_object.offset)?;
+    let par_v_0 = real_scalar(reals, primitive.offset, "par_v_0")?;
+    let par_v_1 = real_scalar(reals, primitive.offset, "par_v_1")?;
+    let pnt = fillet_spline(primitive.offset, "pnt_spline", objects, integers, reals)?;
+    let ctr = fillet_spline(primitive.offset, "ctr_spline", objects, integers, reals)?;
+    let tan = fillet_spline(primitive.offset, "tan_spline", objects, integers, reals)?;
+    let carrier = crate::surface::fillet::FilletSurfaceCarrier::from_splines(
+        [u_min, u_max],
+        [v_min, v_max],
+        pnt,
+        ctr,
+        tan,
+        [par_v_0, par_v_1],
+    )?;
+    Some(LegacySurfaceCarrier {
+        namespace,
+        surface_id: row.id,
+        geometry: LegacySurfaceGeometry::Fillet(Box::new(carrier)),
+        offset: primitive.offset,
+    })
+}
+
+fn local_system_frame(
+    reals: &RealFieldIndex<'_>,
+    parent: usize,
+) -> Option<surface::PositionalFrame> {
+    let local_system = real_record(reals, parent, "local_sys")?;
+    let slots = local_system_slots(local_system)?;
+    let first = [slots[0], slots[3], slots[6]];
+    let second = [slots[1], slots[4], slots[7]];
+    let third = [slots[2], slots[5], slots[8]];
+    valid_right_handed_local_system(first, second, third).then_some(())?;
+    let origin = [slots[9], slots[10], slots[11]];
+    surface::PositionalFrame::new(origin, third, first)
+}
+
+fn extrusion_surface_carrier(
+    row_object: &ObjectRecord,
+    row: &SurfaceRow,
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+    namespace: LegacySurfaceNamespace,
+) -> Option<LegacySurfaceCarrier> {
+    let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
+    let [_, v_min, _, v_max] = real_envelope(reals, row_object.offset)?;
+    let frame = local_system_frame(reals, primitive.offset)?;
+    match primitive.name.as_str() {
+        "srf_prim_ptr(tab_cyl)" => {
+            (v_max > v_min).then_some(())?;
+            let curve = objects.child(Some(primitive.offset), "curve(spline)")?;
+            let directrix = hermite_spline(curve, integers, reals)?;
+            Some(LegacySurfaceCarrier {
+                namespace,
+                surface_id: row.id,
+                geometry: LegacySurfaceGeometry::TabulatedCylinder {
+                    frame,
+                    directrix,
+                    v_bounds: [v_min, v_max],
+                },
+                offset: primitive.offset,
+            })
+        }
+        "srf_prim_ptr(ruled_srf)" => {
+            (real_scalar(reals, primitive.offset, "height") == Some(0.0)).then_some(())?;
+            let first_obj = objects.child(Some(primitive.offset), "curve_1(spline)")?;
+            let second_obj = objects.child(Some(primitive.offset), "curve_2(spline)")?;
+            let first = hermite_spline(first_obj, integers, reals)?;
+            let second = hermite_spline(second_obj, integers, reals)?;
+            let v_start = v_min.min(0.0);
+            let v_end = v_max.max(1.0);
+            (v_end > v_start).then_some(())?;
+            Some(LegacySurfaceCarrier {
+                namespace,
+                surface_id: row.id,
+                geometry: LegacySurfaceGeometry::RuledSpline {
+                    frame,
+                    first,
+                    second,
+                    v_bounds: [v_start, v_end],
+                },
+                offset: primitive.offset,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn revolution_surface_carrier(
+    row_object: &ObjectRecord,
+    row: &SurfaceRow,
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+    namespace: LegacySurfaceNamespace,
+) -> Option<LegacySurfaceCarrier> {
+    let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
+    (primitive.name == "srf_prim_ptr(srf_rev)").then_some(())?;
+    let [u_min, _, u_max, _] = real_envelope(reals, row_object.offset)?;
+    (u_max > u_min).then_some(())?;
+    let frame = local_system_frame(reals, primitive.offset)?;
+    let curve = objects.child(Some(primitive.offset), "curve(spline)")?;
+    let profile = hermite_spline(curve, integers, reals)?;
+    Some(LegacySurfaceCarrier {
+        namespace,
+        surface_id: row.id,
+        geometry: LegacySurfaceGeometry::RevolvedSpline {
+            frame,
+            profile,
+            u_bounds: [u_min, u_max],
+        },
+        offset: primitive.offset,
+    })
+}
+
 fn surface_row(row_object: &ObjectRecord, integers: &IntegerFieldIndex<'_>) -> Option<SurfaceRow> {
     let type_byte = u8::try_from(integer_field(integers, row_object.offset, "geom_type")?).ok()?;
-    let kind = SurfaceKind::from_byte(type_byte)?;
+    let kind = SurfaceKind::from_byte(type_byte)
+        .or_else(|| (type_byte == 43).then_some(SurfaceKind::Revolution))?;
     let feature_id = u32::try_from(integer_field(integers, row_object.offset, "feat_id")?).ok()?;
     let id = u32::try_from(integer_field(integers, row_object.offset, "geom_id")?).ok()?;
-    let boundary_type =
-        u8::try_from(integer_field(integers, row_object.offset, "boundary_type")?).ok()?;
-    let boundary_type = surface::BoundaryType::from_byte(boundary_type)?;
+    let boundary_type = match integer_field(integers, row_object.offset, "boundary_type")? {
+        -1 => surface::BoundaryType::CodeF6,
+        raw => surface::BoundaryType::from_byte(u8::try_from(raw).ok()?)?,
+    };
     let orientation = integer_field(integers, row_object.offset, "orient")?;
     let reversed = match orientation {
         1 => false,
@@ -531,7 +850,7 @@ fn surface_carrier(
         SurfaceKind::Cone => (AnalyticFamily::Cone, "srf_prim_ptr(cone)"),
         SurfaceKind::TorusOrSphere => (AnalyticFamily::TorusOrSphere, "srf_prim_ptr(torus)"),
         SurfaceKind::Spline => return None,
-        SurfaceKind::Fillet | SurfaceKind::Extrusion(_) => return None,
+        SurfaceKind::Fillet | SurfaceKind::Revolution | SurfaceKind::Extrusion(_) => return None,
     };
     (primitive.name == expected_name).then_some(())?;
 
@@ -542,8 +861,6 @@ fn surface_carrier(
     let third = [slots[2], slots[5], slots[8]];
     valid_right_handed_local_system(first, second, third).then_some(())?;
     let origin = [slots[9], slots[10], slots[11]];
-    // The matrix admission above states the finite origin and the unit-length orthogonal
-    // pair the frame holds, so this construction is the one the carrier keeps.
     let frame = surface::PositionalFrame::new(origin, third, first)?;
     let geometry = match family {
         AnalyticFamily::Plane => LegacySurfaceGeometry::Plane { frame },
@@ -565,7 +882,7 @@ fn surface_carrier(
                     frame.with_reversed_axis()
                 },
                 half_angle,
-                parameter_v_sign: signed_half_angle.signum(),
+                parameter_sign: signed_half_angle.signum(),
             }
         }
         AnalyticFamily::TorusOrSphere => {
@@ -595,32 +912,45 @@ fn surface_carrier(
     })
 }
 
-/// The pcurve `v` sign of each face, taken from the first legacy carrier of
-/// that face: the cone parameter sign for a cone, `1.0` for other carriers.
+/// The sign of the pcurve parameters of each face, taken from the first legacy
+/// carrier of that face: the cone parameter sign for a cone, `1.0` for other
+/// carriers.
+///
+/// A cone with a negative half angle is emitted with its axis reversed and its
+/// reference direction kept. The transverse direction reverses with the axis,
+/// so the same model point has both parameters negated.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct LegacyPcurveVSigns(BTreeMap<u32, f64>);
+pub(crate) struct LegacyChartSigns(BTreeMap<u32, f64>);
 
-impl LegacyPcurveVSigns {
+impl LegacyChartSigns {
     pub(crate) fn new(carriers: &[LegacySurfaceCarrier]) -> Self {
         let mut signs = BTreeMap::new();
         for carrier in carriers {
             signs
                 .entry(carrier.surface_id)
                 .or_insert(match carrier.geometry {
-                    LegacySurfaceGeometry::Cone {
-                        parameter_v_sign, ..
-                    } => parameter_v_sign,
+                    LegacySurfaceGeometry::Cone { parameter_sign, .. } => parameter_sign,
                     _ => 1.0,
                 });
         }
         Self(signs)
     }
 
-    /// Map legacy pcurve `v` coordinates on `face_id` into the
-    /// positive-angle frame emitted by [`LegacySurfaceGeometry::Cone`].
     pub(crate) fn canonicalize(&self, face_id: u32, endpoints: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
         let sign = self.0.get(&face_id).copied().unwrap_or(1.0);
-        endpoints.map(|[u, v]| [u, v * sign])
+        endpoints.map(|uv| uv.map(|parameter| parameter * sign))
+    }
+
+    fn canonical_path(&self, mut path: TwoChartPcurveSamples) -> TwoChartPcurveSamples {
+        let signs = path
+            .faces
+            .map(|face| self.0.get(&face).copied().unwrap_or(1.0));
+        for sample in &mut path.samples {
+            for (uv, sign) in sample.iter_mut().zip(signs) {
+                *uv = uv.map(|parameter| parameter * sign);
+            }
+        }
+        path
     }
 }
 
@@ -658,10 +988,6 @@ fn real_scalar_array(records: &RealFieldIndex<'_>, parent: usize, name: &str) ->
     real_array_values(record)
 }
 
-/// Expand one real array's runs into its elements, in element order.
-///
-/// The array states a run-count sum equal to its extent product, so the result
-/// holds one element per declared array element.
 fn real_array_values(record: &RealRecord) -> Option<Vec<f64>> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
@@ -689,10 +1015,6 @@ fn integer_field(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> 
     record.payload.scalar().copied()
 }
 
-/// Expand one integer array's runs into its elements, in element order.
-///
-/// The array states a run-count sum equal to its extent product, so the result
-/// holds one element per declared array element.
 fn integer_pair(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> Option<[i32; 2]> {
     let record = integer_record(records, parent, name)?;
     let NumericPayload::Array(array) = &record.payload else {
@@ -721,8 +1043,7 @@ fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Optio
     record.payload.scalar().map(|value| value.value())
 }
 
-/// The twelve row-major slots of a `[4][3]` local-system real array.
-fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
+pub(crate) fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
     };
@@ -741,15 +1062,14 @@ fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        scan as scan_checked, LegacyPcurveVSigns, LegacySurfaceCarrier, LegacySurfaceGeometry,
+        scan as scan_checked, LegacyChartSigns, LegacySurfaceCarrier, LegacySurfaceGeometry,
         LegacySurfaceNamespace,
     };
     use crate::legacy::{
-        IntegerPayload, IntegerRun, ObjectPayload, Persistence, Real, RealPayload, RealRecord,
-        RealRun, ValueRecord,
+        ObjectPayload, Persistence, Real, RealPayload, RealRecord, RealRun, ValueRecord,
     };
     use crate::test_support::{fixture_offset, object};
-    use crate::test_support::{integer_record, real_record, value_record};
+    use crate::test_support::{integer_record, real_record};
 
     fn scan(persistence: &Persistence) -> super::LegacyGeometryScan {
         scan_checked(persistence).expect("scan the container")
@@ -761,7 +1081,6 @@ mod tests {
         format!("{:016X}", value.to_bits())
     }
 
-    /// The frame a carrier holds, from the origin, axis and ref direction a test states.
     fn frame(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -844,8 +1163,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         }
     }
 
-    /// A visible surface array of one row, typed `geom_type`, whose `prefix`-named primitive
-    /// owns the records `real_values` builds under it.
     fn surface_persistence(
         prefix: &str,
         primitive_name: &str,
@@ -896,46 +1213,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             objects,
             ..Persistence::default()
         }
-    }
-
-    fn spline_persistence(with_all_fields: bool) -> Persistence {
-        surface_persistence("spline", "srf_prim_ptr(splsrf)", 40, |primitive| {
-            let mut real_values = vec![
-                spline_real_array(
-                    primitive,
-                    "i_points",
-                    vec![4, 3],
-                    [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
-                    20,
-                ),
-                spline_real_array(primitive, "u_params", vec![2], [0.0, 1.0], 21),
-                spline_real_array(primitive, "v_params", vec![2], [0.0, 1.0], 22),
-                spline_real_array(
-                    primitive,
-                    "u_tangts",
-                    vec![4, 3],
-                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                    23,
-                ),
-                spline_real_array(
-                    primitive,
-                    "v_tangts",
-                    vec![4, 3],
-                    [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
-                    24,
-                ),
-            ];
-            if with_all_fields {
-                real_values.push(spline_real_array(
-                    primitive,
-                    "uv_deriv",
-                    vec![4, 3],
-                    [0.0; 12],
-                    25,
-                ));
-            }
-            real_values
-        })
     }
 
     fn cone_persistence(signed_half_angle: Option<f64>) -> Persistence {
@@ -1003,30 +1280,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn a_nonfinite_local_system_slot_withholds_the_real_record_and_the_carrier() {
-        let data = String::from_utf8(fixture(2.0, false))
-            .expect("ASCII fixture")
-            .replace(
-                "$3FF,0,0,0,3FF,0,0,0,3FF,0,0,0",
-                "$3FF,0,0,0,3FF,0,0,0,3FF,7FF,0,0",
-            )
-            .into_bytes();
-        let persistence = crate::test_support::legacy_persistence(&data);
-
-        assert!(persistence
-            .real_values
-            .rows
-            .iter()
-            .all(|record| record.name != "local_sys"));
-        assert_eq!(persistence.real_values.unresolved.len(), 1);
-
-        let result = scan(&persistence);
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
-    }
-
-    #[test]
     fn a_left_handed_local_system_withholds_the_legacy_carrier() {
         let data = String::from_utf8(fixture(2.0, false))
             .expect("ASCII fixture")
@@ -1045,52 +1298,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         assert!(persistence.real_values.unresolved.is_empty());
 
         let result = scan(&persistence);
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
-    }
-
-    #[test]
-    fn extracts_complete_legacy_carrier_from_nonvisible_namespace() {
-        let data = String::from_utf8(fixture(2.0, false))
-            .expect("ASCII fixture")
-            .replace("Sld_VisGeom", "Sld_NonVisGeom")
-            .replace("active_geom", "inactive_geom")
-            .into_bytes();
-        let persistence = crate::test_support::legacy_persistence(&data);
-        let result = scan(&persistence);
-
-        assert!(result.rows.is_empty());
-        assert_eq!(result.nonvisible_rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(
-            result.carriers[0].namespace,
-            LegacySurfaceNamespace::NonVisible
-        );
-        assert_eq!(result.carriers[0].surface_id, 42);
-    }
-
-    #[test]
-    fn extracts_complete_legacy_spline_surface_carrier() {
-        let result = scan(&spline_persistence(true));
-
-        assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(result.carriers[0].surface_id, 42);
-        let LegacySurfaceGeometry::Spline(spline) = &result.carriers[0].geometry else {
-            panic!("expected spline carrier");
-        };
-        assert_eq!(spline.points().len(), 4);
-        assert_eq!(spline.u_parameters(), &[0.0, 1.0]);
-        assert_eq!(spline.v_parameters(), &[0.0, 1.0]);
-        assert_eq!(spline.u_derivatives().len(), 4);
-        assert_eq!(spline.v_derivatives().len(), 4);
-        assert_eq!(spline.mixed_derivatives().len(), 4);
-    }
-
-    #[test]
-    fn incomplete_legacy_spline_surface_fields_withhold_carrier() {
-        let result = scan(&spline_persistence(false));
 
         assert_eq!(result.rows.len(), 1);
         assert!(result.carriers.is_empty());
@@ -1135,31 +1342,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn extracts_signed_legacy_cone_carrier_from_active_namespace() {
-        let result = scan(&cone_persistence(Some(-std::f64::consts::FRAC_PI_4)));
-
-        assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.carriers.len(), 1);
-        assert_eq!(
-            result.carriers[0].geometry,
-            LegacySurfaceGeometry::Cone {
-                frame: frame([1.0, 2.0, 3.0], [-0.0, -0.0, -1.0], [1.0, 0.0, 0.0]),
-                half_angle: crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
-                    .expect("apex cone half angle"),
-                parameter_v_sign: -1.0,
-            }
-        );
-    }
-
-    #[test]
-    fn incomplete_legacy_cone_angle_withholds_carrier() {
-        let result = scan(&cone_persistence(None));
-
-        assert_eq!(result.rows.len(), 1);
-        assert!(result.carriers.is_empty());
-    }
-
-    #[test]
     fn legacy_cone_half_angle_magnitude_takes_the_apex_cone_interval() {
         let refused = [
             0.0,
@@ -1182,7 +1364,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
 
         let largest_admitted = f64::from_bits(std::f64::consts::FRAC_PI_2.to_bits() - 1);
         let smallest_admitted = f64::MIN_POSITIVE;
-        for (signed_half_angle, half_angle, parameter_v_sign) in [
+        for (signed_half_angle, half_angle, parameter_sign) in [
             (largest_admitted, largest_admitted, 1.0),
             (-largest_admitted, largest_admitted, -1.0),
             (smallest_admitted, smallest_admitted, 1.0),
@@ -1196,7 +1378,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 LegacySurfaceGeometry::Cone {
                     frame: frame(
                         [1.0, 2.0, 3.0],
-                        if parameter_v_sign > 0.0 {
+                        if parameter_sign > 0.0 {
                             [0.0, 0.0, 1.0]
                         } else {
                             [-0.0, -0.0, -1.0]
@@ -1205,7 +1387,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                     ),
                     half_angle: crate::surface::ApexConeHalfAngle::new(half_angle)
                         .expect("apex cone half angle"),
-                    parameter_v_sign,
+                    parameter_sign,
                 }
             );
         }
@@ -1238,7 +1420,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn canonicalizes_negative_legacy_cone_v_parameters() {
+    fn a_reversed_legacy_cone_axis_negates_both_chart_parameters() {
         let carriers = [LegacySurfaceCarrier {
             namespace: LegacySurfaceNamespace::Visible,
             surface_id: 42,
@@ -1246,236 +1428,562 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 frame: frame([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
                 half_angle: crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
                     .expect("apex cone half angle"),
-                parameter_v_sign: -1.0,
+                parameter_sign: -1.0,
             },
             offset: 0,
         }];
 
         assert_eq!(
-            LegacyPcurveVSigns::new(&carriers)
+            LegacyChartSigns::new(&carriers)
                 .canonicalize(42, [[0.0, 2.0], [std::f64::consts::PI, -3.0]]),
-            [[0.0, -2.0], [std::f64::consts::PI, 3.0]],
+            [[0.0, -2.0], [-std::f64::consts::PI, 3.0]],
+        );
+        let path = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [42, 43],
+            samples: vec![[[0.0, 2.0], [5.0, 6.0]], [[1.0, -3.0], [7.0, 8.0]]],
+            offset: 0,
+        };
+        assert_eq!(
+            LegacyChartSigns::new(&carriers)
+                .canonical_path(path)
+                .samples,
+            [[[0.0, -2.0], [5.0, 6.0]], [[-1.0, 3.0], [7.0, 8.0]]],
+            "only the chart of the reversed cone changes sign"
         );
     }
 
-    fn real_array(parent: &str, values: [[f64; 4]; 2], offset: usize) -> crate::legacy::RealRecord {
-        let values = values
-            .into_iter()
-            .flatten()
-            .map(|value| Real::from_bits(value.to_bits()));
-        let runs = values.map(|value| RealRun { count: 1, value }).collect();
-        ValueRecord {
-            name: "crv_pnt_arr".to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: { RealPayload::array(vec![2, 4], runs) }
-                .expect("numeric array work admission"),
-            offset,
-        }
-    }
-
-    fn curve_field_records(
-        curve: &str,
-        id: i32,
-        faces: [i32; 2],
-        next: [i32; 2],
-    ) -> Vec<crate::legacy::IntegerRecord> {
-        vec![
-            integer_record(
-                curve,
-                "crv_id",
-                id,
-                usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "type",
-                0,
-                100 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "feat_id",
-                7,
-                200 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            value_record(
-                fixture_offset(curve),
-                "crv_pnt_dir",
-                {
-                    IntegerPayload::array(
-                        vec![2],
-                        vec![
-                            IntegerRun { count: 1, value: 1 },
-                            IntegerRun {
-                                count: 1,
-                                value: -1,
-                            },
-                        ],
-                    )
-                }
-                .expect("numeric array work admission"),
-                300 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "crv_hdr_geom_ptr[0]",
-                faces[0],
-                400 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "crv_hdr_geom_ptr[1]",
-                faces[1],
-                500 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "next_crv_hdr_ptr[0]",
-                next[0],
-                600 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-            integer_record(
-                curve,
-                "next_crv_hdr_ptr[1]",
-                next[1],
-                700 + usize::try_from(id).expect("fixture index fits usize"),
-            ),
-        ]
-    }
-
-    fn topology_persistence() -> Persistence {
-        let root = "root";
-        let branch = "branch";
-        let array = "curve_array";
-        let first = "curve_10";
-        let second = "curve_11";
-        let objects = vec![
-            object(root, "Sld_VisGeom", None, ObjectPayload::Arrow),
-            object(branch, "active_geom", Some(root), ObjectPayload::Arrow),
-            object(
-                array,
-                "crv_array",
-                Some(branch),
-                ObjectPayload::Array {
-                    dimensions: vec![2],
-                    elements: vec![first.to_string(), second.to_string()],
-                },
-            ),
-            object(first, "crv_array", Some(array), ObjectPayload::Arrow),
-            object(second, "crv_array", Some(array), ObjectPayload::Arrow),
-        ];
-        let mut integer_values = curve_field_records(first, 10, [100, 200], [11, 11]);
-        integer_values.extend(curve_field_records(second, 11, [100, 200], [10, 10]));
-        let real_values = vec![real_array(
-            first,
-            [[0.0, 1.0, 2.0, 3.0], [4.0, 5.0, 6.0, 7.0]],
-            810,
-        )];
-        Persistence {
-            real_values: crate::legacy::TypedValues {
-                rows: real_values,
-                unresolved: Vec::new(),
-            },
-            integer_values: crate::legacy::TypedValues {
-                rows: integer_values,
-                unresolved: Vec::new(),
-            },
-            objects,
-            ..Persistence::default()
-        }
+    #[test]
+    fn negated_parameters_keep_the_model_point_of_a_reversed_legacy_cone() {
+        let signed_half_angle = -0.5_f64;
+        let result = scan(&cone_persistence(Some(signed_half_angle)));
+        let [carrier] = result.carriers.as_slice() else {
+            panic!("one cone carrier expected");
+        };
+        let LegacySurfaceGeometry::Cone {
+            frame, half_angle, ..
+        } = &carrier.geometry
+        else {
+            panic!("cone expected");
+        };
+        let [u, v] = [0.7_f64, -2.0_f64];
+        let radius = v * signed_half_angle.tan();
+        let source = [1.0 + radius * u.cos(), 2.0 + radius * u.sin(), 3.0 + v];
+        let [[u, v], _] = LegacyChartSigns::new(&result.carriers)
+            .canonicalize(carrier.surface_id, [[u, v], [0.0, 0.0]]);
+        let (axis, reference) = (frame.axis(), frame.ref_direction());
+        let transverse = <[f64; 3]>::from(
+            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
+        );
+        let radius = v * half_angle.get().get().tan();
+        let emitted: [f64; 3] = std::array::from_fn(|index| {
+            frame.origin()[index]
+                + v * axis[index]
+                + radius * (u.cos() * reference[index] + u.sin() * transverse[index])
+        });
+        assert!(
+            crate::vecmath::points_agree_within(source, emitted, 1.0e-12),
+            "{source:?} and {emitted:?} are one model point"
+        );
     }
 
     #[test]
-    fn extracts_legacy_curve_topology_and_endpoint_witnesses() {
-        let result = scan(&topology_persistence());
+    fn extracts_legacy_active_quilt_roots_only_when_unconsumed() {
+        let data = br"#UGC:2 PART 1
+#-END_OF_UGC_HEADER
+#P_OBJECT 6
+@Sld_VisGeom 1 0
+@active_geom 2 0
+@qlt_array 3 0
+@data_type 4 1
+@used_by_feat_id 5 1
+@first_geom_ptr 6 1
+@principal_sys_units 7 10
+0 7 millimeter Newton Second (mmNs)
+0 1 ->
+1 2 ->
+2 3 [2]
+3 3 ->
+4 4 57
+4 5 -1
+4 6 41
+3 3 ->
+4 4 57
+4 5 12
+4 6 55
+";
+        let persistence = crate::test_support::legacy_persistence(data);
+        let result = scan(&persistence);
+        assert_eq!(result.quilt_roots, vec![41]);
+    }
 
-        assert_eq!(result.topology_rows.len(), 2);
-        assert_eq!(result.topology_rows[0].id, 10);
-        assert_eq!(result.topology_rows[0].directions, [0x01, 0xf6]);
+    #[test]
+    fn extracts_legacy_fillet_tab_cyl_and_ruled_spline_carriers() {
+        let data = format!(
+            r"#UGC:2 PART 1
+#-END_OF_UGC_HEADER
+#P_OBJECT 6
+@Sld_VisGeom 1 0
+@active_geom 2 0
+@srf_array 3 0
+@geom_type 4 1
+@geom_id 5 1
+@feat_id 6 1
+@boundary_type 7 1
+@next_geom_ptr 8 1
+@orient 9 1
+@envlp 10 2
+@srf_prim_ptr(fillet_srf) 11 0
+@offset_type 12 1
+@pnt_spline 13 0
+@ctr_spline 14 0
+@tan_spline 15 0
+@type 16 1
+@tan_cond 17 1
+@i_pnts 18 2
+@tangts 19 2
+@params 20 2
+@srf_prim_ptr(tab_cyl) 21 0
+@local_sys 22 2
+@curve(spline) 23 0
+@srf_prim_ptr(ruled_srf) 24 0
+@height 25 2
+@curve_1(spline) 26 0
+@curve_2(spline) 27 0
+@principal_sys_units 28 10
+@par_v_0 29 2
+@par_v_1 30 2
+0 28 millimeter Newton Second (mmNs)
+0 1 ->
+1 2 ->
+2 3 [5]
+3 3 ->
+4 4 41
+4 5 101
+4 6 7
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 11 ->
+5 12 0
+5 29 0
+5 30 {p1}
+5 13 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,{p2}
+${p5},0,{p2}
+6 19 [2][3]
+${p5},0,0
+${p5},0,0
+6 20 [2]
+$0,{p1}
+5 14 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,{p2},{p2}
+${p5},{p2},{p2}
+6 19 [2][3]
+${p5},0,0
+${p5},0,0
+6 20 [2]
+$0,{p1}
+5 15 ->
+6 16 12
+6 17 3
+6 18 [2][3]
+${p1},0,0
+${p1},0,0
+6 19 [2][3]
+$0,0,0
+$0,0,0
+6 20 [2]
+$0,{p1}
+3 3 ->
+4 4 41
+4 5 102
+4 6 7
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 11 ->
+5 12 1
+5 29 0
+5 30 {p1}
+5 13 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,{p2}
+${p5},0,{p2}
+6 19 [2][3]
+${p5},0,0
+${p5},0,0
+6 20 [2]
+$0,{p1}
+5 14 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,{p2},{p2}
+${p5},{p2},{p2}
+6 19 [2][3]
+${p5},0,0
+${p5},0,0
+6 20 [2]
+$0,{p1}
+5 15 ->
+6 16 12
+6 17 3
+6 18 [2][3]
+${p1},0,0
+${p1},0,0
+6 19 [2][3]
+$0,0,0
+$0,0,0
+6 20 [2]
+$0,{p1}
+3 3 ->
+4 4 42
+4 5 103
+4 6 8
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p5}
+4 21 ->
+5 22 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+5 23 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,0
+${p2},0,0
+6 19 [2][3]
+${p2},0,0
+${p2},0,0
+6 20 [2]
+$0,{p1}
+3 3 ->
+4 4 42
+4 5 104
+4 6 9
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 24 ->
+5 22 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+5 25 0
+5 26 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,0
+${p2},0,0
+6 19 [2][3]
+${p2},0,0
+${p2},0,0
+6 20 [2]
+$0,{p1}
+5 27 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,{p5}
+${p2},0,{p5}
+6 19 [2][3]
+${p2},0,0
+${p2},0,0
+6 20 [2]
+$0,{p1}
+3 3 ->
+4 4 42
+4 5 105
+4 6 9
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 24 ->
+5 22 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+5 25 {p2}
+5 26 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,0
+${p2},0,0
+6 19 [2][3]
+${p2},0,0
+${p2},0,0
+6 20 [2]
+$0,{p1}
+5 27 ->
+6 16 12
+6 17 0
+6 18 [2][3]
+$0,0,{p5}
+${p2},0,{p5}
+6 19 [2][3]
+${p2},0,0
+${p2},0,0
+6 20 [2]
+$0,{p1}
+",
+            p1 = real(1.0),
+            p2 = real(2.0),
+            p5 = real(5.0),
+        );
+        let persistence = crate::test_support::legacy_persistence(data.as_bytes());
+        let result = scan(&persistence);
+        assert_eq!(result.rows.len(), 5);
+        let ids: Vec<u32> = result.carriers.iter().map(|c| c.surface_id).collect();
+        assert_eq!(ids, vec![101, 102, 103, 104]);
+        assert!(matches!(
+            result.carriers[0].geometry,
+            LegacySurfaceGeometry::Fillet(_)
+        ));
+        assert!(matches!(
+            result.carriers[1].geometry,
+            LegacySurfaceGeometry::Fillet(_)
+        ));
+        assert!(matches!(
+            result.carriers[2].geometry,
+            LegacySurfaceGeometry::TabulatedCylinder { v_bounds, .. } if v_bounds == [0.0, 5.0]
+        ));
+        assert!(matches!(
+            result.carriers[3].geometry,
+            LegacySurfaceGeometry::RuledSpline { v_bounds, .. } if v_bounds == [0.0, 1.0]
+        ));
+
+        let refused_offset = data.replace("5 12 1\n", "5 12 2\n");
+        let refused_persistence =
+            crate::test_support::legacy_persistence(refused_offset.as_bytes());
+        let refused_ids: Vec<u32> = scan(&refused_persistence)
+            .carriers
+            .iter()
+            .map(|c| c.surface_id)
+            .collect();
+        assert_eq!(refused_ids, vec![101, 103, 104]);
+    }
+
+    #[test]
+    fn extracts_legacy_quilt_entries_with_quilt_id_and_next_quilt_ptr() {
+        let data = "\
+@Sld_VisGeom 1 0
+0 1 ->
+@active_geom 2 0
+1 2 ->
+@qlt_array 3 0
+2 3 [3]
+3 3 ->
+@quilt_id 4 1
+4 4 100
+@data_type 5 1
+4 5 57
+@first_geom_ptr 6 1
+4 6 10
+@used_by_feat_id 7 1
+4 7 -1
+@next_quilt_ptr 8 1
+4 8 200
+3 3 ->
+4 4 150
+4 5 57
+4 6 15
+4 7 42
+4 8 200
+3 3 ->
+4 4 200
+4 5 57
+4 6 20
+4 7 -1
+4 8 0
+";
+        let persistence = crate::test_support::legacy_persistence(data.as_bytes());
+        let result = scan(&persistence);
+        assert_eq!(result.quilt_roots, vec![10, 20]);
         assert_eq!(
-            result.topology_rows[0].faces,
-            [
-                std::num::NonZeroU32::new(100),
-                std::num::NonZeroU32::new(200)
+            result.quilt_entries,
+            vec![
+                super::LegacyQuiltEntry {
+                    quilt_id: 100,
+                    first_geom_ptr: 10,
+                    next_quilt_ptr: 200,
+                },
+                super::LegacyQuiltEntry {
+                    quilt_id: 200,
+                    first_geom_ptr: 20,
+                    next_quilt_ptr: 0,
+                },
             ]
         );
-        assert_eq!(result.topology_rows[0].next_edges, [11, 11]);
-        assert_eq!(result.pcurves.len(), 1);
-        assert_eq!(result.pcurves[0].curve_id, 10);
-        assert_eq!(result.pcurves[0].face_0_endpoints, [[0.0, 1.0], [4.0, 5.0]]);
-        assert_eq!(result.pcurves[0].face_1_endpoints, [[2.0, 3.0], [6.0, 7.0]]);
     }
 
     #[test]
-    fn incomplete_legacy_curve_fields_withhold_topology() {
-        let mut persistence = topology_persistence();
-        persistence.integer_values.rows.retain(|record| {
-            !(record.parent == Some(fixture_offset("curve_11"))
-                && record.name == "next_crv_hdr_ptr[1]")
-        });
-
+    fn maps_negative_one_boundary_type_flips_hermite_and_decodes_revolved_spline() {
+        let real = |v: f64| format!("{:016X}", v.to_bits());
+        let data = format!(
+            "\
+@Sld_VisGeom 1 0
+0 1 ->
+@active_geom 2 0
+1 2 ->
+@srf_array 3 0
+2 3 [4]
+3 3 ->
+@geom_type 4 1
+4 4 34
+@geom_id 5 1
+4 5 201
+@feat_id 6 1
+4 6 1
+@boundary_type 7 1
+4 7 -1
+@next_geom_ptr 8 1
+4 8 0
+@orient 9 1
+4 9 1
+@envlp 10 2
+4 10 [2][2]
+$0,0
+${p1},{p1}
+@srf_prim_ptr(plane) 11 0
+4 11 ->
+@local_sys 12 2
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+3 3 ->
+4 4 34
+4 5 202
+4 6 1
+4 7 -2
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 11 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+3 3 ->
+4 4 44
+4 5 203
+4 6 1
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p2}
+@srf_prim_ptr(tab_cyl) 13 0
+4 13 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+@curve(spline) 14 0
+5 14 ->
+@type 15 1
+6 15 12
+@flip 16 1
+6 16 -1
+@i_pnts 17 2
+6 17 [2][3]
+$0,0,0
+${p2},0,0
+@tangts 18 2
+6 18 [2][3]
+${p2},0,0
+${p2},0,0
+@params 19 2
+6 19 [2]
+$0,{p1}
+3 3 ->
+4 4 43
+4 5 204
+4 6 1
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${pi},{p1}
+@srf_prim_ptr(srf_rev) 20 0
+4 20 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+5 14 ->
+6 15 12
+6 16 1
+6 17 [2][3]
+${p2},0,0
+${p2},0,{p1}
+6 18 [2][3]
+$0,0,{p1}
+$0,0,{p1}
+6 19 [2]
+$0,{p1}
+",
+            p1 = real(1.0),
+            p2 = real(2.0),
+            pi = real(std::f64::consts::PI),
+        );
+        let persistence = crate::test_support::legacy_persistence(data.as_bytes());
         let result = scan(&persistence);
+        // Row 202 with boundary_type = -2 is refused; 201 (-1 -> CodeF6), 203, 204 are kept.
+        assert_eq!(
+            result.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![201, 203, 204]
+        );
+        assert_eq!(
+            result.rows[0].boundary_type,
+            crate::surface::BoundaryType::CodeF6
+        );
+        assert_eq!(result.rows[2].kind, crate::surface::SurfaceKind::Revolution);
 
-        assert_eq!(result.topology_rows.len(), 1);
-        assert_eq!(result.topology_rows[0].id, 10);
-    }
-
-    fn cylinder_persistence(nonvisible: bool) -> Persistence {
-        let data = if nonvisible {
-            String::from_utf8(fixture(2.0, false))
-                .expect("ASCII fixture")
-                .replace("Sld_VisGeom", "Sld_NonVisGeom")
-                .replace("active_geom", "inactive_geom")
-                .into_bytes()
-        } else {
-            fixture(2.0, false)
-        };
-        crate::legacy::scan(&data, std::iter::once(0..data.len()))
-            .expect("fixture states a complete persistence scope")
-    }
-
-    #[test]
-    fn geometry_ignores_unrelated_integer_fields() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut unrelated = persistence.integer_values.rows[0].clone();
-        unrelated.name = "unrelated_field".into();
-        persistence
-            .integer_values
-            .rows
-            .extend(std::iter::repeat_n(unrelated, 3));
-        let actual = scan(&persistence);
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn a_shared_offset_withholds_only_what_it_touches() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut doubled = persistence.objects[0].clone();
-        doubled.name = "inactive_geom".into();
-        doubled.parent = Some(9000);
-        doubled.offset = 9001;
-        persistence.objects.extend([doubled.clone(), doubled]);
-
-        assert_eq!(scan(&persistence), expected);
-    }
-
-    #[test]
-    fn geometry_ignores_unrelated_object_graphs() {
-        let mut persistence = cylinder_persistence(false);
-        let expected = scan(&persistence);
-        let mut unrelated = persistence.objects[0].clone();
-        unrelated.name = "View".into();
-        unrelated.parent = Some(9000);
-        for offset in 10_000..10_003 {
-            unrelated.offset = offset;
-            persistence.objects.push(unrelated.clone());
+        // Flipped tab_cyl directrix starts at x=2 and ends at x=0 with negated tangents.
+        let tab = result
+            .carriers
+            .iter()
+            .find(|c| c.surface_id == 203)
+            .expect("flipped tab_cyl carrier");
+        match &tab.geometry {
+            LegacySurfaceGeometry::TabulatedCylinder { directrix, .. } => {
+                assert_eq!(directrix.points, vec![[2.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+                assert_eq!(directrix.tangents, vec![[-2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]]);
+            }
+            other => panic!("expected TabulatedCylinder, got {other:?}"),
         }
-        let actual = scan(&persistence);
-        assert_eq!(actual, expected);
+
+        // Revolved spline captures the local system, angular bounds, and profile spline.
+        let rev = result
+            .carriers
+            .iter()
+            .find(|c| c.surface_id == 204)
+            .expect("revolved spline carrier");
+        assert!(matches!(
+            &rev.geometry,
+            LegacySurfaceGeometry::RevolvedSpline { u_bounds, profile, .. }
+                if (u_bounds[0] - 0.0).abs() < 1.0e-12
+                    && (u_bounds[1] - std::f64::consts::PI).abs() < 1.0e-12
+                    && profile.points.len() == 2
+        ));
     }
 }

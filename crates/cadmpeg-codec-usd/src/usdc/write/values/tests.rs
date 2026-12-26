@@ -37,7 +37,6 @@ fn a_real_array_takes_the_narrowest_compressed_form() {
     assert_eq!(code(vec![3e9; 20], Component::F64), Some(b't'));
 }
 
-/// Scalar numeric arrays of each compressed form read back as written.
 #[test]
 fn compressed_arrays_read_back() {
     use crate::test_support::{with_context, with_root};

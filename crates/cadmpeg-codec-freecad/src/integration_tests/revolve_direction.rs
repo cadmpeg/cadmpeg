@@ -89,8 +89,6 @@ fn revolve_recipe_sides_agree_with_stored_solid_end_faces() {
             }
             other @ Span::Symmetric { .. } => panic!("unexpected extent {other:?}"),
         }
-        // The revolution is its Body's `Tip`: the Body's current state holds
-        // the state after it (§5.4).
         let state = crate::test_support::state_of(ir, "Revolution", false)
             .expect("state after the revolution");
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();

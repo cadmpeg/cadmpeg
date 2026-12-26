@@ -27,9 +27,6 @@ mod marks;
 
 const CODEC: &str = "test";
 
-/// What one give-up left: its stub, the records it dropped and marked, the
-/// records of the delta of each stored state it dropped and marked, by the
-/// state's path, and the tail of its loss message.
 #[derive(Debug, Default)]
 struct Outcome {
     stub: String,
@@ -47,13 +44,10 @@ fn seed(home: &str, field: &str, id: &str) -> Seed {
     }
 }
 
-/// Gives up `seed` from `ir` and returns what the give-up did and the
-/// source fidelity that holds its retained record.
 fn run(ir: &mut CadIr, seed: Seed) -> (Outcome, SourceFidelity) {
     run_annotated(ir, seed, crate::Annotations::default())
 }
 
-/// [`run`] with `annotations` in the source fidelity.
 fn run_annotated(
     ir: &mut CadIr,
     seed: Seed,
@@ -89,8 +83,6 @@ fn run_annotated(
     (outcome, fidelity)
 }
 
-/// Takes the record `seed` out of `ir`, as a read that finds no stand-in for
-/// it leaves it out, and returns what its release did.
 fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -118,8 +110,6 @@ fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
     }
 }
 
-/// The records of the delta of each stored state that `released` dropped and
-/// marked, by the state's path.
 fn states(released: &Released) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> {
     released
         .states
@@ -131,7 +121,6 @@ fn states(released: &Released) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<S
         .collect()
 }
 
-/// Every id the give-up removed that no record of `ir` still holds.
 fn gone(ir: &CadIr, seed: &str, outcome: &Outcome) -> BTreeSet<String> {
     outcome
         .dropped
@@ -148,8 +137,6 @@ fn holds(ir: &CadIr, id: &str) -> bool {
         .contains_key(id)
 }
 
-/// No referential-integrity finding of `ir` names an id the give-up
-/// removed.
 #[track_caller]
 fn assert_closed(ir: &CadIr, seed: &str, outcome: &Outcome) {
     let gone = gone(ir, seed, outcome);
@@ -370,7 +357,6 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
     assert_closed(&ir, region.id.as_str(), &outcome);
 }
 
-/// A design feature named `name` with `operation`.
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
     bare_feature(
         crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
@@ -461,8 +447,6 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
 
-/// A stored feature one of whose options names a lost record states its
-/// operation unread, as a native operation does: it has no family.
 #[test]
 fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread() {
     for map in ["native_options", "source_settings"] {
@@ -665,7 +649,6 @@ fn datum_pick(of: &Feature) -> serde_json::Value {
     json!({"target": {"kind": "datum", "value": {"feature": of.id.as_str()}}})
 }
 
-/// A datum plane coincident with the picks `picks`, an `Ordered` list.
 fn datum_plane(name: &str, picks: &[serde_json::Value]) -> Feature {
     feature(
         name,
@@ -690,7 +673,6 @@ fn datum_plane(name: &str, picks: &[serde_json::Value]) -> Feature {
     )
 }
 
-/// The picks of the first input of `feature`, a datum plane.
 fn plane_picks(feature: &Feature) -> serde_json::Value {
     let operation = crate::hash::finite_json::to_json_value(&feature.definition.operation).unwrap();
     operation
@@ -989,6 +971,39 @@ fn a_carrier_on_a_lost_construction_states_its_retained_cache() {
     }
 }
 
+/// A carrier given up keeps its construction. It states no cache, and an
+/// `Unknown` one where the construction states the fit of a cache (§3.3).
+#[test]
+fn a_given_up_carrier_keeps_its_construction_and_the_place_of_a_fitted_cache() {
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    for fit in [None, Some(0.5)] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let mut spine: crate::geometry::ProceduralCurve = json::from_value(json!({
+            "id": "test:geometry:procedural-curve#spine",
+            "definition": {"kind": "unknown"}
+        }))
+        .unwrap();
+        spine.set_cache_fit_tolerance(fit).unwrap();
+        let owner = ir.geometry.curves.last_mut().unwrap();
+        owner.attach(&spine).unwrap();
+        assert!(owner.geometry.solved_cache().is_some());
+        let owner = owner.id.clone();
+        ir.geometry.procedural_curves.push(spine.clone());
+        let (outcome, _) = run(&mut ir, seed("geometry", "curves", owner.as_str()));
+        assert_eq!(outcome.marked, BTreeSet::from([owner.to_string()]));
+        assert!(outcome.dropped.is_empty(), "{outcome:?}");
+        assert_eq!(
+            super::records(&ir.geometry.curves, owner.as_str())[0].geometry,
+            CurveGeometry::Procedural {
+                construction: spine.id.clone(),
+                cache: fit.map(|_| SolvedCurveGeometry::Unknown { record: None }),
+            }
+        );
+        assert_eq!(ir.geometry.procedural_curves, [spine]);
+    }
+}
+
 /// A carrier whose construction stays and whose cache alone names a
 /// given-up record loses only its cache (§3.3).
 #[test]
@@ -1046,7 +1061,6 @@ fn a_cache_that_names_a_lost_record_is_cleared_and_the_construction_stays() {
     assert_closed(&ir, native, &outcome);
 }
 
-/// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
     crate::validate::validate_neutral(ir)
         .expect("validation runs")
@@ -1091,7 +1105,6 @@ fn a_shell_that_loses_its_cage_states_its_members_unstated() {
     );
 }
 
-/// Each finding of `ir` of the checks of `checks`, by rule and record.
 fn findings(
     ir: &CadIr,
     checks: &[crate::report::check::Check],
@@ -1111,10 +1124,6 @@ fn assert_no_dangling_reference(ir: &CadIr) {
     assert!(dangling.is_empty(), "{dangling:#?}");
 }
 
-/// The design document whose evaluation `after-extrude` stores a delta
-/// that holds its own version of the cube's first face, a face of its own
-/// on the cube's shell, and the removal of that shell, with the ids of the
-/// shell, the first face, and the delta's own face.
 fn stored_state() -> (CadIr, String, String, String) {
     use crate::design::refs::RecordRef;
     let mut ir = crate::validate::design::fixture::document();
@@ -1261,8 +1270,6 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
     assert_no_dangling_reference(&ir);
 }
 
-/// A carrier that the give-up leaves with no user is dropped with the
-/// records that needed the given-up record.
 #[test]
 fn a_carrier_left_with_no_user_is_dropped() {
     let mut ir = crate::examples::unit_cube().unwrap();
@@ -1325,12 +1332,10 @@ fn a_given_up_record_and_its_delta_records_take_their_annotations() {
     }
 }
 
-/// The path in a loss of the stored state `evaluation`.
 fn state_path(evaluation: &str) -> String {
     format!("design.evaluations/{evaluation}")
 }
 
-/// The edges of the loops of `face`.
 fn edges_of(ir: &CadIr, face: &str) -> BTreeSet<String> {
     let loops: BTreeSet<&str> = ir
         .geometry
@@ -1394,8 +1399,6 @@ fn a_record_a_delta_drops_leaves_the_document_record_of_its_id() {
     assert_no_dangling_reference(&ir);
 }
 
-/// A carrier of a delta that the delta's drops leave with no user is
-/// dropped with them and named under its state.
 #[test]
 fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
     let (mut ir, shell, face, own) = stored_state();
@@ -1436,7 +1439,6 @@ fn a_carrier_a_delta_leaves_with_no_user_is_dropped() {
     assert!(naming.is_empty(), "{naming:#?}");
 }
 
-/// The validation findings on resolved states.
 fn resolved_findings(ir: &CadIr) -> BTreeSet<String> {
     crate::validate::validate_neutral(ir)
         .expect("validation runs")
@@ -1581,8 +1583,6 @@ fn a_member_entry_of_a_given_up_definition_drops_the_state() {
     assert_closed(&ir, other.as_str(), &outcome);
 }
 
-/// The ids each holder of `ir` names by the walk that fills `references`,
-/// other than its own.
 fn names_by_holder(
     ir: &CadIr,
     references: super::References,
@@ -1603,7 +1603,6 @@ fn names_by_holder(
     names
 }
 
-/// A layer of the first body of `ir` that projects `native_ref`.
 fn projecting(
     ir: &CadIr,
     name: &str,
@@ -1620,8 +1619,6 @@ fn projecting(
     cadmpeg_core::serde_erase::json::from_value(layer).unwrap()
 }
 
-/// The unit cube with layers of its body that project native records: one names
-/// a native face, one another layer, and one itself.
 fn projected_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     let records = ["face", "edge", "point", "body"]
@@ -1649,9 +1646,6 @@ fn projected_cube() -> CadIr {
     ir
 }
 
-/// The projected cube with model records on its body and first face: two
-/// layers and a point cloud that project native records, and a source
-/// attribute.
 fn cube_with_model_records() -> CadIr {
     use crate::attributes::{AttributeTarget, SourceAttribute};
 
@@ -1841,14 +1835,8 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     }
 }
 
-/// What one release of lost ids did: by id, the records it dropped and
-/// marked, and its entries for stored states.
 type Releases = Vec<(String, BTreeSet<String>, BTreeSet<String>, Vec<String>)>;
 
-/// Releases the cube's shell, which the stored state of [`stored_state`]
-/// removes and its own face names, and a native record that a layer of
-/// the cube's body projects, with both gone from the document, by the walk
-/// that fills `references`. Returns the document and the releases.
 fn release_shell(references: super::References) -> (serde_json::Value, Releases) {
     let (mut ir, shell, _, _) = stored_state();
     let native = "test:native:body#lost".to_owned();

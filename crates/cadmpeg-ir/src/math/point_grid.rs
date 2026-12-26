@@ -8,7 +8,6 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 use super::portable::Portable;
 use crate::index::FastBuildHasher;
 
-/// The least width of a cell.
 const MIN_CELL: f64 = 1.0e-6;
 
 /// Numbered points, each found again by a point within one tolerance of it.
@@ -20,10 +19,8 @@ const MIN_CELL: f64 = 1.0e-6;
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
     points: Vec<P>,
-    cells: HashMap<[i64; N], Vec<usize>, FastBuildHasher>,
-    /// The points without a cell number: a coordinate is not finite or too
-    /// large for the cell width. Each search reads them all.
-    outside: Vec<usize>,
+    cells: HashMap<[i64; N], usize, FastBuildHasher>,
+    before: Vec<Option<usize>>,
 }
 
 impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
@@ -33,8 +30,17 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             tolerance,
             points: Vec::new(),
             cells: HashMap::default(),
-            outside: Vec::new(),
+            before: Vec::new(),
         }
+    }
+
+    /// A grid of `points`, which are numbered in their order.
+    pub fn of(tolerance: f64, points: impl IntoIterator<Item = P>) -> Self {
+        let mut grid = Self::new(tolerance);
+        for point in points {
+            grid.push(point);
+        }
+        grid
     }
 
     /// The points by number.
@@ -42,32 +48,31 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         &self.points
     }
 
+    /// The points by number, without the grid.
+    pub fn into_points(self) -> Vec<P> {
+        self.points
+    }
+
     /// Adds a point and returns its number: the count of points before it.
     pub fn push(&mut self, point: P) -> usize {
         let number = self.points.len();
         self.points.push(point);
-        match self.cell(point.into(), 0.0) {
-            Some(cell) => self.cells.entry(cell).or_default().push(number),
-            None => self.outside.push(number),
-        }
+        let cell = self.cell(point.into(), 0.0);
+        self.before.push(self.cells.insert(cell, number));
         number
     }
 
     /// The lowest number of a point near `point`.
     pub fn first_near(&self, point: P) -> Option<usize> {
-        let mut first = None;
-        self.each_near(point, |number| {
-            if first.is_none_or(|first| number < first) {
-                first = Some(number);
-            }
-        });
-        first
+        self.nearby(point).map(|(number, _)| number).min()
     }
 
     /// The numbers of the points near `point`, in ascending order.
     pub fn near(&self, point: P) -> Vec<usize> {
-        let mut near = Vec::new();
-        self.each_near(point, |number| near.push(number));
+        let mut near = self
+            .nearby(point)
+            .map(|(number, _)| number)
+            .collect::<Vec<_>>();
         near.sort_unstable();
         near
     }
@@ -78,46 +83,48 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         self.first_near(point).unwrap_or_else(|| self.push(point))
     }
 
-    fn each_near(&self, point: P, mut visit: impl FnMut(usize)) {
+    /// The number and the distance of each point near `point`, in no order.
+    pub fn nearby(&self, point: P) -> impl Iterator<Item = (usize, f64)> + '_ {
         let at = point.into();
-        let mut check = |numbers: &[usize]| {
-            for number in numbers {
-                if distance(self.points[*number].into(), at) <= self.tolerance {
-                    visit(*number);
-                }
-            }
-        };
-        // The reach is half a tolerance beyond the points that are near, so
-        // that no rounding of a cell number hides one of them.
-        let reach = 1.5 * self.tolerance;
-        let Some((low, high)) = self.cell(at, -reach).zip(self.cell(at, reach)) else {
-            for number in 0..self.points.len() {
-                check(&[number]);
-            }
-            return;
-        };
-        let mut cell = low;
-        loop {
-            if let Some(numbers) = self.cells.get(&cell) {
-                check(numbers);
-            }
-            let Some(axis) = (0..N).find(|axis| cell[*axis] < high[*axis]) else {
-                break;
-            };
-            cell[axis] += 1;
-            cell[..axis].copy_from_slice(&low[..axis]);
-        }
-        check(&self.outside);
+        self.around(point).filter_map(move |number| {
+            let distance = distance(self.points[number].into(), at);
+            (distance <= self.tolerance).then_some((number, distance))
+        })
     }
 
-    /// The cell that holds the point `offset` beyond `point` on each axis.
-    fn cell(&self, point: [f64; N], offset: f64) -> Option<[i64; N]> {
+    /// The numbers of the points in the cells about `point`, in no order: each
+    /// point near it, and points that are farther away. A caller with a limit
+    /// on its work counts these.
+    pub fn around(&self, point: P) -> impl Iterator<Item = usize> + '_ {
+        let reach = 1.5 * self.tolerance;
+        let low = self.cell(point.into(), -reach);
+        let high = self.cell(point.into(), reach);
+        let mut next = Some(low);
+        let cells = std::iter::from_fn(move || {
+            let cell = next?;
+            next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
+                let mut after = cell;
+                after[..axis].copy_from_slice(&low[..axis]);
+                after[axis] += 1;
+                after
+            });
+            Some(cell)
+        });
+        cells.flat_map(|cell| {
+            let last = self.cells.get(&cell).copied();
+            std::iter::successors(last, |number| self.before[*number])
+        })
+    }
+
+    fn cell(&self, point: [f64; N], offset: f64) -> [i64; N] {
         let width = (4.0 * self.tolerance).max(MIN_CELL);
-        let mut cell = [0; N];
-        for (number, coordinate) in cell.iter_mut().zip(point) {
-            *number = truncate_f64_to_i64(((coordinate + offset) / width).floor())?;
+        if !width.is_finite() {
+            return [0; N];
         }
-        Some(cell)
+        point.map(|coordinate| {
+            let step = ((coordinate + offset) / width).floor();
+            truncate_f64_to_i64(step).unwrap_or(step.to_bits().cast_signed())
+        })
     }
 }
 

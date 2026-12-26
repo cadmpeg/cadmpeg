@@ -5,7 +5,8 @@ use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
-use super::{style::Style, SheetMetalProperty};
+use super::{style::Style, Attachment, SheetMetalProperty};
+use crate::feature::edge_selection::{collection_items, historical};
 use crate::feature::operation::operands::{BendControls, BendRelief, PlateSide};
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -15,8 +16,6 @@ use crate::pmdc::PmDcReference;
 
 const EPS_PLATE_DIRECTION: f64 = 1.0e-10;
 const EPS_ATTACHMENT_DIRECTION: f64 = 1.0e-10;
-/// Smallest V component of an oblique second attachment direction; a smaller
-/// component leaves the plate plane parallel to the attached face.
 const EPS_OBLIQUE_SECOND_DIRECTION: f64 = 1.0e-6;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,10 +27,6 @@ pub(crate) struct PlateOperands {
     pub(crate) transition: NonNegativeLength,
 }
 
-/// The property layout of an attached plate.
-///
-/// The form fixes the plate property count, the slot that holds the result,
-/// and the paired bend layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlateForm {
     /// 15 properties; slot 6 holds the result surface body.
@@ -42,7 +37,6 @@ pub(crate) enum PlateForm {
 }
 
 impl PlateForm {
-    /// The form with `count` plate properties.
     pub(crate) const fn of_count(count: usize) -> Option<Self> {
         match count {
             15 => Some(Self::Body),
@@ -51,12 +45,10 @@ impl PlateForm {
         }
     }
 
-    /// The form of an attached plate record.
     pub(crate) fn of(source: &PmDcFeature) -> Option<Self> {
         Self::of_count(source.properties.references().len())
     }
 
-    /// The plate slot that holds the result.
     pub(crate) const fn result_slot(self) -> usize {
         match self {
             Self::Body => 6,
@@ -64,7 +56,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend slot that holds the result.
     pub(crate) const fn bend_result_slot(self) -> usize {
         match self {
             Self::Body => 5,
@@ -72,7 +63,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend property count.
     pub(crate) const fn bend_count(self) -> usize {
         match self {
             Self::Body => 9,
@@ -106,8 +96,7 @@ pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> 
     }
 }
 
-/// Whether the record is the plate profile selection with value 0.
-pub(crate) fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool {
+fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool {
     property.is_some_and(|selection| {
         selection.identity.type_id.as_str()
             == crate::pmdc::type_id_string(crate::feature::PLATE_PROFILE_SELECTION_TYPE)
@@ -118,7 +107,7 @@ pub(crate) fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool 
     })
 }
 
-pub(crate) fn empty_edge_collection(property: Option<&PmDcFeatureProperty>) -> bool {
+fn empty_edge_collection(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.map(|p| &p.kind),
         Some(PmDcFeaturePropertyKind::References {
@@ -138,24 +127,15 @@ pub(crate) fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool
     )
 }
 
-/// Whether the record is the plate scalar 0.
-pub(crate) fn plate_control(property: Option<&PmDcFeatureProperty>) -> bool {
+fn plate_control(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.and_then(sheet),
         Some(SheetMetalProperty::PlateControl { value: 0 })
     )
 }
 
-pub(crate) fn all_false<'a>(
-    references: [PmDcReference; 3],
-    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    references
-        .iter()
-        .all(|&reference| property(reference).and_then(boolean) == Some(false))
-}
-
-fn flange_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
+/// The side of the sketch plane on which slot 2 of a plate puts the sheet.
+pub(crate) fn plate_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     match property.kind {
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
         | PmDcFeaturePropertyKind::Enumeration {
@@ -163,8 +143,99 @@ fn flange_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
             type_value: 2,
             value: 0,
         } => Some(PlateSide::Forward),
+        PmDcFeaturePropertyKind::Boolean { value: true, .. }
+        | PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::PlateSide,
+            type_value: 2,
+            value: 1,
+        } => Some(PlateSide::Reverse),
         _ => None,
     }
+}
+
+pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16) -> bool {
+    matches!(
+        property.map(|p| &p.kind),
+        Some(PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::PartOperation,
+            type_value: 5,
+            value: stored,
+        }) if *stored == value
+    )
+}
+
+pub(crate) struct Controls<'a> {
+    pub(crate) attachment: &'a Attachment,
+    pub(crate) relief: BendRelief,
+    pub(crate) transition: NonNegativeLength,
+}
+
+/// Admits slots 0, 4, 7 to 11 and 13 of a plate with an attachment control.
+/// `open` takes the control out of the slot-4 record, and `second_mode` is the
+/// value of its second mode.
+pub(crate) fn controls<'a>(
+    slots: &[PmDcReference],
+    style: &Style,
+    open: impl FnOnce(&'a SheetMetalProperty) -> Option<&'a Attachment>,
+    second_mode: u16,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    length: &impl Fn(PmDcReference) -> Option<Length>,
+) -> Result<Controls<'a>, PlateRefusal> {
+    require(
+        profile_selection(property(slots[0])),
+        PlateRefusal::ProfileSelection,
+    )?;
+    require(
+        empty_edge_collection(property(slots[7])),
+        PlateRefusal::EdgeCollection,
+    )?;
+    require(
+        property(slots[9]).is_some_and(|p| corner(p, property, length)),
+        PlateRefusal::CornerControl,
+    )?;
+    require(
+        feature_dimensions(property(slots[8])),
+        PlateRefusal::FeatureDimensions,
+    )?;
+    require(
+        plate_control(property(slots[13])),
+        PlateRefusal::PlateControl,
+    )?;
+    let attachment = property(slots[4])
+        .and_then(sheet)
+        .and_then(open)
+        .refuse(PlateRefusal::AttachmentControl)?;
+    require(
+        [
+            attachment.control,
+            attachment.first_option,
+            attachment.second_option,
+        ]
+        .iter()
+        .all(|&reference| property(reference).and_then(boolean) == Some(false)),
+        PlateRefusal::AttachmentBoolean,
+    )?;
+    require(
+        property(attachment.first_mode).and_then(enumeration) == Some((9, 1))
+            && property(attachment.second_mode).and_then(enumeration) == Some((9, second_mode)),
+        PlateRefusal::AttachmentMode,
+    )?;
+    require(
+        attachment.states.as_ref() == [1, 1, 1],
+        PlateRefusal::AttachmentStates,
+    )?;
+    if let Some(extension) = attachment.extension {
+        require(
+            extension_repeats(property(extension), slots[4], attachment),
+            PlateRefusal::AttachmentExtension,
+        )?;
+    }
+    let lengths = [attachment.relief_width, attachment.minimum_remnant];
+    Ok(Controls {
+        attachment,
+        relief: relief(property(slots[10]), style, lengths, property, length)?,
+        transition: transition(property(slots[11]), style, property, length)?,
+    })
 }
 
 pub(crate) fn plate<'a>(
@@ -200,59 +271,28 @@ pub(crate) fn plate<'a>(
             PlateRefusal::ResultBody,
         )?,
         PlateForm::Collection => require(
-            matches!(
-                property(slots[16]).map(|p| &p.kind),
-                Some(PmDcFeaturePropertyKind::Enumeration {
-                    family: PmDcFeatureEnumFamily::PartOperation,
-                    type_value: 5,
-                    value: 3
-                })
-            ),
+            part_operation(property(slots[16]), 3),
             PlateRefusal::PartOperation,
         )?,
     }
-    require(
-        profile_selection(property(slots[0])),
-        PlateRefusal::ProfileSelection,
+    let Controls {
+        attachment,
+        relief,
+        transition,
+    } = controls(
+        slots,
+        style,
+        |record| match record {
+            SheetMetalProperty::Attachment(attachment) => Some(attachment),
+            _ => None,
+        },
+        1,
+        &property,
+        &length,
     )?;
-    require(
-        empty_edge_collection(property(slots[7])),
-        PlateRefusal::EdgeCollection,
-    )?;
-    require(
-        property(slots[9]).is_some_and(|p| corner(p, &property, &length)),
-        PlateRefusal::CornerControl,
-    )?;
-    require(
-        feature_dimensions(property(slots[8])),
-        PlateRefusal::FeatureDimensions,
-    )?;
-    require(
-        plate_control(property(slots[13])),
-        PlateRefusal::PlateControl,
-    )?;
-    let SheetMetalProperty::Attachment {
-        control,
-        thickness,
-        first_mode,
-        directions,
-        radius,
-        second_mode,
-        relief_width,
-        minimum_remnant,
-        first_option,
-        states,
-        second_option,
-        extension,
-    } = property(slots[4])
-        .and_then(sheet)
-        .refuse(PlateRefusal::AttachmentControl)?
-    else {
-        return Err(PlateRefusal::AttachmentControl);
-    };
     let plate_direction = direction(slots[1]).refuse(PlateRefusal::Direction)?;
-    let first_direction = direction(directions[0]).refuse(PlateRefusal::Direction)?;
-    let second_direction = direction(directions[1]).refuse(PlateRefusal::Direction)?;
+    let first_direction = direction(attachment.directions[0]).refuse(PlateRefusal::Direction)?;
+    let second_direction = direction(attachment.directions[1]).refuse(PlateRefusal::Direction)?;
     let v_axis = UnitVector3::normalized(normal.as_raw().cross(*u_axis.as_raw()))
         .refuse(PlateRefusal::SecondDirection)?;
     require(
@@ -264,12 +304,6 @@ pub(crate) fn plate<'a>(
     let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    // The second direction is perpendicular to the first direction. When the
-    // first direction follows U, the second direction has a positive component
-    // along V (or is antiparallel to V when the first direction reverses U).
-    // When the first direction follows V, the second direction has a positive
-    // component along `normal x first_direction` (in the sketch plane, orthogonal
-    // to the bend line).
     let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
@@ -289,45 +323,19 @@ pub(crate) fn plate<'a>(
             },
         PlateRefusal::SecondDirection,
     )?;
-    require(same(*thickness, slots[3]), PlateRefusal::ThicknessReference)?;
     require(
-        all_false([*control, *first_option, *second_option], &property),
-        PlateRefusal::AttachmentBoolean,
+        same(attachment.thickness, slots[3]),
+        PlateRefusal::ThicknessReference,
     )?;
-    require(
-        [*first_mode, *second_mode]
-            .iter()
-            .all(|&reference| property(reference).and_then(enumeration) == Some((9, 1))),
-        PlateRefusal::AttachmentMode,
-    )?;
-    require(states.as_ref() == [1, 1, 1], PlateRefusal::AttachmentStates)?;
-    if let Some(reference) = extension {
-        require(
-            extension_repeats(
-                property(*reference),
-                slots[4],
-                [*thickness, *radius, *relief_width, *minimum_remnant],
-                [*first_option, *second_option],
-            ),
-            PlateRefusal::AttachmentExtension,
-        )?;
-    }
-    let relief = relief(
-        property(slots[10]),
-        style,
-        [*relief_width, *minimum_remnant],
-        &property,
-        &length,
-    )?;
-    let transition = transition(property(slots[11]), style, &property, &length)?;
     Ok(PlateOperands {
-        thickness: length(*thickness)
+        thickness: length(attachment.thickness)
             .and_then(|v| PositiveLength::try_from(v).ok())
             .refuse(PlateRefusal::Length)?,
         side: property(slots[2])
-            .and_then(flange_side)
+            .and_then(plate_side)
+            .filter(|side| *side == PlateSide::Forward)
             .refuse(PlateRefusal::Side)?,
-        inside_radius: length(*radius)
+        inside_radius: length(attachment.radius)
             .and_then(|v| PositiveLength::try_from(v).ok())
             .refuse(PlateRefusal::Length)?,
         relief,
@@ -335,41 +343,37 @@ pub(crate) fn plate<'a>(
     })
 }
 
-/// Whether an attachment extension is the state-10 record that repeats the
-/// attachment's thickness, radius, relief width, minimum remnant, and option
-/// references, and names `attachment`.
-pub(crate) fn extension_repeats(
+fn extension_repeats(
     extension: Option<&PmDcFeatureProperty>,
-    attachment: PmDcReference,
-    lengths: [PmDcReference; 4],
-    options: [PmDcReference; 2],
+    record: PmDcReference,
+    attachment: &Attachment,
 ) -> bool {
     let Some(SheetMetalProperty::AttachmentState {
         state: 10,
         thickness,
         radius,
-        attachment: other_attachment,
+        attachment: named,
         relief_width,
         minimum_remnant,
-        options: other_options,
+        options,
     }) = extension.and_then(sheet)
     else {
         return false;
     };
-    same(*other_attachment, attachment)
-        && [*thickness, *radius, *relief_width, *minimum_remnant]
-            .iter()
-            .zip(lengths)
-            .all(|(a, b)| same(*a, b))
-        && other_options.iter().zip(options).all(|(a, b)| same(*a, b))
+    [
+        (*named, record),
+        (*thickness, attachment.thickness),
+        (*radius, attachment.radius),
+        (*relief_width, attachment.relief_width),
+        (*minimum_remnant, attachment.minimum_remnant),
+        (options[0], attachment.first_option),
+        (options[1], attachment.second_option),
+    ]
+    .iter()
+    .all(|&(stated, own)| same(stated, own))
 }
 
-/// The bend relief of a plate: a relief record whose width and minimum
-/// remnant repeat the attachment references `[width, minimum_remnant]`, or whose
-/// seam gap takes the place of the width there, and
-/// whose form has the enumeration type of the document-style bend-relief form.
-/// A different value is admitted; `relief_form_losses` charges the assumption.
-pub(crate) fn relief<'a>(
+fn relief<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
     attachment: [PmDcReference; 2],
@@ -415,9 +419,7 @@ pub(crate) fn relief<'a>(
     })
 }
 
-/// The transition of a plate: a transition record with a true control and
-/// the document-style transition form.
-pub(crate) fn transition<'a>(
+fn transition<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -443,7 +445,7 @@ pub(crate) fn transition<'a>(
         .refuse(PlateRefusal::Length)
 }
 
-pub(crate) fn corner<'a>(
+fn corner<'a>(
     source: &PmDcFeatureProperty,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     length: &impl Fn(PmDcReference) -> Option<Length>,
@@ -462,8 +464,6 @@ pub(crate) fn corner<'a>(
     else {
         return false;
     };
-    // The corner child feature owns these values; the plate only requires the
-    // shared control to be well formed.
     [*control, *option]
         .iter()
         .all(|reference| property(*reference).and_then(boolean).is_some())
@@ -475,11 +475,6 @@ pub(crate) fn corner<'a>(
             .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
 }
 
-/// The attachment control that `plate` and `bend` share, where the plate
-/// stores no attachment selection and the bend joins its wall to the sheet:
-/// plate slots 5 and 9 to 14, and slot 6 of the 17-property form, are null, and
-/// the bend repeats the edge collection, thickness, attachment control, and
-/// result of the plate and the radius of that control.
 pub(crate) fn unattached_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -514,13 +509,13 @@ pub(crate) fn unattached_bend<'a>(
     }
     let attachment = property(b[3])?;
     match sheet(attachment)? {
-        SheetMetalProperty::Attachment { radius, .. } if same(*radius, b[1]) => Some(attachment),
+        SheetMetalProperty::Attachment(Attachment { radius, .. }) if same(*radius, b[1]) => {
+            Some(attachment)
+        }
         _ => None,
     }
 }
 
-/// The relief and transition records of a bend whose plate has none. Their
-/// width and minimum remnant repeat the attachment control of the bend.
 pub(crate) fn bend_controls<'a>(
     bend: &PmDcFeature,
     style: Option<&Style>,
@@ -529,11 +524,11 @@ pub(crate) fn bend_controls<'a>(
 ) -> Option<BendControls> {
     let slots = bend.properties.references();
     let style = style.filter(|style| style.save_version_major == bend.save_version_major())?;
-    let SheetMetalProperty::Attachment {
+    let SheetMetalProperty::Attachment(Attachment {
         relief_width,
         minimum_remnant,
         ..
-    } = sheet(property(*slots.get(3)?)?)?
+    }) = sheet(property(*slots.get(3)?)?)?
     else {
         return None;
     };
@@ -550,8 +545,6 @@ pub(crate) fn bend_controls<'a>(
     })
 }
 
-/// The save-version major whose 11-property bend stores scalar 0 without a
-/// state in slot 8.
 const COLLECTION_BEND_UNSTATED_CONTROL_VERSION: u8 = 20;
 
 pub(crate) fn bend<'a>(
@@ -564,7 +557,9 @@ pub(crate) fn bend<'a>(
     let Some(form) = PlateForm::of(plate) else {
         return false;
     };
-    let Some(SheetMetalProperty::Attachment { radius, .. }) = property(p[4]).and_then(sheet) else {
+    let Some(SheetMetalProperty::Attachment(Attachment { radius, .. })) =
+        property(p[4]).and_then(sheet)
+    else {
         return false;
     };
     match form {
@@ -588,8 +583,6 @@ pub(crate) fn bend<'a>(
     }
 }
 
-/// Whether the 11-property bend repeats the operands of a 17-property plate
-/// and names `radius` in slot 1 and `thickness` in slot 2.
 pub(crate) fn collection_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -625,14 +618,9 @@ pub(crate) fn collection_bend<'a>(
 #[cfg(test)]
 mod tests;
 
-/// The slot of the 17-property plate that holds the joined-edge collection of
-/// a plate-and-bend face record.
 pub(crate) const JOINED_EDGE_SLOT: usize = 5;
-/// The slot of the attachment selection list.
 pub(crate) const SELECTION_LIST_SLOT: usize = 12;
 
-/// The plate slot that holds the attachment selection: the slot-12 list, or
-/// the slot-5 joined-edge collection of a 17-property plate with a null slot 12.
 pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     let slots = source.properties.references();
     if PlateForm::of(source) == Some(PlateForm::Collection)
@@ -646,41 +634,27 @@ pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     }
 }
 
-/// The edge-selector source indexes of the items of an edge collection, in
-/// item order, when every item is an edge item with source indexes and no
-/// source repeats in `sources`.
-fn collection_sources<'a>(
-    collection: &PmDcFeatureProperty,
-    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    sources: &mut Vec<u32>,
-) -> Option<()> {
+pub(crate) fn attachment_list<'a>(
+    selection: &PmDcFeatureProperty,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<Vec<&'a PmDcFeatureProperty>> {
     let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::EdgeCollection,
+        family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
         items,
-    } = &collection.kind
+    } = &selection.kind
     else {
         return None;
     };
-    for reference in items.references() {
-        let PmDcFeaturePropertyKind::EdgeItem {
-            index_references,
-            index_reference_value: -1,
-            value: 0,
-        } = &property(*reference)?.kind
-        else {
-            return None;
-        };
-        if index_references.values().is_empty() {
-            return None;
-        }
-        for source in index_references.values() {
-            if sources.contains(source) {
-                return None;
+    items
+        .references()
+        .iter()
+        .map(|wrapper| match sheet(property(*wrapper)?)? {
+            SheetMetalProperty::EdgeSelection { edges } => {
+                property(*edges).filter(|edges| collection_items(&edges.kind).is_some())
             }
-            sources.push(*source);
-        }
-    }
-    Some(())
+            _ => None,
+        })
+        .collect()
 }
 
 pub(crate) fn selection_sources<'a>(
@@ -689,22 +663,21 @@ pub(crate) fn selection_sources<'a>(
 ) -> Option<Vec<u32>> {
     let slot = selection_slot(source);
     let root = property(*source.properties.references().get(slot)?)?;
-    let mut sources = Vec::new();
-    if slot == JOINED_EDGE_SLOT {
-        collection_sources(root, &property, &mut sources)?;
+    let collections = if slot == JOINED_EDGE_SLOT {
+        vec![root]
     } else {
-        let PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-            items,
-        } = &root.kind
-        else {
-            return None;
-        };
-        for reference in items.references() {
-            let SheetMetalProperty::EdgeSelection { edges } = sheet(property(*reference)?)? else {
+        attachment_list(root, &property)?
+    };
+    let mut sources = Vec::new();
+    for collection in collections {
+        if collection_items(&collection.kind)?.is_empty() {
+            continue;
+        }
+        for (_, source) in historical::selection_sources(collection, &property)? {
+            if sources.contains(&source) {
                 return None;
-            };
-            collection_sources(property(*edges)?, &property, &mut sources)?;
+            }
+            sources.push(source);
         }
     }
     (!sources.is_empty()).then_some(sources)

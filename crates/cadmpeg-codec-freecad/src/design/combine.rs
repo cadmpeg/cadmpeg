@@ -14,23 +14,19 @@ pub(super) enum ReadCombineOp {
     Intersect,
 }
 
-/// The operands of a boolean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadOperands {
     TargetTools {
         target: ReadSelection,
         tools: ReadSelection,
     },
-    /// The `Shapes` of a fusion or a common of several objects, at least two.
     Peers(ReadSelection),
 }
 
-/// One boolean of objects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadCombine {
     pub(super) op: ReadCombineOp,
     pub(super) operands: ReadOperands,
-    /// A `PartDesign` boolean consumes its tools. A Part boolean leaves them.
     pub(super) keeps_tools: bool,
 }
 
@@ -101,7 +97,6 @@ pub(super) fn read(
     }))
 }
 
-/// A `Part::Compound`: its `Links`, at least one.
 pub(super) fn read_compound(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
@@ -110,7 +105,6 @@ pub(super) fn read_compound(
     (!members.links().is_empty()).then(|| links.selection(members))
 }
 
-/// The one `Source` of a `Part::Refine` or a `Part::Reverse`.
 pub(super) fn read_source(
     properties: &[&PropertyRecord],
     links: &Links<'_>,

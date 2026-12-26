@@ -12,7 +12,7 @@ use crate::design::feature::FeatureDefinition;
 use crate::document::CadIr;
 use crate::report::Severity;
 
-const D16: &str = "a dimension difference is a parameter override";
+const D16: &str = "design.definition-override-states-another-dimension-base";
 
 fn offset_plane(offset: &Value, after: &Value) -> FeatureDefinition {
     optioned_plane(offset, after, &json!({}))
@@ -44,14 +44,10 @@ fn literal(value: f64) -> Value {
     json!({"kind": "literal", "value": value})
 }
 
-/// The fixture with its extrude a plane offset 10 from XY, and `large`
-/// overriding its definition with `definition`.
 fn overridden(definition: FeatureDefinition) -> CadIr {
     overridden_from(offset_plane(&literal(10.0), &json!([])), definition)
 }
 
-/// The fixture with its extrude defined by `base`, and `large` overriding
-/// its definition with `definition`.
 fn overridden_from(base: FeatureDefinition, definition: FeatureDefinition) -> CadIr {
     let mut ir = document();
     ir.design.features[0].definition = base;
@@ -72,12 +68,11 @@ fn d16(ir: &CadIr) -> bool {
 fn d16_messages(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Error && finding.message.contains(D16))
+        .filter(|finding| finding.severity == Severity::Error && finding.rule.as_str() == D16)
         .map(|finding| finding.message)
         .collect()
 }
 
-/// A native option map of one integer and one length option.
 fn options(count: i64, depth: &Value) -> Value {
     json!({
         "test:count": {"kind": "integer", "value": {"kind": "literal", "value": count}},
@@ -85,8 +80,6 @@ fn options(count: i64, depth: &Value) -> Value {
     })
 }
 
-/// A definition override is the feature's definition in its configuration:
-/// its selections resolve in the state that enters the feature.
 #[test]
 fn a_definition_override_anchors_its_selections_in_the_state_entering_the_feature() {
     let plane = offset_plane(&literal(10.0), &json!([]));
@@ -119,8 +112,6 @@ fn a_dimension_at_a_place_the_base_lacks_is_not_compared() {
 
 #[test]
 fn the_comparison_of_the_deepest_construction_runs_on_the_smallest_default_stack() {
-    // A nested construction is four levels of JSON: inputs, input, reference
-    // and construction, so no document holds a deeper nesting.
     let deepest = crate::bounds::MAX_DOCUMENT_DEPTH / 4;
     let nested = |offset: f64| -> FeatureDefinition {
         let mut inputs = json!([{

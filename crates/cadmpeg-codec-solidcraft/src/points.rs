@@ -17,25 +17,21 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{IdentityKey, PointCloudId, ProductDefinitionId};
 use cadmpeg_ir::point_cloud::PointCloud;
-use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
+use crate::decode::SectionOutcome;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 
-/// The blob magic of a point cloud.
 const MAGIC: &[u8; 8] = b"SCPNTS01";
-/// Most points one cloud may hold, as the application limits it.
 // resource-cap: MAX_POINTS = 2
 const MAX_POINTS: usize = 20_000_000;
 
-/// A cloud's points and colours.
 struct Raw {
     positions: Vec<[f32; 3]>,
     colors: Vec<[u8; 3]>,
 }
 
-/// The points of a `SCPNTS01` blob.
 fn blob(bytes: &[u8]) -> Option<Raw> {
     let mut view = View::over_retained(bytes);
     if view.take(MAGIC.len())? != MAGIC {
@@ -88,7 +84,6 @@ fn colors(bytes: &[u8]) -> Vec<[u8; 3]> {
         .collect()
 }
 
-/// Standard base64, with or without padding.
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let mut bits = 0_u32;
@@ -112,17 +107,17 @@ pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The points of the cloud record `record`.
 fn raw<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
     record: &Value,
 ) -> Result<Option<Raw>, CodecError> {
     if let Some(name) = record.get("points_blob").and_then(Value::as_str) {
-        let Some(package) = package.filter(|package| package.contains(name)) else {
+        let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(blob(package.member(ctx, name)?.window()));
+        let member = package.readable_member(ctx, name)?;
+        return Ok(member.and_then(|member| blob(member.window())));
     }
     let Some(points) = record
         .get("points")
@@ -160,7 +155,6 @@ fn vector(value: Option<&Value>) -> Option<[f64; 3]> {
     ])
 }
 
-/// The rows of the cloud's rigid move, identity when it has none.
 fn transform(record: &Value) -> Option<[[f64; 4]; 3]> {
     let identity = [
         [1.0, 0.0, 0.0, 0.0],
@@ -179,24 +173,31 @@ fn transform(record: &Value) -> Option<[[f64; 4]; 3]> {
     Some(out)
 }
 
-/// The point clouds of `document`, placed in the design.
 pub(crate) fn clouds<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
     document: &serde_json::Map<String, Value>,
     ir: &mut CadIr,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
+) -> Result<SectionOutcome, CodecError> {
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "point-cloud");
-    // The design is the root definition, whose frame holds the points.
     let root = ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
         IdentityKey::encode_segment("0"),
     );
-    let Some(records) = document.get("point_clouds").and_then(Value::as_array) else {
-        return Ok(losses);
-    };
+    let (mut outcome, records) = SectionOutcome::of(document, "point_clouds");
     for (index, record) in records.iter().enumerate() {
+        outcome.expect_fields(
+            record,
+            &[
+                "id",
+                "name",
+                "origin",
+                "transform",
+                "points_blob",
+                "points",
+                "colors",
+            ],
+        );
         let key = record
             .get("id")
             .and_then(Value::as_u64)
@@ -206,7 +207,10 @@ pub(crate) fn clouds<'a>(
         let (Some(raw), Some(origin), Some(rows)) =
             (placed, vector(record.get("origin")), transform(record))
         else {
-            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
+            outcome.unread = true;
+            outcome
+                .losses
+                .push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
                 "the points of cloud {name:?} do not decode, so it stays in the retained section"
             )));
             continue;
@@ -253,14 +257,20 @@ pub(crate) fn clouds<'a>(
             "channels": [],
         });
         match cadmpeg_core::serde_erase::json::from_value::<PointCloud>(wire) {
-            Ok(cloud) => ir.model.point_clouds.push(cloud),
-            Err(error) => losses.push(
-                SolidcraftLossCode::DocumentSectionUndecoded
-                    .note(format!("cloud {name:?} has no neutral form: {error}")),
-            ),
+            Ok(cloud) => {
+                ir.model.point_clouds.push(cloud);
+                outcome.read_blob(record, "points_blob");
+            }
+            Err(error) => {
+                outcome.unread = true;
+                outcome.losses.push(
+                    SolidcraftLossCode::DocumentSectionUndecoded
+                        .note(format!("cloud {name:?} has no neutral form: {error}")),
+                );
+            }
         }
     }
-    Ok(losses)
+    Ok(outcome)
 }
 
 #[cfg(test)]

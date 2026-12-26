@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::shared::Span;
+use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
@@ -18,32 +18,23 @@ use cadmpeg_ir::topology::Sense;
 
 use super::expression;
 use super::item::body_faces::BodyFaces;
-use super::item::{built_from_value, new_solid, Profiled, Rows};
+use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
-use super::sketch::{CurveGeometry, PlannedSketch, NORMAL_TOLERANCE};
+use super::sketch::{CurveGeometry, PlannedSketch};
 
 use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 
-/// The extrude the design writes as an `Extrude` item.
 #[derive(Debug)]
 pub(super) struct ExtrudePlan<'a> {
     pub(super) feature: &'a FeatureId,
-    /// The position of its sketch in [`SketchPlan::items`].
     pub(super) sketch: usize,
-    /// The number of `Sketch` items before it in the timeline.
     pub(super) after: usize,
-    /// The number of timeline items before it: the `Sketch` items and the
-    /// `WorkPlane` items that precede them.
     pub(super) preceding: usize,
-    /// The loops of the profile region in stored order: the exterior loop
-    /// in ring order from the curve of side token `3`, then the holes.
     pub(super) profile: Vec<ProfileLoop>,
-    /// Whether a curve that bounds nothing runs inside the profile region.
     pub(super) open_curve: bool,
     /// Whether the extrude travels against its sketch's normal: its
     /// `AlongDistance` is negative and its side tokens run against each
@@ -51,34 +42,24 @@ pub(super) struct ExtrudePlan<'a> {
     pub(super) reversed: bool,
     pub(super) along: OwnedParameter,
     pub(super) taper: OwnedParameter,
-    /// The body and faces of its state; `None` for a rolled-back extrude.
     pub(super) result: Option<ExtrudeResult<'a>>,
 }
 
-/// The result body of an `Extrude` item and its faces.
 #[derive(Debug)]
 pub(super) struct ExtrudeResult<'a> {
     pub(super) body: &'a BodyId,
     pub(super) start_cap: &'a FaceId,
     pub(super) end_cap: &'a FaceId,
-    /// The side face of each loop entry, in [`ExtrudePlan::entries`] order.
     pub(super) sides: Vec<&'a FaceId>,
-    /// For each loop entry, the coedges of its side face and of the start
-    /// cap on the edges the two faces share.
     pub(super) links: Vec<Vec<&'a CoedgeId>>,
 }
 
 impl ExtrudePlan<'_> {
-    /// Each loop entry with its loop and its position in the loop, in
-    /// side-token order.
     pub(super) fn entries(&self) -> impl Iterator<Item = (&ProfileLoop, usize)> {
         entries(&self.profile, self.reversed)
     }
 }
 
-/// Each entry of `profile` with its loop and its position in the loop, in
-/// side-token order: the loops in stored order, each loop's entries from its
-/// first in run order, or against it where `reversed`.
 pub(super) fn entries(
     profile: &[ProfileLoop],
     reversed: bool,
@@ -96,17 +77,11 @@ pub(super) fn entries(
     })
 }
 
-/// The distance of a one-sided blind span, in mm, and its binding.
 enum Amount<'a> {
     Literal(f64),
     Parameter(&'a cadmpeg_ir::design::ids::ParameterId),
 }
 
-/// The rows of `extrude` after the shared rows of `rows`, in order; the
-/// first that fails names the reason. A depth that binds a user parameter
-/// takes it out of `parameters`; the two owned parameters take the source
-/// ordinals `ordinal` and `ordinal + 1`. A failed plan leaves `parameters` as
-/// it was.
 pub(super) fn plan<'a>(
     rows: &Rows<'a, '_>,
     extrude: &'a Extrude,
@@ -123,9 +98,9 @@ pub(super) fn plan<'a>(
         region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile, extrude.loops)?;
-    let reversed = direction(extrude, planned)?;
+    let (amount, against) = amount(extrude)?;
+    let reversed = direction(extrude, planned)? ^ against;
     let sign = if reversed { -1.0 } else { 1.0 };
-    let amount = amount(extrude)?;
     let distance = match amount {
         Amount::Literal(distance) => distance,
         Amount::Parameter(parameter) => parameters
@@ -211,65 +186,31 @@ pub(super) fn plan<'a>(
     })
 }
 
-/// Row 7: along or against the profile normal from the profile plane, with
-/// no draft, fit, outside region or sheet-metal cut. A fixed direction is the
-/// normal of the sketch's origin plane, which no edit turns, where the two are
-/// parallel: a length along the one is then a length along the other. Returns
-/// whether it runs against the normal.
 fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
-    let reversed = match &extrude.direction {
-        None => Some(false),
-        Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {
-            None => Some(false),
-            Some(Dimension::Literal(reversed)) => Some(*reversed),
-            Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
-        },
-        Some(ExtrudeDirection::Along {
-            lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
-            ..
-        }) => None,
-        Some(ExtrudeDirection::Along {
-            direction,
-            lengths_along_normal: None | Some(Dimension::Literal(_)),
-        }) => built_from_value(direction)
-            .zip(sketch.origin_plane())
-            .map(|(value, plane)| dot(vector(value.as_raw()), plane.axes()[2]))
-            .filter(|cosine| (cosine.abs() - 1.0).abs() <= NORMAL_TOLERANCE)
-            .map(|cosine| cosine < 0.0),
+    let normal = sketch
+        .origin_plane()
+        .and_then(|plane| plane.entity().plane_normal());
+    let reversed = match extrude.normal_reversal(normal) {
+        Some(Dimension::Literal(reversed)) => Some(reversed),
+        _ => None,
     };
-    let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        && extrude.draft.is_none()
-        && extrude.native_options.is_empty()
-        && extrude.fit.is_none()
-        && matches!(extrude.outside, None | Some(Dimension::Literal(false)))
-        && extrude.sheet_cut.is_none();
-    match reversed {
-        Some(reversed) if established => Ok(reversed),
-        _ => Err("its direction, start or draft is not established"),
+    reversed
+        .filter(|_| extrude.options().next().is_none() && extrude.native_options.is_empty())
+        .ok_or("its direction, start or draft is not established")
+}
+
+fn amount(extrude: &Extrude) -> Result<(Amount<'_>, bool), &'static str> {
+    match extrude.span.as_ref().and_then(Span::one_sided) {
+        Some((Dimension::Literal(length), against)) => Ok((Amount::Literal(length.get()), against)),
+        Some((Dimension::Parameter(parameter), against)) => {
+            Ok((Amount::Parameter(parameter), against))
+        }
+        Some((Dimension::Negated(_), _)) | None => Err("its extent is not one-sided blind"),
     }
 }
 
-/// Row 8: one side, from the profile plane, a blind distance.
-fn amount(extrude: &Extrude) -> Result<Amount<'_>, &'static str> {
-    const NOT_BLIND: &str = "its extent is not one-sided blind";
-    let Some(Span::Between { start, end }) = &extrude.span else {
-        return Err(NOT_BLIND);
-    };
-    match (start.as_ref(), end.as_ref()) {
-        (Limit::AtOrigin, Limit::Amount(Dimension::Literal(length))) => {
-            Ok(Amount::Literal(length.get()))
-        }
-        (Limit::AtOrigin, Limit::Amount(Dimension::Parameter(parameter))) => {
-            Ok(Amount::Parameter(parameter))
-        }
-        _ => Err(NOT_BLIND),
-    }
-}
-
-/// A face of the body, as the matching reads it.
 #[derive(Clone, Copy)]
 enum Shape {
-    /// A plane through `origin` whose outward normal is `normal`.
     Plane {
         origin: [f64; 3],
         normal: [f64; 3],
@@ -282,7 +223,6 @@ enum Shape {
     Other,
 }
 
-/// The body's faces and the edges they share.
 struct Faces<'a, 'p> {
     shapes: Vec<(&'a FaceId, Shape)>,
     bodies: &'p BodyFaces<'a>,
@@ -290,7 +230,6 @@ struct Faces<'a, 'p> {
     angular: f64,
 }
 
-/// The faces of the extrude's result, each found once.
 struct Matched<'a> {
     start_cap: &'a FaceId,
     end_cap: &'a FaceId,
@@ -331,13 +270,6 @@ impl<'a, 'p> Faces<'a, 'p> {
         }
     }
 
-    /// Row 10: the start cap on the sketch's origin plane, the end cap
-    /// `distance` mm along the travel (the plane's normal, or against it
-    /// where `reversed`) and one side face per loop entry in side-token
-    /// order, each the one face of its shape (a plane for a line, a cylinder
-    /// for a circle or an arc); where several faces have the shape of a line
-    /// or an arc, the one whose edge on the start cap runs between the
-    /// curve's ends. `None` where a face is missing, ambiguous or left over.
     fn matched(
         &self,
         sketch: &PlannedSketch<'_>,
@@ -461,12 +393,10 @@ impl<'a, 'p> Faces<'a, 'p> {
         })
     }
 
-    /// The one face whose shape `test` accepts.
     fn one(&self, test: impl Fn(Shape) -> bool) -> Option<&'a FaceId> {
         unique(self.all(test).into_iter())
     }
 
-    /// The faces whose shape `test` accepts.
     fn all(&self, test: impl Fn(Shape) -> bool) -> Vec<&'a FaceId> {
         self.shapes
             .iter()
@@ -475,8 +405,6 @@ impl<'a, 'p> Faces<'a, 'p> {
             .collect()
     }
 
-    /// The faces on the cylinder of radius `radius` cm about the model
-    /// point `center` along `normal`.
     fn on_cylinder(&self, center: [f64; 3], radius: f64, normal: [f64; 3]) -> Vec<&'a FaceId> {
         let radius = radius * MM_PER_CM;
         self.all(|shape| match shape {
@@ -494,7 +422,6 @@ impl<'a, 'p> Faces<'a, 'p> {
     }
 }
 
-/// The only item of `items`.
 pub(super) fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
     let found = items.next()?;
     items.next().is_none().then_some(found)
@@ -524,8 +451,6 @@ pub(super) fn scale(a: [f64; 3], factor: f64) -> [f64; 3] {
     [a[0] * factor, a[1] * factor, a[2] * factor]
 }
 
-/// The distance of `at` from the line through `origin` along the unit
-/// `axis`.
 pub(super) fn distance_to_axis(at: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> f64 {
     let offset = sub(at, origin);
     let along = scale(axis, dot(offset, axis));
@@ -538,11 +463,8 @@ pub(super) fn distance_to_axis(at: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -
 const START_TOKEN: u64 = 1;
 const END_TOKEN: u64 = 2;
 const FIRST_SIDE_TOKEN: u64 = 3;
-/// The `role` and `closure` words of the sketch link of a side face whose
-/// curve is one piece.
 const LINK_ROLE: i64 = 1;
 const LINK_CLOSURE: i64 = 1;
-/// The Design reference of the result body's group.
 const BODY_REFERENCE: i64 = 1;
 
 /// Name the result body and its faces in `native` (f3d.md §3.1, "Side
@@ -556,10 +478,10 @@ const BODY_REFERENCE: i64 = 1;
 pub(super) fn stamp(
     plan: &ExtrudePlan<'_>,
     sketches: &[PlannedSketch<'_>],
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
     use cadmpeg_core::CodecError;
+    use cadmpeg_f3d_native::records::sketch_links::{SketchCurveLink, SketchLinkSense};
     use cadmpeg_ir::attributes::AttributeTarget;
     let result = plan
         .result
@@ -605,12 +527,12 @@ pub(super) fn name_result<'f>(
     preceding: usize,
     body: &BodyId,
     faces: impl Iterator<Item = (u64, &'f FaceId)>,
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use crate::records::sketch_links::{
+    use cadmpeg_core::CodecError;
+    use cadmpeg_f3d_native::records::sketch_links::{
         DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
     };
-    use cadmpeg_core::CodecError;
     use cadmpeg_ir::attributes::AttributeTarget;
     let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)

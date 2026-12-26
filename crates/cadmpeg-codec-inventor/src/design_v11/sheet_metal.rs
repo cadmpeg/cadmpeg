@@ -182,18 +182,14 @@ pub(super) fn project(
     Ok(())
 }
 
-/// Name of the unitless K-factor parameter in the parameter segment of a
-/// sheet-metal style.
 const STYLE_FACTOR_NAME: &str = "KFactor";
 
-/// The `KFactor` parameters of a style's segment.
 enum FactorSource<'a> {
     Absent,
     Several,
     One(&'a crate::design::PmDcParameter),
 }
 
-/// The `KFactor` parameter of `style`'s segment.
 fn style_factor_source<'a>(
     parameters: &'a [crate::design::PmDcParameter],
     style: &Style,
@@ -209,8 +205,6 @@ fn style_factor_source<'a>(
     }
 }
 
-/// The feature properties of `inventory` by segment token and record
-/// ordinal; a repeated key holds `None`.
 pub(super) fn property_index(
     inventory: &FeatureInventory,
 ) -> std::collections::HashMap<(&str, u32), Option<&crate::feature::PmDcFeatureProperty>> {
@@ -225,13 +219,11 @@ pub(super) fn property_index(
     }))
 }
 
-/// The active unfold rule of the document.
 struct DocumentRule<'a> {
     id: String,
     expression: &'a str,
 }
 
-/// The cached length of a length parameter.
 fn stored_length(parameter: &ReadParameter) -> Option<Length> {
     match parameter.dimension {
         PmDcUnitDimension::Length => Length::new(parameter.number?.get()),
@@ -239,15 +231,10 @@ fn stored_length(parameter: &ReadParameter) -> Option<Length> {
     }
 }
 
-/// The `KFactor` parameter in the parameter segment of a style.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum StyleFactor {
-    /// The segment has no `KFactor` parameter.
     Absent,
-    /// The segment has one `KFactor` parameter with this unitless value.
     Value(FiniteReal),
-    /// The segment has several `KFactor` parameters, or the value is not a
-    /// unitless real.
     Unresolved,
 }
 

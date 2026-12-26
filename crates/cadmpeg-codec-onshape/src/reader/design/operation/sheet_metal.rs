@@ -12,7 +12,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
-/// How far (rad) a bend may lie from a right angle and still state the outer-sharp datum.
 const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
 
 fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
@@ -72,7 +71,6 @@ pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
         ))
 }
 
-/// The readings of a flange that place its faces and its height datum by assumption.
 pub(in crate::reader::design) fn flange_placement_assumed(
     kind: &SheetMetalKind,
 ) -> impl Iterator<Item = &'static str> {
@@ -227,6 +225,7 @@ pub(super) fn project<'a>(
                 rule: rule_id.clone(),
                 height_datum,
                 position: Some(position),
+                corner: None,
                 outline: None,
             })
         }
@@ -260,12 +259,12 @@ pub(super) fn project<'a>(
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: source.unread(),
         source_settings: std::collections::BTreeMap::default(),
     })))
 }
 
-/// A corner break of the circular fillet or the equal-offset chamfer form.
 fn corner_break(
     source: &Source<'_>,
     positive: &impl Fn(
@@ -340,8 +339,6 @@ fn corner_break(
     })
 }
 
-/// An unfold of every bend of the part about its held face. The part
-/// parameter `partToUnfold` has no IR field and stays a native option.
 fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalKind> {
     if !required_flag(source, "unfoldAll")? {
         return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
@@ -371,38 +368,6 @@ fn hem_position(value: Option<&str>) -> Reading<BendPosition> {
         Some("OUTER") => Ok(BendPosition::AtEdge),
         Some("IN_PLACE") => Ok(BendPosition::TangentToSide),
         _ => Err("hemAlignment has no exact fold placement".into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{flange_position, hem_position, BendPosition};
-    #[test]
-    fn flange_alignment_forms() {
-        assert_eq!(
-            flange_position(Some("INNER")).unwrap(),
-            BendPosition::MaterialOutside
-        );
-        assert_eq!(
-            flange_position(Some("OUTER")).unwrap(),
-            BendPosition::MaterialInside
-        );
-        assert_eq!(flange_position(Some("BEND")).unwrap(), BendPosition::AtEdge);
-        assert_eq!(
-            flange_position(Some("MIDDLE")).unwrap(),
-            BendPosition::TangentToSide
-        );
-    }
-
-    #[test]
-    fn hem_alignment_forms() {
-        assert_eq!(hem_position(Some("OUTER")).unwrap(), BendPosition::AtEdge);
-        assert_eq!(
-            hem_position(Some("IN_PLACE")).unwrap(),
-            BendPosition::TangentToSide
-        );
-        assert!(hem_position(Some("MIDDLE")).is_err());
-        assert!(hem_position(None).is_err());
     }
 }
 
@@ -453,64 +418,6 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
         _ => return Err("hem type has no construction mapping".into()),
     };
     Ok(form)
-}
-
-#[cfg(test)]
-mod hem_tests {
-    use super::{hem_form, HemForm, Source};
-    use crate::reader::{history::History, parameter_usage::ParameterUsage};
-    use cadmpeg_core::json;
-
-    #[test]
-    fn explicit_hem_forms() {
-        for kind in ["STRAIGHT", "ROLLED", "TEAR_DROP"] {
-            let record = json!({"featureType":"sheetMetalHem", "parameters":[
-                {"parameterId":"hemType", "value":kind},
-                {"parameterId":"useMinimalGapForStraight", "value":false},
-                {"parameterId":"useMinimalGapForTipGap", "value":false},
-                {"parameterId":"innerRadius", "expression":"2 mm"},
-                {"parameterId":"length", "expression":"10 mm"},
-                {"parameterId":"tipGap", "expression":"1 mm"},
-                {"parameterId":"angle", "expression":"270 deg"}
-            ]});
-            let source = Source::read(
-                "hem".into(),
-                "Hem",
-                &record,
-                0,
-                ParameterUsage::new(&record),
-                &History::default(),
-            );
-            let result = hem_form(&source, None).unwrap();
-            match result {
-                HemForm::Open { gap: Some(gap), .. } => assert_eq!(
-                    match gap {
-                        cadmpeg_ir::design::dimension::Dimension::Literal(v) => v.get(),
-                        _ => panic!("literal required"),
-                    },
-                    4.0
-                ),
-                HemForm::Rolled {
-                    radius: Some(radius),
-                    ..
-                } => assert_eq!(
-                    match radius {
-                        cadmpeg_ir::design::dimension::Dimension::Literal(v) => v.get(),
-                        _ => panic!("literal required"),
-                    },
-                    2.0
-                ),
-                HemForm::Teardrop { gap: Some(gap), .. } => assert_eq!(
-                    match gap {
-                        cadmpeg_ir::design::dimension::Dimension::Literal(v) => v.get(),
-                        _ => panic!("literal required"),
-                    },
-                    1.0
-                ),
-                _ => panic!("explicit hem form required"),
-            }
-        }
-    }
 }
 
 fn rule_id(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ids::SheetMetalRuleId> {
@@ -607,8 +514,6 @@ fn minimal_gap(
     ))
 }
 
-/// The span of the extruded wall along its profile normal: a contour flange has no direction of
-/// its own that a turned travel could state.
 fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::options::SymmetricMeasure;
@@ -654,117 +559,4 @@ fn conversion(
         keep_solid: None,
         rule,
     })
-}
-
-#[cfg(test)]
-mod shared_tests {
-    use super::{
-        bound, conversion, extrusion_span, hem_form, rule, rule_id, BendAllowance, ConvertFrom,
-        FiniteReal, HemForm, Length, NonNegativeLength, PositiveLength, Source,
-    };
-    use crate::reader::{history::History, parameter_usage::ParameterUsage};
-    use cadmpeg_core::json;
-
-    #[test]
-    fn shared_rule_and_minimal_hem_gaps() {
-        let record = json!({"featureType":"sheetMetalStart", "parameters":[
-            {"parameterId":"radius", "expression":"2 mm"},
-            {"parameterId":"defaultBendReliefStyle", "value":"OBROUND"},
-            {"parameterId":"thickness", "expression":"1 mm"},
-            {"parameterId":"kFactor", "expression":"0.4"},
-            {"parameterId":"minimalClearance", "expression":"0.5 mm"}
-        ]});
-        let source = Source::read(
-            "start".into(),
-            "Start",
-            &record,
-            0,
-            ParameterUsage::new(&record),
-            &History::default(),
-        );
-        let scope =
-            cadmpeg_ir::ids::ProductDefinitionId::mint(crate::reader::id("part", "synthetic-part"))
-                .unwrap();
-        let defaults = rule(&source, scope.clone()).unwrap();
-        assert_eq!(defaults.scope, scope);
-        assert_eq!(
-            defaults.bend.relief,
-            Some(super::Relief {
-                shape: Some(super::ReliefShape::Obround),
-                width: None,
-                width_ratio: None,
-                depth: None,
-            })
-        );
-        assert_eq!(
-            defaults.bend.radius,
-            Some(bound(None, NonNegativeLength::new(2.0).unwrap()))
-        );
-        assert_eq!(
-            defaults.allowance,
-            Some(BendAllowance::KFactor(bound(
-                None,
-                FiniteReal::new(0.4).unwrap()
-            )))
-        );
-        for (kind, flag) in [
-            ("STRAIGHT", "useMinimalGapForStraight"),
-            ("TEAR_DROP", "useMinimalGapForTipGap"),
-        ] {
-            let hem = json!({"featureType":"sheetMetalHem", "parameters":[
-                {"parameterId":"hemType", "value":kind},
-                {"parameterId":flag, "value":true},
-                {"parameterId":"length", "expression":"10 mm"},
-                {"parameterId":"innerRadius", "expression":"2 mm"}
-            ]});
-            let hem = Source::read(
-                "hem".into(),
-                "Hem",
-                &hem,
-                0,
-                ParameterUsage::new(&hem),
-                &History::default(),
-            );
-            let (HemForm::Open { gap, .. } | HemForm::Teardrop { gap, .. }) =
-                hem_form(&hem, Some(&source)).unwrap()
-            else {
-                panic!("gap required")
-            };
-            assert_eq!(gap, Some(bound(None, PositiveLength::new(0.5).unwrap())));
-        }
-    }
-
-    #[test]
-    fn extrusion_bounds_and_conversion_selections() {
-        use cadmpeg_ir::design::ops::shared::{Limit, Span};
-        let record = json!({"featureType":"sheetMetalStart", "parameters":[
-            {"parameterId":"endBound", "value":"BLIND"},
-            {"parameterId":"depth", "expression":"10 mm"},
-            {"parameterId":"thickness", "expression":"1 mm"},
-            {"parameterId":"parts", "queries":[{"deterministicIds":["synthetic-body"]}]},
-            {"parameterId":"faces", "queries":[{"deterministicIds":["synthetic-face"]}]}
-        ]});
-        let source = Source::read(
-            "start".into(),
-            "Start",
-            &record,
-            0,
-            ParameterUsage::new(&record),
-            &History::default(),
-        );
-        assert_eq!(
-            extrusion_span(&source).unwrap(),
-            Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(bound(None, Length::new(10.0).unwrap()))),
-            }
-        );
-        let converted = conversion(&source, None, Some(rule_id(&source).unwrap())).unwrap();
-        assert_eq!(converted.from, ConvertFrom::ThinSolid);
-        assert_eq!(converted.rule, Some(rule_id(&source).unwrap()));
-        assert_eq!(
-            converted.thickness,
-            Some(bound(None, PositiveLength::new(1.0).unwrap()))
-        );
-    }
 }

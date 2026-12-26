@@ -27,7 +27,6 @@ fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
     wire(ir)
 }
 
-/// The one Extrude of the design and its feature.
 fn extrude(ir: &Value) -> (&Value, &Value) {
     let mut extrudes = rows(&ir["design"]["features"])
         .iter()
@@ -37,7 +36,6 @@ fn extrude(ir: &Value) -> (&Value, &Value) {
     (feature, operation(feature, "extrude"))
 }
 
-/// The one thin Extrude of the design and its feature.
 fn thin_extrude(ir: &Value) -> (&Value, &Value) {
     let mut thin = rows(&ir["design"]["features"]).iter().filter(|feature| {
         let operation = &feature["definition"]["operation"];
@@ -48,7 +46,6 @@ fn thin_extrude(ir: &Value) -> (&Value, &Value) {
     (feature, operation(feature, "extrude"))
 }
 
-/// The record of `id` in the design arena `arena`.
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
     rows(&ir["design"][arena])
         .iter()
@@ -71,7 +68,6 @@ fn near<const N: usize>(stated: [f64; N], expected: [f64; N]) -> bool {
         .all(|(stated, expected)| (stated - expected).abs() < 1e-9)
 }
 
-/// A wall thickness: its kind, its side, and its value in millimetres.
 fn wall(ir: &Value, thickness: &Value) -> (String, Option<String>, f64) {
     let kind = thickness["kind"]
         .as_str()
@@ -148,8 +144,6 @@ fn a_thin_extrude_states_the_wall_of_each_side() {
     }
 }
 
-/// An Extrude edited from thin back to solid keeps a wall location and owns
-/// no wall parameter, so it is solid.
 #[test]
 fn a_thin_extrude_edited_back_to_solid_is_solid() {
     let ir = decoded(include_bytes!(
@@ -160,8 +154,6 @@ fn a_thin_extrude_edited_back_to_solid_is_solid() {
     assert!(feature["unstated"].is_null(), "{feature}");
 }
 
-/// The walls of closed square profiles drawn in each sense lie inside the
-/// region at Side1 and outside it at Side2, with or without a hole.
 #[test]
 fn a_closed_profile_puts_side_one_inside_in_either_sense() {
     for (bytes, side) in [
@@ -195,10 +187,6 @@ fn a_closed_profile_puts_side_one_inside_in_either_sense() {
     }
 }
 
-/// An open L chain drawn from (0, 0) through (20, 0) to (20, 10) in the
-/// sketch's own frame has its Side1 wall on the left and its Side2 wall on the
-/// right, seen looking against the sketch normal, on the XY plane, on the XZ
-/// plane, and on a face whose normal is -Z.
 #[test]
 fn an_open_chain_puts_side_one_on_the_left() {
     let xy = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
@@ -280,8 +268,6 @@ fn an_open_chain_puts_side_one_on_the_left() {
     }
 }
 
-/// A one-sided Extrude to a face reads the wall block after its target
-/// payload: Side1 lies inside the slot.
 #[test]
 fn a_face_target_thin_extrude_states_its_wall() {
     let ir = decoded(include_bytes!(
@@ -313,7 +299,6 @@ fn a_face_target_thin_extrude_ends_at_the_extended_face() {
     assert!(extrude["native_options"]["f3d:extent_word"].is_null());
 }
 
-/// The distance in millimetres within which two box corners agree.
 const BOX_TOLERANCE: f64 = 1e-6;
 
 fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {
@@ -323,12 +308,8 @@ fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {
         .all(|(stated, expected)| (stated - expected).abs() <= BOX_TOLERANCE)
 }
 
-/// The ends of a sketch line or arc in the direction of travel, each with
-/// the unit tangent there.
 type Run = [([f64; 2], [f64; 2]); 2];
 
-/// The ends of the line or arc `definition` in its own sense, with their
-/// unit tangents.
 fn run(definition: &Value) -> Run {
     let curve = &definition["value"]["value"];
     match definition["value"]["kind"].as_str() {
@@ -357,9 +338,6 @@ fn run(definition: &Value) -> Run {
     }
 }
 
-/// The box, in model millimetres, of a wall `thickness` thick on `side` of
-/// the open chain that `extrude` picks, swept `distance` along the sketch
-/// normal. Each curve runs from the end of the previous one.
 fn wall_box(
     ir: &Value,
     extrude: &Value,
@@ -417,7 +395,6 @@ fn wall_box(
     (min, max)
 }
 
-/// The vertex box of the one body of `ir`, in millimetres.
 fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
     let boxes = cadmpeg_measure::body_boxes(ir).expect("the box pass completes");
     let [body] = boxes.as_slice() else {
@@ -435,13 +412,6 @@ fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
     (corner(measured.value().min), corner(measured.value().max))
 }
 
-/// An open chain of sketch lines and arcs, closed by the chord from its last
-/// end back to its first start, bounds a signed area in the sketch's own
-/// frame. Side1 of a 1 mm thin Extrude 5 mm along the sketch normal lies on
-/// the left of the chain where that area is zero or positive and on the
-/// right where it is negative, and Side2 on the other side. The wall that
-/// each stated side gives has the box of the body that the file stores, and
-/// Fusion's box of that body.
 #[test]
 fn an_open_chain_puts_side_one_on_the_side_that_its_chord_closes() {
     for (bytes, side, min, max) in [

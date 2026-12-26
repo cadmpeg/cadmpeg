@@ -21,7 +21,7 @@ pub(crate) fn decode_payload(
             at += 1;
             continue;
         }
-        if let Some(end) = crate::lex::print_control_end(input, at) {
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
             if end <= payload.end {
                 at = end;
                 continue;
@@ -202,7 +202,6 @@ fn validate_octet_string(tag: u8, value: &[u8]) -> Result<(), &'static str> {
     }
 }
 
-/// Checks each chunk of a constructed OCTET STRING.
 fn validate_octet_chunks(value: &[u8]) -> Result<(), &'static str> {
     let mut chunks = Ber::new(value);
     while chunks.remaining()? > 0 {
@@ -220,8 +219,6 @@ fn validate_subject_key_identifier(tag: u8, value: &[u8]) -> Result<(), &'static
     }
 }
 
-/// Checks a set that holds at least one SEQUENCE. `empty` is the error for a
-/// set with none.
 fn validate_sequences(
     value: &[u8],
     empty: &'static str,
@@ -278,10 +275,6 @@ fn require_empty(ber: &Ber<'_>) -> Result<(), &'static str> {
         .ok_or("trailing BER value")
 }
 
-/// Checks the Part 21 CMS envelope and the detached-content invariant.
-///
-/// This admits structure only. It does not compute a content digest, verify a
-/// signature value, select a public key, or apply a caller trust policy.
 fn validate_detached_cms(input: &[u8]) -> Result<(), &'static str> {
     let mut content_info = Ber::new(input);
     let content_info_value = content_info.take_tag(0x30)?;

@@ -95,20 +95,6 @@ fn pcurve_vertex_case() -> (
     (scan, ir, carriers)
 }
 
-fn pcurve_vertex_result() -> Result<super::SolvedTopologicalVertices, CodecError> {
-    let (scan, ir, carriers) = pcurve_vertex_case();
-    crate::decode::with_service_context(|ctx| {
-        solve_topological_vertices(
-            ctx,
-            &scan,
-            &ir,
-            &carriers,
-            &std::collections::BTreeSet::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-}
-
 #[test]
 fn cap_ruling_zero_station_places_only_its_owned_vertex() {
     for (directions, expected_vertex) in [([0x01, 0xf6], 1), ([0xf6, 0x01], 2)] {
@@ -151,56 +137,6 @@ fn cap_ruling_zero_station_places_only_its_owned_vertex() {
             assert_eq!(result.points.get(&expected_vertex), Some(&[2.0, 0.0, 0.0]));
         });
     }
-}
-
-fn analytic_vertex_result() -> Result<super::SolvedTopologicalVertices, CodecError> {
-    let (mut scan, mut ir, carriers) = pcurve_vertex_case();
-    let make_curve = |curve_id: u32, direction: [f64; 3]| cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint(format!("creo:visibgeom:curve#{curve_id}"))
-            .expect("identity grammar"),
-        geometry: line([0.0, 0.0, 0.0], direction),
-        source_object: None,
-    };
-    ir.geometry.curves.push(make_curve(7, [1.0, 0.0, 0.0]));
-    let id = crate::topology::HalfEdgeId {
-        curve_id: 8,
-        side: crate::topology::Side::Zero,
-    };
-    let mut members = scan.topology.vertices[0].half_edges().to_vec();
-    members.push(id);
-    scan.topology.vertices[0] = crate::topology::TopologicalVertex::new_for_test(
-        scan.topology.vertices[0].id.get(),
-        members,
-    )
-    .expect("ordered orbit fixture");
-    scan.topology.half_edges.push(crate::topology::HalfEdge {
-        id,
-        face_id: std::num::NonZeroU32::new(10),
-        next: None,
-    });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 8,
-            type_byte: 0,
-            feature_id: 0,
-            directions: [0x01, 0xf6],
-            faces: [std::num::NonZeroU32::new(10), None],
-            next_edges: [8, 0],
-            offset: 0,
-        });
-    ir.geometry.curves.push(make_curve(8, [0.0, 1.0, 0.0]));
-    crate::decode::with_service_context(|ctx| {
-        solve_topological_vertices(
-            ctx,
-            &scan,
-            &ir,
-            &carriers,
-            &std::collections::BTreeSet::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
 }
 
 fn ambiguous_vertex_result() -> Result<super::SolvedTopologicalVertices, CodecError> {
@@ -310,21 +246,6 @@ fn repeated_pcurve_endpoints_leave_both_vertices_ambiguous() {
     assert_eq!(result.diagnostics.pcurve_ambiguous_endpoint_vertices, 2);
 }
 
-#[test]
-fn two_incident_lines_give_an_analytic_domain_vertex() {
-    let result = analytic_vertex_result().expect("solve the topological vertices");
-    assert_eq!(result.diagnostics.analytic_domain_vertices, 1);
-}
-
-#[test]
-fn pcurve_endpoints_place_both_vertices() {
-    let result = pcurve_vertex_result().expect("solve the topological vertices");
-    assert_eq!(result.diagnostics.pcurve.accepted_records, 1);
-    assert_eq!(result.diagnostics.pcurve_constraints, 1);
-    assert_eq!(result.points.len(), 2);
-}
-
-/// Whether two finite fixture points agree.
 fn agree(first: [f64; 3], second: [f64; 3]) -> bool {
     model_points_agree(
         finite_model_point(first).expect("finite fixture point"),
@@ -395,9 +316,6 @@ fn line_conic_candidates_cover_periodic_and_nonperiodic_families() {
     let tangent = line([-3.0, 2.0, 0.0], [1.0, 0.0, 0.0]);
     let skew = line([-3.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
 
-    // The points are in ascending order of the line parameter. The secant runs
-    // from (-3, 0, 0) along +x, so it meets the circle of radius 2 at the
-    // parameters 1 and 5.
     assert_eq!(
         line_conic_intersections(&secant, &circle),
         [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]

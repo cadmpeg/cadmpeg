@@ -120,7 +120,6 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     }
 }
 
-/// The path through the occurrences `keys` name.
 pub(in crate::validate) fn occurrence_path(keys: &[&str]) -> OccurrencePath {
     let steps = keys.iter().map(|key| PathStep {
         occurrence: StepRef::Occurrence(id("occurrence", key)),
@@ -148,10 +147,6 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
     }
 }
 
-/// A unit cube whose part has one scope: a timeline of an extrude and a
-/// fillet, rolled to its end; two configurations; the current state after the
-/// fillet holding the cube; and an evaluation of the base configuration after
-/// the extrude, stored against the current state.
 pub(crate) fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
@@ -164,11 +159,8 @@ pub(crate) fn document() -> CadIr {
     });
     let design = &mut ir.design;
     design.scopes.push(DesignScope {
-        definition: id("definition", "part"),
         roots: vec![id("container", "timeline")],
         active_configuration: Some(id("configuration", "base")),
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current: vec![CurrentState {
             at: after("fillet"),
             bodies: vec![body],
@@ -176,8 +168,7 @@ pub(crate) fn document() -> CadIr {
             status: EvaluationStatus::Current,
             native_ref: None,
         }],
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(id("definition", "part"))
     });
     design.containers.push(Container::Ordered {
         name: None,
@@ -217,7 +208,6 @@ pub(crate) fn document() -> CadIr {
     ir
 }
 
-/// The findings of one family of checks, run as `validate_neutral` runs it.
 pub(in crate::validate) fn family_findings(
     ir: &CadIr,
     family: Check,
@@ -257,43 +247,36 @@ pub(in crate::validate) fn assert_no_design_finding(ir: &CadIr) {
 }
 
 #[track_caller]
-pub(in crate::validate) fn assert_finding(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        findings.iter().any(
-            |finding| finding.severity == Severity::Error && finding.message.contains(fragment)
-        ),
-        "no design error containing {fragment:?} in {findings:#?}"
-    );
-}
-
-#[track_caller]
-pub(in crate::validate) fn assert_warning(ir: &CadIr, fragment: &str) {
+pub(in crate::validate) fn assert_finding(ir: &CadIr, rule: &str) {
     let findings = design_findings(ir);
     assert!(
         findings
             .iter()
-            .any(|finding| finding.severity == Severity::Warning
-                && finding.message.contains(fragment)),
-        "no design warning containing {fragment:?} in {findings:#?}"
+            .any(|finding| finding.severity == Severity::Error && finding.rule.as_str() == rule),
+        "no design error with rule {rule:?} in {findings:#?}"
     );
 }
 
 #[track_caller]
-pub(in crate::validate) fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
+pub(in crate::validate) fn assert_warning(ir: &CadIr, rule: &str) {
     let findings = design_findings(ir);
     assert!(
-        !findings
+        findings
             .iter()
-            .any(|finding| finding.message.contains(fragment)),
-        "a design finding containing {fragment:?} in {findings:#?}"
+            .any(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule),
+        "no design warning with rule {rule:?} in {findings:#?}"
     );
 }
 
-/// Runs `work` on a 1 MiB stack, the smallest default stack of a supported
-/// target (a Windows main thread). The design walk and the canonical writer
-/// recurse once per JSON level, and a Windows debug frame is larger than a
-/// Linux one.
+#[track_caller]
+pub(in crate::validate) fn assert_no_finding(ir: &CadIr, rule: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        !findings.iter().any(|finding| finding.rule.as_str() == rule),
+        "a design finding with rule {rule:?} in {findings:#?}"
+    );
+}
+
 pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
@@ -305,7 +288,6 @@ pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
         .unwrap()
 }
 
-/// An edge that touches no end of edge 0.
 pub(in crate::validate) fn apart(ir: &CadIr) -> usize {
     let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
     ir.geometry

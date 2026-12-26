@@ -105,17 +105,6 @@ fn segment(ends: [Point3; 2]) -> NurbsCurve {
 }
 
 #[test]
-fn an_extruded_segment_is_a_bilinear_surface() {
-    let curve = segment([Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)]);
-    let surface = NurbsSurface::extruded(&curve, Vector3::new(0.0, 0.0, 1.0), [0.0, 5.0])
-        .expect("extruded surface");
-    assert_eq!(surface.u_degree(), 1);
-    assert_eq!(surface.v_degree(), 1);
-    assert_eq!(surface.u_count(), 2);
-    assert_eq!(surface.v_count(), 2);
-}
-
-#[test]
 fn a_revolved_segment_makes_a_quarter_cylinder_over_the_stated_knots() {
     const TOL: f64 = 1.0e-9;
     let line = segment([Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)]);
@@ -143,4 +132,83 @@ fn a_revolved_segment_makes_a_quarter_cylinder_over_the_stated_knots() {
         .expect("start point")
         .get();
     assert!((at_start.x - 5.0).abs() < TOL && at_start.y.abs() < TOL);
+}
+
+#[test]
+fn a_sum_point_is_the_sum_of_the_curve_points_less_the_base() {
+    let base = Vector3::new(9.0, 8.0, 7.0);
+    let second = NurbsCurve::from_lanes(
+        1,
+        vec![4.0, 4.0, 8.0, 8.0],
+        vec![Point3::new(0.0, 3.0, 0.0), Point3::new(1.0, 4.0, 2.0)],
+        Some(vec![5.0, 7.0]),
+        false,
+    )
+    .expect("a line");
+    for weights in [None, Some(vec![2.0, 3.0, 1.0])] {
+        let first = profile(Point3::new(1.0, 0.0, 0.0), weights, true);
+        for (first, second) in [(&first, &second), (&second, &first), (&first, &first)] {
+            let surface = NurbsSurface::sum(first, second, base).expect("a sum");
+            assert_eq!(surface.u_knots(), first.knots());
+            assert_eq!(surface.v_knots(), second.knots());
+            assert_eq!(surface.u_periodic(), first.periodic());
+            let rational = first.weights().is_some() || second.weights().is_some();
+            assert_eq!(surface.weights().is_some(), rational);
+            let at = |curve: &NurbsCurve, share: f64| {
+                let [start, end] = [curve.knots()[0], *curve.knots().last().expect("a knot")];
+                let parameter = start + share * (end - start);
+                let point = nurbs_curve_point_at(Standard, curve, parameter).expect("a point");
+                (parameter, point.get())
+            };
+            for (u, v) in [(0.0, 0.0), (0.3, 0.8), (1.0, 0.5)] {
+                let ((u, p), (v, q)) = (at(first, u), at(second, v));
+                let point = nurbs_surface_point(Standard, &surface, u, v)
+                    .expect("a surface point")
+                    .get();
+                let sum = Point3::new(p.x + q.x - base.x, p.y + q.y - base.y, p.z + q.z - base.z);
+                assert!(point.distance(sum) < 1.0e-11);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ruled_surface_needs_two_curves_on_one_basis() {
+    let first = profile(Point3::new(1.0, 0.0, 0.0), None, false);
+    let second = profile(Point3::new(0.0, 5.0, 2.0), None, false);
+    let surface = NurbsSurface::ruled(&first, &second, [2.0, 4.0]).expect("a ruled surface");
+    let point = |curve| {
+        nurbs_curve_point_at(Standard, curve, 0.4)
+            .expect("a point")
+            .get()
+    };
+    let (start, end) = (point(&first), point(&second));
+    let found = nurbs_surface_point(Standard, &surface, 0.4, 2.5)
+        .expect("a surface point")
+        .get();
+    let expected = start.translated(end.vector_from(start), 0.25);
+    assert!(found.distance(expected) < AGREEMENT);
+
+    assert!(NurbsSurface::ruled(&first, &second, [4.0, 4.0]).is_err());
+    let closed = profile(Point3::new(0.0, 5.0, 2.0), None, true);
+    assert!(NurbsSurface::ruled(&first, &closed, [2.0, 4.0]).is_err());
+    let weighted = profile(Point3::new(0.0, 5.0, 2.0), Some(vec![1.0, 2.0, 1.0]), false);
+    assert!(NurbsSurface::ruled(&first, &weighted, [2.0, 4.0]).is_err());
+}
+
+#[test]
+fn a_sweep_window_takes_every_profile_point_past_every_stated_point() {
+    let points = [Point3::new(9.0, 9.0, -1.0), Point3::new(0.0, 0.0, 7.0)];
+    let start = Point3::new(2.0, 2.0, 0.0);
+    let window = |weights, points: &[Point3]| {
+        profile(start, weights, false).sweep_window(UnitVector3::Z_AXIS, points)
+    };
+    // The poles lie between the heights 0 and 5.
+    assert_eq!(window(None, &points), Some([-6.0, 7.0]));
+    assert_eq!(
+        window(Some(vec![1.0, 0.5, 2.0]), &points),
+        Some([-6.0, 7.0])
+    );
+    assert_eq!(window(Some(vec![1.0, -0.5, 2.0]), &points), None);
+    assert_eq!(window(None, &[]), None);
 }

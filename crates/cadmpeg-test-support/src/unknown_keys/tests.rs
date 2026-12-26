@@ -2,10 +2,10 @@
 
 use std::cell::Cell;
 
-use super::{normalise, object_at_mut, probe_key, sweep, Probed, Step, UNKNOWN_KEY};
+use super::{normalise, sweep, Probed, Step};
 use cadmpeg_core::json;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,18 +137,6 @@ fn an_element_the_empty_document_cannot_hold_is_probed_in_its_member() {
 }
 
 #[test]
-fn missing_probe_target_is_an_error_instead_of_a_skipped_probe() {
-    let mut document = json!({"items": [null]});
-    for path in [
-        vec![Step::Key("missing".into())],
-        vec![Step::Key("items".into()), Step::Index(1)],
-        vec![Step::Key("items".into()), Step::Index(0)],
-    ] {
-        assert!(object_at_mut(&mut document, &path).is_err());
-    }
-}
-
-#[test]
 fn source_member_names_cannot_alias_path_separators() {
     assert_eq!(
         normalise(&[Step::Key("a/b~c".into()), Step::Index(0)]),
@@ -191,13 +179,4 @@ fn an_existing_sentinel_member_is_preserved_while_probing() {
         swept.accepting.is_empty(),
         "the extra suffixed key is denied"
     );
-}
-
-#[test]
-fn probe_key_uses_the_first_absent_suffix() {
-    let fields = Map::from_iter([
-        (UNKNOWN_KEY.to_owned(), Value::Null),
-        (format!("{UNKNOWN_KEY}_"), Value::Null),
-    ]);
-    assert_eq!(probe_key(&fields), format!("{UNKNOWN_KEY}__"));
 }

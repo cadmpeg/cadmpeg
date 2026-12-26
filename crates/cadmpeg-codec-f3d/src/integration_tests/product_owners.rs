@@ -27,8 +27,8 @@ fn product_history_owner_survives_two_component_archive_merge() {
     let model = &decoded.ir().model;
     let mut owners = std::collections::BTreeSet::new();
     for scope in &decoded.ir().design.scopes {
-        let member =
-            crate::ids::member_definition_key(scope.definition.as_str()).expect("member scope");
+        let member = cadmpeg_f3d_native::ids::member_definition_key(scope.definition.as_str())
+            .expect("member scope");
         assert!(["left.f3d", "right.f3d"].contains(&member));
         assert!(model
             .product_definitions
@@ -77,7 +77,7 @@ fn root_sketch_owner_follows_document_membership() {
         panic!("one design scope");
     };
     assert_eq!(
-        crate::ids::member_definition_key(scope.definition.as_str()),
+        cadmpeg_f3d_native::ids::member_definition_key(scope.definition.as_str()),
         Some("member.f3d")
     );
     assert!(merged
@@ -89,7 +89,6 @@ fn root_sketch_owner_follows_document_membership() {
     assert_valid(&merged);
 }
 
-/// The component of each feature of the one scope that holds `sketch`.
 fn sketch_components<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     sketch: &cadmpeg_ir::design::ops::sketch::Sketch,

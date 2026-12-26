@@ -1,27 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact hole and circular-sweep geometry.
 
+use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::container::ContainerScan;
 
 use super::super::sweep::planes::{
-    feature_outline_plane, feature_outline_planes, FeatureOutlinePlane,
+    feature_outline_plane, feature_outline_planes, plane_travel, FeatureOutlinePlane,
 };
 use super::super::uniqueness::exactly_one;
 use super::placement::{
-    cap_square_center_radius, cylinder_from_single_cap_outline, hole_cylinder_from_cap_outlines,
-    hole_placement, plane_envelope_corners, CapOutline, ExtrusionSpan, SimpleHoleGeometry,
+    axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles, plane_envelope_corners,
+    ExtrusionSpan, SimpleHoleGeometry,
 };
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
-const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
+const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
+
+fn hole_travel(
+    (_, entry_origin, entry_normal): FeatureOutlinePlane,
+    (_, end_origin, end_normal): FeatureOutlinePlane,
+) -> Option<([f64; 3], NonZeroLength)> {
+    plane_travel(
+        PlaneEquation {
+            origin: entry_origin,
+            normal: entry_normal,
+        },
+        PlaneEquation {
+            origin: end_origin,
+            normal: end_normal,
+        },
+        HOLE_PARALLEL_SINE,
+    )
+}
+
+pub(in crate::decode) fn hole_placement(
+    scan: &ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<(u32, [f64; 3], NonZeroLength)> {
+    let planes = feature_outline_planes(scan, feature_id)?;
+    let [entry, end] = <[_; 2]>::try_from(planes).ok()?;
+    let (direction, extent) = hole_travel(entry, end)?;
+    Some((entry.0, direction, extent))
+}
 
 pub(in crate::decode) fn simple_hole_geometry<'a>(
     scan: &'a ContainerScan<'_>,
@@ -32,22 +59,6 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
         let [first, second] = cap_rows.as_slice() else {
             return None;
         };
-        let cap = |(id, origin, normal): FeatureOutlinePlane| {
-            let envelope = exactly_one(
-                scan.planes
-                    .envelopes
-                    .iter()
-                    .filter(|envelope| envelope.surface_id == id),
-            )?;
-            Some(CapOutline {
-                surface_id: id,
-                origin,
-                normal,
-                corners: plane_envelope_corners(&envelope.envelope)?,
-            })
-        };
-        let first = cap(*first)?;
-        let second = cap(*second)?;
         let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
             table.feature_id == feature_id && table.surface_ids_iter().next().is_some()
         }))?;
@@ -56,9 +67,7 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
         else {
             return None;
         };
-        if entry_plane.entity_id != first.surface_id
-            || termination_plane.entity_id != second.surface_id
-        {
+        if entry_plane.entity_id != first.0 || termination_plane.entity_id != second.0 {
             return None;
         }
         let cylinder_row = |id| {
@@ -68,9 +77,13 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
         };
         let first_row = cylinder_row(first_cylinder.entity_id)?;
         let second_row = cylinder_row(second_cylinder.entity_id)?;
-        let (_, _, extent) =
-            hole_placement([first, second].map(|cap| (cap.surface_id, cap.origin, cap.normal)))?;
-        let geometry = hole_cylinder_from_cap_outlines([first, second])?;
+        let (axis, extent) = hole_travel(*first, *second)?;
+        let aligned_axis = axis_aligned_with(axis)?;
+        let square = |(surface_id, ..): &FeatureOutlinePlane| {
+            cap_square_center_radius(cap_corners(scan, *surface_id)?, aligned_axis)
+        };
+        let geometry =
+            cylinder_from_cap_circles(axis, aligned_axis, [square(first)?, square(second)?])?;
         Some((
             entry_plane.entity_id,
             first_row,
@@ -88,6 +101,16 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
         extent,
         geometry,
     })
+}
+
+fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2]> {
+    let envelope = exactly_one(
+        scan.planes
+            .envelopes
+            .iter()
+            .filter(|envelope| envelope.surface_id == surface_id),
+    )?;
+    plane_envelope_corners(envelope)
 }
 
 fn has_exact_materialized_surface_roster(
@@ -228,40 +251,6 @@ pub(in crate::decode) fn compact_simple_hole_geometry<'a>(
     })
 }
 
-pub(in crate::decode) fn circular_sweep_cylinder_from_cap_outlines(
-    planes: [FeatureOutlinePlane; 2],
-    outlines: impl IntoIterator<Item = CapOutline>,
-) -> Option<CylinderSurface> {
-    let (_, axis, _) = hole_placement(planes)?;
-    let aligned_axis = super::placement::axis_aligned_with(axis, EPS_AXIS_ALIGNMENT)?;
-    let radial = aligned_axis.complement().map(crate::axis::Axis::index);
-    let mut circles = outlines
-        .into_iter()
-        .filter_map(|cap| cap_square_center_radius(cap.corners, aligned_axis));
-    let (center, radius) = circles.next()?;
-    let scale = center
-        .iter()
-        .chain(std::iter::once(&radius))
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    if circles.any(|(other_center, other_radius)| {
-        radial.iter().any(|index| {
-            (center[*index] - other_center[*index]).abs() > EPS_CENTER_AGREEMENT * scale
-        }) || (radius - other_radius).abs() > EPS_CENTER_AGREEMENT * scale
-    }) {
-        return None;
-    }
-    let mut ref_direction = [0.0; 3];
-    ref_direction[radial[0]] = 1.0;
-    CylinderSurface::try_new(
-        Point3::from(center),
-        Vector3::from(axis),
-        Vector3::from(ref_direction),
-        radius,
-    )
-    .ok()
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct CircularSweepGeometry<'a> {
     pub(in crate::decode) cylinder_rows: Vec<&'a crate::surface::SurfaceRow>,
@@ -320,18 +309,9 @@ pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
             row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Cylinder
         })?;
         let plane = feature_outline_plane(scan, feature_id, cap_id.entity_id)?;
-        let envelope = exactly_one(
-            scan.planes
-                .envelopes
-                .iter()
-                .filter(|envelope| envelope.surface_id == cap_id.entity_id),
-        )?;
-        let cap = CapOutline {
-            surface_id: plane.0,
-            origin: plane.1,
-            normal: plane.2,
-            corners: plane_envelope_corners(&envelope.envelope)?,
-        };
+        let axis = normalize(plane.2)?;
+        let aligned_axis = axis_aligned_with(axis)?;
+        let square = cap_square_center_radius(cap_corners(scan, plane.0)?, aligned_axis)?;
         let transform = exactly_one(
             scan.features
                 .section_transforms
@@ -348,7 +328,7 @@ pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
             transform.definition_id,
             direction,
             extent,
-            cylinder_from_single_cap_outline(cap)?,
+            cylinder_from_cap_circles(axis, aligned_axis, [square])?,
         ))
     })();
     let (cylinder_row, definition_id, direction, extent, geometry) = candidate?;
@@ -428,33 +408,19 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
         }
         let first = feature_outline_plane(scan, feature_id, first_plane_entry.entity_id)?;
         let second = feature_outline_plane(scan, feature_id, second_plane_entry.entity_id)?;
-        let cap = |plane: FeatureOutlinePlane| {
-            let corners = exactly_one(
-                scan.planes
-                    .envelopes
-                    .iter()
-                    .filter(|envelope| envelope.surface_id == plane.0),
-            )
-            .and_then(|envelope| plane_envelope_corners(&envelope.envelope));
-            Some(CapOutline {
-                surface_id: plane.0,
-                origin: plane.1,
-                normal: plane.2,
-                corners: corners?,
-            })
-        };
         let cylinder_row =
             crate::surface::unique_surface_row(&scan.surfaces.rows, cylinder_entry.entity_id)
                 .filter(|row| {
                     row.feature_id == feature_id
                         && row.kind == crate::surface::SurfaceKind::Cylinder
                 })?;
-        let (_, direction, termination) = hole_placement([first, second])?;
+        let (direction, termination) = hole_travel(first, second)?;
         let extent = ExtrudeExtent::OneSided(termination);
-        let geometry = circular_sweep_cylinder_from_cap_outlines(
-            [first, second],
-            [cap(first), cap(second)].into_iter().flatten(),
-        )?;
+        let aligned_axis = axis_aligned_with(direction)?;
+        let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
+            cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)
+        });
+        let geometry = cylinder_from_cap_circles(direction, aligned_axis, squares)?;
         Some((cylinder_row, direction, extent, geometry))
     })();
     let (cylinder_row, direction, extent, geometry) = candidate?;
@@ -545,17 +511,22 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     direction: [f64; 3],
     planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
-    let span = extrusion_span(profile_origin, direction, planes)?;
-    let direction = normalize(direction)?;
-    if span.lower() == 0.0 || span.upper() == 0.0 {
-        let signed_length = if span.upper() == 0.0 {
-            span.lower()
-        } else {
-            span.upper()
-        };
+    extrusion_extent(
+        extrusion_span(profile_origin, direction, planes)?,
+        direction,
+    )
+}
+
+pub(in crate::decode) fn extrusion_extent(
+    span: ExtrusionSpan,
+    normal: [f64; 3],
+) -> Option<(ExtrudeExtent, [f64; 3])> {
+    let direction = normalize(normal)?;
+    if span.lower() >= 0.0 || span.upper() <= 0.0 {
+        let side = if span.lower() >= 0.0 { 1.0 } else { -1.0 };
         return Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
-            direction.map(|value| value * signed_length.signum()),
+            ExtrudeExtent::OneSided(NonZeroLength::new(span.upper() - span.lower())?),
+            direction.map(|value| value * side),
         ));
     }
     let first = span.upper();

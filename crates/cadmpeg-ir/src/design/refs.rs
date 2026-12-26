@@ -235,3 +235,12 @@ pub struct StateRef {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
+
+/// Where a state holds a record that left the current geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct InState<'s> {
+    /// The state.
+    pub state: &'s StateRef,
+    /// The id of the record there; `None` where it keeps its id.
+    pub id: Option<&'s str>,
+}

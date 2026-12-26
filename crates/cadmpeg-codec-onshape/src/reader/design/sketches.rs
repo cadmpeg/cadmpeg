@@ -14,17 +14,12 @@ use super::super::sketch::SolvedSketch;
 use super::super::{topology, Mapping};
 use super::constraints;
 
-/// What the sketch projection leaves to the notes.
 #[derive(Default)]
 pub(super) struct Outcome {
-    /// The constraints the reader read that the design states `Native`, with
-    /// the reason.
     pub(super) native: Vec<(SketchConstraintId, String)>,
-    /// The sketches without a stored constraint of theirs.
     pub(super) unread: Vec<FeatureId>,
 }
 
-/// Project every sketch of `ir`, with its constraints.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -45,7 +40,7 @@ pub(super) fn project(
             .unwrap_or_default();
         let (sketch, entities) =
             sketch_records(source, &owner, support).map_err(CodecError::malformed)?;
-        let constraints = constraints::project(source, &entities);
+        let constraints = constraints::project(ctx, source, &entities)?;
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(
                 entities.len() + constraints.points.len() + constraints.relations.len(),
@@ -78,7 +73,6 @@ fn reserve<T>(rows: &mut Vec<T>, count: usize) -> Result<(), CodecError> {
         .map_err(|_| CodecError::malformed("Onshape design allocation failed"))
 }
 
-/// The design sketch of `source`, owned by `owner`, and its entities.
 fn sketch_records(
     source: &SolvedSketch,
     owner: &FeatureId,

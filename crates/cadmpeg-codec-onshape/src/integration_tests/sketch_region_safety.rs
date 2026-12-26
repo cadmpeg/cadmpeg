@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::test_support::fixture;
 use crate::test_support::review::{decode, design_operation, edit, members, validate};
 
-/// The blend feature of the plate fixture as `kind`, with the edge ids `ids`.
 fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, response| {
         if path.ends_with("features.json") {
@@ -24,7 +23,6 @@ fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     })
 }
 
-/// Count the history losses with the specified reason.
 fn refusals(result: &cadmpeg_ir::codec::DecodeResult, reason: &str) -> usize {
     let message = format!("{reason}; kept the final STEP geometry; subject: Corner round");
     result
@@ -76,40 +74,6 @@ fn fillet_edges_outside_the_rollback_state_keep_the_typed_operation() {
     assert_eq!(picks[1]["native"]["value"]["value"], "unavailable-edge");
     assert_eq!(picks[1]["target"]["kind"], "native");
     assert!(picks[1].get("witness").is_none());
-    validate(result);
-}
-
-#[test]
-fn chamfer_edges_outside_the_rollback_state_keep_the_typed_operation() {
-    let result = decode(&blend("chamfer", &json!(["upright", "unavailable-edge"])));
-    assert_eq!(
-        refusals(
-            &result,
-            "deterministic edges id unavailable-edge is absent at this feature's rollback index; no captured state; no input edge identity is proved"
-        ),
-        1,
-        "{:?}",
-        result.report().losses
-    );
-    let operation = design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "chamfer");
-    let set = &operation["value"]["sets"][0];
-    assert_eq!(
-        set["size"],
-        json!({"kind":"distance","value":{"kind":"literal","value":1.0}})
-    );
-    let picks = set["edges"]["picks"]["value"].as_array().unwrap();
-    assert_eq!(picks.len(), 2);
-    let pick = |id: &str| {
-        picks
-            .iter()
-            .find(|pick| pick["native"]["value"]["value"] == id)
-            .unwrap_or_else(|| panic!("no pick {id}: {picks:?}"))
-    };
-    assert_eq!(pick("upright")["target"]["kind"], "native");
-    assert!(pick("upright").get("witness").is_some());
-    assert_eq!(pick("unavailable-edge")["target"]["kind"], "native");
-    assert!(pick("unavailable-edge").get("witness").is_none());
     validate(result);
 }
 

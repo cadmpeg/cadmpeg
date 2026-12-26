@@ -2,7 +2,22 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "configurations": [],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "id": "edrawings:model:configuration#config0",
+          "materials": [],
+          "name": "empty",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {}
+          },
+          "position": 0,
+          "scope": "edrawings:model:definition#0"
+        }
+      ],
       "containers": [],
       "evaluations": [],
       "features": [],
@@ -10,7 +25,19 @@
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "active_configuration": "edrawings:model:configuration#config0",
+          "current": [],
+          "definition": "edrawings:model:definition#0",
+          "occurrences": {},
+          "roots": [],
+          "unproduced": [
+            "edrawings:model:body#body0"
+          ]
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -22,26 +49,1099 @@
     },
     "fragment": false,
     "geometry": {
-      "bodies": [],
-      "coedges": [],
-      "curves": [],
-      "edges": [],
-      "faces": [],
-      "loops": [],
+      "bodies": [
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:body#body0",
+          "kind": "solid",
+          "name": "synthetic cube"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "edrawings:model:edge#body0:0",
+          "id": "edrawings:model:coedge#body0:0",
+          "owner_loop": "edrawings:model:loop#body0:0",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:19",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:1",
+          "id": "edrawings:model:coedge#body0:1",
+          "owner_loop": "edrawings:model:loop#body0:0",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:15",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:4",
+          "id": "edrawings:model:coedge#body0:10",
+          "owner_loop": "edrawings:model:loop#body0:2",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:4",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:9",
+          "id": "edrawings:model:coedge#body0:11",
+          "owner_loop": "edrawings:model:loop#body0:2",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:16",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:10",
+          "id": "edrawings:model:coedge#body0:12",
+          "owner_loop": "edrawings:model:loop#body0:3",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:18",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:6",
+          "id": "edrawings:model:coedge#body0:13",
+          "owner_loop": "edrawings:model:loop#body0:3",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:6",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:11",
+          "id": "edrawings:model:coedge#body0:14",
+          "owner_loop": "edrawings:model:loop#body0:3",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:21",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:1",
+          "id": "edrawings:model:coedge#body0:15",
+          "owner_loop": "edrawings:model:loop#body0:3",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:1",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:9",
+          "id": "edrawings:model:coedge#body0:16",
+          "owner_loop": "edrawings:model:loop#body0:4",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:11",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:7",
+          "id": "edrawings:model:coedge#body0:17",
+          "owner_loop": "edrawings:model:loop#body0:4",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:7",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:10",
+          "id": "edrawings:model:coedge#body0:18",
+          "owner_loop": "edrawings:model:loop#body0:4",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:12",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:0",
+          "id": "edrawings:model:coedge#body0:19",
+          "owner_loop": "edrawings:model:loop#body0:4",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:2",
+          "id": "edrawings:model:coedge#body0:2",
+          "owner_loop": "edrawings:model:loop#body0:0",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:20",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:2",
+          "id": "edrawings:model:coedge#body0:20",
+          "owner_loop": "edrawings:model:loop#body0:5",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:2",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:11",
+          "id": "edrawings:model:coedge#body0:21",
+          "owner_loop": "edrawings:model:loop#body0:5",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:14",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:5",
+          "id": "edrawings:model:coedge#body0:22",
+          "owner_loop": "edrawings:model:loop#body0:5",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:5",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:8",
+          "id": "edrawings:model:coedge#body0:23",
+          "owner_loop": "edrawings:model:loop#body0:5",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:9",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:3",
+          "id": "edrawings:model:coedge#body0:3",
+          "owner_loop": "edrawings:model:loop#body0:0",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:8",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:4",
+          "id": "edrawings:model:coedge#body0:4",
+          "owner_loop": "edrawings:model:loop#body0:1",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:10",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:5",
+          "id": "edrawings:model:coedge#body0:5",
+          "owner_loop": "edrawings:model:loop#body0:1",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:22",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:6",
+          "id": "edrawings:model:coedge#body0:6",
+          "owner_loop": "edrawings:model:loop#body0:1",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:13",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:7",
+          "id": "edrawings:model:coedge#body0:7",
+          "owner_loop": "edrawings:model:loop#body0:1",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:17",
+          "sense": "forward"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:3",
+          "id": "edrawings:model:coedge#body0:8",
+          "owner_loop": "edrawings:model:loop#body0:2",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:3",
+          "sense": "reversed"
+        },
+        {
+          "edge": "edrawings:model:edge#body0:8",
+          "id": "edrawings:model:coedge#body0:9",
+          "owner_loop": "edrawings:model:loop#body0:2",
+          "pcurves": [],
+          "radial_next": "edrawings:model:coedge#body0:23",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 9.999999776482582,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 9.999999776482582,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:10"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 9.999999776482582,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:11"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 9.999999776482582,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 0.0,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:5"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 9.999999776482582,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:6"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 9.999999776482582,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:7"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:8"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 9.999999776482582
+              }
+            }
+          },
+          "id": "edrawings:model:curve#body0:9"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:0",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:1",
+            "start": "edrawings:model:vertex#body0:0"
+          },
+          "id": "edrawings:model:edge#body0:0"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:1",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:2",
+            "start": "edrawings:model:vertex#body0:1"
+          },
+          "id": "edrawings:model:edge#body0:1"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:10",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:7",
+            "start": "edrawings:model:vertex#body0:1"
+          },
+          "id": "edrawings:model:edge#body0:10"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:11",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:2",
+            "start": "edrawings:model:vertex#body0:6"
+          },
+          "id": "edrawings:model:edge#body0:11"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:2",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:3",
+            "start": "edrawings:model:vertex#body0:2"
+          },
+          "id": "edrawings:model:edge#body0:2"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:3",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:0",
+            "start": "edrawings:model:vertex#body0:3"
+          },
+          "id": "edrawings:model:edge#body0:3"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:4",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:5",
+            "start": "edrawings:model:vertex#body0:4"
+          },
+          "id": "edrawings:model:edge#body0:4"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:5",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:6",
+            "start": "edrawings:model:vertex#body0:5"
+          },
+          "id": "edrawings:model:edge#body0:5"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:6",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:7",
+            "start": "edrawings:model:vertex#body0:6"
+          },
+          "id": "edrawings:model:edge#body0:6"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:7",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:4",
+            "start": "edrawings:model:vertex#body0:7"
+          },
+          "id": "edrawings:model:edge#body0:7"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:8",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:5",
+            "start": "edrawings:model:vertex#body0:3"
+          },
+          "id": "edrawings:model:edge#body0:8"
+        },
+        {
+          "carrier": {
+            "curve": "edrawings:model:curve#body0:9",
+            "param_range": [
+              0.0,
+              9.999999776482582
+            ]
+          },
+          "ends": {
+            "end": "edrawings:model:vertex#body0:0",
+            "start": "edrawings:model:vertex#body0:4"
+          },
+          "id": "edrawings:model:edge#body0:9"
+        }
+      ],
+      "faces": [
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:0",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:0"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:0"
+        },
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:1",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:1"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:1"
+        },
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:2",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:2"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:2"
+        },
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:3",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:3"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:3"
+        },
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:4",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:4"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:4"
+        },
+        {
+          "color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:face#body0:5",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "edrawings:model:loop#body0:5"
+          },
+          "sense": "forward",
+          "shell": "edrawings:model:shell#body0:0",
+          "surface": "edrawings:model:surface#body0:5"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:0",
+              "edrawings:model:coedge#body0:1",
+              "edrawings:model:coedge#body0:2",
+              "edrawings:model:coedge#body0:3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:0",
+          "id": "edrawings:model:loop#body0:0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:4",
+              "edrawings:model:coedge#body0:5",
+              "edrawings:model:coedge#body0:6",
+              "edrawings:model:coedge#body0:7"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:1",
+          "id": "edrawings:model:loop#body0:1"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:8",
+              "edrawings:model:coedge#body0:9",
+              "edrawings:model:coedge#body0:10",
+              "edrawings:model:coedge#body0:11"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:2",
+          "id": "edrawings:model:loop#body0:2"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:12",
+              "edrawings:model:coedge#body0:13",
+              "edrawings:model:coedge#body0:14",
+              "edrawings:model:coedge#body0:15"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:3",
+          "id": "edrawings:model:loop#body0:3"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:16",
+              "edrawings:model:coedge#body0:17",
+              "edrawings:model:coedge#body0:18",
+              "edrawings:model:coedge#body0:19"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:4",
+          "id": "edrawings:model:loop#body0:4"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "edrawings:model:coedge#body0:20",
+              "edrawings:model:coedge#body0:21",
+              "edrawings:model:coedge#body0:22",
+              "edrawings:model:coedge#body0:23"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "edrawings:model:face#body0:5",
+          "id": "edrawings:model:loop#body0:5"
+        }
+      ],
       "pcurves": [],
-      "points": [],
+      "points": [
+        {
+          "id": "edrawings:model:point#body0:0",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:1",
+          "position": {
+            "x": 0.0,
+            "y": 9.999999776482582,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:2",
+          "position": {
+            "x": 9.999999776482582,
+            "y": 9.999999776482582,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:3",
+          "position": {
+            "x": 9.999999776482582,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:4",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 9.999999776482582
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:5",
+          "position": {
+            "x": 9.999999776482582,
+            "y": 0.0,
+            "z": 9.999999776482582
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:6",
+          "position": {
+            "x": 9.999999776482582,
+            "y": 9.999999776482582,
+            "z": 9.999999776482582
+          }
+        },
+        {
+          "id": "edrawings:model:point#body0:7",
+          "position": {
+            "x": 0.0,
+            "y": 9.999999776482582,
+            "z": 9.999999776482582
+          }
+        }
+      ],
       "procedural_curves": [],
       "procedural_surfaces": [],
-      "regions": [],
-      "shells": [],
+      "regions": [
+        {
+          "body": "edrawings:model:body#body0",
+          "id": "edrawings:model:region#body0:0",
+          "shells": [
+            "edrawings:model:shell#body0:0"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "edrawings:model:shell#body0:0",
+          "members": [],
+          "region": "edrawings:model:region#body0:0"
+        }
+      ],
       "subds": [],
-      "surfaces": [],
-      "vertices": []
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 3.3333332588275275,
+                "y": 3.3333332588275275,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 3.3333332588275275,
+                "y": 3.3333332588275275,
+                "z": 9.999999776482582
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 3.3333332588275275,
+                "y": 0.0,
+                "z": 3.3333332588275275
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 3.3333332588275275,
+                "y": 9.999999776482582,
+                "z": 3.3333332588275275
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 3.3333332588275275,
+                "z": 3.3333332588275275
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 9.999999776482582,
+                "y": 3.3333332588275275,
+                "z": 3.3333332588275275
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "edrawings:model:surface#body0:5"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "edrawings:model:vertex#body0:0",
+          "point": "edrawings:model:point#body0:0"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:1",
+          "point": "edrawings:model:point#body0:1"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:2",
+          "point": "edrawings:model:point#body0:2"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:3",
+          "point": "edrawings:model:point#body0:3"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:4",
+          "point": "edrawings:model:point#body0:4"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:5",
+          "point": "edrawings:model:point#body0:5"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:6",
+          "point": "edrawings:model:point#body0:6"
+        },
+        {
+          "id": "edrawings:model:vertex#body0:7",
+          "point": "edrawings:model:point#body0:7"
+        }
+      ]
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "edrawings:model:appearance#0",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body0"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:appearance#0",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [],
@@ -57,26 +1157,402 @@
       "presentation_layers": [],
       "product_definitions": [
         {
-          "bodies": [],
+          "bodies": [
+            "edrawings:model:body#body0"
+          ],
           "bom_properties": {},
           "id": "edrawings:model:definition#0",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
+          "source_name": "synthetic cube",
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "mm"
           }
         }
       ],
       "rigid_bodies": [],
       "solver_settings": [],
-      "tessellations": []
+      "tessellations": [
+        {
+          "channels": [],
+          "feature_edges": [],
+          "id": "edrawings:model:tessellation#body0",
+          "mesh": {
+            "kind": "shaded_list",
+            "triangles": [
+              [
+                0,
+                1,
+                3
+              ],
+              [
+                3,
+                1,
+                2
+              ],
+              [
+                4,
+                5,
+                7
+              ],
+              [
+                7,
+                5,
+                6
+              ],
+              [
+                8,
+                9,
+                11
+              ],
+              [
+                11,
+                9,
+                10
+              ],
+              [
+                12,
+                13,
+                15
+              ],
+              [
+                15,
+                13,
+                14
+              ],
+              [
+                16,
+                17,
+                19
+              ],
+              [
+                19,
+                17,
+                18
+              ],
+              [
+                20,
+                21,
+                23
+              ],
+              [
+                23,
+                21,
+                22
+              ]
+            ],
+            "vertices": [
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 0.0,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 0.0
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 9.999999776482582,
+                  "z": 9.999999776482582
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.00032004662009693706,
+                  "y": 0.9987948679517693,
+                  "z": -0.04907860351893387
+                },
+                "position": {
+                  "x": 9.999999776482582,
+                  "y": 0.0,
+                  "z": 9.999999776482582
+                }
+              }
+            ]
+          },
+          "of": {
+            "body": "edrawings:model:body#body0",
+            "faces": [],
+            "kind": "body"
+          },
+          "texture_assignments": [],
+          "texture_coordinates": [],
+          "triangle_groups": []
+        }
+      ]
     },
     "native": {
       "edrawings": {
         "unknowns": [
           {
-            "id": "edrawings:source:part#fe0ef8a6c0b97e155c86ab12d6187cbf4e92573b6b75576619658dfcba7fd14f",
+            "id": "edrawings:source:part#10a874f18bab98679cb1578a32bd302863588217dedc7d579e811186fb7ac328",
             "links": []
           }
         ]
@@ -102,9 +1578,10 @@
     },
     "source": {
       "attributes": {
+        "hsf_revision": "51",
         "hsf_version": "19.10",
         "member_count": "4",
-        "model_stream_bytes": "1340"
+        "model_stream_bytes": "1546"
       },
       "identity": {
         "dialects": {
@@ -155,24 +1632,61 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.reconstructed-from-mesh",
+            "kind": "topology_gauge_substituted",
+            "namespace": "edrawings"
+          }
+        },
+        "message": "1 bodies were rebuilt from display meshes (12 triangles) as 6 planar faces with straight edges; the source stores no analytic surfaces or curves",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.cameras-dropped",
+            "kind": "object_records_untransferred",
+            "namespace": "edrawings"
+          }
+        },
+        "message": "1 cameras have no neutral IR type and were not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.text-dropped",
+            "kind": "attributes_not_transferred",
+            "namespace": "edrawings"
+          }
+        },
+        "message": "3 text objects were not transferred (2 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 1 unlinked texts)",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "record.unreadable",
             "kind": "decode_diagnostic",
             "namespace": "decode",
             "strict_floor": "error"
           }
         },
-        "message": "part archive-entry \"eModel\" stream=\"\" offset=36 length=1399 record=edrawings:source:part#fe0ef8a6c0b97e155c86ab12d6187cbf4e92573b6b75576619658dfcba7fd14f: malformed container: the model stream walk stopped: bracket record is not the 24 byte trailer at byte 1315; dropped=[]",
+        "message": "part model-stream-tail stream=\"eModel\" offset=1544 length=2 record=edrawings:source:part#10a874f18bab98679cb1578a32bd302863588217dedc7d579e811186fb7ac328: malformed container: the model stream walk stopped: bytes follow the end record (opcode 0x7a) at byte 1544; dropped=[]",
         "provenance": {
           "format": "edrawings",
-          "offset": 36,
-          "tag": "archive-entry"
+          "offset": 1544,
+          "stream": "eModel",
+          "tag": "model-stream-tail"
         },
         "severity": "error"
       }
     ],
     "notes": [],
     "transfer": {
-      "geometry_transferred": false,
+      "geometry_transferred": true,
       "kind": "design"
     },
     "transfer_ledger": {
@@ -186,16 +1700,16 @@
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "6f5de904e0733c47f374e6488daf0e902f906c99f815be79c4352ad4caedb932",
+    "decode_digest": "aed5c19b5328a51e005ec123db798a664de4d4001130cc51829c7342e42f99c4",
     "file_digests": {},
     "retained_records": {
-      "edrawings:source:part#fe0ef8a6c0b97e155c86ab12d6187cbf4e92573b6b75576619658dfcba7fd14f": {
+      "edrawings:source:part#10a874f18bab98679cb1578a32bd302863588217dedc7d579e811186fb7ac328": {
         "bytes": {
-          "data": "OzsgSFNGIFYxOS4xMCAKSQQAAABCAAAAAL8AAAAAAACAvgAAAD8AAIA/AACAPlp4AQE8BcP6WwIAAAC+vr5dfQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdkZWZhdWx0VQoAbGVuZ3RoPWAzYCgJcmVmZXJlbmNlKAdyZWZuYW1lVv8A//8AAAcAKXEoBHBhdGhW/wD//wAABwApcSkoB2NvbmZpZzBVEwBjb25maWcgbmFtZT1gZW1wdHlgPwVkaXNwMCgGc2hlZXQwKAV2aWV3MCgHM2Rtb2RlbEgEgAACBAAAAgFSABAAAAAQAAAAKAhpbmNsdWRlcygJaW5zdGFuY2UwKAlyZWZlcmVuY2UoB3JlZm5hbWVW/wD//wAABwApcSgEcGF0aFb/AP//AAAHAClxKSgEcGFydCUAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAoLS9pbmNsdWRlIGxpYnJhcnkvbW9kZWxfMV9pbmNsdWRlL3NoYXJlZC9ib2R5MH4ByGQyKAlib2R5MHN1YjBTkAIAAHFTkAIAAHFTkAIAAHFTkAIAAHFTkAIAAHFTkAIAAHEpKTwtL2luY2x1ZGUgbGlicmFyeS9tb2RlbF8xX2luY2x1ZGUvc2hhcmVkL2JvZHkwKSkpKSkpKQEoGz9JbmNsdWRlIExpYnJhcnkvcmVmZXJlbmNlc1MOCQAAAAAEAAAACtcjPAAAAAAAAAAACtcjPArXIzwAAAAACtcjPArXIzwK1yM8CtcjPAAAAAAK1yM8AQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAAFMOCAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK1yM8AAAAAArXIzwK1yM8AAAAAArXIzwAAAAAAQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAAFMOBwAAAAAEAAAAAAAAAArXIzwAAAAAAAAAAArXIzwK1yM8CtcjPArXIzwK1yM8CtcjPArXIzwAAAAAAQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAAFMOBgAAAAAEAAAAAAAAAAAAAAAAAAAACtcjPAAAAAAAAAAACtcjPAAAAAAK1yM8AAAAAAAAAAAK1yM8AQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAAFMOBQAAAAAEAAAAAAAAAAAAAAAK1yM8CtcjPAAAAAAK1yM8CtcjPArXIzwK1yM8AAAAAArXIzwK1yM8AQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAAFMOBAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAArXIzwAAAAACtcjPArXIzwAAAAACtcjPAAAAAAAAAAAAQYAAAAIBAABAwIBBwwMAAAAQEBAQEBAQEBAQEBAACkBcwMAAAB4AAAAAAAAAAAAAAAABTBDADoAXABwAHIAaQB2AGEAdABlAFwAcwBvAHUAcgBjAGUALgBzAGwAZABwAHIAdAAAKXMCAAAAeAAAAAAAAAAAAAAAAAUccwB5AG4AdABoAGUAdABpAGMAIABjAHUAYgBlAAApcwEAAAB4AAAAAAAAAAAAAAAABTBDADoAXABwAHIAaQB2AGEAdABlAFwAcwBvAHUAcgBjAGUALgBzAGwAZABwAHIAdAAAKXMAAAAAeAAAAAAAAAAAAAAAAAUqcwB5AG4AdABoAGUAdABpAGMAIABjAHUAYgBlAC4AcwBsAGQAcAByAHQAACkBAVsJAAAAvjMAAAAAAAAAAAAAAAAAAABdegCWp/RgAA==",
+          "data": "egA=",
           "kind": "inline"
         },
-        "offset": 36,
-        "stream": "",
+        "offset": 1544,
+        "stream": "eModel",
         "untyped": [
           "model"
         ]

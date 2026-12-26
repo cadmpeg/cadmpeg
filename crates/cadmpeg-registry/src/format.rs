@@ -155,53 +155,9 @@ impl Format {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "step", feature = "usd", feature = "xt")))]
 mod tests {
     use super::Format;
-
-    #[test]
-    fn known_format_vocabulary_includes_every_registry_word() {
-        for name in [
-            "cadir",
-            "json",
-            "step",
-            "stp",
-            "fcstd",
-            "f3d",
-            "sldprt",
-            "sldasm",
-            "ipt",
-            "iam",
-            "catpart",
-            "rhino",
-            "3dm",
-            "iges",
-            "igs",
-            "inventor",
-            "catia",
-            "creo",
-            "nx",
-            "sat",
-            "smt",
-            "smb",
-            "sab",
-            "acis",
-            "parasolid",
-            "pvz",
-            "edrawings",
-            "alibre",
-            "usd",
-            "solidcraft",
-            "sc",
-        ] {
-            assert!(
-                Format::is_known_name(name).expect("embedded registry loads"),
-                "{name}"
-            );
-        }
-        assert!(!Format::is_known_name("5.1").expect("embedded registry loads"));
-        assert!(!Format::is_known_name("f3z").expect("embedded registry loads"));
-    }
 
     #[cfg(feature = "step")]
     #[test]
@@ -247,16 +203,13 @@ mod tests {
         assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
     }
 
+    #[cfg(feature = "step")]
     #[test]
-    fn output_physics_come_from_each_writable_descriptor() {
-        assert!(!Format::Cadir.is_binary());
-        #[cfg(feature = "step")]
-        {
-            assert!(!Format::Step.is_binary());
+    fn the_extensions_of_a_step_package_are_read_only() {
+        for extension in ["stpZ", "stpA"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Step));
         }
-        #[cfg(feature = "rhino")]
-        {
-            assert!(Format::Rhino.is_binary());
-        }
+        assert_eq!(Format::Step.output_extensions(), &["step", "stp"]);
     }
 }

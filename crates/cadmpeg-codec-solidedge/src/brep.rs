@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::edge_range::{closure, forward_range, vertex_parameters};
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
+use cadmpeg_ir::eval::edge_range::{
+    closure, directed_range, model_curve_period, vertex_parameters,
+};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -29,6 +32,7 @@ use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
+use cadmpeg_parasolid::xt::project::ends_along_curve;
 
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
@@ -42,7 +46,6 @@ use surface_carriers::{
 
 const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
-/// The loss text of a tolerant edge whose carrier does not sample.
 const UNSAMPLED: &str =
     "a tolerant edge's parameter-space curve does not sample to a model-space carrier";
 
@@ -81,8 +84,6 @@ fn resolved_surface(nodes: &Nodes<'_>, stream: u32, mut index: u32) -> SurfaceId
     surface_id(stream, index)
 }
 
-/// Identities already pushed to the model, so a repeated carrier or point is
-/// recognised without scanning the arena.
 #[derive(Default)]
 struct Emitted {
     curves: BTreeMap<CurveId, usize>,
@@ -116,8 +117,6 @@ impl Emitted {
     }
 }
 
-/// Where the nodes of a partition lie: the partition's stream, and the
-/// offset in it of the first byte of the node sequence.
 pub(crate) struct Origin {
     stream: StreamName,
     offset: u64,
@@ -128,7 +127,6 @@ impl Origin {
         Self { stream, offset }
     }
 
-    /// `record` at the span of `node` in the partition's stream.
     fn span(&self, record: GivenUpRecord, node: Option<Node<'_>>) -> GivenUpRecord {
         let Some(range) = node.map(|node| node.range()) else {
             return record;
@@ -145,8 +143,6 @@ impl Origin {
             .spanning(u64_from_index(range.len()))
     }
 
-    /// The give-up of `record`, read from `node` and dropped for `cause`
-    /// with the text `why`.
     fn given_up(
         &self,
         record: impl Into<Identity>,
@@ -165,16 +161,11 @@ fn malformed(message: &str) -> CodecError {
 fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
     node.pointer(field).filter(|index| *index > 1)
 }
-/// The key of the attribute definition that holds the role string of a body.
 const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
-/// The role number of a design body.
 const ROLE_DESIGN: u32 = 86;
-/// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
-/// The role number of a copy of an occurrence body.
 const ROLE_OCCURRENCE_COPY: u32 = 94;
 
-/// The number of a role string, `SE <build> Type<number>`.
 fn role_number(text: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(text).ok()?;
     let (head, number) = text.rsplit_once("Type")?;
@@ -185,7 +176,6 @@ fn role_number(text: &[u8]) -> Option<u32> {
     number.parse().ok()
 }
 
-/// Role fields grouped by owner, preserving stored order.
 fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
     let mut roles = BTreeMap::<u32, Vec<Node<'a>>>::new();
     for attribute in nodes
@@ -218,20 +208,13 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
     roles
 }
 
-/// The stored bodies that the feature projections read.
 #[derive(Default)]
 pub(crate) struct StoredBodies {
-    /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// The primary partitions store one body, in one region, and it is not a
-    /// construction body.
     pub(crate) sole: bool,
-    /// The number of stored bodies without the construction role.
     pub(crate) design: usize,
 }
 
-/// The role number of a body, and whether the kind of its older
-/// `PartsLiteData` entry states it because no role string does.
 fn stated_role(
     roles: &BTreeMap<u32, Vec<Node<'_>>>,
     body: u32,
@@ -247,25 +230,16 @@ fn stated_role(
     Some((number, true))
 }
 
-/// What a projected partition states besides its IR and body resolutions.
 pub(crate) struct Projected {
     pub(crate) ir: CadIr,
     pub(crate) resolutions: BTreeMap<BodyId, Option<f64>>,
-    /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// Persistent Parasolid `FACE.node_id` values mapped to their IR
-    /// [`FaceId`], grouped by the body that owns each face.
     pub(crate) face_node_ids: BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
-    /// Bodies of the partition that carry the design role.
     pub(crate) design_bodies: Vec<BodyId>,
-    /// The numbers of bodies without and with the construction role.
     pub(crate) design: usize,
     pub(crate) construction: usize,
 }
 
-/// Charges `body.construction` for each of the admitted `bodies` of a
-/// construction partition that does not state the construction role.
-/// [`project`] charges the bodies that state it.
 pub(crate) fn construction_partition_losses(
     nodes: &Nodes<'_>,
     stream: u32,
@@ -288,13 +262,22 @@ pub(crate) fn construction_partition_losses(
     }
 }
 
-/// The role number that an attribute of the role definition on `body` states.
 fn body_role(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
     roles
         .get(&body)?
         .iter()
         .filter(|values| values.kind() == kind::CHAR_VALUES)
         .find_map(|values| role_number(&values.chars("values")?))
+}
+
+/// The identifier of each body of a partition that states one.
+pub(crate) fn body_identifiers(nodes: &Nodes<'_>) -> Vec<u32> {
+    let roles = role_values(nodes);
+    nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .filter_map(|node| body_identifier(&roles, node.index()))
+        .collect()
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
@@ -337,8 +320,6 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     value
 }
 
-/// The stated tolerance, widened to the departure of the edge's carrier from
-/// its faces when that departure exceeds the document tolerance.
 fn widened(
     stated: Option<PositiveLength>,
     departure: Option<f64>,
@@ -351,7 +332,6 @@ fn widened(
     PositiveLength::new(wide).or(stated)
 }
 
-/// A vertex's position in millimetres.
 fn vertex_position(nodes: &Nodes<'_>, vertex: u32) -> Option<Point3> {
     vertex_point(nodes, vertex).map(FinitePoint3::get)
 }
@@ -366,12 +346,9 @@ fn vertex_point(nodes: &Nodes<'_>, vertex: u32) -> Option<FinitePoint3> {
     ))
 }
 
-/// The link at which an ownership chain stops.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChainDefect {
-    /// The link repeats a node of the chain.
     Cyclic,
-    /// The link names a node that the partition does not hold.
     Unresolved,
 }
 
@@ -384,8 +361,6 @@ impl ChainDefect {
     }
 }
 
-/// The nodes of an ownership chain, ending at the first link that does not
-/// resolve or that repeats a node. The second value names that defect.
 fn chain(nodes: &Nodes<'_>, start: Option<u32>, link: &str) -> (Vec<u32>, Option<ChainDefect>) {
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
@@ -412,9 +387,6 @@ fn chain_losses(defect: Option<ChainDefect>, owner: &str, losses: &mut Vec<LossN
     }
 }
 
-/// The notes of loop `loop_index`'s coedges, which the decode drops with
-/// the loop. The fins are those of the loop's ring that name an edge, up to
-/// the first link that does not resolve or that repeats a fin.
 fn drop_fins(nodes: &Nodes<'_>, stream: u32, loop_index: u32, losses: &mut Vec<LossNote>) {
     let mut seen = BTreeSet::new();
     let mut current = nodes
@@ -434,8 +406,6 @@ fn drop_fins(nodes: &Nodes<'_>, stream: u32, loop_index: u32, losses: &mut Vec<L
     }
 }
 
-/// The notes of the loops `loops` of face `face`, which the decode drops
-/// with the face, and of their coedges.
 fn drop_loops(
     nodes: &Nodes<'_>,
     stream: u32,
@@ -449,26 +419,15 @@ fn drop_loops(
     }
 }
 
-/// What an edge states: its endpoint vertices in fin order and its carrier
-/// node. An edge whose endpoints or carrier cannot be placed has no
-/// admissible form, and the loops that use it are not transferred.
 struct EdgeRead {
-    /// Start and end vertex nodes before the carrier's sense applies; `None`
-    /// is a vertexless ring edge.
     endpoints: Option<[u32; 2]>,
-    /// The edge's fin used to read its endpoints and carrier.
     fin: u32,
-    /// The carrier node, when the edge names one that resolves.
     curve: Option<u32>,
-    /// The edge names a carrier node that does not resolve.
     curve_unresolved: bool,
 }
 
 type EdgeReads = BTreeMap<u32, Result<EdgeRead, Unread>>;
 
-/// Why a loop or an edge does not read: the cause of its give-up, the text
-/// that states it, and whether a reference to a node that the partition
-/// does not hold stops the read.
 #[derive(Clone, Copy)]
 struct Unread {
     cause: Cause,
@@ -477,8 +436,6 @@ struct Unread {
 }
 
 impl Unread {
-    /// The cause of the give-up in a partition whose node framing stopped
-    /// early (`stopped`): a node that does not resolve can lie past the stop.
     const fn cause(self, stopped: bool) -> Cause {
         if stopped && self.unresolved {
             Cause::Undecoded
@@ -488,7 +445,6 @@ impl Unread {
     }
 }
 
-/// A loop or an edge whose nodes break the Parasolid topology rules.
 const fn broken(reason: &'static str) -> Unread {
     Unread {
         cause: Cause::Unreadable,
@@ -497,8 +453,6 @@ const fn broken(reason: &'static str) -> Unread {
     }
 }
 
-/// A loop or an edge with a reference to a node that the partition does not
-/// hold.
 const fn unresolved(reason: &'static str) -> Unread {
     Unread {
         cause: Cause::Unreadable,
@@ -507,9 +461,6 @@ const fn unresolved(reason: &'static str) -> Unread {
     }
 }
 
-/// Why the vertex `vertex` has no position: its vertex node or the point
-/// node it names does not resolve, or its vertex names no point or a point
-/// that is not finite.
 fn position_defect(nodes: &Nodes<'_>, vertex: u32, reason: &'static str) -> Unread {
     match nodes.get(&vertex).map(|vertex| ptr(*vertex, "point")) {
         None => unresolved(reason),
@@ -518,9 +469,6 @@ fn position_defect(nodes: &Nodes<'_>, vertex: u32, reason: &'static str) -> Unre
     }
 }
 
-/// The fin of an edge that lies in a loop ring, with its predecessor. The
-/// edge names one fin of its radial ring; a fin that belongs to no loop has
-/// no predecessor, so the search continues around the ring through `other`.
 fn loop_fin<'a>(nodes: &Nodes<'a>, start: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
     let mut seen = BTreeSet::new();
     let mut fin = start;
@@ -569,11 +517,7 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
                     ));
                 }
             }
-            Some(if sense == Sense::Forward {
-                [start, end]
-            } else {
-                [end, start]
-            })
+            Some(ends_along_curve(sense, None, end, start))
         }
         (None, None) => None,
         _ => return Err(broken("edge states one endpoint vertex")),
@@ -600,7 +544,6 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
     })
 }
 
-/// A fin of a loop's ring.
 struct RingFin {
     fin: u32,
     edge: u32,
@@ -612,7 +555,6 @@ enum LoopShape {
     Ring(Vec<RingFin>),
 }
 
-/// Reads the boundary of a loop from its fin ring.
 fn read_loop(
     nodes: &Nodes<'_>,
     edges: &mut EdgeReads,
@@ -664,18 +606,14 @@ fn read_loop(
     }
 }
 
-/// A face whose every loop read.
 struct FaceRead {
     index: u32,
     shell: u32,
-    /// The surface node, or the face's own node index for the unknown surface
-    /// that stands for a missing reference.
     surface: u32,
     sense: Sense,
     loops: Vec<(u32, LoopShape)>,
 }
 
-/// Build the unique node-index map for one parsed Parasolid partition.
 pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'a>, CodecError> {
     let mut nodes = BTreeMap::new();
     for node in records.nodes() {
@@ -686,7 +624,6 @@ pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'
     Ok(nodes)
 }
 
-/// Indexed Parasolid partition nodes and framing termination flag.
 #[derive(Clone, Copy)]
 pub(crate) struct Partition<'a> {
     pub(crate) nodes: &'a Nodes<'a>,
@@ -753,17 +690,11 @@ pub(crate) fn project(
                 BodyKind::General
             }
         };
-        // A primary partition holds the body in its own coordinates and
-        // states no instance for it. An instance reference has no read
-        // transform, so the body keeps those coordinates and the placement is
-        // charged.
         if ptr(body, "ref_instance").is_some() {
             losses.push(SolidEdgeLossCode::BodyPlacementUnread.note(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
             ));
         }
-        // CADIR states no construction role for a body. The role stays in the
-        // loss so that a consumer does not read the body as design geometry.
         let stated = stated_role(&roles, body.index(), displays);
         if stated.is_some_and(|(_, older)| older) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
@@ -776,9 +707,6 @@ pub(crate) fn project(
             matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
                 || (embedded && *number == ROLE_OCCURRENCE_COPY)
         };
-        // A role-less body in a multi-body partition counts as construction so
-        // it cannot be mistaken for design geometry; when it is the only body
-        // in the partition, it counts as design for sole-body checks.
         if let Some(number) = role.filter(|number| !stated_use(number)) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
                 if number == ROLE_OCCURRENCE_COPY {
@@ -821,10 +749,10 @@ pub(crate) fn project(
         let name = entry
             .and_then(|entry| entry.name.clone())
             .filter(|name| !name.is_empty());
-        if name.is_some() {
+        if name.is_some() && !entry.is_some_and(|entry| entry.owner_states_name) {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
-                "the body name of node {} is read from its PartsLiteData body entry rather than \
-                 an owner object record",
+                "the body name of node {} is read from its PartsLiteData body entry, and no \
+                 owner object record states the same name",
                 body.index()
             )));
         }
@@ -856,9 +784,6 @@ pub(crate) fn project(
             });
             candidates.push((region, shells, owns_faces, truncated));
         }
-        // A void region that owns no face has its boundary in the shell of a
-        // neighbouring region and transfers no region of its own when the body
-        // also has a solid region or a region that owns a face.
         let has_material = candidates
             .iter()
             .any(|(region, _, owns_faces, _)| *owns_faces || region.char("type") == Some(b'S'));
@@ -881,8 +806,6 @@ pub(crate) fn project(
                     .collect(),
             );
             if truncated {
-                // The chain stops at its defect: the shells after it are not
-                // stated.
                 record.unstated = Some(if record.stated_shells().next().is_some() {
                     RegionUnstated::Voids
                 } else {
@@ -921,11 +844,8 @@ pub(crate) fn project(
     let mut face_shells = BTreeMap::new();
     let mut face_shell_collision = false;
     let mut shell_face_node_ids: BTreeMap<u32, Vec<(u32, FaceId)>> = BTreeMap::new();
-    // Shells that do not state every member.
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
-    // The shells of each region that hold faces.
     let mut region_face_shells: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    // The wire edges and the free vertices of each shell, in shell order.
     let mut shell_members = Vec::new();
     for (shell_index, region) in selected_shells {
         let Some(shell) = nodes.get(&shell_index).copied() else {
@@ -941,9 +861,6 @@ pub(crate) fn project(
         if defect.is_some() {
             partial_shells.insert(shell_id(stream, shell_index));
         }
-        // A shell-owned free vertex lies in the enclosing body's vertex list,
-        // so `next` can continue into other shells and into the body's edge
-        // vertices.
         if free_vertices
             .first()
             .and_then(|head| nodes.get(head))
@@ -1004,8 +921,6 @@ pub(crate) fn project(
     }
     let mut edges = BTreeSet::new();
     let mut fit_tolerances: BTreeMap<CurveId, f64> = BTreeMap::new();
-    // Largest departure of a carrier from the faces it bounds, where it
-    // exceeds the document tolerance.
     let mut departures: BTreeMap<CurveId, f64> = BTreeMap::new();
     ir.tolerances = precision::part_tolerances(
         stored_resolutions
@@ -1015,10 +930,7 @@ pub(crate) fn project(
     let document_linear = ir.tolerances.linear.get();
     let mut vertices = BTreeSet::new();
     let mut surfaces = BTreeSet::new();
-    // Faces with no surface reference stand on an unknown surface that takes
-    // the face's own node index.
     let mut surfaceless = Vec::new();
-    // Surfaces that an intersection carrier names as a support.
     let mut supports = BTreeSet::new();
     let mut emitted = Emitted::default();
     let mut edge_reads = EdgeReads::new();
@@ -1430,8 +1342,6 @@ pub(crate) fn project(
                                 document_linear,
                             )? {
                                 if moved {
-                                    // The curve holds the vertex positions, so the
-                                    // trim admits only the carrier's departure.
                                     fit_tolerances.insert(owner.clone(), departure);
                                 }
                                 if departure > document_linear {
@@ -1565,7 +1475,6 @@ pub(crate) fn project(
             )?,
         };
         if ends.is_none() && carrier.curve().is_none() {
-            // A vertexless edge bounds no extent without a carrier.
             losses.push(
                 origin
                     .span(
@@ -1596,7 +1505,6 @@ pub(crate) fn project(
         });
     }
     let mut fins = BTreeMap::new();
-    // Faces dropped after their surface was stated, with that surface.
     let mut dropped_faces = Vec::new();
     let mut carriers: Option<BTreeMap<_, _>> = None;
     for face in face_reads {
@@ -1608,8 +1516,6 @@ pub(crate) fn project(
             .map(|(loop_index, _)| *loop_index)
             .collect::<Vec<_>>();
         let admitted_loops = ir.geometry.loops.len();
-        // The first loop the face cannot keep, and the dropped edge its ring
-        // uses, if that is why.
         let mut unusable = None;
         for (loop_index, shape) in face.loops {
             let boundary = match shape {
@@ -1663,7 +1569,6 @@ pub(crate) fn project(
                     .filter(|loop_index| *loop_index != bad_loop),
                 losses,
             );
-            // The loops already admitted for this face leave with it.
             ir.geometry.loops.truncate(admitted_loops);
             dropped_faces.push((face_id, face.surface));
             continue;
@@ -1674,8 +1579,6 @@ pub(crate) fn project(
                 .map(|(fin, loop_index, edge)| (fin, (loop_index, edge))),
         );
         let mut face_sense = face.sense;
-        // The surface index is the face's own index when the face states no
-        // surface, and the face then has no carrier sense to compose.
         let carrier = nodes
             .get(&face.surface)
             .copied()
@@ -1815,7 +1718,6 @@ pub(crate) fn project(
         if curve.is_some_and(|curve| geometry::runs_against_carrier(nodes, curve)) {
             use_sense = use_sense.reversed();
         }
-        // The next fin around the edge that a transferred loop uses.
         let mut radial = *fin;
         let mut seen = BTreeSet::new();
         let mut walker = ptr(node, "other");
@@ -1849,7 +1751,7 @@ pub(crate) fn project(
         ctx,
         &mut ir,
         losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
                 (u64::from(stream) << 32) | ordinal,
@@ -1869,13 +1771,6 @@ pub(crate) fn project(
     })
 }
 
-/// A `SWEPT_SURF` as the linear sweep of its section curve along its unit
-/// direction, at unit parameter speed. The section curve joins the model when
-/// no edge has introduced it yet. A finite non-null `scale` uses that same
-/// linear sweep reading and charges `surface.swept-scale-assumed`. A
-/// non-finite or unreadable `scale`, a missing, unresolved, or unsupported
-/// section curve, or an unreadable, non-unit, or degenerate sweep vector keeps
-/// an unknown carrier with a specific loss.
 fn swept_surface(
     source: CarrierSource<'_, '_>,
     ir: &mut CadIr,
@@ -2067,18 +1962,12 @@ fn swept_surface(
     Ok(())
 }
 
-/// The carrier sampled for an edge that states its curve in the parameter
-/// space of its support surface.
 struct EdgeSample {
     owner: CurveId,
     sampled: crate::sp_curve::Sampled,
-    /// Whether the edge takes its spine parameter on a blend from its vertices.
     blend_parameter_assumed: bool,
 }
 
-/// The sampled carriers of `edges`, by edge. The first edge that names a curve
-/// states its carrier. Each curve that a surface names is in `ir`, so the
-/// carriers that edges add do not change the value of a support.
 fn sample_edges(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -2192,9 +2081,6 @@ fn sample_edges(
     Ok(samples)
 }
 
-/// The vertex that bounds a vertexless ring edge. Parasolid states a closed
-/// edge on a closed carrier without a vertex; the neutral topology bounds it
-/// at the start of the carrier, one vertex serving as both ends.
 fn ring_vertex(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2234,56 +2120,6 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// The parameter of the point of an open polyline nearest to `target`, over all
-/// of its spans. Absent unless exactly one run of adjacent spans passes within
-/// `allowance` of the target.
-fn polyline_endpoint_parameter(
-    geometry: &CurveGeometry,
-    target: Point3,
-    allowance: f64,
-) -> Option<f64> {
-    let SolvedCurveGeometry::Nurbs(curve) = geometry.solved()? else {
-        return None;
-    };
-    let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = curve.pole_rows() else {
-        return None;
-    };
-    if curve.degree() != 1 || curve.periodic() || points.first() == points.last() {
-        return None;
-    }
-    let knots = curve.knots().as_slice();
-    let mut nearest: Option<(f64, f64)> = None;
-    let mut runs = 0_usize;
-    let mut previous_within = false;
-    for (i, pair) in points.windows(2).enumerate() {
-        let (start, end) = (knots[i + 1], knots[i + 2]);
-        if end <= start {
-            continue;
-        }
-        let origin = pair[0].get();
-        let chord = pair[1].get().vector_from(origin);
-        let squared = chord.dot(chord);
-        let fraction = if squared > 0.0 {
-            (target.vector_from(origin).dot(chord) / squared).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let distance = origin.translated(chord, fraction).distance(target);
-        let within = distance <= allowance;
-        if within && !previous_within {
-            runs += 1;
-        }
-        previous_within = within;
-        if distance.is_finite() && nearest.is_none_or(|(_, best)| distance < best) {
-            nearest = Some((start + (end - start) * fraction, distance));
-        }
-    }
-    (runs == 1)
-        .then_some(nearest?)
-        .map(|(parameter, _)| parameter)
-}
-
-/// Charges the losses of an intersection carrier read from its supports alone.
 fn charge_intersection_assumptions(
     nodes: &Nodes<'_>,
     source: Node<'_>,
@@ -2309,9 +2145,6 @@ fn charge_intersection_assumptions(
     }
 }
 
-/// Whether a curve sampled through a construction support joins the vertices of
-/// its edge, in either direction. A curve sampled through a solved support is
-/// left to [`trim_edges`].
 fn sampled_reaches_vertices(
     nodes: &Nodes<'_>,
     edge: Node<'_>,
@@ -2349,11 +2182,6 @@ fn sampled_reaches_vertices(
         || (last.distance(start) <= allowances[0] && first.distance(end) <= allowances[1])
 }
 
-/// Places each edge's endpoints on its carrier. The endpoint residual is
-/// admitted up to the largest of the document tolerance, the tolerance the
-/// edge states, the tolerance the vertex states, and the fit tolerance of a
-/// carrier fitted through a native chart, because the chart polyline departs
-/// from the exact intersection by that amount.
 fn trim_edges(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2399,15 +2227,22 @@ fn trim_edges(
                     .max(fit)
                     .max(document_linear)
             });
-            let geometry = index
+            let projected = index
                 .curves(curve.as_str(), StandardIndex)
-                .map(|c| &c.geometry);
-            let projected = geometry.and_then(|geometry| {
-                Some([
-                    polyline_endpoint_parameter(geometry, positions[0], start_admitted)?,
-                    polyline_endpoint_parameter(geometry, positions[1], end_admitted)?,
-                ])
-            });
+                .and_then(|curve| match curve.geometry.solved()? {
+                    SolvedCurveGeometry::Nurbs(nurbs) => DegreeOneSpline::of(nurbs),
+                    _ => None,
+                })
+                .filter(|polyline| !polyline.is_closed())
+                .and_then(|polyline| {
+                    let place = |position, admitted| {
+                        Some(polyline.only_foot(position, |_| admitted)?.parameter)
+                    };
+                    Some([
+                        place(positions[0], start_admitted)?,
+                        place(positions[1], end_admitted)?,
+                    ])
+                });
             if projected.is_some() {
                 projected
             } else {
@@ -2421,32 +2256,24 @@ fn trim_edges(
         } else {
             None
         };
-        let range = range.map(|parameters| {
-            let [start, end] = index
-                .curves(curve.as_str(), StandardIndex)
-                .and_then(|value| value.geometry.solved()?.period())
-                .and_then(|period| forward_range(parameters, period, 0.0))
-                .unwrap_or(parameters);
-            if end < start {
-                reversed.insert(edge.id.clone());
-            }
-            [start.min(end), start.max(end)]
-        });
-        let range = match range {
-            None => {
-                losses.push(
-                    SolidEdgeLossCode::EdgeTrimUnresolved
-                        .note("edge endpoints could not be inverted on the carrier"),
-                );
-                None
-            }
-            Some([start, end]) if start >= end => {
-                losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
+        let range = if let Some(parameters) = range {
+            let directed = directed_range(parameters, model_curve_period(&index, curve));
+            match directed {
+                Some((_, Sense::Reversed)) => {
+                    reversed.insert(edge.id.clone());
+                }
+                Some((_, Sense::Forward)) => {}
+                None => losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give an empty parameter range on the carrier; the edge keeps the whole carrier",
-                ));
-                None
+                )),
             }
-            Some(range) => Some(range),
+            directed.map(|(range, _)| range)
+        } else {
+            losses.push(
+                SolidEdgeLossCode::EdgeTrimUnresolved
+                    .note("edge endpoints could not be inverted on the carrier"),
+            );
+            None
         };
         carriers.push(
             EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
@@ -2476,8 +2303,7 @@ fn trim_edges(
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_id, edge_id, point_id, role_number, swept_surface, trim_edges, vertex_id,
-        CarrierSource, Emitted,
+        curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
     use crate::geometry::Nodes;
     use crate::loss::SolidEdgeLossCode;
@@ -2516,8 +2342,6 @@ mod tests {
         ))
     }
 
-    /// One edge over `geometry` from the first of `vertices` to the last,
-    /// each a position with its own tolerance.
     fn one_edge_document(
         vertices: &[(Point3, Option<f64>)],
         geometry: CurveGeometry,
@@ -2552,7 +2376,6 @@ mod tests {
         ir
     }
 
-    /// `ir` after `trim_edges`, with the losses it charged.
     #[track_caller]
     fn trimmed(mut ir: CadIr) -> (CadIr, Vec<LossNote>) {
         let arena = DecodeArena::new();
@@ -2590,60 +2413,6 @@ mod tests {
         let range = ir.geometry.edges[0].param_range().expect("range").get();
         assert!((range[0] - 0.001).abs() < 1e-12);
         assert!((range[1] - 2.8).abs() < 1e-12);
-    }
-
-    #[test]
-    fn polyline_endpoint_search_covers_the_whole_knot_range() {
-        let curve = synthetic_polyline(&[
-            [0.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [10.0, 10.0, 0.0],
-            [10.0, 0.0, 0.0],
-        ]);
-        let parameter =
-            super::polyline_endpoint_parameter(&curve, Point3::new(10.0, 2.0, 0.0), 1e-6)
-                .expect("parameter");
-        assert!((parameter - 2.8).abs() < 1e-12);
-    }
-
-    #[test]
-    fn polyline_endpoint_past_the_domain_clamps_within_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(1.01, 0.0, 0.0), 0.02),
-            Some(1.0)
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_uses_the_stated_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 0.02),
-            Some(0.5)
-        );
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 1e-6),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_does_not_repair_a_wrong_carrier() {
-        let curve = synthetic_polyline(&[[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.0, 0.0), 0.02),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_truly_off_curve_has_no_parameter() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.03, 0.0), 0.02),
-            None
-        );
     }
 
     #[test]
@@ -2711,7 +2480,6 @@ mod tests {
 
     #[test]
     fn an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance() {
-        // The end vertex lies 0.01 mm off the line, 2 mm along it.
         for (edge_tolerance, vertex_tolerance, placed) in [
             (None, None, false),
             (Some(0.02), None, true),
@@ -2735,20 +2503,6 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
-    }
-
-    #[test]
-    fn role_string_states_its_trailing_number() {
-        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
-        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
-        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
-        assert_eq!(role_number(b"SE Type96"), None);
-        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
-        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
 
     #[test]

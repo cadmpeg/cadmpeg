@@ -1,7 +1,7 @@
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::ids::{self, native_stream};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 
 pub(in crate::design) enum AxisBinding<'a> {
     OutsideAxis,

@@ -2,6 +2,8 @@
 //! Parallel, coaxial, and meridian intersection candidate families.
 
 use crate::vecmath::{add, normalize, scale, sub};
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::section::CylinderSection;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{planar::line_circle_intersections, Point2, Point3, Vector3};
 
@@ -17,7 +19,7 @@ const EPS_POSITIVE_RADIUS: f64 = 1.0e-12;
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
-const EPS_PLANE_CYLINDER_SECANT_SQUARED: f64 = 1e-18;
+const EPS_PLANE_CYLINDER_SECANT: f64 = 1.0e-9;
 const EPS_HEIGHT_RESIDUAL: f64 = 1.0e-12;
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_SLOPE_NONZERO: f64 = 1.0e-12;
@@ -25,8 +27,6 @@ const EPS_METRIC_AGREEMENT: f64 = 1.0e-10;
 const EPS_DETERMINANT: f64 = 1.0e-12;
 const EPS_PARAMETER_DEDUP: f64 = 1.0e-9;
 
-/// Bounded candidate roots held without a heap allocation. Every producer in
-/// this module examines at most four algebraic roots.
 #[derive(Clone, Debug, Default)]
 pub(in super::super) enum FixedCandidates<T> {
     #[default]
@@ -103,7 +103,6 @@ impl<T> IntoIterator for FixedCandidates<T> {
     }
 }
 
-/// Split `point - origin` into its length along the unit `axis` and the rest.
 fn axial_split(origin: [f64; 3], point: [f64; 3], axis: [f64; 3]) -> (f64, [f64; 3]) {
     let relative = sub(point, origin);
     let axial = dot(relative, axis);
@@ -114,7 +113,17 @@ fn axial_point(origin: [f64; 3], axis: [f64; 3], offset: f64) -> [f64; 3] {
     add(origin, scale(axis, offset))
 }
 
-fn circle_candidate(
+pub(super) fn line_candidate(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    tag: &'static str,
+) -> Option<(CurveGeometry, &'static str)> {
+    LineCurve::try_new(Point3::from(origin), Vector3::from(direction))
+        .ok()
+        .map(|line| (CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), tag))
+}
+
+pub(super) fn circle_candidate(
     center: [f64; 3],
     axis: [f64; 3],
     reference: [f64; 3],
@@ -144,49 +153,20 @@ pub(in super::super) fn parallel_plane_cylinder_generator_candidates(
     else {
         return FixedCandidates::default();
     };
-    let Some(normal) = normalize(plane.normal) else {
+    let Some((CylinderSection::Rulings { middle, across }, axis)) = cylinder.section(plane) else {
         return FixedCandidates::default();
     };
-    let Some(axis) = normalize(cylinder.axis) else {
-        return FixedCandidates::default();
-    };
-    if dot(normal, axis).abs() > EPS_AXIS_ORTHO || cylinder.radius <= 0.0 {
+    if across.norm() <= EPS_PLANE_CYLINDER_SECANT * cylinder.radius {
         return FixedCandidates::default();
     }
-    let signed_distance = dot(
-        normal,
-        std::array::from_fn(|index| cylinder.origin[index] - plane.origin[index]),
-    );
-    let scale = cylinder.radius.max(signed_distance.abs());
-    let radius = cylinder.radius / scale;
-    let distance = signed_distance / scale;
-    let offset_squared = (radius - distance.abs()) * (radius + distance.abs());
-    if offset_squared <= EPS_PLANE_CYLINDER_SECANT_SQUARED {
-        return FixedCandidates::default();
-    }
-    let closest: [f64; 3] =
-        std::array::from_fn(|index| cylinder.origin[index] - signed_distance * normal[index]);
-    let Some(transverse) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(normal)),
-    )) else {
-        return FixedCandidates::default();
-    };
-    let offset = offset_squared.sqrt() * scale;
     [-1.0, 1.0]
         .into_iter()
-        .filter_map(|sense| {
-            let origin: [f64; 3] =
-                std::array::from_fn(|index| closest[index] + sense * offset * transverse[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(axis),
-                    )
-                    .ok()?,
-                )),
+        .filter_map(|side| {
+            line_candidate(
+                middle.translated(across, side).into(),
+                (*axis.as_raw()).into(),
                 "plane_cylinder_secant_generator",
-            ))
+            )
         })
         .collect()
 }
@@ -244,16 +224,7 @@ pub(in super::super) fn parallel_cylinder_generator_candidates(
         .filter_map(|offset| {
             let origin: [f64; 3] =
                 std::array::from_fn(|index| base[index] + offset * perpendicular[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(first_axis),
-                    )
-                    .ok()?,
-                )),
-                "parallel_cylinder_secant_generator",
-            ))
+            line_candidate(origin, first_axis, "parallel_cylinder_secant_generator")
         })
         .collect()
 }
@@ -516,8 +487,6 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
     let plane_offset = std::array::from_fn(|index| apex[index] - plane.origin[index]);
     let plane_distance = dot(normal, plane_offset);
     let scale = cone.radius().max((cone.radius() / slope).abs());
-    // An apex-based cone has no reference radius. Retain only the arithmetic
-    // error bound of the plane dot product when its geometric scale is zero.
     let roundoff = normal
         .into_iter()
         .zip(plane_offset)

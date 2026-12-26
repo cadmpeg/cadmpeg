@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{attribute_text_checked, insert_attribute_text, NonBlankString};
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::StepLossCode;
 use crate::parse::{Exchange, HeaderRecord, RawRecord, Value};
 
 use super::RecordExt;
 
-/// One header attribute: its record, its parameter position, and its key.
 struct Field {
     record: &'static str,
     position: usize,
@@ -69,52 +70,30 @@ const FIELDS: [Field; 10] = [
     },
 ];
 
-/// Insert the first `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` strings.
-///
-/// A string parameter goes under the field key. A list member goes under the
-/// field key, a dot, and its zero-based list position. Control characters
-/// removed from a decoded string are reported with
-/// [`StepLossCode::HeaderControlsOmitted`].
 pub(super) fn add_source_attributes(
     exchange: &Exchange,
     attributes: &mut BTreeMap<NonBlankString, String>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) -> Vec<LossNote> {
     let mut losses = Vec::new();
+    let mut add = |key: String, bytes: &[u8]| {
+        let (Ok(text), Some(key)) = (exchange.decode_string(bytes), NonBlankString::new(key))
+        else {
+            return;
+        };
+        if insert_attribute_text(attributes, key.clone(), &text) {
+            losses.push(controls_omitted("header", &key));
+        }
+    };
     for field in &FIELDS {
         let Some(record) = first_record(exchange.header(), field.record) else {
             continue;
         };
         match record.parameters.get(field.position) {
-            Some(Value::String(bytes)) => {
-                let (value, removed) = text(exchange, bytes);
-                if removed {
-                    losses.push(
-                        crate::loss::StepLossCode::HeaderControlsOmitted.note(format!(
-                            "STEP header attribute {} contained control characters that were omitted.",
-                            field.key
-                        )),
-                    );
-                }
-                if let Some(value) = value {
-                    insert(attributes, field.key.to_owned(), value);
-                }
-            }
+            Some(Value::String(bytes)) => add(field.key.to_owned(), bytes),
             Some(Value::List(members)) => {
                 for (position, member) in members.iter().enumerate() {
-                    let Value::String(bytes) = member else {
-                        continue;
-                    };
-                    let key = format!("{}.{position}", field.key);
-                    let (value, removed) = text(exchange, bytes);
-                    if removed {
-                        losses.push(
-                            crate::loss::StepLossCode::HeaderControlsOmitted.note(format!(
-                                "STEP header attribute {key} contained control characters that were omitted."
-                            )),
-                        );
-                    }
-                    if let Some(value) = value {
-                        insert(attributes, key, value);
+                    if let Value::String(bytes) = member {
+                        add(format!("{}.{position}", field.key), bytes);
                     }
                 }
             }
@@ -124,27 +103,20 @@ pub(super) fn add_source_attributes(
     losses
 }
 
+fn controls_omitted(source: &str, key: &NonBlankString) -> LossNote {
+    StepLossCode::HeaderControlsOmitted.note(format!(
+        "STEP {source} attribute {key} contained control characters that were omitted."
+    ))
+}
+
 fn first_record<'a>(header: &'a [HeaderRecord], name: &str) -> Option<&'a HeaderRecord> {
     header.iter().find(|record| record.name == name)
 }
 
-fn text(exchange: &Exchange, bytes: &[u8]) -> (Option<String>, bool) {
-    let Ok(decoded) = exchange.decode_string(bytes) else {
-        return (None, false);
-    };
-    cadmpeg_core::text::attribute_text_checked(&decoded)
-}
-
-fn insert(attributes: &mut BTreeMap<NonBlankString, String>, key: String, value: String) {
-    if let Some(key) = NonBlankString::new(key) {
-        attributes.insert(key, value);
-    }
-}
-
-/// Decode protocol declarations without using them to select the file schema.
 pub(super) fn add_protocol_attributes(
     exchange: &Exchange,
     attributes: &mut BTreeMap<NonBlankString, String>,
+    losses: &mut Vec<LossNote>,
 ) -> super::Claims {
     let mut claims = super::Claims::default();
     for (id, record) in exchange.entities_any(&["APPLICATION_PROTOCOL_DEFINITION"]) {
@@ -187,11 +159,14 @@ pub(super) fn add_protocol_attributes(
             complete = false;
         }
         for (field, value) in fields {
-            insert(
-                attributes,
-                format!("application_protocol_definition.{id}.{field}"),
-                value,
-            );
+            let key = NonBlankString::new(format!("application_protocol_definition.{id}.{field}"));
+            if let Some(key) = key {
+                let (value, removed) = attribute_text_checked(&value);
+                if removed {
+                    losses.push(controls_omitted("protocol", &key));
+                }
+                attributes.insert(key, value.unwrap_or_default());
+            }
         }
         if complete {
             claims.insert(id);

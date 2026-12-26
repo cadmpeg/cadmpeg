@@ -12,20 +12,15 @@ use cadmpeg_ir::CadIr;
 use super::member_source;
 use crate::f3z::merge::MemberDefinition;
 use crate::loss::F3dLossCode;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::test_support::rigid_group_fixture::rigid_scope;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 
 const ORIGIN: &str = "00000000-0000-0000-0000-000000000000";
 const SCOPE: &str = "f3d:k1@Design1/BulkStream.dat:design-parameter-scope#100";
 
 fn along_x(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 fn component(name: &str) -> ProductDefinitionId {
@@ -36,7 +31,6 @@ fn occurrence(id: &str) -> OccurrenceId {
     OccurrenceId::mint(id).unwrap()
 }
 
-/// The x displacement of the occurrence `id`.
 fn displacement(ir: &CadIr, id: &str) -> f64 {
     ir.model
         .occurrences
@@ -47,17 +41,13 @@ fn displacement(ir: &CadIr, id: &str) -> f64 {
         .map_or(0.0, |transform| transform.rows()[0][3])
 }
 
-/// An archive that places its member twice. The member places the component
-/// `sub` at each of `placements` and an occurrence of each of `members`, which
-/// are given by name, definition and x displacement. `sub` owns the rigid group
-/// of those occurrences, after its own origin at 5 mm along x where `origin`.
 fn archive(
     placements: &[f64],
     origin: bool,
     members: &[(&str, ProductDefinitionId, f64)],
 ) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId, String>) {
     let ctx = service_decode_context();
-    let definition = crate::ids::member_definition_id(None, "k1").unwrap();
+    let definition = cadmpeg_f3d_native::ids::member_definition_id(None, "k1").unwrap();
     let mut occurrences = placements
         .iter()
         .enumerate()
@@ -88,7 +78,7 @@ fn archive(
         .enumerate()
         .map(|(at, second)| {
             let id = format!("f3d:k1@model:joint#group-{at}");
-            let mut joint = ScopeJoint::fixed(&id, SCOPE, [first.clone(), second]);
+            let mut joint = ScopeJoint::try_fixed(&id, SCOPE, [first.clone(), second]).unwrap();
             if origin {
                 joint.connectors[0].frame = along_x(5.0);
             }
@@ -145,14 +135,15 @@ fn archive(
     ];
     let mut scope = rigid_scope(SCOPE, None);
     scope.product_owner = Some(DesignScopeOwner::Component(component("sub")));
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &[scope])
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     (ir, joints, scopes)
 }
 
-/// State the poses of the rigid groups of `ir`.
 fn state(
     ir: &mut CadIr,
     joints: &mut [ScopeJoint],
@@ -164,15 +155,13 @@ fn state(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
         joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         scopes,
         losses,
     )
     .unwrap();
 }
 
-/// The origin of a component of an archive member has an occurrence and gives
-/// the other members of the group no pose, in each instance of the member.
 #[test]
 fn an_origin_in_an_archive_member_gives_the_other_members_no_pose() {
     for (placements, origin) in [
@@ -208,8 +197,6 @@ fn an_origin_in_an_archive_member_gives_the_other_members_no_pose() {
     }
 }
 
-/// A linked design of an archive member that a group moves from the identity
-/// stays out of the count of joint-placed occurrences of the host.
 #[test]
 fn a_moved_occurrence_of_an_archive_member_keeps_the_joint_placed_loss_of_the_host() {
     let linked = ("linked", crate::xref::document_definition_id("l.f3d"), 0.0);

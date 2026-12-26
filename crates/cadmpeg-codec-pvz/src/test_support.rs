@@ -8,20 +8,30 @@
 pub(crate) mod ol;
 pub(crate) mod pvs;
 
+use cadmpeg_core::decode::test_support::with_decode_context_over;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_test_support::zip_fixture::crc32;
 use cadmpeg_test_support::zip_fixture::{deflate_stored_block, stored_archive};
 
 use crate::layout::token;
 use pvs::{definition, occurrence, pool_atom, property_set, Node, Place};
 
-/// A structure member with the `PV-PVS0301` signature.
 pub(crate) const PVS_0301: &[u8] = b"PV-PVS0301\0synthetic structure body";
-/// A structure member with the `PV-PVS0304` signature.
 pub(crate) const PVS_0304: &[u8] = b"PV-PVS0304\0synthetic structure body";
-/// A geometry member with the `DIV-OL08BL` signature.
 pub(crate) const OL_08: &[u8] = b"DIV-OL08BL\0synthetic geometry body";
-/// A geometry member with the `DIV-OL09BL` signature.
 pub(crate) const OL_09: &[u8] = b"DIV-OL09BL\0synthetic geometry body";
+
+pub(crate) const EXPANSION_LIMIT: usize = 1024;
+
+pub(crate) fn with_expansion_limit<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    with_decode_context_over(
+        &[],
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = u64_from_index(EXPANSION_LIMIT);
+        },
+        run,
+    )
+}
 
 /// `plain` as one GZIP member (RFC 1952) whose DEFLATE body is stored
 /// blocks of at most 65535 bytes, so the bytes depend on no compressor.
@@ -43,14 +53,11 @@ pub(crate) fn gzip(plain: &[u8]) -> Vec<u8> {
     member
 }
 
-/// Bounds of the bracket geometry element.
 const BRACKET_BOUNDS: [f32; 6] = [0.0, 0.0, 0.0, 0.01, 0.01, 0.01];
 /// A 90-degree rotation about Z combined with the uniform scale 2: the child
 /// X axis is parent Y, the child Y axis is parent −X (§3.10).
 pub(crate) const SCALED_TURN: [f64; 9] = [0.0, 2.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 2.0];
 
-/// The structure member of [`assembly`]: `TOP.ASM` places `BRACKET.PRT`
-/// twice and `PLATE.PRT` once; the member names come from the string pool.
 pub(crate) fn assembly_structure(signature: &str) -> Vec<u8> {
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&["bracket.ol", "plate.ol"])).encode();
     let plate_geometry = {
@@ -96,8 +103,6 @@ pub(crate) fn assembly_structure(signature: &str) -> Vec<u8> {
     )
 }
 
-/// The `bracket.ol` member of [`assembly`]: a red tetrahedron with edge 0.01
-/// along each axis.
 pub(crate) fn bracket_member() -> Vec<u8> {
     let mut attributes = ol::stream_index(token::STREAM_ATTRIBUTES);
     attributes.extend(ol::appearance_values([
@@ -128,8 +133,6 @@ pub(crate) fn bracket_member() -> Vec<u8> {
     )
 }
 
-/// The `plate.ol` member of [`assembly`]: an unpainted unit-normal square as
-/// one triangle strip, its edge tessellation, and an exact stream.
 pub(crate) fn plate_member() -> Vec<u8> {
     let attributes = ol::stream_index(token::STREAM_ATTRIBUTES);
     let mut surface = ol::stream_index(token::STREAM_SURFACE_TESSELLATION);
@@ -162,8 +165,6 @@ pub(crate) fn plate_member() -> Vec<u8> {
     )
 }
 
-/// A complete package: the [`assembly_structure`] member with `signature`,
-/// [`bracket_member`], and [`plate_member`].
 pub(crate) fn assembly(signature: &str) -> Vec<u8> {
     stored_archive(&[
         ("model.pvs", &assembly_structure(signature)),
@@ -172,21 +173,14 @@ pub(crate) fn assembly(signature: &str) -> Vec<u8> {
     ])
 }
 
-/// A geometry member holding the closed cube of [`exact::cube_stream`]:
-/// its exact stream, with `f64` scalars when `double` is set, and a red
-/// surface tessellation with one patch per exact face.
 pub(crate) fn cube_member(double: bool) -> Vec<u8> {
     exact_member(exact::cube_stream(double, [false; 6], [false; 6]))
 }
 
-/// A geometry member holding [`exact::cube_and_sheet_stream`] and the red
-/// cube tessellation of [`cube_member`].
 pub(crate) fn cube_and_sheet_member() -> Vec<u8> {
     exact_member(exact::cube_and_sheet_stream(true))
 }
 
-/// A geometry member holding the exact stream `stream` and a red surface
-/// tessellation with one patch per cube face.
 fn exact_member(stream: exact::Stream) -> Vec<u8> {
     let mut attributes = ol::stream_index(token::STREAM_ATTRIBUTES);
     attributes.extend(ol::appearance_values([
@@ -215,9 +209,6 @@ fn exact_member(stream: exact::Stream) -> Vec<u8> {
     )
 }
 
-/// A package whose `TOP.ASM` places `CUBE64.PRT` and `CUBE32.PRT`, the
-/// [`cube_member`] with `f64` and with `f32` exact scalars, and `PLATE.PRT`,
-/// the [`plate_member`] whose exact stream does not decode.
 pub(crate) fn exact_assembly() -> Vec<u8> {
     let pool = Node::leaf(
         0x01,
@@ -255,14 +246,10 @@ pub(crate) fn exact_assembly() -> Vec<u8> {
     ])
 }
 
-/// A package whose `TOP.ASM` places `PART.PRT`, the
-/// [`cube_and_sheet_member`] `part.ol`.
 pub(crate) fn cube_and_sheet_assembly() -> Vec<u8> {
     part_package(&cube_and_sheet_member())
 }
 
-/// A package whose `TOP.ASM` places `PART.PRT` once with the identity
-/// placement; `PART.PRT` names the geometry member `part.ol`, `member`.
 pub(crate) fn part_package(member: &[u8]) -> Vec<u8> {
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&["part.ol"])).encode();
     let mut payload = pool_atom(0);
@@ -279,8 +266,6 @@ pub(crate) fn part_package(member: &[u8]) -> Vec<u8> {
     stored_archive(&[("model.pvs", &structure), ("part.ol", member)])
 }
 
-/// A geometry member holding one red appearance and the exact stream
-/// `stream`, with no tessellation.
 pub(crate) fn solid_member(stream: exact::Stream) -> Vec<u8> {
     let mut attributes = ol::stream_index(token::STREAM_ATTRIBUTES);
     attributes.extend(ol::appearance_values([
@@ -298,13 +283,10 @@ pub(crate) fn solid_member(stream: exact::Stream) -> Vec<u8> {
     )
 }
 
-/// The [`part_package`] of the [`solid_member`] of `stream`.
 pub(crate) fn solid_package(stream: exact::Stream) -> Vec<u8> {
     part_package(&solid_member(stream))
 }
 
-/// The [`solid_package`] of the cube of [`solids::cube`] whose face `face`
-/// has the carrier `carrier` and whose other faces are planes.
 pub(crate) fn cube_package(face: usize, carrier: solids::PlanarCarrier) -> Vec<u8> {
     solid_package(solids::polyhedron_stream(&solids::cube(|index| {
         if index == face {

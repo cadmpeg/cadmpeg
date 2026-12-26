@@ -3,13 +3,13 @@
 
 use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::equation::{self, Name, Naming, ParameterNames};
 use crate::records::{Feature, FeatureHistory};
 use crate::resolved_features::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::history::classify::{
@@ -28,41 +28,28 @@ use crate::history::project::{
 
 const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
 
-/// `expression` with each identifier that `aliases` names written as its
-/// alias; `None` where it has no such identifier.
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
 ) -> Option<String> {
-    let tokens = expression_identifier_tokens(expression)?;
-    let mut rewritten = String::with_capacity(expression.len());
-    let mut tail = expression;
-    let mut replaced = false;
-    for token in tokens {
-        if token.is_syntax() {
-            continue;
-        }
-        let Some(replacement) = aliases.get(token.value()) else {
+    let mut rewritten = String::new();
+    let mut tail = 0;
+    for name in equation::names(expression)? {
+        let Some(replacement) = aliases.get(&*name.text) else {
             continue;
         };
-        let Some(preceding) = token.preceding(tail) else {
-            continue;
-        };
-        rewritten.push_str(preceding);
-        if token.is_quoted() || !unquoted_expression_identifier(replacement) {
-            rewritten.push('"');
-            rewritten.push_str(&replacement.replace('"', "\"\""));
-            rewritten.push('"');
+        rewritten.push_str(&expression[tail..name.at.start]);
+        if name.quoted || !unquoted_expression_identifier(replacement) {
+            rewritten.push_str(&equation::quoted(replacement));
         } else {
             rewritten.push_str(replacement);
         }
-        tail = token.following();
-        replaced = true;
+        tail = name.at.end;
     }
-    if !replaced {
+    if tail == 0 {
         return None;
     }
-    rewritten.push_str(tail);
+    rewritten.push_str(&expression[tail..]);
     Some(rewritten)
 }
 
@@ -86,10 +73,8 @@ mod literal_tests;
 #[cfg(test)]
 mod sheet_tests;
 
-use self::eval::{exact_integer_f64, ParameterExpressionParser};
+use self::eval::{exact_integer_f64, Equation};
 
-/// The name of each feature of `histories` that has one, and the features
-/// that own the global variables.
 pub(crate) fn owners(
     histories: &[FeatureHistory],
 ) -> Result<(HashMap<FeatureId, String>, HashSet<FeatureId>), CodecError> {
@@ -191,8 +176,7 @@ fn bare_text_parameter_literal(expression: &str) -> Option<ParameterValue> {
     {
         return None;
     }
-    let identifiers = expression_identifier_tokens(expression)?;
-    if identifiers.iter().any(definite_parameter_reference) {
+    if equation::names(expression)?.iter().any(Name::is_definite) {
         return None;
     }
     Some(ParameterValue::String(expression.to_owned()))
@@ -227,9 +211,6 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
     (tags > 0 && !rest.contains('>')).then_some(expression)
 }
 
-/// Replace evaluable expressions with canonical literals in a temporary history projection.
-///
-/// Retained native histories keep their source expressions.
 pub(super) fn apply_evaluated_parameters(
     ctx: &DecodeContext<'_>,
     histories: &mut [FeatureHistory],
@@ -272,8 +253,6 @@ pub(super) fn apply_evaluated_parameters(
     Ok(())
 }
 
-/// The value a feature record states for its dimension `name`: the stored
-/// `Value` property, else the expression literal.
 pub(crate) fn stated_parameter_value(
     feature: &Feature,
     name: &str,
@@ -305,9 +284,6 @@ pub(crate) fn parse_native_parameter_literal(
     parse_parameter_literal(expression)
 }
 
-/// The name of the thickness dimension of the sheet-metal defaults that
-/// `feature` holds: its one dimension whose name is not `D` and a number.
-/// The application writes that name in its user-interface language.
 pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
     let holds_defaults = feature_family(feature, "SheetMetal")
         || matches!(
@@ -325,8 +301,6 @@ pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
     named.next().is_none().then_some(name.as_str())
 }
 
-/// Whether `name` is a numbered dimension name: `D`, digits, and an optional
-/// `_` and digits.
 pub(crate) fn numbered_dimension(name: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     name.strip_prefix('D')
@@ -403,16 +377,11 @@ pub(crate) fn native_parameter_is_length(
     }
 }
 
-/// Whether an extrude's second side is blind, its depth the `D2` dimension:
-/// a second end condition `Blind`, or a `TwoSided` end condition.
 fn extrude_second_side_blind(feature: &Feature) -> bool {
     feature.properties.get("EndCondition2").map(String::as_str) == Some("Blind")
         || feature.properties.get("EndCondition").map(String::as_str) == Some("TwoSided")
 }
 
-/// The expression of a native scalar `value` in metres or radians, in the
-/// display form of `expression`, or `None` when the value in its unit is not
-/// finite.
 pub(crate) fn format_native_scalar(
     feature: &Feature,
     name: &str,
@@ -443,14 +412,11 @@ pub(crate) fn format_native_scalar(
 
 fn project_parameter_dependencies(
     parameter: &Parameter,
-    aliases: ParameterAliasView<'_>,
+    names: &ParameterNames,
 ) -> Vec<ParameterId> {
     let mut dependencies = Vec::new();
-    let Some(tokens) = expression_identifier_tokens(&parameter.expression) else {
-        return dependencies;
-    };
-    for token in tokens.iter().filter(|token| !token.is_syntax()) {
-        let Some(dependency) = aliases.get(token.value()).and_then(Option::as_ref) else {
+    for name in equation::names(&parameter.expression).into_iter().flatten() {
+        let Some(dependency) = names.resolve(&name.text, parameter.owner.as_ref()) else {
             continue;
         };
         if dependency != &parameter.id && !dependencies.contains(dependency) {
@@ -465,157 +431,36 @@ fn populate_parameter_dependencies(
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) {
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
+    let names = parameter_names(parameters, feature_names, global_owners);
     for parameter in parameters.iter_mut() {
-        parameter.dependencies =
-            project_parameter_dependencies(parameter, aliases.for_owner(parameter.owner.as_ref()));
+        parameter.dependencies = project_parameter_dependencies(parameter, &names);
     }
 }
 
-#[cfg(test)]
-fn parameter_aliases(
+fn parameter_names(
     parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
-    expression_owner: Option<&FeatureId>,
-) -> HashMap<String, Option<ParameterId>> {
-    ParameterAliases::new(parameters, feature_names, global_owners).materialize(expression_owner)
-}
-
-fn insert_parameter_alias(
-    aliases: &mut HashMap<String, Option<ParameterId>>,
-    alias: String,
-    parameter: &ParameterId,
-) {
-    if let Some(candidate) = aliases.get_mut(&alias) {
-        if candidate
-            .as_ref()
-            .is_some_and(|existing| existing != parameter)
-        {
-            *candidate = None;
-        }
-    } else {
-        aliases.insert(alias, Some(parameter.clone()));
-    }
-}
-
-struct ParameterAliases {
-    global: HashMap<String, Option<ParameterId>>,
-    exact: HashMap<String, Option<ParameterId>>,
-    document_local: HashMap<String, Option<ParameterId>>,
-    feature_local: HashMap<FeatureId, HashMap<String, Option<ParameterId>>>,
-}
-
-impl ParameterAliases {
-    pub(super) fn new(
-        parameters: &[Parameter],
-        feature_names: &HashMap<FeatureId, String>,
-        global_owners: &HashSet<FeatureId>,
-    ) -> Self {
-        let mut aliases = Self {
-            global: HashMap::new(),
-            exact: HashMap::new(),
-            document_local: HashMap::new(),
-            feature_local: HashMap::new(),
-        };
-        for parameter in parameters {
-            insert_parameter_alias(
-                &mut aliases.exact,
-                parameter.id.as_str().to_owned(),
-                &parameter.id,
-            );
-            let unqualified = [
-                Some(parameter.name.as_str()),
-                parameter
-                    .properties
-                    .get("EquationId")
-                    .filter(|equation_id| !equation_id.contains('@'))
+) -> ParameterNames {
+    let mut names = ParameterNames::default();
+    for parameter in parameters {
+        let owner = parameter.owner.as_ref();
+        names.insert(
+            &parameter.id,
+            &Naming {
+                name: &parameter.name,
+                equation_id: parameter.properties.get("EquationId").map(String::as_str),
+                feature: owner,
+                feature_name: owner
+                    .and_then(|owner| feature_names.get(owner))
                     .map(String::as_str),
-            ];
-            if let Some(owner_name) = parameter
-                .owner
-                .as_ref()
-                .and_then(|owner| feature_names.get(owner))
-            {
-                let qualified = format!("{}@{owner_name}", parameter.name);
-                insert_parameter_alias(&mut aliases.exact, qualified, &parameter.id);
-                if let Some(equation_id) = parameter.properties.get("EquationId") {
-                    let qualified = if equation_id.contains('@') {
-                        equation_id.to_owned()
-                    } else {
-                        format!("{equation_id}@{owner_name}")
-                    };
-                    insert_parameter_alias(&mut aliases.exact, qualified, &parameter.id);
-                }
-            }
-            if parameter
-                .owner
-                .as_ref()
-                .is_some_and(|owner| global_owners.contains(owner))
-            {
-                for alias in unqualified.into_iter().flatten() {
-                    insert_parameter_alias(&mut aliases.global, alias.to_owned(), &parameter.id);
-                }
-            }
-            let local = if let Some(owner) = parameter.owner.as_ref() {
-                aliases.feature_local.entry(owner.clone()).or_default()
-            } else {
-                &mut aliases.document_local
-            };
-            for alias in unqualified.into_iter().flatten() {
-                insert_parameter_alias(local, alias.to_owned(), &parameter.id);
-            }
-        }
-        aliases
-    }
-
-    pub(super) fn for_owner<'a>(&'a self, owner: Option<&'a FeatureId>) -> ParameterAliasView<'a> {
-        ParameterAliasView {
-            aliases: self,
-            owner,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn materialize(
-        &self,
-        owner: Option<&FeatureId>,
-    ) -> HashMap<String, Option<ParameterId>> {
-        let mut aliases = self.global.clone();
-        aliases.extend(
-            owner
-                .and_then(|owner| self.feature_local.get(owner))
-                .unwrap_or(&self.document_local)
-                .clone(),
+                global: owner.is_none_or(|owner| global_owners.contains(owner)),
+            },
         );
-        aliases.extend(self.exact.clone());
-        aliases
     }
+    names
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::history) struct ParameterAliasView<'a> {
-    aliases: &'a ParameterAliases,
-    owner: Option<&'a FeatureId>,
-}
-
-impl ParameterAliasView<'_> {
-    pub(super) fn get(&self, alias: &str) -> Option<&Option<ParameterId>> {
-        self.aliases
-            .exact
-            .get(alias)
-            .or_else(|| {
-                self.owner
-                    .and_then(|owner| self.aliases.feature_local.get(owner))
-                    .unwrap_or(&self.aliases.document_local)
-                    .get(alias)
-            })
-            .or_else(|| self.aliases.global.get(alias))
-    }
-}
-
-/// Evaluates each parameter of `parameters`, which `histories` own, that
-/// states no value.
 pub(crate) fn evaluate_parameters(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
@@ -631,33 +476,37 @@ fn evaluate_parameter_expressions(
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> Result<(), CodecError> {
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
+    let names = parameter_names(parameters, feature_names, global_owners);
     let mut values = HashMap::new();
-    for parameter in parameters.iter() {
-        if let Some(value) = &parameter.value {
-            insert_parameter_value(&mut values, &parameter.id, value);
+    let mut waiting = Vec::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        match &parameter.value {
+            Some(value) => insert_parameter_value(&mut values, &parameter.id, value),
+            None => waiting.push((index, Equation::read(&parameter.expression))),
         }
     }
+    let mut evaluated = Vec::new();
     loop {
-        let mut changed = false;
-        for parameter in parameters
-            .iter_mut()
-            .filter(|parameter| parameter.value.is_none())
-        {
-            let aliases = aliases.for_owner(parameter.owner.as_ref());
-            let Some(value) =
-                ParameterExpressionParser::new(ctx, &parameter.expression, aliases, &values)
-                    .parse()?
-            else {
-                continue;
-            };
-            insert_parameter_value(&mut values, &parameter.id, &value);
-            parameter.value = Some(value);
-            changed = true;
+        let before = evaluated.len();
+        let mut unvalued = Vec::new();
+        for (index, equation) in waiting {
+            let parameter = &parameters[index];
+            let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
+            match equation.value(ctx, read)? {
+                Some(value) => {
+                    insert_parameter_value(&mut values, &parameter.id, &value);
+                    evaluated.push((index, value));
+                }
+                None => unvalued.push((index, equation)),
+            }
         }
-        if !changed {
+        if evaluated.len() == before {
             break;
         }
+        waiting = unvalued;
+    }
+    for (index, value) in evaluated {
+        parameters[index].value = Some(value);
     }
     Ok(())
 }
@@ -676,28 +525,21 @@ pub(crate) fn parameters_with_unresolved_references(
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> usize {
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
-    let mut count = 0;
-    for parameter in parameters {
-        let aliases = aliases.for_owner(parameter.owner.as_ref());
-        let unresolved = match expression_identifier_tokens(&parameter.expression) {
-            None => true,
-            Some(parsed) => parsed
-                .iter()
-                .filter(|identifier| !identifier.is_syntax())
-                .filter(|identifier| definite_parameter_reference(identifier))
-                .any(|identifier| {
-                    aliases
-                        .get(identifier.value())
-                        .and_then(Option::as_ref)
-                        .is_none_or(|dependency| dependency == &parameter.id)
-                }),
-        };
-        if unresolved {
-            count += 1;
-        }
-    }
-    count
+    let names = parameter_names(parameters, feature_names, global_owners);
+    parameters
+        .iter()
+        .filter(|parameter| {
+            let owner = parameter.owner.as_ref();
+            equation::names(&parameter.expression).is_none_or(|stated| {
+                stated.iter().any(|name| {
+                    name.is_definite()
+                        && names
+                            .resolve(&name.text, owner)
+                            .is_none_or(|dependency| dependency == &parameter.id)
+                })
+            })
+        })
+        .count()
 }
 
 pub(crate) fn parameters_with_unevaluable_expressions(
@@ -710,24 +552,21 @@ pub(crate) fn parameters_with_unevaluable_expressions(
     if parameters.is_empty() {
         return Ok(0);
     }
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
+    let names = parameter_names(parameters, feature_names, global_owners);
     let mut states = parameter_value_states(parameters, configurations, false);
     let mut count = 0;
     for parameter in parameters {
-        let aliases = aliases.for_owner(parameter.owner.as_ref());
+        let equation = Equation::read(&parameter.expression);
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
-            let evaluated =
-                match ParameterExpressionParser::new(ctx, &parameter.expression, aliases, values)
-                    .parse()?
-                {
-                    Some(value) => Some(value),
-                    None => text_parameter_literal(&parameter.name, &parameter.expression),
-                };
+            let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
+            let evaluated = equation.value(ctx, read)?;
             if let Some((id, value)) = own {
                 values.insert(id, value);
             }
-            if evaluated.is_none() {
+            if evaluated.is_none()
+                && text_parameter_literal(&parameter.name, &parameter.expression).is_none()
+            {
                 count += 1;
                 break;
             }
@@ -741,15 +580,11 @@ pub(crate) fn parameters_with_incoherent_dependencies(
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
 ) -> usize {
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
+    let names = parameter_names(parameters, feature_names, global_owners);
     parameters
         .iter()
         .filter(|parameter| {
-            parameter.dependencies
-                != project_parameter_dependencies(
-                    parameter,
-                    aliases.for_owner(parameter.owner.as_ref()),
-                )
+            parameter.dependencies != project_parameter_dependencies(parameter, &names)
         })
         .count()
 }
@@ -764,19 +599,18 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
     if parameters.is_empty() {
         return Ok(0);
     }
-    let aliases = ParameterAliases::new(parameters, feature_names, global_owners);
+    let names = parameter_names(parameters, feature_names, global_owners);
     let mut states = parameter_value_states(parameters, configurations, true);
     let mut count = 0;
     for parameter in parameters
         .iter()
         .filter(|parameter| !parameter.dependencies.is_empty())
     {
-        let aliases = aliases.for_owner(parameter.owner.as_ref());
+        let equation = Equation::read(&parameter.expression);
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
-            let evaluated =
-                ParameterExpressionParser::new(ctx, &parameter.expression, aliases, values)
-                    .parse()?;
+            let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
+            let evaluated = equation.value(ctx, read)?;
             let incoherent =
                 own.as_ref()
                     .zip(evaluated.as_ref())
@@ -845,164 +679,4 @@ pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &Paramet
         }
         _ => false,
     }
-}
-
-pub(super) fn definite_parameter_reference(identifier: &ExpressionIdentifier<'_>) -> bool {
-    identifier.is_quoted()
-        || identifier.value().contains('@')
-        || identifier.value().strip_prefix('D').is_some_and(|ordinal| {
-            !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-        })
-}
-
-#[cfg(test)]
-fn expression_identifiers(expression: &str) -> impl Iterator<Item = String> {
-    expression_identifier_tokens(expression)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|token| !token.is_syntax())
-        .map(|token| token.value().to_owned())
-        .collect::<Vec<_>>()
-        .into_iter()
-}
-
-/// One identifier token of the expression it borrows from.
-pub(crate) struct ExpressionIdentifier<'a> {
-    raw: &'a str,
-    following: &'a str,
-    value: Cow<'a, str>,
-    quoted: bool,
-}
-
-impl<'a> ExpressionIdentifier<'a> {
-    /// The token spanning `start..end`, which must be a quoted run around a nonempty name.
-    fn quoted(expression: &'a str, start: usize, end: usize) -> Option<Self> {
-        let raw = expression.get(start..end)?;
-        let following = expression.get(end..)?;
-        let inner = raw
-            .strip_prefix('"')
-            .and_then(|inner| inner.strip_suffix('"'))
-            .filter(|inner| !inner.is_empty())?;
-        let value = if inner.contains("\"\"") {
-            Cow::Owned(inner.replace("\"\"", "\""))
-        } else {
-            Cow::Borrowed(inner)
-        };
-        Some(Self {
-            raw,
-            following,
-            value,
-            quoted: true,
-        })
-    }
-
-    /// The unquoted token spanning `start..end`.
-    fn plain(expression: &'a str, start: usize, end: usize) -> Option<Self> {
-        let raw = expression.get(start..end)?;
-        Some(Self {
-            raw,
-            following: expression.get(end..)?,
-            value: Cow::Borrowed(raw),
-            quoted: false,
-        })
-    }
-
-    /// The identifier text, with the quotes and doubled quotes resolved.
-    pub(crate) fn value(&self) -> &str {
-        &self.value
-    }
-
-    /// The token as the source spells it, quotes included.
-    pub(crate) fn raw(&self) -> &'a str {
-        self.raw
-    }
-
-    /// Whether the source spelled this identifier in quotes.
-    pub(super) fn is_quoted(&self) -> bool {
-        self.quoted
-    }
-
-    /// Whether the token is expression syntax — a literal, a constant, or a function name
-    /// applied to a following argument list — rather than a name to resolve.
-    pub(crate) fn is_syntax(&self) -> bool {
-        if self.quoted {
-            return false;
-        }
-        if self
-            .value()
-            .starts_with(|character: char| character.is_ascii_digit() || character == '.')
-        {
-            return true;
-        }
-        if self.value().eq_ignore_ascii_case("pi")
-            || self.value().eq_ignore_ascii_case("true")
-            || self.value().eq_ignore_ascii_case("false")
-        {
-            return true;
-        }
-        eval::ParameterFunction::parse(self.value()).is_some()
-            && self.following.trim_start().starts_with('(')
-    }
-
-    /// The expression text that follows this token.
-    pub(crate) fn following(&self) -> &'a str {
-        self.following
-    }
-
-    /// The text of `tail` that precedes this token, where `tail` is the not-yet-consumed
-    /// remainder of the expression this token was cut from.
-    pub(super) fn preceding(&self, tail: &'a str) -> Option<&'a str> {
-        tail.strip_suffix(self.following)
-            .and_then(|head| head.strip_suffix(self.raw))
-    }
-}
-
-pub(crate) fn expression_identifier_tokens(
-    expression: &str,
-) -> Option<Vec<ExpressionIdentifier<'_>>> {
-    let mut identifiers = Vec::new();
-    let mut at = 0;
-    while let Some(character) = expression[at..].chars().next() {
-        let rest = &expression[at..];
-        if rest.starts_with('"') {
-            let mut cursor = at + 1;
-            let mut closed = false;
-            while let Some(character) = expression[cursor..].chars().next() {
-                let quoted = &expression[cursor..];
-                if quoted.starts_with("\"\"") {
-                    cursor += 2;
-                } else if quoted.starts_with('"') {
-                    cursor += 1;
-                    closed = true;
-                    break;
-                } else {
-                    cursor += character.len_utf8();
-                }
-            }
-            if closed {
-                if let Some(identifier) = ExpressionIdentifier::quoted(expression, at, cursor) {
-                    identifiers.push(identifier);
-                }
-                at = cursor;
-                continue;
-            }
-            return None;
-        }
-
-        if character.is_ascii_alphanumeric() || matches!(character, '_' | '@' | '$' | '.') {
-            let end = rest
-                .find(|candidate: char| {
-                    !(candidate.is_ascii_alphanumeric()
-                        || matches!(candidate, '_' | '@' | '$' | '.'))
-                })
-                .unwrap_or(rest.len());
-            if let Some(identifier) = ExpressionIdentifier::plain(expression, at, at + end) {
-                identifiers.push(identifier);
-            }
-            at += end;
-        } else {
-            at += character.len_utf8();
-        }
-    }
-    Some(identifiers)
 }

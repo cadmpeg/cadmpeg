@@ -11,7 +11,7 @@ use cadmpeg_ir::Exactness;
 use super::super::body::{propagated, Source};
 use super::Group;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
 /// The faces that end an extrusion at a face.
 #[derive(Clone, Copy)]

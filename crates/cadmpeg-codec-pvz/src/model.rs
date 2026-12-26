@@ -8,11 +8,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
@@ -26,6 +28,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
+use crate::brep::eval::dot;
 use crate::brep::frames::MILLIMETRES_PER_METRE;
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
@@ -35,15 +38,14 @@ use crate::pvs::{DefinitionRole, Placement, Structure};
 /// [`Transform::similarity`] measures it: an error `e` in the length of a
 /// vector is a deviation of `2e`.
 const EPS_BASIS_SIMILARITY: f64 = 2e-5;
-/// Distance of a basis length from 1 below which the placement is rigid.
 const EPS_UNIT_SCALE: f64 = 1e-6;
-/// Operation that charges the text a definition carries into the model.
 const RETAIN_DEFINITION_TEXT: &str = "pvz_definition_text";
-/// Operation that charges the name an occurrence carries into the model.
+const RETAIN_PLACEMENT_NOTE: &str = "pvz_placement_note";
+const RETAIN_APPEARANCE_NOTE: &str = "pvz_appearance_note";
+const OPAQUE: f64 = 1.0;
+const RETAIN_CHILD_LOSS: &str = "pvz_child_occurrence_loss";
 const RETAIN_OCCURRENCE_NAME: &str = "pvz_occurrence_name";
 
-/// Adds one product definition per structure definition, with its general
-/// `Title` property as its title and every other property as an attribute.
 pub(crate) fn definitions(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -121,15 +123,6 @@ pub(crate) fn definitions(
     Ok(())
 }
 
-/// How far the walk from the roots has reached a definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    No,
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
-}
-
 /// Adds the occurrences each definition places, walking the definition graph
 /// from its roots (§3.11). A definition reached from a root lists its child
 /// occurrences once, in stored order; a child occurrence of a definition on
@@ -153,17 +146,20 @@ pub(crate) fn occurrences(
         .filter(|index| !targeted.contains(index))
         .collect();
     let max_depth = ctx.policy().limits.max_recursion_depth;
-    let depth_limit = usize::try_from(max_depth).ok();
     let mut admitted = u64_from_index(ir.entity_count());
     let mut emitted = 0_usize;
     let mut cycles = Vec::new();
     let mut unplaced = 0_usize;
     let mut past_depth = Vec::new();
-    let mut not_similar = 0_usize;
+    let mut not_similar = Vec::new();
     let mut invalid = 0_usize;
     let mut owned: Vec<Vec<cadmpeg_ir::ids::OccurrenceId>> = vec![Vec::new(); definitions.len()];
     match roots.as_slice() {
-        [] => {}
+        [] if definitions.is_empty() => {}
+        [] => losses.push(PvzLossCode::StructureRootAmbiguous.note(
+            "the structure has no root definition: each definition is a child of another; none \
+             is placed",
+        )),
         [root] => set_root(ir, &crate::ids::definition(*root)),
         _ => {
             losses.push(PvzLossCode::StructureRootAmbiguous.note(format!(
@@ -200,40 +196,31 @@ pub(crate) fn occurrences(
             )?;
         }
     }
-    let mut reached = vec![Reached::No; definitions.len()];
+    let children = |definition: usize| {
+        definitions
+            .get(definition)
+            .map_or(&[][..], |definition| &definition.occurrences[..])
+    };
+    let mut walk = Descent::new(max_depth);
     for root in roots.iter().copied() {
-        // Each frame is a definition, its depth, and its next child.
-        let mut stack = vec![(root, 1_usize, 0_usize)];
-        reached[root] = Reached::OnPath;
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, depth, next) = *frame;
-            let Some(definition) = definitions.get(parent_definition) else {
-                stack.pop();
-                continue;
-            };
-            if next == 0 && depth_limit.is_some_and(|limit| depth >= limit) {
-                past_depth
-                    .extend((0..definition.occurrences.len()).map(|n| (parent_definition, n)));
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            }
-            let Some(child) = definition.occurrences.get(next) else {
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
-            if reached.get(child.definition) == Some(&Reached::OnPath) {
-                cycles.push((parent_definition, next));
-                continue;
+        walk.start(root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let child = &children(parent_definition)[next];
+            match walk.enter(child.definition) {
+                Ok(()) => {}
+                Err(Refusal::Cycle) => {
+                    cycles.push((parent_definition, next));
+                    continue;
+                }
+                Err(Refusal::Depth) => {
+                    past_depth.push((parent_definition, next));
+                    continue;
+                }
             }
             if emitted >= max_occurrences {
                 unplaced += 1;
-                if reached.get(child.definition) == Some(&Reached::No) {
-                    reached[child.definition] = Reached::OnPath;
-                    stack.push((child.definition, depth + 1, 0));
-                }
                 continue;
             }
             let transform = match placement(&child.placement) {
@@ -242,8 +229,8 @@ pub(crate) fn occurrences(
                         .compose(uniform_scale_transform(scale)?)
                         .map_err(|error| CodecError::malformed(error.to_string()))?,
                 ),
-                Placed::Affine(transform) => {
-                    not_similar += 1;
+                Placed::Affine(transform, defects) => {
+                    not_similar.push((emitted, defects));
                     Some(transform)
                 }
                 Placed::Invalid => {
@@ -270,10 +257,6 @@ pub(crate) fn occurrences(
                 &mut admitted,
                 "pvz_occurrence",
             )?;
-            if reached.get(child.definition) == Some(&Reached::No) {
-                reached[child.definition] = Reached::OnPath;
-                stack.push((child.definition, depth + 1, 0));
-            }
         }
     }
     let mut owned: BTreeMap<_, _> = owned
@@ -286,14 +269,42 @@ pub(crate) fn occurrences(
             definition.occurrences = occurrences;
         }
     }
-    losses.extend(cycles.iter().map(|&(definition, occurrence)| {
-        GivenUpRecord::new(
-            child_occurrence(definition, occurrence),
-            Cause::Unreadable,
-            "the child occurrence closes a definition cycle",
-        )
-        .loss()
-    }));
+    let placed = reached(roots.iter().copied(), |definition| {
+        children(definition).iter().map(|child| child.definition)
+    });
+    let beyond = reached(
+        past_depth.iter().filter_map(|&(definition, occurrence)| {
+            Some(children(definition).get(occurrence)?.definition)
+        }),
+        |definition| children(definition).iter().map(|child| child.definition),
+    );
+    for definition in beyond.into_iter().filter(|index| !walk.has_reached(*index)) {
+        past_depth
+            .extend((0..children(definition).len()).map(|occurrence| (definition, occurrence)));
+    }
+    past_depth.sort_unstable();
+    past_depth.dedup();
+    let unrooted: Vec<_> = (0..definitions.len())
+        .filter(|index| !roots.is_empty() && !placed.contains(index))
+        .flat_map(|definition| {
+            (0..children(definition).len()).map(move |occurrence| (definition, occurrence))
+        })
+        .collect();
+    give_up_children(
+        ctx,
+        losses,
+        &cycles,
+        Cause::Unreadable,
+        "the child occurrence closes a definition cycle",
+    )?;
+    give_up_children(
+        ctx,
+        losses,
+        &unrooted,
+        Cause::Unreadable,
+        "no root definition leads to the child occurrence, which lies on a definition cycle or \
+         below one",
+    )?;
     if unplaced > 0 {
         let loss = GivenUpRecord::new(
             crate::ids::occurrence(emitted),
@@ -311,22 +322,21 @@ pub(crate) fn occurrences(
         )?;
         losses.push(loss);
     }
-    losses.extend(past_depth.iter().map(|&(definition, occurrence)| {
-        GivenUpRecord::new(
-            child_occurrence(definition, occurrence),
-            Cause::Undecoded,
-            format_args!(
-                "the child occurrence lies past the recursion depth limit of \
-                 {max_depth} definitions"
-            ),
-        )
-        .loss()
-    }));
-    if not_similar > 0 {
-        losses.push(PvzLossCode::StructurePlacementNotSimilarity.note(format!(
-            "{not_similar} placements have a basis that is not a uniformly scaled right-handed \
-             rotation; each was kept as a general affine transform"
-        )));
+    give_up_children(
+        ctx,
+        losses,
+        &past_depth,
+        Cause::Undecoded,
+        &format!(
+            "the child occurrence lies past the recursion depth limit of {max_depth} definitions"
+        ),
+    )?;
+    if !not_similar.is_empty() {
+        let note = PvzLossCode::StructurePlacementNotSimilarity
+            .note(affine_message(&not_similar))
+            .with_count(u64_from_index(not_similar.len()));
+        ctx.retain_bytes(u64_from_index(note.message.len()), RETAIN_PLACEMENT_NOTE)?;
+        losses.push(note);
     }
     if invalid > 0 {
         losses.push(PvzLossCode::StructurePlacementInvalid.note(format!(
@@ -336,8 +346,23 @@ pub(crate) fn occurrences(
     Ok(())
 }
 
-/// The id of child occurrence `occurrence` of definition `definition` in
-/// loss messages.
+fn give_up_children(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+    children: &[(usize, usize)],
+    cause: Cause,
+    reason: &str,
+) -> Result<(), CodecError> {
+    for &(definition, occurrence) in children {
+        let loss = GivenUpRecord::new(child_occurrence(definition, occurrence), cause, reason)
+            .loss()
+            .with_entity(child_occurrence(definition, occurrence).to_string());
+        ctx.retain_bytes(u64_from_index(loss.message.len()), RETAIN_CHILD_LOSS)?;
+        losses.push(loss);
+    }
+    Ok(())
+}
+
 fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Identity {
     cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "child-occurrence"),
@@ -345,7 +370,6 @@ fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Id
     )
 }
 
-/// Marks the definition the file holds at its top as the root definition.
 fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     if let Some(definition) = ir
         .model
@@ -360,20 +384,108 @@ fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     }
 }
 
-/// The uniform scale a similarity applies before its rigid transform.
 fn uniform_scale_transform(scale: PositiveReal) -> Result<Transform, CodecError> {
     let s = scale.get();
     Transform::affine([[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]])
         .ok_or_else(|| CodecError::malformed("occurrence scale must be finite"))
 }
 
-/// A placement in model terms.
+fn affine_message(placements: &[(usize, Vec<BasisDefect>)]) -> String {
+    let named = placements
+        .iter()
+        .map(|(index, defects)| {
+            let names: Vec<&str> = defects.iter().map(|defect| defect.name()).collect();
+            format!(
+                "{} is {}",
+                crate::ids::occurrence(*index),
+                names.join(" and ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let present: BTreeSet<BasisDefect> = placements
+        .iter()
+        .flat_map(|(_, defects)| defects.iter().copied())
+        .collect();
+    let errors: Vec<&str> = present.into_iter().map(BasisDefect::error).collect();
+    format!(
+        "{} placements have a basis that is not a uniformly scaled right-handed rotation (PVZ-45); \
+         each was kept as a general affine transform. A target that stores only a rotation, a \
+         translation, and one scale factor per placement {}. Placements: {named}",
+        placements.len(),
+        errors.join(", ")
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BasisDefect {
+    Mirrored,
+    Unequal,
+    Skewed,
+    Flat,
+    OutOfRange,
+}
+
+impl BasisDefect {
+    fn of(axes: [[f64; 3]; 3]) -> Vec<Self> {
+        let largest = axes
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        if largest <= 0.0 {
+            return vec![Self::Flat];
+        }
+        let [x, y, z] = axes.map(|axis| axis.map(|value| value / largest));
+        let lengths = [dot(x, x).sqrt(), dot(y, y).sqrt(), dot(z, z).sqrt()];
+        let mean = (lengths[0] + lengths[1] + lengths[2]) / 3.0;
+        let volume = dot(cross(x, y), z);
+        let flat = volume.abs() <= EPS_BASIS_SIMILARITY * lengths[0] * lengths[1] * lengths[2];
+        let unequal = lengths
+            .iter()
+            .any(|length| (length - mean).abs() > EPS_BASIS_SIMILARITY * mean);
+        let skewed = [dot(x, y), dot(y, z), dot(z, x)]
+            .iter()
+            .any(|product| product.abs() > EPS_BASIS_SIMILARITY * mean * mean);
+        let defects: Vec<Self> = [
+            (!flat && volume < 0.0, Self::Mirrored),
+            (unequal, Self::Unequal),
+            (skewed, Self::Skewed),
+            (flat, Self::Flat),
+        ]
+        .into_iter()
+        .filter_map(|(present, defect)| present.then_some(defect))
+        .collect();
+        if defects.is_empty() {
+            vec![Self::OutOfRange]
+        } else {
+            defects
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Mirrored => "mirrored",
+            Self::Unequal => "scaled by unequal axis lengths",
+            Self::Skewed => "skewed",
+            Self::Flat => "flattened",
+            Self::OutOfRange => "scaled out of the computable range",
+        }
+    }
+
+    const fn error(self) -> &'static str {
+        match self {
+            Self::Mirrored => "shows a mirrored part unmirrored",
+            Self::Unequal => "gives a part with unequal axis lengths a wrong size",
+            Self::Skewed => "gives a skewed part wrong angles",
+            Self::Flat => "gives a flattened part a volume",
+            Self::OutOfRange => "gives a part out of the computable range a wrong size",
+        }
+    }
+}
+
 enum Placed {
-    /// A rigid transform and the uniform scale applied before it.
     Similarity(ProperRigidTransform, PositiveReal),
-    /// A general affine transform.
-    Affine(Transform),
-    /// The placement holds a non-finite value.
+    Affine(Transform, Vec<BasisDefect>),
     Invalid,
 }
 
@@ -395,15 +507,13 @@ fn placement(placement: &Placement) -> Placed {
             Placed::Similarity(rigid, PositiveReal::ONE)
         }
         Some((rigid, scale)) => Placed::Similarity(rigid, scale),
-        None => Placed::Affine(general),
+        None => Placed::Affine(
+            general,
+            BasisDefect::of([[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]]),
+        ),
     }
 }
 
-/// Adds the display geometry of one geometry member: one tessellation per
-/// mesh, and the appearances the meshes use. A mesh displays `exact`, the
-/// member's first exact body, where the member holds one, and is otherwise the
-/// geometry of `definition`, the one definition that uses the member. Each
-/// mesh names the member as the object it was read from.
 pub(crate) fn display_geometry(
     ctx: &DecodeContext<'_>,
     member: &str,
@@ -448,16 +558,11 @@ pub(crate) fn display_geometry(
                 );
                 if let Some(base) = mesh.appearance {
                     used.insert(base);
-                    ir.model.appearance_bindings.push(AppearanceBinding {
-                        id: crate::ids::appearance_binding(member, index),
-                        target: AppearanceTarget::Tessellation(id.clone()).into(),
-                        appearance: crate::ids::appearance(member, base),
-                        precedence: None,
-                        source_entity_id: None,
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
-                    });
+                    ir.model.appearance_bindings.push(AppearanceBinding::new(
+                        crate::ids::appearance_binding(member, index),
+                        AppearanceTarget::Tessellation(id.clone()),
+                        crate::ids::appearance(member, base),
+                    ));
                 }
             }
             Err(reason) => rejected.push((id, format!("mesh {index}: {reason}"))),
@@ -468,15 +573,26 @@ pub(crate) fn display_geometry(
             "pvz_tessellation",
         )?;
     }
-    let mut colors_rejected = 0_usize;
+    let mut rejected_values = Vec::new();
     for base in used {
         let Some(defined) = geometry.appearances.defined.get(&base) else {
             continue;
         };
-        let (appearance, rejected_values) = appearance(member, base, defined);
-        colors_rejected += rejected_values;
+        let (appearance, defects) = appearance(member, base, defined);
+        if !defects.is_empty() {
+            rejected_values.push(format!(
+                "appearance {base} {:?}: {}",
+                defined.name,
+                defects.join(", ")
+            ));
+        }
         ir.model.appearances.push(appearance);
     }
+    ctx.admit_entities(
+        u64_from_index(ir.entity_count()),
+        &mut admitted,
+        "pvz_appearance",
+    )?;
     if untriangulated > 0 {
         losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
             "geometry member {member:?}: {untriangulated} vertices that no triangle primitive \
@@ -492,16 +608,20 @@ pub(crate) fn display_geometry(
         )
         .loss()
     }));
-    if colors_rejected > 0 {
-        losses.push(PvzLossCode::AttributeAppearanceColorRejected.note(format!(
-            "geometry member {member:?}: {colors_rejected} appearance values lie outside their \
-             range and were not transferred"
-        )));
+    if !rejected_values.is_empty() {
+        let note = PvzLossCode::AttributeAppearanceColorRejected
+            .note(format!(
+                "geometry member {member:?}: {} appearances have a value outside its range: {}",
+                rejected_values.len(),
+                rejected_values.join("; ")
+            ))
+            .with_count(u64_from_index(rejected_values.len()));
+        ctx.retain_bytes(u64_from_index(note.message.len()), RETAIN_APPEARANCE_NOTE)?;
+        losses.push(note);
     }
     Ok(())
 }
 
-/// Builds the tessellation of one mesh.
 fn tessellation(
     id: cadmpeg_ir::tessellation::TessellationId,
     mesh: &Mesh,
@@ -546,19 +666,32 @@ fn tessellation(
         .map_err(|error| error.to_string())
 }
 
-/// Builds one appearance (§5.1) and counts the values it could not admit.
-fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appearance, usize) {
+/// Builds one appearance (§5.1) and names the values it could not admit. An
+/// opacity outside 0 to 1 does not cost the base colour, which is then
+/// opaque. Every finite stored value is a property of the appearance, also
+/// when it is outside its range.
+fn appearance(
+    member: &str,
+    base: u32,
+    defined: &crate::ol::Appearance,
+) -> (Appearance, Vec<String>) {
     let values = &defined.values;
-    let mut rejected = 0_usize;
-    let [r, g, b] = values.base;
-    let base_color = Color::new(
-        f64::from(r),
-        f64::from(g),
-        f64::from(b),
-        f64::from(values.opacity),
-    );
-    if base_color.is_none() {
-        rejected += 1;
+    let mut rejected = Vec::new();
+    let [r, g, b] = values.base.map(f64::from);
+    let opacity = f64::from(values.opacity);
+    let opaque = Color::new(r, g, b, OPAQUE);
+    let base_color = opaque.map(|color| color.with_alpha(opacity).unwrap_or(color));
+    if opaque.is_none() {
+        rejected.push(format!(
+            "the base colour ({r}, {g}, {b}) is outside 0 to 1 and was not transferred"
+        ));
+    }
+    if !(0.0..=OPAQUE).contains(&opacity) {
+        rejected.push(if opaque.is_some() {
+            format!("the opacity {opacity} is outside 0 to 1, so the base colour is opaque")
+        } else {
+            format!("the opacity {opacity} is outside 0 to 1")
+        });
     }
     let mut properties = BTreeMap::new();
     let channels: [(&str, &[f32]); 6] = [
@@ -576,27 +709,21 @@ fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appe
             &[".r", ".g", ".b"]
         };
         for (suffix, value) in suffixes.iter().zip(components) {
-            let key = NonBlankString::new(format!("{name}{suffix}"));
-            match (key, FiniteReal::new(f64::from(*value))) {
-                (Some(key), Some(value)) => {
-                    properties.insert(key, value);
-                }
-                _ => rejected += 1,
+            let label = format!("{name}{suffix}");
+            let Some(finite) = FiniteReal::new(f64::from(*value)) else {
+                rejected.push(format!("{label} is {value} and was left out"));
+                continue;
+            };
+            if let Some(key) = NonBlankString::new(label) {
+                properties.insert(key, finite);
             }
         }
     }
     let appearance = Appearance {
-        id: crate::ids::appearance(member, base),
         name: (!defined.name.is_empty()).then(|| defined.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(member, base))
     };
     (appearance, rejected)
 }

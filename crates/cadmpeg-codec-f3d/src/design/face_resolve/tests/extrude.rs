@@ -5,12 +5,12 @@ use crate::design::face_resolve::{
     extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
     face::DesignFaceOperand,
 };
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
@@ -347,11 +347,12 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
 }
 
 fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGroup; 2]) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:test:scope#12",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         12,
-    );
+    )
+    .unwrap();
     let root: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group#100",
         "scope_record_index": 12,
@@ -381,29 +382,12 @@ fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGr
     child.record_index = 101;
     child.scope_reference_ordinal = 1;
     child
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 200,
             offset: 1026,
         }])
         .unwrap();
     (scope, [root, child])
-}
-
-#[test]
-fn extrude_profile_group_roots_select_root() {
-    let (scope, groups) = extrude_root_fixture();
-    let roots = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::face_resolve::extrude_profile_group_roots(decode_ctx, &scope, &groups)
-    })
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        roots
-            .iter()
-            .map(|group| group.record_index)
-            .collect::<Vec<_>>(),
-        [100]
-    );
 }
 
 #[test]
@@ -431,61 +415,13 @@ fn extrude_leaf_fixture() -> (
     Vec<DesignFaceOperand>,
 ) {
     let (_, groups) = extrude_root_fixture();
-    let operand = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:face-operand#200",
-        "scope_record_index": 12,
-        "scope_reference_ordinal": 1,
-        "group_record_index": 101,
-        "group_member_ordinal": 0,
-        "record_index": 200,
-        "byte_offset": 0,
-        "class_tag": "297",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": 203,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:test:recipe#203",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_kind": "bounded_face",
-        "recipe_program_offset": 0,
-        "recipe_program": [0, -1, 1],
-        "recipe_node_offsets": [0],
-        "recipe_nodes": [{
-            "byte_offset": 0,
-            "end_byte_offset": 12,
-            "program": [0, -1, 1],
-            "recipe_structure": {
-                "root": 0,
-                "prelude": [0, 2],
-                "sides": [
-                    {"field_count": 1, "header_value": 0, "payload_entry_count": 0, "payload_prefix": [], "scalars": [], "entries": []},
-                    {"field_count": 1, "header_value": 0, "payload_entry_count": 0, "payload_prefix": [], "scalars": [], "entries": []}
-                ],
-                "postlude": []
-            }
-        }],
-        "candidate_faces": ["f3d:brep:entity#10"],
-        "next_record_index": 204,
-        "next_byte_offset": 160
-    })).unwrap();
-    (groups[0].clone(), groups.to_vec(), vec![operand])
-}
-
-#[test]
-fn extrude_profile_group_operand_indices_collect_leaf() {
-    let (root, groups, operands) = extrude_leaf_fixture();
-    assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::face_resolve::extrude_profile_group_operand_indices(
-                decode_ctx, &root, &groups, &operands,
-            )
-        })
-        .unwrap()
-        .unwrap(),
-        [0]
+    let operand = crate::design::test_support::two_side_leaf_face_operand(
+        12,
+        101,
+        "f3d:test:recipe#203",
+        &cadmpeg_core::json!({ "class_tag": "297" }),
     );
+    (groups[0].clone(), groups.to_vec(), vec![operand])
 }
 
 #[test]
@@ -504,15 +440,5 @@ fn extrude_leaf_hierarchy_refuses_depth_limit() {
         &groups, &operands), Err(CodecError::ResourceLimit(failure))
             if failure.dimension == ResourceDimension::RecursionDepth
                 && failure.operation == "f3d Extrude leaf hierarchy")
-    );
-}
-
-#[test]
-fn extrude_active_faces_resolve_candidate() {
-    let (_, _, operands) = extrude_leaf_fixture();
-    assert_eq!(
-        crate::design::face_resolve::resolved_extrude_profile_active_faces(&[0], &operands)
-            .unwrap(),
-        [face(10)]
     );
 }

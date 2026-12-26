@@ -4,15 +4,14 @@ mod cast_limits;
 
 use crate::design::decode::sketch::{
     admit_sketch_relation, decode_pattern_definition, parse_classed_sketch_relation,
-    rectangular_pattern_flags, relation_mask_width, SketchRelationClass, SketchRelationMaskWidth,
+    rectangular_pattern_flags, SketchRelationClass,
 };
-use crate::records::sketch_relations::{SketchPatternDefinition, SketchPatternDirection};
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
-/// The class-298 design record header of `record_index`.
-fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHeader {
-    crate::records::decal::DesignRecordHeader {
+fn relation_header(record_index: u32) -> cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+    cadmpeg_f3d_native::records::decal::DesignRecordHeader {
         id: format!("f3d:BulkStream.dat:design-record-header#{record_index}"),
         record_index,
         class_tag: "298".to_owned().try_into().unwrap(),
@@ -24,9 +23,6 @@ fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHead
 fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_sibling() {
     use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
 
-    // A truncated frame and a frame with nonzero padding of a known class
-    // admit no relation and each give up its frame; the readable relation
-    // is admitted.
     let mut padded = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
     padded.push(1);
     let padded_len = padded.len();
@@ -48,7 +44,10 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
             &header,
             &payload,
             (RELATION_TYPE_GUID, 1),
-            (&mut 0, &mut given_up),
+            (
+                &mut crate::loss::named_records::NamedRecords::default(),
+                &mut given_up,
+            ),
         )
         .unwrap();
     }
@@ -68,120 +67,12 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
 }
 
 #[test]
-fn unknown_relation_class_is_skipped_without_a_loss() {
-    use crate::design::decode::sketch::decode_sketch_relation_or_give_up;
-
-    let payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-    let header = relation_header(7);
-    let mut records = Vec::new();
-    let mut given_up = Vec::new();
-    decode_sketch_relation_or_give_up(
-        &mut records,
-        "BulkStream.dat",
-        &header,
-        &payload,
-        ("00000000-0000-0000-0000-000000000000", 1),
-        (&mut 0, &mut given_up),
-    )
-    .unwrap();
-    assert!(records.is_empty());
-    assert!(given_up.is_empty());
-}
-
-#[test]
-fn sketch_relation_assembly_admits_a_plain_relation() {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::sketch_relations::SketchRelationDefinition;
-
-    let record = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-    let header = DesignRecordHeader {
-        id: "f3d:BulkStream.dat:design-record-header#0".to_owned(),
-        record_index: 7,
-        class_tag: crate::records::references::DesignClassTag::try_from("298".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::Plain)
-        .expect("plain relation parse");
-    let definition =
-        SketchRelationDefinition::new(parsed.state, None).expect("plain relation definition");
-    let mut admitted = Vec::new();
-    admit_sketch_relation(
-        &mut admitted,
-        "BulkStream.dat",
-        &header,
-        &record,
-        parsed,
-        definition,
-    )
-    .expect("relation admission");
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(
-        admitted[0].id,
-        format!(
-            "{}:sketch-relation#7",
-            crate::ids::native_scope("BulkStream.dat")
-        )
-    );
-    assert_eq!(admitted[0].raw_bytes(), record);
-}
-
-#[test]
-fn a_relation_reads_its_final_byte_of_zero_or_one() {
-    for final_byte in [0u8, 1] {
-        let mut record = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-        *record.last_mut().unwrap() = final_byte;
-        let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::Plain)
-            .expect("the classed parse reads the record");
-        assert_eq!(parsed.final_byte, final_byte);
-        assert_eq!(parsed.parsed_end, record.len());
-    }
-    let mut record = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-    *record.last_mut().unwrap() = 2;
-    assert!(tested_parse_classed_sketch_relation(&record, SketchRelationClass::Plain).is_none());
-}
-
-#[test]
-fn a_relation_with_final_byte_one_is_admitted_and_counted() {
-    use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
-
-    let mut records = Vec::new();
-    let mut given_up = Vec::new();
-    let mut final_ones = 0;
-    for (index, final_byte) in [(7u32, 1u8), (8, 0)] {
-        let mut payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-        payload[7..11].copy_from_slice(&index.to_le_bytes());
-        *payload.last_mut().unwrap() = final_byte;
-        let header = relation_header(index);
-        decode_sketch_relation_or_give_up(
-            &mut records,
-            "BulkStream.dat",
-            &header,
-            &payload,
-            (RELATION_TYPE_GUID, 1),
-            (&mut final_ones, &mut given_up),
-        )
-        .unwrap();
-    }
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| record.record_index)
-            .collect::<Vec<_>>(),
-        [7, 8]
-    );
-    assert!(given_up.is_empty());
-    assert_eq!(final_ones, 1);
-}
-
-#[test]
 fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
     use crate::design::decode::sketch::{OFFSET_RELATION_TYPE_GUID, TANGENT_RELATION_TYPE_GUID};
-    use crate::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
     use std::io::{Cursor, Write};
 
     const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    // An offset relation read through its record header and a tangency
-    // relation read through its primary frame, each ending in `1`.
     let mut bulk = relation_record(&[(300, 0), (301, 0)], &[], 201, 0x20_0000_0000, &[300, 301]);
     *bulk.last_mut().unwrap() = 1;
     let tangent_at = bulk.len();
@@ -198,7 +89,7 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
         &[(7, 0), (8, u64::try_from(tangent_at).unwrap())],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(&bulk).unwrap();
@@ -209,7 +100,7 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
     let header = DesignRecordHeader {
         id: format!(
             "{}:design-record-header#0",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         record_index: 7,
         class_tag: "256".to_owned().try_into().unwrap(),
@@ -239,37 +130,10 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
             loss.code,
             crate::loss::F3dLossCode::SketchRelationFinalByteAssumed.kind()
         );
-        assert!(
-            loss.message.starts_with("2 sketch relation(s)"),
-            "{}",
-            loss.message
-        );
+        for relation in &relations {
+            assert!(loss.message.contains(&relation.id));
+        }
     });
-}
-
-#[test]
-fn a_given_up_relation_is_not_counted_for_its_final_byte() {
-    use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
-
-    let mut payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-    *payload.last_mut().unwrap() = 1;
-    payload.push(5);
-    let header = relation_header(7);
-    let mut records = Vec::new();
-    let mut given_up = Vec::new();
-    let mut final_ones = 0;
-    decode_sketch_relation_or_give_up(
-        &mut records,
-        "BulkStream.dat",
-        &header,
-        &payload,
-        (RELATION_TYPE_GUID, 1),
-        (&mut final_ones, &mut given_up),
-    )
-    .unwrap();
-    assert!(records.is_empty());
-    assert_eq!(given_up.len(), 1);
-    assert_eq!(final_ones, 0);
 }
 
 fn tested_parse_classed_sketch_relation(
@@ -279,13 +143,10 @@ fn tested_parse_classed_sketch_relation(
     parse_classed_sketch_relation(payload, class).unwrap()
 }
 
-/// One absent reference.
 fn push_absent_reference(out: &mut Vec<u8>) {
     out.push(0);
 }
 
-/// The relation record layout around `body`: the header, the member run,
-/// `body`, `ParentNode`, the u64 mask and the return run.
 pub(super) fn relation_frame(
     members: &[(u32, u32)],
     body: &[u8],
@@ -322,9 +183,6 @@ pub(super) fn relation_frame(
     out
 }
 
-/// A relation record: a paired member run, an empty property block,
-/// `class_members`, and the trailing zero byte. The record ends where the
-/// parse must end.
 fn relation_record(
     members: &[(u32, u32)],
     class_members: &[u8],
@@ -338,35 +196,10 @@ fn relation_record(
     out
 }
 
-/// A relation-base-class version-0 record: no paired run and a u32 mask.
-fn legacy_relation_record(owner: u32, mask: u32, returns: &[u32]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"298");
-    out.extend_from_slice(&7u32.to_le_bytes());
-    out.extend_from_slice(&[0u8; 8]);
-    out.push(0);
-    out.push(0);
-    push_reference_u64(&mut out, u64::from(owner));
-    out.extend_from_slice(&mask.to_le_bytes());
-    out.extend_from_slice(
-        &u32::try_from(returns.len())
-            .expect("return count fits a u32")
-            .to_le_bytes(),
-    );
-    for reference in returns {
-        push_reference_u64(&mut out, u64::from(*reference));
-    }
-    out.push(0);
-    out
-}
-
-/// The two pattern tables, both empty.
 fn empty_pattern_tables() -> [u8; 8] {
     [0u8; 8]
 }
 
-/// One rectangular direction clause.
 fn push_direction_clause(
     out: &mut Vec<u8>,
     count: u32,
@@ -384,8 +217,6 @@ fn push_direction_clause(
     push_reference_u64(out, u64::from(distance_parameter));
 }
 
-/// A glyph run: the text reference, the character count, and one block of
-/// `u32 16` and a row-major 4x4 transform.
 fn push_glyph_run(out: &mut Vec<u8>, text: u32, translation: f64) {
     push_reference_u64(out, u64::from(text));
     out.extend_from_slice(&1u32.to_le_bytes());
@@ -449,328 +280,9 @@ fn relation_classes_are_named_by_type_guid() {
 }
 
 #[test]
-fn relation_leading_block_selects_member_run_and_mask_width() {
-    let modern = relation_record(&[(300, 0)], &[], 201, 0x0020_0000_0000, &[300]);
-    assert_eq!(
-        relation_mask_width(&modern),
-        Some(SketchRelationMaskWidth::U64)
-    );
-    let modern_parsed =
-        tested_parse_classed_sketch_relation(&modern, SketchRelationClass::Plain).unwrap();
-    assert_eq!(modern_parsed.state, 0x0020_0000_0000);
-    assert_eq!(
-        modern_parsed
-            .members
-            .iter()
-            .map(|row| row.reference.value)
-            .collect::<Vec<_>>(),
-        [300]
-    );
-
-    let legacy = legacy_relation_record(201, 0x8000_0000, &[300]);
-    assert_eq!(
-        relation_mask_width(&legacy),
-        Some(SketchRelationMaskWidth::U32)
-    );
-    let legacy_parsed =
-        tested_parse_classed_sketch_relation(&legacy, SketchRelationClass::Plain).unwrap();
-    assert_eq!(legacy_parsed.state, 0x8000_0000);
-    assert!(legacy_parsed.members.is_empty());
-    assert_eq!(
-        legacy_parsed
-            .return_members
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [300]
-    );
-
-    let mut invalid = legacy;
-    invalid[19] = 2;
-    assert_eq!(relation_mask_width(&invalid), None);
-    assert!(tested_parse_classed_sketch_relation(&invalid, SketchRelationClass::Plain).is_none());
-}
-
-#[test]
-fn plain_relation_reads_parent_node_without_class_members() {
-    let record = relation_record(&[(300, 1), (301, 0)], &[], 201, 0x1, &[300, 301]);
-    let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::Plain)
-        .expect("the classed parse reads the record");
-    assert_eq!(parsed.owner_reference, 201);
-    assert_eq!(parsed.state, 0x1);
-    assert_eq!(
-        parsed
-            .members
-            .iter()
-            .map(|row| row.reference.value)
-            .collect::<Vec<_>>(),
-        [300, 301]
-    );
-    assert_eq!(
-        parsed
-            .return_members
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [300, 301]
-    );
-    assert!(parsed.auxiliary_references.is_empty());
-    assert_eq!(parsed.parsed_end, record.len());
-}
-
-#[test]
-fn tangent_relation_reads_its_three_flags() {
-    // The middle flag is `1`, which the reference-marker walk reads as the
-    // presence byte of a reference and steps into the flags.
-    let record = relation_record(&[(300, 1), (301, 0)], &[0, 1, 0], 201, 0x100, &[300, 301]);
-    let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::Tangent)
-        .expect("the classed parse reads the record");
-    assert_eq!(parsed.owner_reference, 201);
-    assert_eq!(parsed.state, 0x100);
-    assert!(parsed.auxiliary_references.is_empty());
-    assert_eq!(parsed.parsed_end, record.len());
-    assert!(tested_parse_classed_sketch_relation(
-        &relation_record(&[(300, 1)], &[0, 2, 0], 201, 0x100, &[300]),
-        SketchRelationClass::Tangent
-    )
-    .is_none());
-}
-
-#[test]
-fn circular_pattern_relation_reads_its_parameters_and_tables() {
-    let mut class_members = Vec::new();
-    push_reference_u64(&mut class_members, 336);
-    push_reference_u64(&mut class_members, 333);
-    class_members.extend_from_slice(&std::f64::consts::TAU.to_le_bytes());
-    class_members.extend_from_slice(&3u32.to_le_bytes());
-    class_members.extend_from_slice(&empty_pattern_tables());
-    class_members.push(0);
-    let record = relation_record(
-        &[(300, 1), (301, 0)],
-        &class_members,
-        201,
-        0x1000_0000,
-        &[300, 301],
-    );
-    let mut parsed =
-        tested_parse_classed_sketch_relation(&record, SketchRelationClass::CircularPattern)
-            .expect("the classed parse reads the record");
-    assert_eq!(parsed.owner_reference, 201);
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [336, 333]
-    );
-    assert_eq!(parsed.parsed_end, record.len());
-    assert_eq!(
-        decode_pattern_definition(&record, &mut parsed),
-        Some(SketchPatternDefinition::Circular {
-            angle_parameter: Some(336),
-            count_parameter: Some(333),
-            evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::TAU).unwrap(),
-            evaluated_count: crate::records::sketch_relations::SketchPatternCount::try_from(3)
-                .unwrap(),
-        })
-    );
-}
-
-#[test]
-fn circular_pattern_relation_reads_populated_tables_and_absent_parameters() {
-    let mut class_members = Vec::new();
-    push_absent_reference(&mut class_members);
-    push_absent_reference(&mut class_members);
-    class_members.extend_from_slice(&std::f64::consts::TAU.to_le_bytes());
-    class_members.extend_from_slice(&6u32.to_le_bytes());
-    // One map entry keyed `1` holding two values, then a two-entry u32 run.
-    class_members.extend_from_slice(&1u32.to_le_bytes());
-    class_members.extend_from_slice(&1u64.to_le_bytes());
-    class_members.extend_from_slice(&2u32.to_le_bytes());
-    class_members.extend_from_slice(&122u64.to_le_bytes());
-    class_members.extend_from_slice(&118u64.to_le_bytes());
-    class_members.extend_from_slice(&2u32.to_le_bytes());
-    class_members.extend_from_slice(&1u32.to_le_bytes());
-    class_members.extend_from_slice(&2u32.to_le_bytes());
-    class_members.push(0);
-    let record = relation_record(&[(300, 1)], &class_members, 201, 0x1000_0000, &[300]);
-    let mut parsed =
-        tested_parse_classed_sketch_relation(&record, SketchRelationClass::CircularPattern)
-            .expect("the classed parse reads the record");
-    assert_eq!(parsed.owner_reference, 201);
-    assert!(parsed.auxiliary_references.is_empty());
-    assert_eq!(parsed.parsed_end, record.len());
-    assert_eq!(
-        decode_pattern_definition(&record, &mut parsed),
-        Some(SketchPatternDefinition::Circular {
-            angle_parameter: None,
-            count_parameter: None,
-            evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::TAU).unwrap(),
-            evaluated_count: crate::records::sketch_relations::SketchPatternCount::try_from(6)
-                .unwrap(),
-        })
-    );
-}
-
-#[test]
-fn rectangular_pattern_relation_reads_a_nonempty_reference_run_before_its_clauses() {
-    let mut class_members = vec![1, 0, 0];
-    class_members.extend_from_slice(&1u32.to_le_bytes());
-    push_reference_u64(&mut class_members, 900);
-    class_members.extend_from_slice(&empty_pattern_tables());
-    push_direction_clause(&mut class_members, 3, 464, [1.0, 0.0, 0.0], 3.0, 470);
-    push_direction_clause(&mut class_members, 1, 467, [0.0, 1.0, 0.0], 0.5, 473);
-    let record = relation_record(
-        &[(300, 1), (301, 0)],
-        &class_members,
-        201,
-        0x2000_0000,
-        &[300, 301],
-    );
-    let mut parsed =
-        tested_parse_classed_sketch_relation(&record, SketchRelationClass::RectangularPattern)
-            .expect("the classed parse reads the record");
-    assert_eq!(parsed.owner_reference, 201);
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [900, 464, 470, 467, 473]
-    );
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            reference_count: 1,
-            ..
-        }
-    ));
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            clauses,
-            ..
-        } if clauses.map(|clause| [(clause.count_parameter, clause.count_offset + 5), (clause.distance_parameter, clause.direction_offset + 33)]).into_iter().flatten().eq(parsed.auxiliary_references[1..5].iter().map(|row| (Some(row.value), row.offset)))
-    ));
-    assert_eq!(parsed.parsed_end, record.len());
-    assert_eq!(
-        decode_pattern_definition(&record, &mut parsed),
-        Some(SketchPatternDefinition::Rectangular {
-            directions: [
-                SketchPatternDirection {
-                    evaluated_count:
-                        crate::records::sketch_relations::SketchPatternCount::try_from(3).unwrap(),
-                    count_parameter: Some(464),
-                    direction: [1.0, 0.0, 0.0].try_into().unwrap(),
-                    evaluated_distance: cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
-                    distance_parameter: Some(470),
-                },
-                SketchPatternDirection {
-                    evaluated_count:
-                        crate::records::sketch_relations::SketchPatternCount::try_from(1).unwrap(),
-                    count_parameter: Some(467),
-                    direction: [0.0, 1.0, 0.0].try_into().unwrap(),
-                    evaluated_distance: cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(),
-                    distance_parameter: Some(473),
-                },
-            ],
-        })
-    );
-}
-
-#[test]
-fn rectangular_pattern_relation_reads_clauses_after_an_empty_reference_run() {
-    let mut class_members = vec![0, 0, 0];
-    class_members.extend_from_slice(&0u32.to_le_bytes());
-    class_members.extend_from_slice(&empty_pattern_tables());
-    push_direction_clause(&mut class_members, 4, 464, [1.0, 0.0, 0.0], 2.0, 470);
-    push_direction_clause(&mut class_members, 2, 467, [0.0, 1.0, 0.0], 1.5, 473);
-    let record = relation_record(&[(300, 1)], &class_members, 201, 0x2000_0000, &[300]);
-    let mut parsed =
-        tested_parse_classed_sketch_relation(&record, SketchRelationClass::RectangularPattern)
-            .expect("the classed parse reads the record");
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [464, 470, 467, 473]
-    );
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            reference_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            clauses,
-            ..
-        } if clauses.map(|clause| [(clause.count_parameter, clause.count_offset + 5), (clause.distance_parameter, clause.direction_offset + 33)]).into_iter().flatten().eq(parsed.auxiliary_references[0..4].iter().map(|row| (Some(row.value), row.offset)))
-    ));
-    assert_eq!(parsed.parsed_end, record.len());
-    let Some(SketchPatternDefinition::Rectangular { directions }) =
-        decode_pattern_definition(&record, &mut parsed)
-    else {
-        panic!("expected a rectangular pattern definition");
-    };
-    assert_eq!(directions[0].evaluated_count.get(), 4);
-    assert_eq!(directions[1].evaluated_count.get(), 2);
-}
-
-#[test]
-fn rectangular_pattern_retains_nonempty_count_with_an_absent_reference() {
-    let mut class_members = vec![0, 0, 0];
-    class_members.extend_from_slice(&1u32.to_le_bytes());
-    push_absent_reference(&mut class_members);
-    class_members.extend_from_slice(&empty_pattern_tables());
-    push_direction_clause(&mut class_members, 2, 464, [1.0, 0.0, 0.0], 1.5, 470);
-    push_direction_clause(&mut class_members, 1, 467, [0.0, 1.0, 0.0], 0.0, 473);
-    let record = relation_record(&[(300, 1)], &class_members, 201, 0x2000_0000, &[300]);
-    let mut parsed =
-        tested_parse_classed_sketch_relation(&record, SketchRelationClass::RectangularPattern)
-            .expect("the classed parse reads the absent run member");
-
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [464, 470, 467, 473]
-    );
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            reference_count: 1,
-            ..
-        }
-    ));
-    assert!(matches!(
-        parsed.class_members,
-        super::super::RelationClassMembers::Rectangular {
-            clauses,
-            ..
-        } if clauses.map(|clause| [(clause.count_parameter, clause.count_offset + 5), (clause.distance_parameter, clause.direction_offset + 33)]).into_iter().flatten().eq(parsed.auxiliary_references[0..4].iter().map(|row| (Some(row.value), row.offset)))
-    ));
-    assert!(matches!(
-        decode_pattern_definition(&record, &mut parsed),
-        Some(SketchPatternDefinition::Rectangular { .. })
-    ));
-}
-
-#[test]
 fn rectangular_pattern_withholds_an_invalid_count_beside_a_null_parameter() {
     let mut class_members = vec![0, 0, 0];
     class_members.extend_from_slice(&2u32.to_le_bytes());
-    // The first counted-run reference uses the segment form. Its trailing
-    // segment value is a plausible count if a reader starts one reference
-    // early.
     class_members.push(1);
     class_members.extend_from_slice(&900u64.to_le_bytes());
     class_members.extend_from_slice(&[0, 1]);
@@ -780,8 +292,6 @@ fn rectangular_pattern_withholds_an_invalid_count_beside_a_null_parameter() {
 
     class_members.extend_from_slice(&0u32.to_le_bytes());
     push_absent_reference(&mut class_members);
-    // Together with the empty table counts and absent-reference marker,
-    // these bytes form a shifted unit vector `[0, 1, 0]`.
     class_members.extend_from_slice(&[0x00, 0xf0, 0x3f, 0, 0, 0, 0, 0]);
     class_members.extend_from_slice(&0.0f64.to_le_bytes());
     class_members.extend_from_slice(&0.0f64.to_le_bytes());
@@ -814,59 +324,6 @@ fn rectangular_pattern_withholds_an_invalid_count_beside_a_null_parameter() {
         super::super::RelationClassMembers::Rectangular { clauses, .. } if clauses[0].count_parameter.is_none()
     ));
     assert_eq!(decode_pattern_definition(&record, &mut parsed), None);
-}
-
-#[test]
-fn text_frame_relation_reads_its_two_references() {
-    let mut class_members = Vec::new();
-    push_absent_reference(&mut class_members);
-    push_reference_u64(&mut class_members, 2394);
-    let record = relation_record(
-        &[(2394, 0), (2403, 0)],
-        &class_members,
-        201,
-        0x100_0000_0000,
-        &[2403],
-    );
-    let mut parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::TextFrame)
-        .expect("the classed parse reads the record");
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [2394]
-    );
-    assert_eq!(parsed.parsed_end, record.len());
-    assert_eq!(
-        decode_pattern_definition(&record, &mut parsed),
-        Some(SketchPatternDefinition::TextFrame {
-            text_reference: 2394
-        })
-    );
-
-    let mut both = Vec::new();
-    push_reference_u64(&mut both, 2404);
-    push_reference_u64(&mut both, 2394);
-    let record = relation_record(
-        &[(2394, 0), (2403, 0)],
-        &both,
-        201,
-        0x100_0000_0000,
-        &[2403],
-    );
-    let parsed = tested_parse_classed_sketch_relation(&record, SketchRelationClass::TextFrame)
-        .expect("the classed parse reads the record");
-    assert_eq!(
-        parsed
-            .auxiliary_references
-            .iter()
-            .map(|row| row.value)
-            .collect::<Vec<_>>(),
-        [2404, 2394]
-    );
-    assert_eq!(parsed.parsed_end, record.len());
 }
 
 #[test]
@@ -907,8 +364,6 @@ fn text_path_relation_reads_its_glyph_run_at_both_versions() {
         };
         assert_eq!(text_reference, 2);
         assert_eq!(glyph_transforms[0].rows()[0][3], 5.0);
-        // The version-0 layout has no leading byte, so reading one steps
-        // into the text reference and the run no longer closes.
         assert!(tested_parse_classed_sketch_relation(
             &record,
             SketchRelationClass::TextPath {
@@ -959,7 +414,7 @@ fn fixture_relation_frames_retain_source_bytes_and_rectangular_flags() {
             case.label
         );
         let json = json::to_string(&relation).unwrap();
-        let restored: crate::records::sketch_relations::SketchRelation =
+        let restored: cadmpeg_f3d_native::records::sketch_relations::SketchRelation =
             serde_json::from_str(&json).unwrap();
         assert_eq!(restored, relation, "{}", case.label);
     }

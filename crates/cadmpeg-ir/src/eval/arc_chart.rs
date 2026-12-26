@@ -13,6 +13,7 @@ use crate::codec::write::approximation::follow_spans;
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use crate::geometry::placement::placed_pcurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -21,22 +22,18 @@ use crate::ids::CurveId;
 use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::{FinitePoint2, FiniteVector};
 use cadmpeg_core::decode::ResourceLimit;
 
-/// The largest spread of an arc coordinate, in radians, over which the map to
-/// the spline parameter is linear within [`FIT`].
 const LINEAR_SPREAD: f64 = 1.0e-3;
-/// The distance between a restated curve and its exact image, in radians along
-/// an arc and relative to the extent of the curve along another coordinate.
 const FIT: f64 = 1.0e-6;
-/// The largest difference between a knot or a weight of a spline and that of an
-/// arc that the spline states, relative to the knot domain and to the weight.
 const SAME_ARC: f64 = 1.0e-9;
+/// The rounding of a point of a curve, relative to its largest coordinate.
+const ROUNDING: f64 = 1.0e-14;
 /// The extent below which the values of a curve along a coordinate are the same
 /// but for rounding, relative to the largest of them.
 const LEVEL: f64 = 1.0e-6;
-/// The steps at which the extent of a curve without poles is read.
 const OUTLINE_STEPS: u32 = 32;
 
 /// The arcs along one coordinate of a spline.
@@ -92,8 +89,6 @@ impl CoordinateArcs {
         .map_or(source, |arc| arc.parameter_from_even(source))
     }
 
-    /// The source parameters strictly between the ends of `within` at which the
-    /// map to the spline parameter bends.
     fn bends(&self, within: [f64; 2]) -> impl Iterator<Item = f64> + '_ {
         let whole = matches!(self, Self::Whole(_));
         self.as_slice().iter().flat_map(move |arc| {
@@ -111,27 +106,17 @@ fn covers(arc: &RationalArc, parameter: f64) -> bool {
 /// The arcs along both coordinates of a spline surface.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArcChart {
-    /// The interval of the source coordinate and that of the spline, where they
-    /// are not the same.
     rescaled: [Option<[[f64; 2]; 2]>; 2],
     arcs: [CoordinateArcs; 2],
 }
 
-/// One coordinate of a swept construction.
 struct SweptCoordinate {
-    /// The interval of the coordinate.
     runs: Option<[f64; 2]>,
-    /// The interval of the curve parameter or of the angle that `runs` maps to
-    /// in proportion.
     states: Option<[f64; 2]>,
-    /// Whether the values in `states` are radians along an arc.
     is_angle: bool,
 }
 
 impl SweptCoordinate {
-    /// How the coordinate `axis` of `spline` states this one: the interval of
-    /// the coordinate and that of the spline where they are not the same, and
-    /// the arc.
     fn on(
         &self,
         spline: &NurbsSurface,
@@ -187,10 +172,8 @@ impl SweptCoordinate {
     }
 }
 
-/// How a curve runs along one coordinate.
 #[derive(Clone, Copy)]
 struct Lane {
-    /// The smallest and the largest pole.
     ends: [f64; 2],
     /// The length of one radian along an arc. Otherwise the extent, or the
     /// smallest one that is not rounding.
@@ -207,14 +190,23 @@ impl ArcChart {
         }
     }
 
-    /// The map from the parameters of `construction` to those of the spline that
-    /// `surface` carries as its solved form.
-    ///
-    /// A curve on the surface is drawn in the parameters of the construction.
-    /// The parameter that turns about an axis advances with the angle there,
-    /// and so does the parameter along a circle or an ellipse. `curve` finds
-    /// the directrix. A coordinate along which the spline does not state the
-    /// arc of the construction keeps its parameter.
+    pub(crate) fn linear(intervals: [[[f64; 2]; 2]; 2]) -> Self {
+        Self {
+            rescaled: intervals.map(|interval| (interval[0] != interval[1]).then_some(interval)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn over_part(self, intervals: [[[f64; 2]; 2]; 2]) -> Self {
+        let [[runs_u, states_u], [runs_v, states_v]] = intervals;
+        let [start, end] = [0, 1].map(|at| self.rescale(Point2::new(states_u[at], states_v[at])));
+        let part = Self::linear([[runs_u, [start.u, end.u]], [runs_v, [start.v, end.v]]]);
+        Self {
+            rescaled: part.rescaled,
+            arcs: self.arcs,
+        }
+    }
+
     #[must_use]
     pub(crate) fn of_solved_form<'a>(
         surface: &SurfaceGeometry,
@@ -289,7 +281,16 @@ impl ArcChart {
         Point2::new(u.spline_parameter(source.u), v.spline_parameter(source.v))
     }
 
-    /// `source` with each coordinate on the interval of the spline.
+    fn linear_map(&self) -> Option<Transform2> {
+        let [[scale_u, offset_u], [scale_v, offset_v]] = self.rescaled.map(|rescaled| {
+            rescaled.map_or([1.0, 0.0], |[[from, until], [start, end]]| {
+                let scale = (end - start) / (until - from);
+                [scale, from.mul_add(-scale, start)]
+            })
+        });
+        Transform2::affine([[scale_u, 0.0, offset_u], [0.0, scale_v, offset_v]])
+    }
+
     fn rescale(&self, source: Point2) -> Point2 {
         let [u, v] = [(source.u, self.rescaled[0]), (source.v, self.rescaled[1])].map(
             |(value, rescaled)| {
@@ -318,8 +319,24 @@ impl ArcChart {
     pub fn restate<'ctx, 'arena: 'ctx>(
         &self,
         admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+        source: PcurveNurbs,
+        range: [f64; 2],
+    ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
+        self.restate_within(admission, source, range, [f64::INFINITY; 2])
+    }
+
+    /// [`Self::restate`] that departs from the curve by at most `within` along
+    /// each source coordinate, where that is less and more than rounding.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of `admission`.
+    pub fn restate_within<'ctx, 'arena: 'ctx>(
+        &self,
+        admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
         mut source: PcurveNurbs,
         range: [f64; 2],
+        within: [f64; 2],
     ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
         if self.is_identity() {
             return Ok(Some(source));
@@ -327,7 +344,16 @@ impl ArcChart {
         if self.rescaled != [None, None] && !map_poles(&mut source, |pole| self.rescale(pole)) {
             return Ok(None);
         }
-        let lanes = self.lanes(&source.pole_rows().raw_points());
+        let mut lanes = self.lanes(&source.pole_rows().raw_points());
+        for ((lane, arcs), within) in lanes.iter_mut().zip(&self.arcs).zip(within) {
+            let [low, high] = lane.ends;
+            let units = within.max(ROUNDING * low.abs().max(high.abs())) / FIT;
+            lane.scale = if arcs.is_identity() {
+                lane.scale.min(units)
+            } else {
+                lane.scale * units.min(1.0)
+            };
+        }
         if self.is_linear(&lanes) {
             return Ok(map_poles(&mut source, |pole| self.along_arcs(pole)).then_some(source));
         }
@@ -345,20 +371,17 @@ impl ArcChart {
         })
     }
 
-    /// [`Self::restate`] for the part `range` of a curve of any kind.
-    ///
-    /// A spline keeps its knot domain, and a line that stays a line is not
-    /// bounded. Any other curve without a range has no image.
-    ///
-    /// # Errors
-    ///
-    /// Returns the resource refusal of `admission`.
     pub(crate) fn redraw(
         &self,
         admission: EvaluationAdmission<'_, '_>,
         source: &PcurveGeometry,
         range: Option<[f64; 2]>,
     ) -> Result<Option<PcurveGeometry>, ResourceLimit> {
+        if self.arcs.iter().all(CoordinateArcs::is_identity) {
+            if let Some(placed) = self.linear_map().and_then(|map| placed_pcurve(map, source)) {
+                return Ok(Some(placed));
+            }
+        }
         let nurbs = match source {
             PcurveGeometry::Nurbs { nurbs } => match range.or_else(|| knot_domain(nurbs)) {
                 Some(range) => self.restate(admission, nurbs.clone(), range)?,
@@ -415,8 +438,6 @@ impl ArcChart {
         Ok(nurbs.map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
     }
 
-    /// Fit the image of `source`, which gives the source coordinates on the
-    /// intervals of the spline, over `domain`.
     fn follow(
         &self,
         domain: [f64; 2],
@@ -461,7 +482,6 @@ impl ArcChart {
         }))
     }
 
-    /// How a curve in the hull of `outline` runs along the coordinates.
     fn lanes(&self, outline: &[Point2]) -> [Lane; 2] {
         [0, 1].map(|axis| {
             let ends = outline
@@ -487,17 +507,12 @@ impl ArcChart {
         })
     }
 
-    /// Whether the map to the spline parameters is linear over `lanes`.
     fn is_linear(&self, lanes: &[Lane; 2]) -> bool {
         self.arcs.iter().zip(lanes).all(|(arcs, lane)| {
             arcs.is_identity() || lane.ends[1] - lane.ends[0] <= LINEAR_SPREAD * lane.scale
         })
     }
 
-    /// The parameters where a polyline passes a bend of the map to the spline
-    /// parameter.
-    ///
-    /// A fit without a knot at a bend converges slowly.
     fn joint_crossings(&self, curve: &PcurveNurbs) -> Vec<f64> {
         let poles = curve.pole_rows();
         let mut crossings = Vec::new();
@@ -526,15 +541,12 @@ impl ArcChart {
     }
 }
 
-/// Moves every pole, or returns false and moves none when one has no finite
-/// image.
 fn map_poles(curve: &mut PcurveNurbs, map: impl Fn(Point2) -> Point2) -> bool {
     curve
         .try_map_control_points(|_, pole| FinitePoint2::new(map(pole.get())).ok_or(()))
         .is_ok()
 }
 
-/// Whether the parameter of `curve` is an angle.
 fn is_ellipse(curve: &SolvedCurveGeometry) -> bool {
     match curve {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => true,

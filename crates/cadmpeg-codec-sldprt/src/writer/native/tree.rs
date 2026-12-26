@@ -4,6 +4,7 @@
 //! (`docs/formats/sldprt.md` §2.2, §2.3).
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::archive::{Archive, ClassMap};
 use super::block::{
@@ -18,10 +19,8 @@ const ORIGIN_ATTRIBUTE: [u8; 17] = [
     0xbf,
 ];
 
-/// The relation type of the origin point's fixed relation.
 const FIXED_RELATION: u32 = 17;
 
-/// The u32 a sketch tail opens its group list with: `100000` and no groups.
 const NO_CONTOUR_GROUPS: u32 = 100_000;
 
 /// The block tail of a stored body: created in the part's version, kind `3`
@@ -35,15 +34,10 @@ const BASE_BODY_TAIL: Tail = Tail {
     ..TAIL
 };
 
-/// The top-level objects of the default tree: twelve folders, three planes
-/// and their plane data, and the origin.
 const DEFAULT_TREE_OBJECTS: usize = 19;
 
-/// The value of the reference-plane field at block end +136.
 const PLANE_WORD: u32 = 5;
 
-/// Writes the stream: the map count `Config-0` ended with, a u16 (the
-/// top-level object count minus two) and the top-level objects.
 pub(super) fn resolved_features(
     facts: &Facts<'_>,
     config: ClassMap,
@@ -133,7 +127,6 @@ pub(super) fn resolved_features(
         Some(id) => id,
         None => archive.count32(usize::MAX, "object identifier"),
     };
-    // The map index of each sketch written, by its object identifier.
     let mut profiles = Vec::new();
     for feature in facts.features {
         match feature {
@@ -172,14 +165,9 @@ pub(super) fn resolved_features(
     Ok(stream)
 }
 
-/// What the tree refers to in `Config-0`.
 pub(super) struct PartRefs {
-    /// The map index of the `moEnvFolder_c` object.
     pub(super) environment: u32,
-    /// The map index of the `moAtom_c` object.
     pub(super) atom: u32,
-    /// The map index of each body's `moCompSolidBody_c` or
-    /// `moCompSurfaceBody_c` object.
     pub(super) bodies: Vec<u32>,
 }
 
@@ -241,11 +229,6 @@ fn selection_sets(archive: &mut Archive) {
     archive.u32(1);
 }
 
-/// The `moDetailCabinet_c` annotations folder. Its inputs are the notes
-/// folder pair: the opening folder, whose link writes the end-tag folder in
-/// place, the run `1 1 1 0 1 1` and a reference to the opening folder; the
-/// end-tag folder's link is a reference back to the opening folder. The
-/// folders take their identifiers from `numbering`.
 fn annotations(archive: &mut Archive, numbering: &Numbering) {
     archive.object("moDetailCabinet_c");
     named(
@@ -279,7 +262,6 @@ fn annotations(archive: &mut Archive, numbering: &Numbering) {
     archive.zeros(10);
 }
 
-/// A default reference plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::writer) enum Plane {
     Front,
@@ -290,6 +272,16 @@ pub(in crate::writer) enum Plane {
 impl Plane {
     const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
 
+    /// The default plane that is the principal plane `entity` of the model.
+    pub(super) const fn of(entity: PrincipalEntity) -> Option<Self> {
+        match entity {
+            PrincipalEntity::XyPlane => Some(Self::Front),
+            PrincipalEntity::XzPlane => Some(Self::Top),
+            PrincipalEntity::YzPlane => Some(Self::Right),
+            _ => None,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Front => "Front Plane",
@@ -298,7 +290,6 @@ impl Plane {
         }
     }
 
-    /// The plane's `ids` value.
     pub(super) fn tree_id(self) -> u32 {
         match self {
             Self::Front => ids::FRONT_PLANE,
@@ -307,8 +298,6 @@ impl Plane {
         }
     }
 
-    /// The u16 a sketch's `moCompRefPlane_c` writes after this plane's feature
-    /// number.
     pub(super) fn reference_word(self) -> u16 {
         match self {
             Self::Front => 3,
@@ -317,9 +306,6 @@ impl Plane {
         }
     }
 
-    /// The rotation a plane's data and a sketch's `moCompRefPlane_c` write for
-    /// this plane, row by row, or none for Front; its columns are [`Self::axes`]. The zeros
-    /// carry the signs native parts write.
     pub(super) fn reference_rotation(self) -> Option<[f64; 9]> {
         match self {
             Self::Front => None,
@@ -328,8 +314,6 @@ impl Plane {
         }
     }
 
-    /// The plane's first and second in-plane axes and its normal in model
-    /// space: the columns of its rotation.
     pub(in crate::writer) fn axes(self) -> [[f64; 3]; 3] {
         match self {
             Self::Front => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -338,8 +322,6 @@ impl Plane {
         }
     }
 
-    /// The plane's normal: Front is the XY plane, Top the XZ plane and Right
-    /// the YZ plane.
     fn normal(self) -> [f64; 3] {
         self.axes()[2]
     }

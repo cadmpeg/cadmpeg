@@ -141,7 +141,8 @@
           "extra": [],
           "primary": {
             "admission": {
-              "kind": "residual"
+              "kind": "unverified",
+              "using": "usda-1.3"
             },
             "declared": {
               "header": "#usda 9.9"
@@ -171,7 +172,8 @@
         "extra": [],
         "primary": {
           "admission": {
-            "kind": "residual"
+            "kind": "unverified",
+            "using": "usda-1.3"
           },
           "declared": {
             "header": "#usda 9.9"

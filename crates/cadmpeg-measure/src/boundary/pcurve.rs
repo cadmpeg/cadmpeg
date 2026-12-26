@@ -5,8 +5,8 @@
 //! A single use takes the first candidate interval whose mapped endpoints
 //! lie within the allowance of the coedge's traversal ends: the use's stored
 //! range, the pcurve's stored range, its trim range, the edge interval and
-//! its negation, the pcurve's domain, then an interval recovered by Newton
-//! steps on the mapped pcurve. A closed coedge's direction comes from the
+//! its negation, the pcurve's domain, then an interval recovered by a
+//! search along the mapped pcurve. A closed coedge's direction comes from the
 //! tangent of its 3D curve at the traversal start, compared with the image
 //! tangent that each reading of the span leaves the vertex along, else from
 //! the stored use range. Several uses form a chain in their stated order or
@@ -17,10 +17,15 @@
 //! advance monotonically from one end of the 3D interval to the other.
 
 use cadmpeg_ir::eval::decode::pcurve_uv;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::budget::Reusable;
 use crate::canonical::column::{pcurve_fast_eval, PcurveSpanPower};
@@ -33,29 +38,24 @@ use crate::owners::Owners;
 use crate::quadrature::gauss_kronrod_nodes;
 use crate::reason::UnavailableReason;
 
-/// Newton steps of one pcurve endpoint recovery from one seed.
 // resource-cap: MAX_PCURVE_RECOVERY_STEPS = 4
 const MAX_PCURVE_RECOVERY_STEPS: usize = 32;
+const PCURVE_RECOVERY_TRIALS: usize = 8;
 
-/// One pcurve use on its interval, in traversal order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Span<'ir> {
     pub(crate) geometry: &'ir PcurveGeometry,
     pub(crate) t0: f64,
     pub(crate) t1: f64,
-    /// The pcurve's model-space fit tolerance.
     pub(crate) fit: f64,
 }
 
 impl Span<'_> {
-    /// The parameter-plane point at `t`.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
         let mut cache = None;
         self.uv_cached(eval, t, &mut cache)
     }
 
-    /// The parameter-plane point at `t`, reusing a cached [`PcurveSpanPower`]
-    /// across samples in the same knot span.
     pub(crate) fn uv_cached(
         &self,
         eval: &Eval<'_, '_>,
@@ -75,14 +75,11 @@ impl Span<'_> {
         Ok([point.u, point.v])
     }
 
-    /// The parameter-plane point and velocity at `t`, from one evaluation.
     pub(crate) fn uv_duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<([f64; 2], [f64; 2])> {
         let mut cache = None;
         self.uv_duv_cached(eval, t, &mut cache)
     }
 
-    /// The parameter-plane point and velocity at `t`, reusing a cached
-    /// [`PcurveSpanPower`] across samples in the same knot span.
     pub(crate) fn uv_duv_cached(
         &self,
         eval: &Eval<'_, '_>,
@@ -105,58 +102,31 @@ impl Span<'_> {
         Ok(([point.u, point.v], [tangent.u, tangent.v]))
     }
 
-    /// The address of the pcurve geometry, which names it while the item
-    /// slice that keeps its evaluations lives.
     fn address(&self) -> usize {
         std::ptr::from_ref(self.geometry).addr()
     }
 
-    /// Breakpoints of the pcurve strictly inside the span.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         let (low, high) = (self.t0.min(self.t1), self.t0.max(self.t1));
-        breaks(self.geometry)
-            .into_iter()
-            .filter(|t| *t > low && *t < high)
-            .collect()
+        let breaks = self.geometry.breaks().iter().copied();
+        breaks.filter(|t| *t > low && *t < high).collect()
     }
 }
 
-/// Parameters where a pcurve's smoothness may break: the knots of a NURBS
-/// basis.
-fn breaks(geometry: &PcurveGeometry) -> Vec<f64> {
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => nurbs.knots().as_slice().to_vec(),
-        PcurveGeometry::Transformed(placed) => breaks(placed.basis()),
-        PcurveGeometry::Offset(offset) => breaks(offset.basis()),
-        PcurveGeometry::Trimmed(trimmed) => breaks(trimmed.basis()),
-        _ => Vec::new(),
-    }
-}
-
-/// What the resolution of one coedge's pcurve uses reads.
 pub(crate) struct UseFrame<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) alpha: f64,
-    /// The model points the coedge starts and ends at, in traversal order.
     pub(crate) start: Point3,
     pub(crate) end: Point3,
-    /// Whether the coedge starts and ends at one vertex.
     pub(crate) closed: bool,
-    /// The coedge's 3D curve and its interval in traversal order.
     pub(crate) curve: Option<(&'a CurveChart<'ir>, [f64; 2])>,
-    /// The edge's stored interval, in edge order.
     pub(crate) edge_range: Option<[f64; 2]>,
 }
 
-/// The resolved uses of a coedge.
 pub(crate) struct Resolved<'ir> {
     pub(crate) spans: Vec<Span<'ir>>,
-    /// Whether the traversal direction is known. A closed pcurve-only use
-    /// with no stored range has none.
     pub(crate) directed: bool,
-    /// Whether the uses form their chain from the coedge's end to its start
-    /// in listed order.
     pub(crate) listed_backward: bool,
 }
 
@@ -164,8 +134,6 @@ fn failure(reason: UnavailableReason, message: &str) -> MeasureFailure {
     MeasureFailure::unavailable(reason, None, message.to_owned())
 }
 
-/// An evaluation whose unavailability is a candidate's failure, not the
-/// face's: `None` for an unavailable value; a session refusal propagates.
 fn soft<T>(result: Measure<T>) -> Measure<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -174,29 +142,6 @@ fn soft<T>(result: Measure<T>) -> Measure<Option<T>> {
     }
 }
 
-/// How a candidate interval meets the coedge's ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fit {
-    /// Its start maps to the coedge's start.
-    Forward,
-    /// Its end maps to the coedge's start.
-    Backward,
-    /// A closed coedge: both ends map to its one vertex.
-    Either,
-}
-
-impl Fit {
-    /// The direction the fit states, if it states one.
-    const fn direction(self) -> Option<bool> {
-        match self {
-            Self::Forward => Some(true),
-            Self::Backward => Some(false),
-            Self::Either => None,
-        }
-    }
-}
-
-/// A candidate interval and whether it is the use's own stored range.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     range: [f64; 2],
@@ -214,21 +159,22 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// The model point of a pcurve point.
     fn map(&self, eval: &Eval<'_, '_>, uv: [f64; 2]) -> Measure<Point3> {
         Ok(self.chart.partials(eval, uv[0], uv[1])?.point)
     }
 
-    /// The model-space velocity of the mapped pcurve at `t`.
-    fn mapped_velocity(&self, eval: &Eval<'_, '_>, span: &Span<'_>, t: f64) -> Measure<Vector3> {
+    fn mapped_jet(
+        &self,
+        eval: &Eval<'_, '_>,
+        span: &Span<'_>,
+        t: f64,
+    ) -> Measure<(Point3, Vector3)> {
         let (uv, duv) = span.uv_duv(eval, t)?;
         let partials = self.chart.partials(eval, uv[0], uv[1])?;
-        Ok(combine(&[(duv[0], partials.du), (duv[1], partials.dv)]))
+        let velocity = combine(&[(duv[0], partials.du), (duv[1], partials.dv)]);
+        Ok((partials.point, velocity))
     }
 
-    /// Resolve the uses of a coedge. With `direction_optional`, a closed use
-    /// whose direction nothing decides resolves undirected instead of
-    /// failing.
     pub(crate) fn resolve(
         &self,
         eval: &Eval<'_, '_>,
@@ -294,21 +240,21 @@ impl<'ir> UseFrame<'_, 'ir> {
                 declared: false,
             });
         }
-        let mut qualified: Vec<(Candidate, Option<bool>)> = Vec::new();
+        let mut qualified: Vec<(Candidate, Option<Sense>)> = Vec::new();
         for candidate in &candidates {
-            if let Some(fit) = self.qualify(eval, &span(candidate.range))? {
-                qualified.push((*candidate, fit.direction()));
+            if let Some(order) = self.qualify(eval, &span(candidate.range))? {
+                qualified.push((*candidate, order.sense()));
             }
         }
         if qualified.is_empty() {
             if let Some(range) = self.recover(eval, &span([0.0, 0.0]), &candidates)? {
-                if let Some(fit) = self.qualify(eval, &span(range))? {
+                if let Some(order) = self.qualify(eval, &span(range))? {
                     qualified.push((
                         Candidate {
                             range,
                             declared: false,
                         },
-                        fit.direction(),
+                        order.sense(),
                     ));
                 }
             }
@@ -328,18 +274,18 @@ impl<'ir> UseFrame<'_, 'ir> {
         } else {
             self.disambiguate(eval, &span, chosen, &qualified)?
         };
-        let forward = match direction {
-            Some(forward) => Some(forward),
+        let direction = match direction {
+            Some(direction) => Some(direction),
             None => self.closed_direction(eval, &span(chosen.range), chosen.declared)?,
         };
         let [a, b] = chosen.range;
-        match forward {
-            Some(true) => Ok(Resolved {
+        match direction {
+            Some(Sense::Forward) => Ok(Resolved {
                 spans: vec![span([a, b])],
                 directed: true,
                 listed_backward: false,
             }),
-            Some(false) => Ok(Resolved {
+            Some(Sense::Reversed) => Ok(Resolved {
                 spans: vec![span([b, a])],
                 directed: true,
                 listed_backward: false,
@@ -356,8 +302,7 @@ impl<'ir> UseFrame<'_, 'ir> {
         }
     }
 
-    /// How a span meets the coedge's ends, or `None` when it does not.
-    fn qualify(&self, eval: &Eval<'_, '_>, span: &Span<'_>) -> Measure<Option<Fit>> {
+    fn qualify(&self, eval: &Eval<'_, '_>, span: &Span<'_>) -> Measure<Option<EndOrder>> {
         if span.t0 == span.t1 {
             return Ok(None);
         }
@@ -368,38 +313,22 @@ impl<'ir> UseFrame<'_, 'ir> {
         let (Some(a), Some(b)) = (soft(self.map(eval, a))?, soft(self.map(eval, b))?) else {
             return Ok(None);
         };
-        let reach = self.alpha.max(span.fit);
-        let near = |p: Point3, q: Point3| p.distance(q) <= reach;
-        let forward = near(a, self.start) && near(b, self.end);
-        let backward = near(b, self.start) && near(a, self.end);
-        Ok(match (forward, backward) {
-            (true, true) if self.closed => Some(Fit::Either),
-            // A side no longer than twice the allowance can fit both ways
-            // round; the reading whose ends lie nearer the vertices is the
-            // side's.
-            (true, true) => {
-                let forward = a.distance(self.start) + b.distance(self.end);
-                let backward = b.distance(self.start) + a.distance(self.end);
-                Some(if forward <= backward {
-                    Fit::Forward
-                } else {
-                    Fit::Backward
-                })
-            }
-            (true, false) => Some(Fit::Forward),
-            (false, true) => Some(Fit::Backward),
-            (false, false) => None,
+        let misses = EndMisses::new([a, b], [self.start, self.end]);
+        Ok(match misses.within(self.alpha.max(span.fit)) {
+            Some(EndOrder::Either) if !self.closed => Some(match misses.nearer() {
+                Some(Sense::Reversed) => EndOrder::Against,
+                Some(Sense::Forward) | None => EndOrder::Along,
+            }),
+            order => order,
         })
     }
 
-    /// Among qualifying candidates whose images differ, the one the 3D
-    /// curve's midpoint picks.
     fn disambiguate(
         &self,
         eval: &Eval<'_, '_>,
         span: &impl Fn([f64; 2]) -> Span<'ir>,
         chosen: Candidate,
-        qualified: &[(Candidate, Option<bool>)],
+        qualified: &[(Candidate, Option<Sense>)],
     ) -> Measure<Candidate> {
         let midpoint = |candidate: &Candidate| -> Measure<Point3> {
             let [a, b] = candidate.range;
@@ -432,38 +361,29 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(best.1)
     }
 
-    /// The direction of a closed span: the reading whose image leaves the
-    /// vertex along the 3D tangent at the traversal start, else the stored
-    /// use range. The span read forward leaves along its image tangent at
-    /// `t0`; read backward, it leaves against its image tangent at `t1`, which
-    /// differs from the first at a corner of the image.
     fn closed_direction(
         &self,
         eval: &Eval<'_, '_>,
         span: &Span<'_>,
         declared: bool,
-    ) -> Measure<Option<bool>> {
+    ) -> Measure<Option<Sense>> {
         if let Some((curve, [c0, c1])) = self.curve {
             let sign = if c1 >= c0 { 1.0 } else { -1.0 };
             let tangent = curve.tangent(eval, c0)?.scale(sign);
             let image_sign = if span.t1 >= span.t0 { 1.0 } else { -1.0 };
-            let forward = self.mapped_velocity(eval, span, span.t0)?.scale(image_sign);
-            let backward = self
-                .mapped_velocity(eval, span, span.t1)?
-                .scale(-image_sign);
+            let forward = self.mapped_jet(eval, span, span.t0)?.1.scale(image_sign);
+            let backward = self.mapped_jet(eval, span, span.t1)?.1.scale(-image_sign);
             let product = forward.dot(tangent) - backward.dot(tangent);
             if product > 0.0 {
-                return Ok(Some(true));
+                return Ok(Some(Sense::Forward));
             }
             if product < 0.0 {
-                return Ok(Some(false));
+                return Ok(Some(Sense::Reversed));
             }
         }
-        Ok(declared.then_some(true))
+        Ok(declared.then_some(Sense::Forward))
     }
 
-    /// An interval recovered by Newton steps on the mapped pcurve toward each
-    /// traversal end.
     fn recover(
         &self,
         eval: &Eval<'_, '_>,
@@ -489,10 +409,9 @@ impl<'ir> UseFrame<'_, 'ir> {
     }
 
     /// The parameter of the mapped pcurve's point nearest `target`, from the
-    /// first seed whose Newton steps settle within the allowance. The steps
-    /// run until they stop contracting, so the parameter is the foot of
-    /// `target` to rounding, not the first step that comes within the
-    /// allowance: that one moves with every rounding of the map.
+    /// first seed whose search ends within the allowance. A search does not
+    /// stop at the first place within the allowance: that place moves with
+    /// every rounding of the map.
     fn solve(
         &self,
         eval: &Eval<'_, '_>,
@@ -500,56 +419,35 @@ impl<'ir> UseFrame<'_, 'ir> {
         target: Point3,
         seeds: &[f64],
     ) -> Measure<Option<f64>> {
-        for seed in seeds {
-            let mut t = *seed;
-            let mut previous = f64::INFINITY;
-            let mut settled = None;
-            for _ in 0..MAX_PCURVE_RECOVERY_STEPS {
-                let Some(uv) = soft(template.uv(eval, t))? else {
-                    break;
+        let search = FootSearch {
+            axes: [FootAxis::Free],
+            steps: MAX_PCURVE_RECOVERY_STEPS,
+            trials: PCURVE_RECOVERY_TRIALS,
+            reach: 0.0,
+        };
+        for seed in seeds.iter().copied().filter_map(FiniteReal::new) {
+            let foot = curve_foot(&search, target, seed, |t| {
+                let Some((point, velocity)) = soft(self.mapped_jet(eval, template, t.get()))?
+                else {
+                    return Ok(None);
                 };
-                let Some(point) = soft(self.map(eval, uv))? else {
-                    break;
-                };
-                let gap = target.vector_from(point);
-                if gap.norm() <= self.alpha {
-                    settled = Some(t);
-                }
-                let Some(velocity) = soft(self.mapped_velocity(eval, template, t))? else {
-                    break;
-                };
-                let speed = velocity.dot(velocity);
-                if !(speed.is_finite() && speed > 0.0) {
-                    break;
-                }
-                let step = gap.dot(velocity) / speed;
-                if !step.is_finite() || step.abs() >= previous || t + step == t {
-                    break;
-                }
-                previous = step.abs();
-                t += step;
-            }
-            if let Some(t) = settled {
-                return Ok(Some(t));
+                Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
+                    point,
+                    partials: FiniteVector3::new(velocity).map(|velocity| [velocity]),
+                }))
+            })?;
+            if let Some(foot) = foot.filter(|foot| foot.distance <= self.alpha) {
+                return Ok(Some(foot.parameters[0].get()));
             }
         }
         Ok(None)
     }
 
-    /// A chain of uses, each on its own stored range, in stated order or in
-    /// reverse. A chain that joins only in reverse is listed backward.
     fn chain(&self, eval: &Eval<'_, '_>, uses: &'ir [PcurveUse]) -> Measure<Resolved<'ir>> {
         let mut spans = Vec::with_capacity(uses.len());
         for use_ in uses {
             let pcurve = self.pcurve(use_)?;
-            let range = match use_
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                }) {
+            let range = match pcurve.stated_range_of(use_) {
                 Some(range) => Some(range),
                 None => pcurve.geometry.trim_range(eval.ctx)?,
             };
@@ -583,31 +481,25 @@ impl<'ir> UseFrame<'_, 'ir> {
                 ..*span
             })
             .collect();
-        let forward = self.joins(eval, &spans)?;
-        let backward = self.joins(eval, &reversed)?;
-        let use_forward = match (forward, backward) {
-            (true, true) => match spans.first() {
-                Some(first) => self.closed_direction(eval, first, true)?.unwrap_or(true),
-                None => true,
-            },
-            (true, false) => true,
-            (false, true) => false,
-            (false, false) => {
-                return Err(failure(
-                    UnavailableReason::BoundaryPcurveChainBroken,
-                    "the coedge's pcurve uses do not join from its start to its end",
-                ))
-            }
+        let Some(order) = EndOrder::of(self.joins(eval, &spans)?, self.joins(eval, &reversed)?)
+        else {
+            return Err(failure(
+                UnavailableReason::BoundaryPcurveChainBroken,
+                "the coedge's pcurve uses do not join from its start to its end",
+            ));
         };
+        let direction = match (order.sense(), spans.first()) {
+            (None, Some(first)) => self.closed_direction(eval, first, true)?,
+            (direction, _) => direction,
+        };
+        let listed_backward = direction == Some(Sense::Reversed);
         Ok(Resolved {
-            spans: if use_forward { spans } else { reversed },
+            spans: if listed_backward { reversed } else { spans },
             directed: true,
-            listed_backward: !use_forward,
+            listed_backward,
         })
     }
 
-    /// Whether spans run from the traversal start to its end and join within
-    /// the allowance.
     fn joins(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<bool> {
         let mut previous = self.start;
         for span in spans {
@@ -626,8 +518,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(previous.distance(self.end) <= self.alpha)
     }
 
-    /// The witness of a pcurve image against the 3D curve: the largest
-    /// accepted distance, or `boundary.pcurve-curve-mismatch`.
     pub(crate) fn witness(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<f64> {
         let Some((curve, [c0, c1])) = self.curve else {
             return Ok(0.0);
@@ -673,10 +563,7 @@ impl<'ir> UseFrame<'_, 'ir> {
             else {
                 return Err(mismatch("the pcurve image leaves the edge's 3D curve"));
             };
-            let lifted = match period {
-                Some(period) => found + ((previous - found) / period).round() * period,
-                None => found,
-            };
+            let lifted = nearest_lift(found, previous, period);
             let reached = curve.point(eval, lifted)?;
             farthest = farthest.max(reached.distance(point));
             let speed = curve.tangent(eval, lifted)?.norm();
@@ -704,7 +591,6 @@ impl<'ir> UseFrame<'_, 'ir> {
     }
 }
 
-/// Whether the chart's region rule orients a lone loop by its role.
 pub(crate) fn nesting_domain(chart: &Chart) -> bool {
     matches!(chart, Chart::Plane(_) | Chart::Cylinder(_) | Chart::Cone(_))
 }

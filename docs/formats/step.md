@@ -18,13 +18,16 @@ occurrence relationships carry identity and placement.
 
 Draft clear-text exchanges open with `STEP;` and close with `ENDSTEP;`.
 Their header records include `FILE_IDENTIFICATION`, `FILE_DESCRIPTION`, and
-`IMP_LEVEL`; they need not contain `FILE_SCHEMA`. Draft comments use
-`!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
-`#n` references that entity. The draft attribute layouts do not imply a
-standard EXPRESS schema.
+`IMP_LEVEL`; they need not contain `FILE_SCHEMA`, and those draft header
+entities do not produce Part 21 unsupported-header diagnostics. Draft comments
+use `!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
+`#n` references that entity. Draft parameter lists admit empty omitted
+positions and multi-parameter inline entity values. The draft attribute layouts
+do not imply a standard EXPRESS schema, so Part 21 named-carrier name checks do
+not apply to draft instances.
 
-Part 28 XML, Part 26 binary, AP242 BO-Model XML, and ZIP containers use
-separate encodings.
+Part 28 XML, Part 26 binary, AP242 BO-Model XML, and AP242 Domain Model XML are
+separate encodings. A GZIP stream or a ZIP archive can hold a Part 21 exchange.
 
 ISO 10303-28:2007 defines an XML representation of EXPRESS schemas and data
 using XML Schema. It does not define one fixed AP203, AP214, or AP242 element
@@ -113,32 +116,31 @@ lists AP203 Edition 2 as `{ 1 0 10303 403 2 1 2 }`, AP214 Edition 3 as
 `{ 1 0 10303 442 7 1 4 }`. These EXPRESS schemas are inputs to Part 28
 derivation; they are not generated XML Schemas.
 
-CADIR decision: the STEP codec admits Part 21 clear text and its ZIP container
-only. It supports AP203, AP214, and AP242 through the Part 21 clear-text and
-ZIP paths. It supports no Part 28 XML AP grammar and therefore selects no Part
-28 configuration or generated XML Schema. It classifies a Part 28 document
-marker, or a root that declares a published Part 28 common namespace, as a
-medium-confidence alternate encoding and refuses it with
-`NotImplemented("STEP Part 28 XML encoding")` before Part 21 parsing. The
-marker is admission evidence only; it is not XML validation. The codec does
-not infer an AP schema or edition from an XML prefix, filename, UOS-local name,
-namespace, `schema` attribute, or `xsi:schemaLocation`; it does not implement a
-generic schema-driven XML adapter or join XML data to a Part 21 file by
-filename or identifier. A caller that needs Part 28 must provide the exact
-Part 28 binding edition, configuration, governing EXPRESS schema edition,
-derived AP XML Schema, schema-validation result, resource-local identity scope,
-reference-resolution result, and mapping result. The CADIR admission operand
-is `(XML resource, Part 28 binding edition, configuration, governing EXPRESS
-schema edition, derived AP XML Schema, validation result, identity scope,
-reference-resolution result, mapping result)`. A Part 28 UOS is admitted only
-when its data conforms to the governing EXPRESS schema and its XML infoset
-validates against that configuration's derived XML Schema. The mapping result
-contains one neutral node for each admitted entity instance and one neutral
-edge for each admitted reference; it contains no node or edge for a rejected
-or unbound value.
-The STEP codec consumes none of these caller inputs: it classifies the
-alternate encoding and returns the stated `NotImplemented` error before XML
-schema validation or graph construction.
+CADIR decision: the STEP codec admits Part 21 clear text and its GZIP and ZIP
+packages only. It supports AP203, AP214, and AP242 through these. It supports no
+Part 28 XML AP grammar and therefore selects no Part 28 configuration or
+generated XML Schema. It classifies a Part 28 document marker, or a root that
+declares a published Part 28 common namespace, as a medium-confidence alternate
+encoding and refuses it with `NotImplemented("STEP Part 28 XML encoding")`
+before Part 21 parsing. The marker is admission evidence only; it is not XML
+validation. The codec does not infer an AP schema or edition from an XML prefix,
+filename, UOS-local name, namespace, `schema` attribute, or
+`xsi:schemaLocation`; it does not implement a generic schema-driven XML adapter
+or join XML data to a Part 21 file by filename or identifier. A caller that
+needs Part 28 must provide the exact Part 28 binding edition, configuration,
+governing EXPRESS schema edition, derived AP XML Schema, schema-validation
+result, resource-local identity scope, reference-resolution result, and mapping
+result. The CADIR admission operand is `(XML resource, Part 28 binding edition,
+configuration, governing EXPRESS schema edition, derived AP XML Schema,
+validation result, identity scope, reference-resolution result, mapping
+result)`. A Part 28 UOS is admitted only when its data conforms to the governing
+EXPRESS schema and its XML infoset validates against that configuration's
+derived XML Schema. The mapping result contains one neutral node for each
+admitted entity instance and one neutral edge for each admitted reference; it
+contains no node or edge for a rejected or unbound value. The STEP codec
+consumes none of these caller inputs: it classifies the alternate encoding and
+returns the stated `NotImplemented` error before XML schema validation or graph
+construction.
 
 ISO/TS 10303-26:2011 defines a binary representation of EXPRESS-driven data
 using HDF5 version 5. The [ISO/TS 10303-26 standard
@@ -338,14 +340,29 @@ grammar tokens. The [edition-2 BO-Model schema](https://standards.iso.org/iso/ts
 and [common schema](https://standards.iso.org/iso/ts/10303/-3000/-ed-2/tech/xml-schema/common/common.xsd)
 are the governing declarations.
 
-CADIR decision: alternate-encoding detection accepts a BO-Model marker only
-when the XML document element has local name `Uos` and its root start tag
-binds one of the published BO-Model namespace URIs with an `xmlns` attribute.
-The namespace URI is compared as an exact value. A prefix spelling,
-`xsi:schemaLocation`, filename, XML declaration, text, comment, attribute
-value, or namespace declaration on a child element does not identify a
-BO-Model exchange. XML validation and schema selection remain outside this
-bounded marker check.
+An AP242 Domain Model XML exchange uses an XML Schema of ISO/TS 10303-4442. The
+document element is `Uos`, as in the BO Model. Each edition of the schema has
+one of these target namespaces:
+
+| ISO/TS 10303-4442 edition | Target namespace |
+| --- | --- |
+| 1 and 2 | `http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model` |
+| 3 | `http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model` |
+| 4 | `https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model` |
+| 5 | `https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model` |
+
+The [edition-5 schema](https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model/DomainModel.xsd)
+is the governing declaration of that edition.
+
+CADIR decision: alternate-encoding detection accepts a BO-Model or Domain Model
+marker only when the XML document element has local name `Uos` and its root
+start tag binds one of the published namespace URIs of that model with an
+`xmlns` attribute. The namespace URI is compared as an exact value. A prefix
+spelling, `xsi:schemaLocation`, filename, XML declaration, text, comment,
+attribute value, or namespace declaration on a child element does not identify
+either exchange. The codec refuses a Domain Model document as
+`step:ap242-domain-model-xml` and reads none of its graph. XML validation and
+schema selection remain outside this bounded marker check.
 
 The BO-Model XML identity system is local to each XML document. In the common
 schema, `uid` has XML Schema type `ID` and `uidRef` has type `IDREF`; they
@@ -394,33 +411,86 @@ when the caller's mapping identifies one semantic field and the source values
 agree. A missing mapping or conflicting values retains both source values,
 emits a composition conflict, and selects no neutral value.
 
+CADIR decision: a source holds one Part 21 exchange in one of three forms. The
+first form that the source has applies:
+
+1. The clear text of the exchange (§2).
+2. A GZIP stream ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952)), which
+   expands to the exchange. Concatenated members expand to one text.
+3. A ZIP archive. One member is the root exchange.
+
+An alternate encoding in the place of the exchange is refused by its own
+identity. The document of an exchange is the same in each form, except for the
+source attributes: `container_kind` is `iso-10303-21-gzip` for a GZIP stream and
+`iso-10303-21-zip` for a ZIP archive, and `archive_root` names the root member
+of an archive. Each expansion is charged to the decompression limits of the
+session. A truncated GZIP stream, a checksum or length that does not match, and
+bytes after the last GZIP member are errors.
+
+The [CAx-IF recommended practices for STEP file
+compression](https://www.mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_file_compression_v13.pdf)
+(§§3.1–3.4) name these files. A `.stpZ` file holds one Part 21 file. A `.stpxZ`
+file holds one Domain Model XML file. The file is compressed as ZIP or as GZIP,
+and a ZIP member keeps its own file name in place of `ISO-10303.p21`. A `.stpA`
+file is a ZIP archive of STEP files, other files, and folders. Its root folder
+has the INI file `stpa.ini`, whose section `[root files]` names the root files
+in the key `Names`. Each name is a quoted path in the archive:
+
+```ini
+; root file of the STEP archive
+[root files]
+Names = "root_assy.stp"
+```
+
+Several quoted names on the line are several root files. A line that starts with
+`;` is a comment. Other sections do not name root files. The practice excludes
+encryption and Unicode file names.
+
+CADIR decision: the root exchange of a ZIP archive is the first of these that
+the archive has:
+
+1. The member `ISO-10303.p21` at the archive root.
+2. The one file that `stpa.ini` at the archive root names. The case of the names
+   of the index, its section, and its key does not matter. An index that names
+   no file, or a file that the archive does not have, is an error.
+3. The only member whose first bytes are the start of a Part 21 exchange. An
+   encrypted or unreadable member counts by its suffix `.p21`, `.step`, or
+   `.stp`.
+
+An index that names several files, and an archive with several Part 21 members
+and neither of the first two roots, are refused with the names of those files.
+An archive with no root is not a STEP package. An encrypted root is refused.
+
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
 and Deflate64. The archive may contain multiple exchange files, directories,
-nested ZIP archives, and ancillary data. Its root member is named exactly
-`ISO-10303.p21` and is at the archive root. Every other member is a
-subsidiary. The root member contains the Part 21 exchange structure. It is the
+nested ZIP archives, and ancillary data. ISO 10303-21:2016 Annex A.4 names its
+root member exactly `ISO-10303.p21`, at the archive root. Every other member is
+a subsidiary. The root member contains the Part 21 exchange structure. It is the
 only member that a URI from outside the archive may address. A root
 `REFERENCE` entry or a root `ANCHOR` forwarding a resource may address a
 subsidiary. An internal relative address is resolved from the directory of its
 referencing member and cannot address a file outside the archive. Archive
 member paths use `/`. The Part 21 ZIP profile uses stored or Deflate compression and excludes Unicode filename support.
 
-CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
+CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. When the central directory does not read, the decoder reads the members from their local headers and charges `step/container.directory-recovered`, with the same strict floor. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
 
-The STEP detector uses a bounded prefix. A medium-confidence ZIP result
-requires the prefix to parse as a ZIP archive whose central directory has an
-entry with the exact name `ISO-10303.p21`. A generic ZIP local-file signature is
-only a low-confidence container signal. A byte sequence in an entry payload,
-archive comment, or unrelated entry name does not establish a STEP root. The
-full inspect and decode paths validate the complete central directory and then
-open that exact root entry. When the root lies outside the bounded detection
-prefix of a seekable input, the central directory read from the end of the
-input supplies the same exact-name evidence and gives medium-confidence
-detection without reading member payloads. A non-seekable input keeps the
-low-confidence container signal; explicit STEP selection still runs the full
-archive validation. ISO 10303-21:2016 Annex A.4 requires the exact
-root name, and the [PKWARE ZIP application
+CADIR decision: the STEP detector uses a bounded prefix. The start of a Part 21
+exchange has high confidence. A GZIP stream has medium confidence when its first
+expanded bytes are the start of a Part 21 exchange. A ZIP archive has medium
+confidence when its central directory has the entry `ISO-10303.p21` or `stpa.ini`
+at the archive root. A generic ZIP local-file signature is only a low-confidence
+container signal. A byte sequence in an archive comment or an unrelated entry
+name does not establish a STEP root. When the central directory lies outside the
+prefix of a seekable input, the directory read from the end of the input
+supplies the same names without a read of member payloads.
+
+When the prefix and the directory of a seekable input give no format more than
+low confidence, a member that starts as a Part 21 exchange gives medium
+confidence. Thus an archive that another format names keeps that format, also
+with a STEP file inside it. A non-seekable input keeps the low-confidence
+container signal. Explicit STEP selection runs the full archive validation. The
+[PKWARE ZIP application
 note](https://www.pkware.com/documents/APPNOTE/APPNOTE-6.3.3.TXT) defines the
 local-file header and central-directory entry records used to read it.
 
@@ -788,7 +858,14 @@ The writer's supported schema identifiers are:
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`                                    | AP242 edition 3      |
 
 `AUTOMOTIVE_DESIGN_CC2` is the schema name of the AP214 committee draft. Its
-schema identity is AP214, with or without an object identifier.
+schema identity is AP214, with or without an object identifier. The object
+identifier of the committee draft is `{ 1 2 10303 214 -1 1 5 4 }`. The fifth
+component is the version of the part: `-1` for the committee draft, `0` for the
+draft international standard, and `1` for the first edition. CADIR decision:
+the committee draft name with exactly these components is a valid schema
+identifier, although `-1` is outside the range of an ISO/IEC 8824-1 component.
+The name compares without case. The name with other components, and another name
+with these components, follow the general component rule.
 
 `{ 1 0 10303 442 2 1 4 }` identifies ISO/TS 10303-442:2018, the AP242 module
 edition between the Edition 1 module (`442 1`) and the Edition 2 module
@@ -935,20 +1012,23 @@ are schema strings and remain source metadata, not Part 21 resource tokens.
 For a ZIP container, Annex A.4 of the [Part 21 edition-3
 text](https://www.steptools.com/stds/step/IS_final_p21e3.html) requires the
 archive to contain the root member `ISO-10303.p21` and permits other members as
-subsidiaries. Only the root is addressed from outside the archive; a root
-`ANCHOR` forwards an external reference to an entity or value in a subsidiary.
-Relative addresses are interpreted against the directory of the referencing
-member and cannot leave the archive root. The codec normalizes `.` components,
-processes `..` only
-while a parent member remains, rejects an absolute path, an empty path
-component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
-check. A resolved URI must name an anchor with the same fragment; the anchor
-item is the referenced entity or value, and a URI-valued anchor forwards the
-resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
-graph by the codec.
+subsidiaries. The other package forms of §1 have the root that §1 selects. Only
+the root is addressed from outside the archive; a root `ANCHOR` forwards an
+external reference to an entity or value in a subsidiary. Relative addresses are
+interpreted against the directory of the referencing member and cannot leave the
+archive root. The codec normalizes `.` components, processes `..` only while a
+parent member remains, rejects an absolute path, an empty path component, or
+traversal above the root, and treats a URI scheme or network-path reference as
+external. It replaces each `%XX` escape of the resulting path by its byte and
+checks the member name against the archive central directory. When no member has
+that name, it checks the path as written. Root ANCHOR forwarding is resolved
+before this member check. A resolved URI must name an anchor with the same
+fragment; the anchor item is the referenced entity or value, and a URI-valued
+anchor forwards the resolution again. If the target does not meet these rules,
+the Part 21 result is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not
+read into the root graph by the codec.
 
 CADIR decision: ZIP composition uses the operand
 `(root-occurrence, archive-binding, subsidiary-member, anchor-name,
@@ -1232,13 +1312,22 @@ at the radian SI unit and includes its SI prefix and every conversion factor.
 Conversion-based units form an acyclic chain that ends in a dimensional base
 unit.
 
+The `DIMENSIONAL_EXPONENTS` that a `NAMED_UNIT` references states the exponents
+of length, mass, time, electric current, thermodynamic temperature, amount of
+substance and luminous intensity, in this order. The kind of the unit fixes
+them: a length unit has 1 for length and a plane angle unit has only zeros. The
+record is read when its exponents are those of the kind of every unit that
+references it. It stays an opaque record when it differs from one of them or
+when the unit has no kind with known exponents.
+
 CADIR decision: a plane-angle `CONVERSION_BASED_UNIT` whose name is `degree`,
 compared after trimming and without case, is exactly π/180 radian, and every
 angle of the exchange reads it so. A stated factor that differs from π/180 by
-more than 10⁻⁹ of π/180 produces one `geometry.angle-unit-factor-corrected`
-loss for the unit record, with the stated factor and π/180. The 10⁻⁹ bound
-lies far above the rounding of π/180 to the digits an exchange writes and far
-below the `1/57.3` approximation, whose relative error is about 7.4·10⁻⁵.
+more than 5·10⁻¹¹ radian produces one `geometry.angle-unit-factor-corrected`
+loss for the unit record, with the stated factor and π/180. The bound is half
+a unit in the ninth significant digit of π/180, so π/180 rounded to nine or
+more digits, such as `0.0174532925`, agrees with π/180. The bound lies far
+below the error of the `1/57.3` approximation, about 1.3·10⁻⁶ radian.
 
 An ISO 10303-227 plant item states its end-to-end length as a
 `MEASURE_WITH_UNIT` item named `end to end length` of a
@@ -1307,7 +1396,10 @@ CADIR decision: a unit-owning representation reaches geometry through the
 `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
 `DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
 types contribute styles; unit candidates come from the unit-owning
-representations that reach the geometry.
+representations that reach the geometry. When the exchange contains at least one
+unit-owning representation context, contexts referenced only by presentation or
+style representations are excluded from document length-unit, plane-angle-unit,
+and linear-uncertainty resolution.
 
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
@@ -1322,7 +1414,10 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. An exchange
+whose DATA sections hold no instance states no length and no angle, so the
+reader reports neither this warning nor
+`geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a
@@ -1470,6 +1565,10 @@ parameter direction. Uniform values are consecutive integers starting at
 each endpoint `degree + 1` times, and repeat each interior value once. Bezier
 values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
+ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
+of at most `degree` at an interior knot. The writer states an interior join of
+multiplicity `degree + 1` between two equal poles, or between two equal rows or
+columns of poles, as one pole and the multiplicity `degree`.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -1590,8 +1689,12 @@ branch increases the second select by one period when it is below the first;
 the reversed directed branch increases the first select by one period when it
 is below the second. The domain is `0..abs(t2-t1)` after that branch
 adjustment. A `TRIMMED_CURVE` whose basis is a `TRIMMED_CURVE` states its
-parameter selects on the local parameter `s` of that basis. The stored sense maps local parameters in the increasing or
-decreasing parent direction. A
+parameter selects on the local parameter `s` of that basis. The stored sense
+maps local parameters in the increasing or decreasing parent direction. These
+rules hold for the two-dimensional curve of a `PCURVE` too. A trimmed pcurve in
+CADIR keeps the parameter of its own basis, so the reader and the writer add the
+first select of each trim that its basis passes through. The selects are in the
+active plane-angle unit where that chain ends in a circle or an ellipse. A
 `CURVE_REPLICA` retains the complete parent relation, including a trim, and
 inherits the parent's parameter range and parameterization; its transformation
 changes model-space location and dimensions only. Deferred curve dependencies
@@ -1648,8 +1751,15 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. Every other similarity is written
-as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the written basis. The half-turn
+conic pcurve under a proper rigid motion. A conic record states its first axis
+alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
+that has other points at its parameters, such as one that runs clockwise, one
+under another placement, one with skew axes, or a parabola without a trim that
+has another parameter than `C + F(u^2 x + 2u y)`, is written as the exact
+quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the parameter range of the use, a
+circle or an ellipse with at most a quarter turn in a span. Every other
+similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
+written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
 `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity only. A procedural
 replica under another transform is written as its solved carrier, charged
@@ -1658,6 +1768,20 @@ replica under another transform is written as its solved carrier, charged
 placement, and a replica surface with neither form, have no STEP record: each
 face on the surface is left out with `geometry.unknown-surface-face-omitted`,
 and the surface with `geometry.carrier-not-written`.
+
+CADIR export decision: an extrusion construction that states no source
+directrix interval, position or serializer form is written as
+`SURFACE_OF_LINEAR_EXTRUSION` of its directrix and extrusion vector. A source
+extrusion is written this way when it has no solved carrier and its directrix is
+a nonperiodic B-spline with no construction of its own, not parallel to the
+extrusion vector, and the stated directrix interval lies inside the knot domain
+of that spline. An extrusion that states an interval outside the knot domain is
+not written as this construction. The written directrix is in the chart the model evaluates: its
+knots are mapped affinely where the model maps the record U bounds onto the
+directrix interval, and reversed for a reversed directrix. This applies to the extrusions
+of every source format, F3D, ASM, CATIA and Creo among them. Another source
+extrusion with a solved carrier is written as that carrier, which has its own
+chart.
 
 ISO 10303-42 defines each surface as `σ(u,v)` with independent parameters. For
 `SURFACE_OF_LINEAR_EXTRUSION`, if the directrix is `λ(u)` and the extrusion axis
@@ -2031,7 +2155,8 @@ that boundary. Curve-only and point-only sets remain
 standalone geometry. The writer states a region of a body that is not a
 solid and has no wire topology (a sheet or a general body) as a `GEOMETRIC_SET` of its faces' surfaces in a
 `GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` when every face of the
-region is a forward face that either has no loops and a surface that carries
+region has the normal of the surface that is written for it, because a set
+member states no sense, and either has no loops and a surface that carries
 no procedural construction and has a solved NURBS geometry, has no loops and
 a rectangular parameter subset surface (written as a
 `RECTANGULAR_TRIMMED_SURFACE`), or has a curve-bounded surface whose outer
@@ -2052,7 +2177,11 @@ writer states a curve-bounded face as a `CURVE_BOUNDED_SURFACE` on its support,
 with each boundary composite curve of the construction as a member of its
 boundary list. A boundary that shares a segment curve with the face's outer
 loop is an `OUTER_BOUNDARY_CURVE`; each other boundary is a
-`BOUNDARY_CURVE`. Other
+`BOUNDARY_CURVE`. A face with no loops on a NURBS surface that is not periodic
+takes the `OPEN_SHELL` path where the set does not qualify, with the sides of
+the knot domain as its `FACE_OUTER_BOUND`. A face with no loops for which the
+writer has no bound stays a set member, and where the member has the opposite
+normal the loss `topology.face-normal-not-written` names the face. Other
 procedural surfaces, among them an exact NURBS whose retained ranges can make
 the written spline wider than the face and a sub-surface, which the writer
 states by its solved carrier rather than a trim to its ranges, take the
@@ -2085,8 +2214,13 @@ share the vertex where one ends and the next starts. The
 and `implicit_outer` false, a sole boundary is the outer loop. Of several such
 boundaries, the boundary that encloses the largest area in the support
 parameter plane is the outer loop when the area of each boundary resolves in
-that plane. When an area does not resolve, the loops are unclassified and the
-decoder emits `decode.warning`. In the parameter plane of an
+that plane (by closed-form inversion on analytic supports, or by surface-foot
+inversion within tolerance on bounded procedural supports such as rectangular
+subsets of revolved surfaces). When an area does not resolve, the loops are
+unclassified and the decoder emits `decode.warning`. Placement items
+(`AXIS2_PLACEMENT_3D` and `AXIS2_PLACEMENT_2D`) in a
+`GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` are valid frame members
+and are skipped without warning. In the parameter plane of an
 analytic support, the outer loop runs counterclockwise and each other loop
 clockwise.
 
@@ -2197,7 +2331,13 @@ reference links. Unclassified loops state no outer role. A `FACE` may carry
 only `FACE_BOUND` records; its `FACE_OUTER_BOUND` count need not be positive.
 
 `AXIS2_PLACEMENT_2D` defines the origin and positive-u axis of a parameter-space
-conic. Its positive-v axis is the counterclockwise perpendicular. ISO
+conic. Its positive-v axis is the counterclockwise perpendicular. A
+two-dimensional `PARABOLA` with focal distance `F` has the point
+`C + F (t² x + 2 t y)` at `t`. A CADIR parabola pcurve has the point
+`C + t² / (4 F) X + t Y`, so the reader gives it the axes `X = 4 F² x` and
+`Y = 2 F y`, and a trim keeps its parameters. The writer states the vertex,
+axis and focal distance of the shape and maps the parameters of a trim to those
+of the record. ISO
 10303-42:2021 §4.5.47 requires a pcurve's definitional representation to have
 exactly one item, that item to be a `CURVE`, and its dimensionality to be two.
 Sections §4.5.56 and §4.6.2 require a `CURVE_REPLICA` transformation to have
@@ -2227,13 +2367,40 @@ face surface, and when multiple candidates share that surface, check their
 connectivity in parameter space. Section §5.2.2 states that every parametric
 space curve for one edge use describes the same model-space point set, and
 §4.5.49 requires each associated pcurve to have the same sense as `curve_3d`.
-A non-seam edge has no source field that selects one of multiple candidates.
+A plain `ORIENTED_EDGE` has no source field that selects one of multiple
+candidates.
+
+A seam edge bounds its face on two sides, so one loop uses the edge once in
+each direction, and each use has one of the two pcurves. The pcurves are two
+images of one curve, and one displacement in parameter space separates them.
+The loop is connected in parameter space: the uses between the end of the first
+seam use and the start of the second carry the loop from one image to the
+other. The sum of their displacements is therefore the displacement between the
+images, and its sign states which use has which image. For a cylinder whose
+loop runs along the bottom circle in the direction of increasing `u`, up the
+seam, back along the top circle, and down the seam, the upward use has the
+image at `u = 2π` and the downward use has the image at `u = 0`.
+
+CADIR decision: the reader selects the pcurve of a plain `ORIENTED_EDGE` in
+this way when the edge curve has exactly two pcurves on the face surface and
+the loop uses the edge exactly twice, in opposite directions. The reader
+follows each use between the two along its `curve_3d` from vertex to vertex in
+16 steps, and takes the displacement of the pcurve. An edge that closes has the
+displacement of its full turn. The sum must be within one quarter of one
+displacement between the images, in either direction. The loop has two sides
+between the seam uses. One side is sufficient, and two sides must agree. A side
+states nothing when a use on it has no pcurve that follows its curve, or when
+two successive uses on it do not meet at one vertex. It also states nothing
+when a joint on it is a singular point of the surface, such as a pole or an
+apex, where the surface keeps one point along the displacement. The selected
+pcurve must then pass the same witness as a sole candidate. The order of
+`associated_geometry` has no effect.
 
 CADIR decision: a typed `SEAM_EDGE` uses its explicit pcurve only when the
 reference is decoded, is a member of the edge's `SEAM_CURVE` associated
 geometry, and has the coedge face surface as its basis. An invalid reference
 does not fall back to another pcurve; the coedge remains without a pcurve and
-reports a loss. For a non-seam edge with exactly one same-surface candidate,
+reports a loss. For another edge use with exactly one same-surface candidate,
 the reader performs two directed model-space checks. First, a finite declared
 trim is evaluated at its directed endpoints. If that fails, a bounded
 one-dimensional search evaluates the pcurve from the finite seed set. A
@@ -2256,11 +2423,39 @@ near the interpolated directed endpoint parameters, and evaluates that curve
 again. Every evaluated separation must be finite and at most
 `max(STEP coincidence tolerance, document linear tolerance)`. This finite
 model-space locus and direction witness is the CADIR admission rule.
-Successful admission transfers the optional relation. The document reports one
-warning `topology.pcurve-global-fidelity-unproved` for all admitted relations.
-The warning gives the count of admitted relations, then names the first 8
+Successful admission transfers the optional relation.
+
+The carriers of some admitted relations also prove the ISO invariants. A pcurve
+line or constant-parameter NURBS curve along which `u` or `v` is constant maps
+to a line or a conic on a cylinder, a cone, a sphere, or a torus, to a circle
+of latitude on an axis-revolved surface, or to an exact 3D NURBS isoline on a
+NURBS surface; and a pcurve line, circle, or NURBS curve on a plane maps to a
+line, a circle, or a lifted 3D NURBS curve. The relation is proved when the
+mapped carrier and `curve_3d` agree globally within the witness bound and run
+in the same sense:
+- for two lines, the endpoint witness bounds the separation of the whole edge;
+- for a planar NURBS pcurve on a line, every lifted control point lies within
+  the bound of the line and the rational derivative numerator stays
+  non-negative along the line direction;
+- for two circles, the sum of the distance between the centers, the difference
+  of the radii, and the radius times the distance between the unit axes is at
+  most the witness bound;
+- for a planar NURBS pcurve on a circle, every lifted control point lies within
+  the circle plane, the exact degree-`2d` Bernstein bound on the radial squared
+  error combined with the out-of-plane error is at most the witness bound on
+  each Bezier span, and the exact degree-`(2d-1)` angular velocity numerator
+  stays non-negative in the circle frame;
+- for a planar NURBS pcurve or a NURBS-surface isoline against a 3D NURBS
+  curve, the lifted or extracted isoline (or its restriction to the edge
+  parameter interval) matches `curve_3d` in degree, knots up to affine scale,
+  weights, sense, and control points within the witness bound.
+A proved relation needs no warning.
+
+The document reports one warning `topology.pcurve-global-fidelity-unproved` for
+all admitted relations that their carriers do not prove.
+The warning gives the count of these relations, then names the first 8
 relations in decode order by their curve, their surface, and their coedge use,
-then gives the number of admitted relations that it does not name. The warning
+then gives the number of relations that it does not name. The warning
 counts a relation only when the decode commits the body that holds it: a
 discarded body transfers no relation. A failure note for a pcurve relation
 stays in the report when the decode discards the body, because that note gives
@@ -2270,18 +2465,26 @@ same-direction invariants. CADIR does not claim global pcurve fidelity for
 these relations.
 Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
-divergent interval or a lower-residual basin. A stale
-finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+divergent interval or a lower-residual basin. A stale finite trim therefore
+keeps a recovered interval only on the coedge use, and an unbounded candidate
+uses the same witness rule. The coedge use also states the recovered interval
+of an untrimmed carrier when the ends of the carrier's knot domain, in the
+`curve_3d` direction, miss the vertices by more than that bound. A stated
+interval ends at the parameters nearest to the two vertices. It runs in the
+direction of the coedge use, from the start of the use to its end, so a use
+against `curve_3d` states the interval of the edge from its second value to its
+first. When both ends of the domain have one model point, an endpoint there
+takes the end of the domain for which the interval passes the middle of the
+edge. An edge that runs across that point states no interval.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.
 Locus or directed-witness failure omits it and reports
 `topology.pcurve-locus-discontinuous`. The source pcurve remains unchanged.
-When two or more same-surface candidates exist, Part 42 supplies no selector
-for the oriented edge. CADIR leaves every optional relation detached and
-reports `topology.pcurve-association-ambiguous`; it does not compare mapped
-loci, choose a STEP identity, or use list order. An unowned candidate and its
+When two or more same-surface candidates exist and the loop does not select one,
+CADIR leaves every optional relation detached and reports
+`topology.pcurve-association-ambiguous`; it does not compare mapped loci, choose
+a STEP identity, or use list order. An unowned candidate and its
 dependency closure follow the opaque-retention rule.
 
 ISO 10303-42 defines `SURFACE_CURVE.associated_geometry` as a list of one or
@@ -2333,18 +2536,21 @@ the writer reports `topology.region-void-owner-assumed`. A volume gives a role
 only where its magnitude exceeds its numeric error plus its model uncertainty.
 A positive shell whose box lies in the box of another positive shell has no
 certain role unless the box of a negative shell lies between the two boxes: it
-can be a cavity whose faces are stated outward. Where a shell gives no role, no
+can be a cavity whose faces are stated outward. A single closed shell with a
+measured box and a face without a measured volume contribution is the outer
+shell where the region has other shells, each is negative, and each lies in its
+box. Where a shell gives no role, no
 shell is positive, or a negative shell has no single container, the writer
 keeps the stated order, writes the first shell as `outer` and each later shell
 as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
-reversed, where the two coedges carry equal pcurves on one parameter range,
-encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
-shell whose every face is such a face with it. Neither counts as lost shell or
-region topology.
+reversed, where the two coedges carry equal pcurves over one parameter interval,
+each in its own direction, encloses no (u, v) area. An `ADVANCED_FACE` with that
+bound is not a valid face, so the writer omits the face with
+`topology.face-zero-area-omitted`, and a shell whose every face is such a face
+with it. Neither counts as lost shell or region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 
@@ -2357,8 +2563,10 @@ and `application` references an `APPLICATION_CONTEXT` with one application
 string. Each declaration retains its own identity and context reference.
 CADIR stores these fields as source attributes under
 `application_protocol_definition.<instance-name>.`, including the referenced
-context's application string as `application_context.application`. The header
-`FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
+context's application string as `application_context.application`. A string
+field leaves out control characters and is then charged
+`step/metadata.header-controls-omitted`; a string without another
+character keeps its field with an empty value. The header `FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
 or context remains a native record with `decode.opaque-record-preserved`;
 readable declaration fields still transfer to source attributes.
 
@@ -2382,8 +2590,62 @@ these subtypes are `DUCTING_SYSTEM`, `INSTRUMENTATION_AND_CONTROL_SYSTEM`,
 `frame_of_reference` in its first four places. A plain
 `PRODUCT_DEFINITION_RELATIONSHIP` relates two definitions; it places no
 occurrence.
+ISO 10303-44 names the relating product definition of an assembly component
+usage the assembly. CADIR decision: a definition that a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates as the parent has the kind `Assembly`,
+and each other definition has the kind `Part`.
+
+The CAx-IF Recommended Practices for Composite Materials 4.4, section 3, state
+the layup of a composite part with product records. A laminate table is a
+`PRODUCT_DEFINITION` subtype that shares the `PRODUCT_DEFINITION_FORMATION` of
+the composite part:
+
+| Records | Role |
+| --- | --- |
+| `LAMINATE_TABLE`, `PART_LAMINATE_TABLE`, `PLY_LAMINATE_TABLE`, `COMPOSITE_ASSEMBLY_TABLE` | laminate table of the part |
+| `ZONE_STRUCTURAL_MAKEUP`, `THICKNESS_LAMINATE_TABLE`, `PERCENTAGE_LAMINATE_TABLE`, `SMEARED_MATERIAL_DEFINITION` | laminate table of a zone |
+| `PLY_LAMINATE_SEQUENCE_DEFINITION`, `COMPOSITE_ASSEMBLY_SEQUENCE_DEFINITION` | one layer of the part |
+| `PERCENTAGE_PLY_DEFINITION` | constituent of a percentage laminate table |
+
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates the table to the first sequence, each
+sequence to the next one, and each sequence to its constituents. A thickness
+laminate table relates to its first constituent, and each constituent to the
+next one. The constituents are products. The name of a
+`PRODUCT_RELATED_PRODUCT_CATEGORY` gives their type: `ply`, `processed_core`,
+`filament_laminate`, `ply_laminate`, or `composite_assembly`. The practice also
+writes these names with a space in place of the underscore. A constituent can
+have the category `part` as well. The composite part itself has the category
+`ply_laminate` or `composite_assembly` and the category `part`.
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates a ply to its ply pieces, and
+`MAKE_FROM_USAGE_OPTION` relates a constituent to its stock material and a
+composite part to its laminate table.
+
+CADIR decision: the layup is not product structure. The decoder transfers none
+of these records:
+
+- a product in the category `ply`, `processed_core`, or `filament_laminate`,
+  and the product of a percentage ply;
+- a product in the category `ply_laminate` or `composite_assembly` that a
+  laminate table or a sequence uses;
+- a ply piece, a stock material, or another product that a constituent uses;
+- a laminate table, a sequence, and each usage that has one of the records of
+  this list as an end.
+
+The use of a product by the definition of a part or an assembly overrides the
+second and the third item: that product is a component. The product name has no
+effect. A laminate table is the product definition of its part when the part
+has no other definition or when an assembly uses the table.
+
+The shape of a constituent is not a body of the model. The decoder transfers
+no representation that only constituents have, no item that only such
+representations hold, and no mapped item that maps such a representation. An
+item that another representation also holds stays, and so does the shape of a
+laminate table. All records that the decoder leaves out stay opaque. One
+`product.composite-omitted` warning for the exchange gives the number of plies,
+other constituents and stock materials, laminate tables, and sequences.
+
 CADIR decision: each linked `PRODUCT_DEFINITION`, or linked instance of one of
-these subtypes, is one product-definition view. A subtype instance whose
+the ISO 10303-227 subtypes, is one product-definition view. A subtype instance whose
 `formation` is unset links to no product and is no view. A product with one definition uses identity
 `step:product:product#<product>`. When one `PRODUCT` has multiple definitions,
 each view receives a distinct identity suffixed by its definition instance.
@@ -2565,10 +2827,14 @@ body placement. A mapped item directly owned by a drawing graph, or contained
 in its geometric or tessellated item sets, is presentation geometry and does
 not infer a product body placement.
 
-A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
-the attribute name, whose definition is a product definition or its
-`PRODUCT_DEFINITION_SHAPE`, and that `GENERAL_PROPERTY_ASSOCIATION`s relate
-to `GENERAL_PROPERTY`s of the same name. A
+A user-defined attribute is a `PROPERTY_DEFINITION` whose name is the
+attribute name, whose definition is the owner, and that
+`GENERAL_PROPERTY_ASSOCIATION`s relate to `GENERAL_PROPERTY`s of the same
+name. The owner of a part attribute is a product definition or its
+`PRODUCT_DEFINITION_SHAPE`. The owner of an occurrence attribute is a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` or its `PRODUCT_DEFINITION_SHAPE`. The owner
+of a face, edge or body attribute is a `SHAPE_ASPECT` that identifies the
+item. A
 `PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
 item, which holds the value. A `DESCRIPTIVE_REPRESENTATION_ITEM` states text
 in its description, and a `VALUE_REPRESENTATION_ITEM` a typed value, in their
@@ -2576,27 +2842,165 @@ own attribute after the inherited name. An `INTEGER_REPRESENTATION_ITEM`, a
 `REAL_REPRESENTATION_ITEM` and a `BOOLEAN_REPRESENTATION_ITEM` state an
 integer, a real and a boolean: after the name in a simple instance, and in a
 complex one in the item's own partial or in its `INT_LITERAL`,
-`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A property named `semantic text` is PMI semantic
-text. An `attribute validation property` of the product definition states,
+`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A
+`MEASURE_REPRESENTATION_ITEM` states a number and its unit after the name, or
+in its `MEASURE_WITH_UNIT` partial. A property named `semantic text` is a PMI note
+(see the notes below). An `attribute validation property` of the product definition states,
 in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
 `part user attributes`, the number of the part's user-defined attributes.
 
-The decoder reads each such attribute of a product definition that the
-product structure reads, other than semantic text, as a source attribute of
-that product definition, with the property name and its one value. A
+The decoder reads each such attribute with a name that is not blank, other
+than a note, as a source attribute with the property name and its one
+value. Its target is the product definition or the occurrence, or each entity
+that the aspect identifies: one source attribute for each, in the order of the
+aspect's items (see the shape aspects below). A
 `COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
 `NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
-real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
-attribute that it does not read with `user-attribute.unread`: a name that is
-not valid text, a general property of another name, no single linked representation, a representation
-without a single item, a `MEASURE_REPRESENTATION_ITEM` or another typed value
-with a unit, which an attribute value does not carry, an item of another
-type, or an item without a value of its type. It compares the part count of
-the attribute validation property with the attributes it finds on the part,
-read or reported, and reports a difference with
+real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text.
+
+CADIR decision: the unit of a measure gives its quantity, and the measure type
+does not, because a density or an inertia has a `POSITIVE_RATIO_MEASURE` or a
+`NUMERIC_MEASURE` with a `DERIVED_UNIT`. The value is in the canonical unit of
+that quantity, and the source unit is not kept. A measure whose quantity has no
+dimension is a real. The decoder reads an `SI_UNIT` metre, gram, radian,
+second, hertz, newton, pascal, joule or watt with any prefix, a
+`CONVERSION_BASED_UNIT` of a unit that it reads, a `DERIVED_UNIT` of such units
+with integer exponents, and a `RATIO_UNIT`. A unit whose `LENGTH_UNIT`,
+`MASS_UNIT`, `PLANE_ANGLE_UNIT`, `TIME_UNIT`, `AREA_UNIT`, `VOLUME_UNIT` or
+`RATIO_UNIT` partial disagrees with its quantity is not read. A
+`VALUE_REPRESENTATION_ITEM` with another measure type has the one unit of that
+kind that the context of its representation assigns.
+
+The decoder reports an attribute that it does not read, whatever its owner,
+with `user-attribute.unread` and the attribute name: a name that is
+not valid text, a general property of another name, no single linked
+representation, a representation without a single item, a measure without a
+unit, a unit that it does not read, which the loss names, an item of another
+type, an item without a value of its type, or an owner that is not a decoded
+part, occurrence or shape aspect. Where some items of an aspect do not decode,
+the attribute is on the others and the loss names those items. It compares the
+part count of the attribute validation property with the attributes it finds
+on the part, read or reported, and reports a difference with
 `user-attribute.count-differs`; the counts of each value kind are not
-compared, and a count that does not read, or part
-counts that differ between properties, with `user-attribute.count-unread`.
+compared, and a count that does not read, or part counts that differ between
+properties, with `user-attribute.count-unread`.
+
+The ISO 10303-41 management resources assign categories, contexts, security
+classifications, approvals, dates, and persons to products. The decoder reads
+them as source attributes of the product definition. An item that is a
+`PRODUCT`, a `PRODUCT_DEFINITION_FORMATION`, or a `PRODUCT_DEFINITION` stands
+for each product definition of that product, formation, or definition. The
+values have a fixed order, and an omitted value stays omitted:
+
+| Source attribute | Record | Values |
+| --- | --- | --- |
+| `product_category` | `PRODUCT_RELATED_PRODUCT_CATEGORY`, `PRODUCT_TYPE` | name, description |
+| `product_category_relationship` | `PRODUCT_CATEGORY_RELATIONSHIP` whose sub-category is such a category | name and description of the parent `PRODUCT_CATEGORY`, name and description of the relationship |
+| `mechanical_context` | `MECHANICAL_CONTEXT` of a product | name, discipline type |
+| `design_context` | `DESIGN_CONTEXT` of a product definition | name, life cycle stage |
+| `security_classification` | `SECURITY_CLASSIFICATION` | level, name, purpose |
+| `approval` | `APPROVAL` | status, level |
+| `approval_date_time` | `APPROVAL_DATE_TIME` | date |
+| `approval_person_organization` | `APPROVAL_PERSON_ORGANIZATION` | role, person and organization |
+| `date_and_time_assignment` | date and time assignment | role, date |
+| `person_and_organization_assignment` | person and organization assignment | role, person and organization |
+
+An assignment is the `CC_DESIGN_` entity of the AP203 configuration-control
+schema or the `APPLIED_` entity of the later application protocols. The two
+forms state the assigned record first and the items last. A person and
+organization gives the person identifier, last name, and first name, then the
+organization identifier, name, and description. The middle names, prefix titles,
+and suffix titles that a person states are attributes of their own, whose names
+add `.middle_names`, `.prefix_titles`, and `.suffix_titles`. An assignment whose
+item is a `SECURITY_CLASSIFICATION` applies to the product definitions of that
+classification, and its attribute name has the prefix
+`security_classification.`.
+
+A `CALENDAR_DATE` states the year, then the day, then the month: the year is the
+attribute that it inherits from `DATE`. A `LOCAL_TIME` states the hour, the
+optional minute, the optional second, and a
+`COORDINATED_UNIVERSAL_TIME_OFFSET`, whose sense `.AHEAD.` is a positive offset.
+A date value is text in the extended format of ISO 8601, such as
+`1999-02-28T09:05:07.5-01:00`.
+
+CADIR decision: a management record is read only as a whole. An assignment stays
+an opaque record when one of its items is no product record, when a text value
+does not decode, or when a date or time component is outside its range. An item
+that belongs to a composite layup does not count: the record is read for its
+other items, and stays opaque when it has no other item. The records that only
+it references stay opaque with it.
+
+The [CAx-IF Recommended Practices for External References
+3.1](https://www.mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_ext_ref_v31.pdf)
+state a document with these records:
+
+| Record | Fact |
+| --- | --- |
+| `DOCUMENT_FILE` | identifier, name, and description of a file |
+| `DOCUMENT` | identifier, name, and description of a document that is no file |
+| `DOCUMENT_TYPE` | type, such as `geometry` |
+| `DOCUMENT_REPRESENTATION_TYPE` | `digital` or `physical` |
+| `APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT` with the role `external document id and location` | file name, and an `EXTERNAL_SOURCE` with the folder |
+| `APPLIED_IDENTIFICATION_ASSIGNMENT` with the role `version` | version |
+
+Three routes link a document to a product definition:
+
+1. A `PROPERTY_DEFINITION` with the name `external definition` has the file as
+   its definition, and a `PROPERTY_DEFINITION_REPRESENTATION` relates it to the
+   shape representation of the part.
+2. An `APPLIED_DOCUMENT_REFERENCE` has the document first and the product
+   definition in its items. A `ROLE_ASSOCIATION` gives it the `OBJECT_ROLE`
+   `mandatory` or `informative`.
+3. An `APPLIED_DOCUMENT_REFERENCE` has a `DOCUMENT` that a
+   `DOCUMENT_PRODUCT_EQUIVALENCE` relates to a document product. A
+   `PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS` of that product lists the
+   files, and its `PRODUCT_DEFINITION_FORMATION` identifies the version.
+
+CADIR decision: a part whose shape is in another file has the storage
+`External`. The first route in the list above that applies gives the file, and
+the lowest record number decides between links of one route. Routes 2 and 3 apply
+only where the reference lists the `PRODUCT_DEFINITION` itself, the role is not
+`informative`, the document is a `DOCUMENT_FILE` that is not `physical`, and its
+type names no drawing and no specification. The path is the folder and the file
+name. A blank file name leaves the source as the path, and a file with neither
+has its identifier as the path. A folder that already ends in the file name is
+the whole path, and an absolute file name does not take the folder. `/NULL`
+states no value. The identifier is the document identifier only where it is not
+the path or the file name. The decoder does not open the file.
+
+A definition with a body, a mesh, or a design keeps the storage `Embedded`. A
+definition with components keeps them, and `product.external-link-beside-components`
+names the file. A part that is the only definition of the exchange becomes a
+component of a root definition for the document, with one occurrence at the
+identity.
+
+Each link that the storage does not state in full is a source attribute
+`document_reference` of the product definition. This applies to a second file, a
+drawing, an informative document, and a link with a name, a description, a
+source, or a role, type, or representation other than `mandatory`, `geometry`,
+and `digital`. The values are, in order: identifier, name, description, type,
+representation, location, version, source of the reference, and role.
+
+A reference to an item that is no decoded product definition, and an
+`EXTERNALLY_DEFINED_ITEM`, is reported with `document.link-not-represented`. A
+document record whose facts no storage and no attribute states stays an opaque
+record.
+
+The writer writes an `External` definition as a product with a shape
+representation that has only the placement, its occurrences with their
+transforms, and the link by routes 1 and 2. It writes the folder with its last
+separator as the `EXTERNAL_SOURCE`. A document that has only an identifier has it
+as its file name. `product.external-document-reduced` names that change, and a
+stamp or an object name, which these records do not state. AP203 edition 1 has no
+record for an external file: the writer keeps the product and its occurrences and
+reports the link with `occurrence.external-product`, as it does for a link that
+names no file. The occurrences of an `External` definition that identifies no
+document are not written and report `occurrence.no-writable-product`.
+
+A `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` collects styled
+items. It is read when its name is blank and its context and each of its items
+are read, because it then states nothing more. Otherwise it stays an opaque
+record.
 
 Product definitions and product-definition formations use the inherited base
 attribute prefix. A direct subtype carries that prefix in its own parameter
@@ -2760,9 +3164,11 @@ indices address local points in listed order. A normal aggregate of length one
 applies to every local point; other normal aggregates align with the local
 point table.
 
-CADIR decision: a strip or fan row with fewer than three indices is invalid and
-is skipped. Valid rows in the same complex triangulated entity still transfer;
-the decoder does not invent a triangle from an invalid row.
+CADIR decision: a strip or fan row with fewer than three indices, or with a
+value that is no index, is invalid and is skipped, and
+`tessellation.row-invalid` reports it. Valid rows in the same complex
+triangulated entity still transfer; the decoder does not invent a triangle from
+an invalid row.
 `TESSELLATED_CURVE_SET` uses its `COORDINATES_LIST` and one-based `line_strips`
 indices to transfer each strip as a separate polyline carrier. The reader does
 not join strips or invent source parameters or a chordal bound.
@@ -2918,16 +3324,36 @@ founded items. The `style_context` reference is the branch discriminator;
 direct membership in a representation does not select a context-qualified
 style branch. Distinct contexts have no format-defined precedence.
 
-CADIR decision: the STEP decoder has no requested presentation context. It
-retains context-qualified style branches and their owning styled items as
-named opaque source data, and the styled item gives up with
-`record.undecoded`. The give-up names each context-qualified style and its
-context. The decoder emits no neutral
-appearance for an unavailable or unselected context and does not infer a
-selection from direct membership. An unscoped sibling style may transfer
-independently. An `ANNOTATION_PLANE` owns each
-referenced surface carrier. A native presentation carrier without a neutral
-geometry arena retains its carrier identity as the style target.
+CADIR decision: an `OVER_RIDING_STYLED_ITEM` suppresses its `over_ridden_style`
+only when it transfers and both its context and its styled target cover the
+overridden style's context and target. An override that does not transfer,
+restricts an unscoped style to a placed occurrence, or targets a sub-item such
+as one face of a styled solid keeps the overridden style in place for uncovered
+targets and contexts.
+
+When `PRESENTATION_STYLE_BY_CONTEXT.style_context` is a
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` whose `PRODUCT_DEFINITION_SHAPE` names
+an admitted occurrence (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
+`SPECIFIED_HIGHER_USAGE_OCCURRENCE`, or `MULTI_LEVEL_REFERENCE_DESIGNATOR`), no
+presentation context choice is required because the neutral `InstanceTarget`
+states the occurrence path directly. For nested components, the path starts at
+the definition that holds the occurrence and descends to the target's owning
+definition when the context names an enclosing subassembly. Bindings on bodies
+and tessellations with an occurrence path carry `Nearest` precedence so a face
+colour keeps precedence under an occurrence colour.
+
+The STEP decoder has no requested presentation context for the remaining members
+of `style_context_select` (`GROUP`, `PRESENTATION_LAYER_ASSIGNMENT`,
+`PRESENTATION_SET`, `REPRESENTATION`, `REPRESENTATION_ITEM`, and
+`REPRESENTATION_RELATIONSHIP`) or for an unresolved occurrence context. It
+retains those context-qualified style branches and their owning styled items as
+named opaque source data, and the styled item gives up with `record.undecoded`.
+The give-up names each unsupported context-qualified style and its context. The
+decoder emits no neutral appearance for an unavailable or unselected context and
+does not infer a selection from direct membership. An unscoped sibling style may
+transfer independently. An `ANNOTATION_PLANE` owns each referenced surface
+carrier. A native presentation carrier without a neutral geometry arena retains
+its carrier identity as the style target.
 
 ### Shape aspects, datums, and semantic PMI
 
@@ -2949,7 +3375,9 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 
 CADIR decision: the targets of an annotation are the items of the aspect that
 its attribute names, in the order of the usage records, each once in each
-component that the aspects name. The items of
+component that the aspects name. An item that is a `GEOMETRIC_SET` or a
+`GEOMETRIC_CURVE_SET` stands for its members, and it does not decode when a
+member does not. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
@@ -2964,6 +3392,32 @@ An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
 decode as topology, a carrier or a mesh reports the same code, and its usage remains
 a named opaque record.
+
+A note is a `PROPERTY_DEFINITION` named `semantic text` (CAx-IF AP242 PMI
+Recommended Practices 4.1 §7.4). Its definition is what the note applies to: a
+`SHAPE_ASPECT`, or a `PRODUCT_DEFINITION_SHAPE` for a note on the part. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation whose
+`DESCRIPTIVE_REPRESENTATION_ITEM`s each state a line, or several lines with line
+feeds, and a `GENERAL_PROPERTY_ASSOCIATION` relates it to a `GENERAL_PROPERTY`
+of the same name. An older form has no property name, and its definition is a
+`SHAPE_ASPECT` with the description `NOTE`. A source also writes the parts of a
+dimension in this form, with the name of the dimension, such as
+`Oriented Linear Dimension.1`, as the name of each item.
+
+CADIR decision: a note is a `Note` annotation. Its text is the items in the order
+of the file with a line feed between them, and symbols such as `#{diameter}` and
+private-use characters stay as they are stated. `REPRESENTATION.items` is a set,
+so `pmi.note-line-order-assumed` reports the order of a note with several items
+(open item AP-20).
+The name of the annotation is the one name that all the items have. Items with
+different names give no name and remain named opaque records. The targets are
+those of the aspect, or the product definition, or the occurrence whose
+`PRODUCT_DEFINITION_SHAPE` the property names. A definition that is none of these
+is one unresolved target and reports `pmi.aspect-unresolved`. Items named as a
+dimension are not a note: the records remain named opaque records, and
+`pmi.dimension-text-unread` reports the dimension. A property with no single
+representation, with an item of another type, or with no text reports
+`pmi.note-unread`.
 
 ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
 explicit `identification` attribute. A simple `DATUM` instance lists the
@@ -3125,9 +3579,12 @@ has no targets; another annotation on it has those of the datum targets. Identif
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named
-`geometric validation property`, linked to a representation by
+`geometric validation property` (case-insensitive), linked to a representation by
 `PROPERTY_DEFINITION_REPRESENTATION`. Its definition is either a
 `PRODUCT_DEFINITION_SHAPE` for a part or a `SHAPE_ASPECT` for geometric items.
+When a `SHAPE_ASPECT` resolves to one or more decoded bodies for a transferred
+validation measure, the aspect and its linking `PROPERTY_DEFINITION`,
+`SHAPE_DEFINITION_REPRESENTATION`, or item usage records are typed.
 At part level the scope contains visible solid bodies for solid properties and
 visible independent sheet bodies for surface properties. Geometry-level scope
 uses the items associated with the shape aspect by
@@ -3187,10 +3644,8 @@ material names compare exactly.
 
 The decoder reads a material property of a product definition whose shape the
 product structure reads, or of such a shape. It reads a density whose unit is
-a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
-unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
-a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
-any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+a mass over the cube of a length, by the rules for the unit of a user-defined
+attribute. The material name becomes a
 physical material, and the mass properties of the product definition carry
 the density and refer to the material. Properties of one quantity on one
 product definition read once when they state the same name, or densities of
@@ -3234,8 +3689,17 @@ four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
 a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
 decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
-given up. A tolerance that names datums and no datum system of the document
-transfers without a datum system, states `unstated: members`, and reports
+given up. The attribute `datum_system` also takes a set of `DATUM_REFERENCE`
+instances (ISO 10303-47 §4.4.12). Each states the precedence of one datum, and
+its subtype `REFERENCED_MODIFIED_DATUM` adds a `limit_condition`: maximum
+material, least material, or regardless of feature size, which is no modifier. A
+reference to a `COMMON_DATUM` references the datums that the common datum relates
+to. CADIR decision: such a set is the datum system of its tolerance, with the
+stated precedences. The set does not read when one of its references or datums
+does not, or when two references have one precedence, which ISO 10303-47 gives no
+meaning. A `MODIFIED_GEOMETRIC_TOLERANCE` partial states a `limit_condition` of
+the tolerance itself. A tolerance that names datums and has no datum system that reads
+transfers without one, states `unstated: members`, and reports
 `pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
@@ -3398,6 +3862,13 @@ path is an item only where the occurrence places the definition that holds the
 element. An annotation with targets is not written where none of them has an
 item, or a side of a dimension or its path has none. An annotation that states
 no target is on an aspect of its own.
+
+A note is written in the form that the reader reads, with one item for each line
+and the name of the annotation as the name of each item. A note whose targets are
+only a product definition is on the shape of that definition. A note that states
+no target is on the part, and a name that is that of a dimension is not written.
+`pmi.annotation-reduced` reports both. A schema other than an AP242 edition has
+no semantic text, and `pmi.annotation-not-written` reports each note.
 
 The records satisfy these rules of the long form. The entities of angularity,
 circular and total runout, coaxiality, concentricity, parallelism,
@@ -3607,8 +4078,8 @@ same definition, draughting model, and callout links plus its annotation
 placeholder occurrence. Complex association instances read these attributes
 from their inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial.
 `DRAUGHTING_CALLOUT` carries a set of callout contents. CADIR decision: an
-association with a dimension, a tolerance, a datum, a datum target or a datum
-system is a semantic link of the presentation of each identified item, one with
+association with a dimension, a tolerance, a datum, a datum target, a datum
+system or the property of a note is a semantic link of the presentation of each identified item, one with
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and

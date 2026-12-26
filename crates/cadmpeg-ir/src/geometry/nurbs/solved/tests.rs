@@ -2,7 +2,7 @@
 //! The spline of a solved curve has the points of the curve over the range.
 
 use super::super::arc::RationalArc;
-use super::super::NurbsCurve;
+use super::super::{index_knots, linear_knots, NurbsCurve};
 use super::SplineFormError;
 use crate::eval::admission::EvaluationAdmission::Standard;
 use crate::eval::decode::{curve_point_solved, nurbs_curve_point_at};
@@ -14,13 +14,10 @@ use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::transform::Transform;
 
-/// Relative distance within which a curve and its spline agree at a parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 const MAX_ARCS: u32 = 16;
 
-/// The spline of `curve` over `range`, which has the point of `curve` at each
-/// parameter where the spline states that parameter as `map` gives.
 #[track_caller]
 fn assert_nurbs_equals(
     curve: &SolvedCurveGeometry,
@@ -247,8 +244,6 @@ fn a_placed_curve_has_the_spline_of_its_basis_placed() {
         )
         .expect("a circle"),
     );
-    // A shear with unequal scales, which no circle or ellipse of the same
-    // parameter keeps.
     let transform = Transform::affine([
         [2.0, 0.5, 0.0, 10.0],
         [0.0, 3.0, 0.0, -4.0],
@@ -300,4 +295,11 @@ fn a_curve_without_a_spline_over_the_range_is_refused() {
     for curve in [point, SolvedCurveGeometry::Unknown { record: None }] {
         assert_eq!(curve.to_nurbs(turn, 4), Err(SplineFormError::Kind));
     }
+}
+
+#[test]
+fn the_knots_of_degree_one_double_both_ends() {
+    assert_eq!(linear_knots([2.0, 3.0, 7.0]), [2.0, 2.0, 3.0, 7.0, 7.0]);
+    assert_eq!(index_knots(3), [0.0, 0.0, 1.0, 2.0, 2.0]);
+    assert!(linear_knots([]).is_empty());
 }

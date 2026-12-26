@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent};
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch::record::{ConstraintRecord, ProfileMarks, SketchRecord};
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -16,7 +16,7 @@ use crate::design_v11;
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::feature_tree::compact_entries;
-use crate::native::named_records::NamedRecords;
+use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::paired_records::PairedRecords;
 use crate::native::{
     CatiaDesignObject, CatiaDesignObjectRelationSource, CatiaNative, CatiaObjectRecord,
@@ -27,13 +27,8 @@ pub(crate) struct DesignFeatureTransfer {
     pub(crate) principal_plane_records: HashSet<String>,
     pub(crate) reference_plane_records: HashSet<String>,
     pub(crate) sketch_owner_records: HashSet<String>,
-    /// The admitted features, in source order. A sketch feature holds its
-    /// sketch.
     pub(crate) operations: Vec<OperationRecord>,
-    /// Constraint ranges admitted for those sketches.
     pub(crate) constraints: Vec<ConstraintRecord>,
-    /// Compact principal-plane or sketch entity records skipped because no
-    /// paired object record or neutral identity resolved.
     pub(crate) unpaired_compact_count: usize,
 }
 
@@ -62,7 +57,6 @@ impl DesignFeatureTransfer {
             })
     }
 
-    /// The admitted features by the design object they come from.
     pub(crate) fn by_design_object(&self) -> HashMap<&str, &OperationRecord> {
         self.operations
             .iter()
@@ -70,12 +64,6 @@ impl DesignFeatureTransfer {
             .collect()
     }
 
-    /// The earlier transferred features each exact payload reference selects. A
-    /// target selects the first transferred feature on its exact chain of
-    /// owner design objects: structural groups may sit between two features.
-    /// A missing link or a cycle rejects the chain.
-    /// Storage selectors, unresolved targets, self-links, and forward targets
-    /// do not establish history edges.
     fn parents(&self, native: &CatiaNative) -> HashMap<FeatureId, Vec<FeatureId>> {
         let design_objects = design_objects_by_id(native);
         let by_object = self.by_design_object();
@@ -138,7 +126,6 @@ fn design_objects_by_id(native: &CatiaNative) -> HashMap<&str, &CatiaDesignObjec
         .collect()
 }
 
-/// Transfer exact owner-bound reference history nodes.
 pub(crate) fn transfer_design_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
@@ -174,7 +161,6 @@ pub(crate) fn transfer_design_features(
             class_of(object).is_none_or(|class| design_v11::classes::PLANES.contains(&class));
         let definition = reference_plane_record(object, &records).filter(|_| is_plane);
         if let Some(definition) = definition {
-            // A definition record that a plane owns is not a second plane.
             let plane = object
                 .owner_design_object
                 .as_deref()
@@ -190,7 +176,6 @@ pub(crate) fn transfer_design_features(
     Ok(transfer)
 }
 
-/// The record of the feature `object` is.
 fn record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     object: &CatiaDesignObject,
@@ -226,7 +211,6 @@ fn transfer_reference_plane(
     Ok(())
 }
 
-/// The record that declares `object` as a plane of an admitted class.
 fn reference_plane_record<'a>(
     object: &CatiaDesignObject,
     records: &HashMap<&str, &'a CatiaObjectRecord>,
@@ -246,8 +230,6 @@ fn is_admitted_native_reference_plane_class(name: &str) -> bool {
     matches!(name, "GSMPlaneAngle" | "GSMPlaneOffset")
 }
 
-/// The principal plane that a compact definition states: `GSMPlane` and then
-/// the plane name, or the plane name as the class.
 pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<PrincipalPlane> {
     if class == design_v11::classes::PLANE {
         return PrincipalPlane::from_class(second?);
@@ -255,7 +237,6 @@ pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<Princ
     PrincipalPlane::from_class(class)
 }
 
-/// A neutral identity, or `None` where the native identity has no such form.
 fn history_id(native_id: &str, kind: &IdentityComponent) -> Result<Option<Identity>, CodecError> {
     match neutral_history_id(native_id, kind) {
         Ok(id) => Ok(Some(id)),
@@ -264,8 +245,6 @@ fn history_id(native_id: &str, kind: &IdentityComponent) -> Result<Option<Identi
     }
 }
 
-/// Whether an entity is a sketch: its definition selects `PRTSketch` and then
-/// `Sketch`, or it has the class `Sketch` and selects a sketch support.
 fn is_sketch(
     named: &NamedRecords<'_>,
     entity: &CatiaEntityRecord,
@@ -281,11 +260,34 @@ fn is_sketch(
                 .is_some_and(|support| SKETCH_SUPPORTS.contains(&support.class())))
 }
 
-/// Admit the entities whose definition states a principal plane, or that are
-/// sketches. The feature identity is the design-object
-/// identity of the entity, the same identity a listed tree member uses. The
-/// native record is the paired object record. A feature already admitted under
-/// that identity is left as it is.
+/// Whether the owner chain of `record` holds the `GenerativeTool` that the
+/// `GenerTool` field of its own owner selects. `record` then restates a record
+/// of a feature that the pattern repeats.
+fn is_pattern_copy<'n>(
+    named: &NamedRecords<'_>,
+    record: &'n NamedRecord<'_>,
+    known: &mut HashMap<(&'n str, u32), Option<()>>,
+) -> bool {
+    let start = (record.entity.object_graph.as_str(), record.entity.entity_id);
+    follow(start, known, |(graph, id)| {
+        let link = named.record(graph, id);
+        let Some((link, owner)) = link.and_then(|it| Some((it, it.object.owner_entity_id()?)))
+        else {
+            return ControlFlow::Break(None);
+        };
+        let is_tool = link.class() == design_v11::classes::GENERATIVE_TOOL
+            && named
+                .record(graph, owner)
+                .is_some_and(|pattern| pattern.fields().entity("GenerTool") == Some(id));
+        if is_tool {
+            ControlFlow::Break(Some(()))
+        } else {
+            ControlFlow::Continue((graph, owner))
+        }
+    })
+    .is_some()
+}
+
 fn admit_compact_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
@@ -314,6 +316,7 @@ fn admit_compact_features(
         .iter()
         .map(|record| record.id.clone())
         .collect::<HashSet<_>>();
+    let mut pattern_copies = HashMap::new();
     for entity in &native.entity_records {
         let Some((graph, catalog)) = graphs.get(entity.object_graph.as_str()) else {
             continue;
@@ -324,7 +327,12 @@ fn admit_compact_features(
         let second = compact_entries(entity.definition_prefix(), catalog)
             .map(|(_, second)| second.value.as_str());
         let plane = principal_plane(&class.name, second);
-        if plane.is_none() && !is_sketch(named, entity, &class.name, second) {
+        if plane.is_none()
+            && (!is_sketch(named, entity, &class.name, second)
+                || named
+                    .record(graph.id.as_str(), entity.entity_id)
+                    .is_some_and(|record| is_pattern_copy(named, record, &mut pattern_copies)))
+        {
             continue;
         }
         let Some((_, object)) = pairs.pair(graph.id.as_str(), entity.entity_id) else {
@@ -341,9 +349,6 @@ fn admit_compact_features(
         if !admitted.insert(feature.clone()) {
             continue;
         }
-        // The design object keys history and constraints like every other
-        // feature; the paired object record stands in only when the graph
-        // holds no design object for the entity.
         let (record, ordinal) = match design_objects.get(native_id.as_str()) {
             Some(design_object) => (native_id.clone(), design_object.first_field_byte_offset),
             None => (object.id.clone(), entity.byte_offset),
@@ -362,14 +367,17 @@ fn admit_compact_features(
             Operation::Sketch(Box::new(SketchRecord {
                 id: SketchId::from(id),
                 feature: feature.clone(),
+                name: None,
                 native_ref: record.clone(),
                 compact: true,
                 frame: None,
                 curves: Vec::new(),
                 splines: Vec::new(),
                 projections: Vec::new(),
+                minted_points: Vec::new(),
                 unstated_constraints: false,
                 unread_entities: true,
+                profile_marks: ProfileMarks::Settled,
             }))
         };
         ctx.charge_entities(1, "admit CATIA design feature")?;

@@ -15,45 +15,28 @@ use serde_json::{Map, Value};
 
 use crate::unknown_keys::Step;
 
-/// The keywords that constrain a value without stating a member of it.
 const CONSTRAINT_KEYWORDS: [&str; 5] = ["not", "if", "then", "else", "allOf"];
 
-/// Called with each target a walk reaches, the instance path that reaches
-/// it, and the members of that value the target does not own.
 pub(super) type Visit<'v> = dyn FnMut(&str, &[Step], &[String]) + 'v;
 
-/// One step from a schema location to a child location.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Edge {
-    /// An object member.
     Property(String),
-    /// Every element of an array.
     Item,
-    /// One positional element of an array.
     Prefix(usize),
-    /// A map value, under the pattern or `additionalProperties` schema.
     Entry(Option<String>),
-    /// One branch of `anyOf` or `oneOf`.
     Branch(&'static str, usize),
-    /// The definition a `$ref` names.
     Ref(String),
 }
 
-/// How an object schema treats the keys it does not list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// The object states its key set: every other key is undeclared.
     Struct,
-    /// The keys are data, under `patternProperties` or an
-    /// `additionalProperties` schema.
     Map,
-    /// `additionalProperties: true`: the object admits every key.
     Open,
-    /// The value is not an object.
     Other,
 }
 
-/// The JSON Schema of a document.
 pub(super) struct Schema<'a> {
     root: &'a Value,
     patterns: RefCell<HashMap<String, Option<Regex>>>,
@@ -68,8 +51,6 @@ impl<'a> Schema<'a> {
             inhabited: BTreeMap::new(),
         };
         schema.inhabited = schema.definitions().map(|name| (name, false)).collect();
-        // A recursive definition is inhabited when a finite value reaches it,
-        // so inhabitation is the least fixed point from "none".
         loop {
             let found = schema
                 .inhabited
@@ -110,12 +91,10 @@ impl<'a> Schema<'a> {
             .unwrap_or_else(|| panic!("schema location {location} names no node"))
     }
 
-    /// Whether `location` names a node.
     pub(super) fn has_node(&self, location: &str) -> bool {
         self.root.pointer(location).is_some()
     }
 
-    /// The definitions reachable from the root through `$ref`.
     pub(super) fn reachable_definitions(&self) -> BTreeSet<String> {
         let mut reached = BTreeSet::new();
         let mut pending = Vec::new();
@@ -132,7 +111,6 @@ impl<'a> Schema<'a> {
         reached
     }
 
-    /// Whether some value satisfies the node.
     pub(super) fn inhabited(&self, location: &str) -> bool {
         self.node_inhabited(self.node(location))
     }
@@ -182,18 +160,14 @@ impl<'a> Schema<'a> {
         true
     }
 
-    /// Whether `location` is a coverage target: a definition or a struct
-    /// position.
     pub(super) fn is_target(&self, location: &str) -> bool {
         is_definition(location) || self.is_position(location)
     }
 
-    /// Whether `location` is a struct position.
     pub(super) fn is_position(&self, location: &str) -> bool {
         !under_constraint(location) && shape(self.node(location)) == Shape::Struct
     }
 
-    /// Whether the node admits `null`.
     pub(super) fn nullable(&self, node: &Value) -> bool {
         if types(node).contains(&"null") {
             return true;
@@ -208,7 +182,6 @@ impl<'a> Schema<'a> {
         reference(node).is_some_and(|name| self.nullable(self.node(&definition(name))))
     }
 
-    /// Every location that structural edges reach from the root.
     fn locations(&self) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![String::new()];
@@ -223,8 +196,6 @@ impl<'a> Schema<'a> {
         seen
     }
 
-    /// Every struct position, and every reachable definition, split by
-    /// whether a value can reach it.
     pub(super) fn targets(&self) -> (BTreeSet<String>, BTreeSet<String>) {
         self.locations()
             .into_iter()
@@ -232,8 +203,6 @@ impl<'a> Schema<'a> {
             .partition(|location| self.inhabited(location))
     }
 
-    /// Every location a value can reach whose array states each member
-    /// once (`uniqueItems`): a set, a pair-map, or a member list.
     pub(super) fn distinct_arrays(&self) -> BTreeSet<String> {
         let mut found = self.locations();
         found.retain(|location| {
@@ -246,7 +215,6 @@ impl<'a> Schema<'a> {
         found
     }
 
-    /// Every reachable object whose keys are typed map entries.
     pub(super) fn maps(&self) -> BTreeSet<String> {
         let mut found = self.locations();
         found.retain(|location| {
@@ -257,8 +225,6 @@ impl<'a> Schema<'a> {
         found
     }
 
-    /// The structural children of `location`, without the constraint
-    /// keywords.
     pub(super) fn children(&self, location: &str) -> Vec<(Edge, String)> {
         let node = self.node(location);
         let mut found = Vec::new();
@@ -318,8 +284,6 @@ impl<'a> Schema<'a> {
         found
     }
 
-    /// Every route from `location` to the next targets below it, each with
-    /// the target it reaches.
     pub(super) fn routes(&self, location: &str) -> Vec<(Vec<Edge>, String)> {
         let mut found = Vec::new();
         let mut route = Vec::new();
@@ -345,10 +309,6 @@ impl<'a> Schema<'a> {
         }
     }
 
-    /// Calls `visit` with every target `value` reaches from `location`, the
-    /// instance path that reaches it, and the members of that value the
-    /// target does not own: those an enclosing node states beside the `$ref`
-    /// that names the target, such as the tag of an internally tagged variant.
     pub(super) fn walk(
         &self,
         location: &str,
@@ -367,7 +327,6 @@ impl<'a> Schema<'a> {
         );
     }
 
-    /// The walk of [`Schema::walk`], visiting the locations `keep` admits.
     pub(super) fn walk_where(
         &self,
         location: &str,
@@ -433,7 +392,6 @@ impl<'a> Schema<'a> {
         }
     }
 
-    /// The location of the member `key` of an object value of `node`.
     pub(super) fn member_location(
         &self,
         location: &str,
@@ -458,7 +416,6 @@ impl<'a> Schema<'a> {
             .map(|_| format!("{location}/additionalProperties"))
     }
 
-    /// The branch of `node`'s `keyword` list that `value` satisfies.
     pub(super) fn branch_of(&self, node: &Value, keyword: &str, value: &Value) -> Option<usize> {
         let branches = node.get(keyword)?.as_array()?;
         let candidates = branches
@@ -475,8 +432,6 @@ impl<'a> Schema<'a> {
         }
     }
 
-    /// A cheap test that `value` can satisfy `node`: its JSON type and the
-    /// constant tags of its members.
     fn compatible(&self, node: &Value, value: &Value) -> bool {
         let node = match reference(node) {
             Some(name) if node.get("type").is_none() => self.node(&definition(name)),
@@ -503,7 +458,6 @@ impl<'a> Schema<'a> {
         )
     }
 
-    /// Whether `value` satisfies `node`, for the keywords `schemars` writes.
     pub(super) fn matches(&self, node: &Value, value: &Value) -> bool {
         let Some(fields) = node.as_object() else {
             return node != &Value::Bool(false);
@@ -650,11 +604,6 @@ impl<'a> Schema<'a> {
             .is_none_or(|pattern| self.pattern_matches(pattern, text))
     }
 
-    /// Whether `text` matches the ECMA-262 `pattern`.
-    ///
-    /// The `regex` crate has no look-around; `(?![\s\S])`, the one form the
-    /// schema writes, asserts the end of the text and is read as `\z`. A
-    /// pattern the crate still cannot compile matches every text.
     pub(super) fn pattern_matches(&self, pattern: &str, text: &str) -> bool {
         let mut cache = self.patterns.borrow_mut();
         let compiled = cache
@@ -664,7 +613,6 @@ impl<'a> Schema<'a> {
     }
 }
 
-/// How the object schema at `node` treats keys it does not list.
 pub(super) fn shape(node: &Value) -> Shape {
     let is_object = types(node).contains(&"object")
         || (node.get("type").is_none() && node.get("properties").is_some());
@@ -681,8 +629,6 @@ pub(super) fn shape(node: &Value) -> Shape {
     }
 }
 
-/// Every member of the object schema `node` with whether a value may
-/// leave it out: whether it is absent from `required`.
 pub(super) fn properties(node: &Value) -> Vec<(&str, &Value, bool)> {
     let required = required(node);
     node.get("properties")
@@ -693,7 +639,6 @@ pub(super) fn properties(node: &Value) -> Vec<(&str, &Value, bool)> {
         .collect()
 }
 
-/// The members a value of `node` always states.
 pub(super) fn stated_properties(node: &Value) -> impl Iterator<Item = (&str, &Value)> {
     properties(node)
         .into_iter()
@@ -701,8 +646,6 @@ pub(super) fn stated_properties(node: &Value) -> impl Iterator<Item = (&str, &Va
         .map(|(name, property, _)| (name, property))
 }
 
-/// Whether `node` is the schema of an enum whose variants hold no data: a
-/// string that is one of the names it or each of its branches states.
 pub(super) fn is_name_enum(node: &Value) -> bool {
     let named = |node: &Value| {
         types(node) == ["string"]
@@ -720,7 +663,6 @@ pub(super) fn is_name_enum(node: &Value) -> bool {
         })
 }
 
-/// The names a data-free enum's schema `node` states, in schema order.
 pub(super) fn enum_names(node: &Value) -> Vec<Value> {
     let own = |node: &Value| {
         node.get("const")
@@ -749,27 +691,22 @@ pub(super) fn enum_names(node: &Value) -> Vec<Value> {
     names
 }
 
-/// The location of definition `name`.
 pub(super) fn definition(name: &str) -> String {
     format!("/$defs/{}", escape(name))
 }
 
-/// Whether `location` is the location of a definition.
 pub(super) fn is_definition(location: &str) -> bool {
     location
         .strip_prefix("/$defs/")
         .is_some_and(|rest| !rest.contains('/'))
 }
 
-/// Whether `location` lies under a keyword that constrains rather than
-/// states a member.
 fn under_constraint(location: &str) -> bool {
     location
         .split('/')
         .any(|segment| CONSTRAINT_KEYWORDS.contains(&segment))
 }
 
-/// The definition a node's `$ref` names.
 pub(super) fn reference(node: &Value) -> Option<&str> {
     node.get("$ref")?.as_str()?.strip_prefix("#/$defs/")
 }
@@ -801,7 +738,6 @@ fn admits_everything(node: &Value) -> bool {
     node == &Value::Bool(true) || node.as_object().is_some_and(Map::is_empty)
 }
 
-/// The JSON types `node` names.
 pub(super) fn types(node: &Value) -> Vec<&str> {
     match node.get("type") {
         Some(Value::String(kind)) => vec![kind.as_str()],
@@ -854,14 +790,10 @@ pub(super) fn min_items(node: &Value) -> usize {
         .unwrap_or(0)
 }
 
-/// `key` escaped as one JSON pointer segment.
 pub(super) fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// The order a parser finishes the values at `left` and `right` in: a value
-/// finishes after every value inside it, and siblings finish in document
-/// order.
 pub(super) fn finish_order(left: &[Step], right: &[Step]) -> Ordering {
     for (left_step, right_step) in left.iter().zip(right) {
         let order = match (left_step, right_step) {

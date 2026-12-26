@@ -15,10 +15,6 @@ use super::{
     MemberOrder, Members, Picked, Picks, ReadTarget, Selection, Stating,
 };
 
-/// The design Boolean of `read`, and whether a stored operand is not in it. The
-/// target of a `PartDesign` Boolean is its base feature, and its tools are in
-/// the current state. A tool that is also the target is left out. It changes
-/// nothing in a join or an intersection, and a cut by it leaves nothing.
 pub(super) fn combine(
     read: &ReadCombine,
     stating: &Stating<'_>,
@@ -62,8 +58,6 @@ pub(super) fn combine(
     (operation, unstated)
 }
 
-/// The design compound of the objects `read` links, and whether a stored
-/// operand is not in it. A compound takes each object once.
 pub(super) fn compound(
     read: &ReadSelection,
     stating: &Stating<'_>,
@@ -91,15 +85,10 @@ pub(super) fn compound(
 
 struct Reading<'a> {
     stating: &'a Stating<'a>,
-    /// The operation reads an object once, however often it is linked.
     once: bool,
-    /// The picks of the target, which no tool repeats.
     targets: Vec<Picked>,
-    /// The tools left out because they repeat the target.
     repeated: usize,
-    /// A link is not stated as it is stored.
     dropped: bool,
-    /// A link is not in the selection.
     skipped: bool,
 }
 

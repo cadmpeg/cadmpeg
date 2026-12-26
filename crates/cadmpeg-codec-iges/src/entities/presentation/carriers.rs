@@ -19,27 +19,19 @@ use crate::directory::DirectoryEntry;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 
-/// The lookups [`state`] reads.
 pub(super) struct Sources<'a> {
     pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    /// The Definition Levels properties whose levels decoded.
     pub(super) decoded: &'a BTreeSet<u32>,
-    /// The entities that the passes before this one admitted, among them the
-    /// Level Function properties.
     pub(super) admitted: &'a BTreeSet<u32>,
     pub(super) sequences: &'a SourceSequences,
 }
 
-/// States the Directory display state that a body or a face does not hold:
-/// a carrier's entity label as its `name` attribute; the color and blank
-/// status of a carrier that no topology uses and that is not physically
-/// dependent, as an appearance binding; and each level as a presentation layer
-/// that lists the bodies, faces, and carriers on it.
 pub(super) fn state(
     ir: &mut CadIr,
     sources: &Sources<'_>,
     resolve: &dyn Fn(i64) -> Result<Option<(AppearanceId, Color)>, CodecError>,
+    colors: &mut super::Colors,
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -86,6 +78,13 @@ pub(super) fn state(
         }
     }
 
+    // A level that only a Level Function property names is a layer without items.
+    for (entry, _) in described_levels(sources) {
+        for level in entry_levels(entry, sources) {
+            levels.entry(level).or_default();
+        }
+    }
+
     let mut hidden_without_color = 0_usize;
     for (carrier, sequence, shown) in carriers {
         let Some(entry) = sources.entries.get(&sequence) else {
@@ -114,7 +113,7 @@ pub(super) fn state(
             }
             continue;
         };
-        super::appearance(&mut ir.model, appearance.clone(), None, color, ctx)?;
+        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(carrier.binding(
             &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
@@ -128,7 +127,7 @@ pub(super) fn state(
         )));
     }
 
-    let mut descriptions = level_functions(sources, &levels, losses);
+    let mut descriptions = level_functions(sources, losses);
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.presentation_layers.push(PresentationLayer {
@@ -147,47 +146,44 @@ pub(super) fn state(
     Ok(())
 }
 
-/// The admitted Level Function properties of one Directory level value.
 struct LevelGroup {
-    /// The properties, in Directory order, by index into the property list.
     members: Vec<usize>,
-    /// The levels the value names that have a layer, in increasing order.
     levels: Vec<i64>,
-    /// Why the members describe no layer of some level the value names.
-    reason: Option<String>,
-    /// The first member whose description differs from that of the first.
     differing: Option<usize>,
 }
 
-/// The first property of the candidates of one level, and the first whose
-/// description differs from its own.
 struct LevelCandidates {
     first: usize,
     differing: Option<usize>,
 }
 
-/// The description that the admitted Level Function properties (Type 406
-/// Form 3) state for each level of `levels`. A level whose properties state
-/// different descriptions states none.
-pub(super) fn level_functions<T>(
+/// The admitted Level Function properties (Type 406 Form 3) that state a
+/// description, with its text.
+fn described_levels<'a>(
+    sources: &'a Sources<'_>,
+) -> impl Iterator<Item = (&'a DirectoryEntry, &'a [u8])> {
+    sources
+        .entries
+        .iter()
+        .filter(|(sequence, entry)| {
+            entry.entity_type == 406 && entry.form == 3 && sources.admitted.contains(sequence)
+        })
+        .filter_map(|(sequence, entry)| {
+            let text = sources.records.get(sequence)?.string(3)?;
+            (!text.is_empty()).then_some((*entry, text))
+        })
+}
+
+/// The description that the Level Function properties state for each level
+/// they name. A level whose properties state different descriptions states
+/// none.
+pub(super) fn level_functions(
     sources: &Sources<'_>,
-    levels: &BTreeMap<i64, T>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<i64, String> {
     let mut properties: Vec<(&DirectoryEntry, String)> = Vec::new();
     let mut groups: BTreeMap<i64, LevelGroup> = BTreeMap::new();
-    for (&sequence, entry) in sources.entries {
-        if entry.entity_type != 406 || entry.form != 3 || !sources.admitted.contains(&sequence) {
-            continue;
-        }
-        let Some(text) = sources
-            .records
-            .get(&sequence)
-            .and_then(|record| record.string(3))
-            .filter(|text| !text.is_empty())
-        else {
-            continue;
-        };
+    for (entry, text) in described_levels(sources) {
         let Some(level) = entry.level else {
             level_function_loss(losses, entry, "its Directory level is unreadable");
             continue;
@@ -195,43 +191,26 @@ pub(super) fn level_functions<T>(
         let index = properties.len();
         properties.push((entry, String::from_utf8_lossy(text).into_owned()));
         let group = groups.entry(level).or_insert_with(|| {
-            let named = entry_levels(entry, sources);
-            let missing = named.iter().filter(|level| !levels.contains_key(level)).count();
-            let reason = match missing {
-                _ if named.is_empty() => {
-                    Some("its Directory level names no decoded Definition Levels property".to_owned())
-                }
-                0 => None,
-                1 => named
-                    .iter()
-                    .find(|level| !levels.contains_key(level))
-                    .map(|level| format!(
-                        "no stated body, face, or carrier lies on level {level}, so the level has no layer to describe"
-                    )),
-                missing => Some(format!(
-                    "no stated body, face, or carrier lies on {missing} of its levels, so those levels have no layer to describe"
-                )),
-            };
-            let mut described: Vec<i64> =
-                named.into_iter().filter(|level| levels.contains_key(level)).collect();
-            described.sort_unstable();
+            let mut levels = entry_levels(entry, sources);
+            levels.sort_unstable();
             LevelGroup {
                 members: Vec::new(),
-                levels: described,
-                reason,
+                levels,
                 differing: None,
             }
         });
         group.members.push(index);
-        if let Some(reason) = &group.reason {
-            level_function_loss(losses, entry, reason);
+        if group.levels.is_empty() {
+            level_function_loss(
+                losses,
+                entry,
+                "its Directory level names no decoded Definition Levels property",
+            );
         }
     }
     descriptions(&properties, groups, losses)
 }
 
-/// The descriptions of the levels of `groups`, and one loss for each property
-/// of a level whose properties state different descriptions.
 fn descriptions(
     properties: &[(&DirectoryEntry, String)],
     mut groups: BTreeMap<i64, LevelGroup>,
@@ -328,8 +307,6 @@ fn descriptions(
     descriptions
 }
 
-/// Charges the Level Function property `entry` for a layer that it does not
-/// describe, for `reason`.
 fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reason: &str) {
     losses.push(
         IgesLossCode::LevelFunctionNotProjected
@@ -338,15 +315,10 @@ fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reaso
     );
 }
 
-/// Whether a carrier carries an IGES source association: one decoded from
-/// its own Directory entry. A used carrier without one is a part of another
-/// entity, such as a body vertex or a line endpoint.
 fn is_iges_source(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
     source.is_some_and(|source| source.format == cadmpeg_ir::codec_id!("iges"))
 }
 
-/// The levels an entry is on: its Directory level, or the levels of the
-/// decoded Definition Levels property its negative level points to.
 fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
@@ -372,7 +344,6 @@ fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     }
 }
 
-/// The entry's label, trimmed, where it holds text.
 fn entity_label(entry: &DirectoryEntry) -> Option<&str> {
     std::str::from_utf8(&entry.label)
         .ok()

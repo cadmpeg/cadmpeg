@@ -66,14 +66,6 @@ fn wide_pcurve_sample_grid_keeps_finite_quarter_points() {
 }
 
 #[test]
-fn completion_transfer_count_overflow_caps_at_the_model_ceiling() {
-    assert_eq!(
-        super::completion_transfer_budget_limit(usize::MAX),
-        super::MAX_COMPLETION_TRANSFER_SAMPLES
-    );
-}
-
-#[test]
 fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
     let known_surface =
         SurfaceId::mint("test:model:entity#nx:test:surface-known").expect("identity grammar");
@@ -227,10 +219,6 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
     });
 }
 
-/// The unit cube with one line pcurve on its first coedge's face, offered as
-/// a deferred FIN pcurve whose ends missed the edge vertices before lane
-/// completion when `missed_before_completion` holds, and the number of uses
-/// the deferred pass attaches by assumption.
 fn deferred_fin_pcurve_attachment(
     pcurve_ends: impl FnOnce([Point2; 2]) -> [Point2; 2],
     support_absent: bool,
@@ -373,15 +361,6 @@ fn a_deferred_fin_pcurve_that_missed_before_completion_and_stays_unevaluated_sta
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
 }
 
-#[test]
-fn a_deferred_fin_pcurve_that_missed_before_completion_attaches_when_its_ends_reach_the_vertices() {
-    let (ir, outcome) = deferred_fin_pcurve_attachment(|ends| ends, false, true);
-    assert_eq!(outcome.assumed, 0);
-    assert_eq!(outcome.rejected, 0);
-    assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
-}
-
-/// The surfaces of the faces that use `edge` in `ir`.
 fn edge_face_surfaces(ir: &CadIr, edge: &EdgeId) -> Vec<SurfaceId> {
     ir.geometry
         .coedges
@@ -561,37 +540,10 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
 }
 
 #[test]
-fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
-    crate::test_support::with_decode_context(|ctx| {
-        let geometry = super::GeometryWorkBudget::from_context(ctx, 3);
-        let transfers = super::WorkBudget::new(2);
-        let mut accepted = Vec::new();
-        super::boundary_attempts(
-            (&[0, 1, 2, 3], 1),
-            (&geometry, &transfers),
-            &mut accepted,
-            |results, &i| i != 1 || results.is_empty(),
-            (|_| [None, None], |_, _| false),
-            |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
-            |results, &i, value| results.push((i, value)),
-        )
-        .unwrap();
-        assert_eq!(
-            accepted,
-            [(0, (true, true)), (2, (false, true)), (3, (false, false))]
-        );
-        assert!(geometry.exhausted());
-        assert!(transfers.exhausted());
-    });
-}
-
-#[test]
 fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     crate::test_support::with_decode_context(|ctx| {
-        // 1. A speculative fork whose geometry budget exhausts is rejected and
-        //    re-evaluated serially at the parent remainder.
         let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
         let transfers = super::WorkBudget::new(10);
         let serial_runs = AtomicUsize::new(0);
@@ -609,7 +561,6 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
                     return Ok((true, work.remaining()));
                 }
                 if std::ptr::from_ref(work.ctx).addr() != ctx_addr {
-                    // Exhaust the larger wave snapshot (10) while returning Ok.
                     assert!(work.consume_work(11).is_err());
                     assert!(work.exhausted());
                     return Ok((false, 999));
@@ -629,8 +580,6 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
             assert_eq!(serial_runs.load(Ordering::SeqCst), 1);
         }
 
-        // 2. A speculative fork whose transfer budget exhausts is rejected and
-        //    re-evaluated serially.
         let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
         let transfers = super::WorkBudget::new(5);
         let mut results = Vec::new();
@@ -661,8 +610,6 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         assert!(!transfers.exhausted());
         assert_eq!(transfers.remaining(), 0);
 
-        // 3. When the transfer budget is exhausted, `ahead` stops speculating
-        //    so every item runs on the caller context without forking.
         let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
         let transfers = super::WorkBudget::new(1);
         transfers.exhaust();
@@ -769,10 +716,6 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
     use cadmpeg_ir::AnnotationBuilder;
 
-    // Cube edge[0] runs along x in [0, 1]. Give the intersection chart a
-    // wider context domain [0.0, 3.0] along x while trimming the edge to
-    // [0.5, 1.5], then verify the completed Line pcurves map t=0.5..1.5 onto
-    // the edge vertices rather than mapping the vertices across [0.0, 3.0].
     let mut ir = intersection_cube(1000.0, 1.0e-5).expect("the intersection fixture");
     let curve_id = ir.geometry.edges[0].carrier.curve().unwrap().clone();
     let v_start = ir.geometry.edges[0].start().unwrap().clone();

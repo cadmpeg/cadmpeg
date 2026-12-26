@@ -3,15 +3,17 @@
 
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::ToleranceZone;
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::topology::Unstated;
@@ -19,16 +21,29 @@ use cadmpeg_ir::topology::Unstated;
 use super::source::{entry, same_entity_frame};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::native::named_records::NamedRecords;
+use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 use crate::wire::source_frame::{compact, framed, identity};
 use crate::wire::tokens::read_catalog_entry;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
+
+pub(crate) mod aspect;
+mod control_frame;
+mod lengths;
+
+use aspect::{SelectedTargets, Targets};
+use control_frame::{Conditions, ControlFrame, ControlFrames, Row, Statement};
 
 const OPERATION: &str = "transfer inline CATIA geometric tolerances";
 // resource-cap: MAX_INLINE_VALUES = 4
 const MAX_INLINE_VALUES: usize = 79;
 const PROVENANCE_STREAM: &str = "catia:outer-pmi";
 const PROVENANCE_TAG: &str = "source-closed-inline-PMI";
+const TOLERANCE_ROLE: &str = "geometric-tolerance";
+/// The most annotations of one source tolerance beside its datums: two
+/// tolerances, two datum systems, and the texts above and below the frame.
+const TOLERANCE_ANNOTATIONS: usize = 6;
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Transfer {
@@ -48,16 +63,16 @@ pub(crate) struct Transfer {
 }
 
 #[derive(Clone, Copy)]
-enum ReferenceSlot {
+enum ReferenceSlot<'a> {
     Null,
-    Opaque,
+    Opaque(&'a [u8]),
     Entity(u32),
 }
 
-impl ReferenceSlot {
+impl ReferenceSlot<'_> {
     fn entity(self) -> Option<u32> {
         match self {
-            Self::Null | Self::Opaque => None,
+            Self::Null | Self::Opaque(_) => None,
             Self::Entity(id) => Some(id),
         }
     }
@@ -121,8 +136,8 @@ fn group<'a>(view: &mut View<'a>) -> Option<Group<'a>> {
     })
 }
 
-impl Group<'_> {
-    fn reference(self, index: usize) -> Option<ReferenceSlot> {
+impl<'a> Group<'a> {
+    fn reference(self, index: usize) -> Option<ReferenceSlot<'a>> {
         if index >= self.count {
             return None;
         }
@@ -134,11 +149,11 @@ impl Group<'_> {
             } else if view.unread().first()? == &0xe5 {
                 view.skip(1)?;
                 let size = index_from_u32(view.u32_le()?);
-                view.skip(size)?;
+                let payload = view.take(size)?;
                 if view.u8()? != 0x81 {
                     return None;
                 }
-                ReferenceSlot::Opaque
+                ReferenceSlot::Opaque(payload)
             } else {
                 ReferenceSlot::Entity(identity(&mut view)?)
             };
@@ -169,10 +184,13 @@ struct Field<'a> {
 
 fn field<'a>(body: &'a [u8], catalog: &CatiaCatalog, names: [&str; 2]) -> Option<Field<'a>> {
     let mut view = View::over_retained(body);
-    if view.u8()? != 0x10 {
-        return None;
+    match view.u8()? {
+        0 => {}
+        0x10 => {
+            identity(&mut view)?;
+        }
+        _ => return None,
     }
-    identity(&mut view)?;
     let expected_fields = identity(&mut view)?;
     if index_from_u32(expected_fields) > MAX_INLINE_VALUES {
         return None;
@@ -351,32 +369,12 @@ struct Graph<'a, 's> {
     catalog: &'a CatiaCatalog,
     entities: Vec<&'a CatiaEntityRecord>,
     source: View<'s>,
+    targets: &'a SelectedTargets,
 }
 
 impl<'a> Graph<'a, '_> {
     fn record(&self, id: u32) -> Option<(&'a CatiaEntityRecord, &'a CatiaObjectRecord)> {
-        let at = self
-            .entities
-            .binary_search_by_key(&id, |e| e.entity_id)
-            .ok()?;
-        if at
-            .checked_sub(1)
-            .and_then(|i| self.entities.get(i))
-            .is_some_and(|e| e.entity_id == id)
-            || self.entities.get(at + 1).is_some_and(|e| e.entity_id == id)
-        {
-            return None;
-        }
-        let entity = *self.entities.get(at)?;
-        let object = self.root.records.get(index_from_u64(entity.ordinal)?)?;
-        if object.id != entity.object_record
-            || object.parent != self.root.id
-            || object.ordinal != entity.ordinal
-            || object.entity_id() != Some(id)
-            || object.entity_record() != Some(entity.id.as_str())
-        {
-            return None;
-        }
+        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
         same_entity_frame(self.source, entity)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         if let Some(body) = &object.inline_body {
@@ -392,47 +390,33 @@ impl<'a> Graph<'a, '_> {
         field(object.inline_body.as_deref()?, self.catalog, names)
     }
 
+    /// The targets of the shape aspects of `entity`, and the number of the
+    /// members of its roster that select no shape aspect.
     fn targets(
         &self,
         ctx: &DecodeContext<'_>,
         entity: &CatiaEntityRecord,
-    ) -> Result<(Vec<InstanceTarget<PmiTarget>>, usize), CodecError> {
+    ) -> Result<(Targets, usize), CodecError> {
+        let mut targets = Targets::default();
         let Some(field) = self
             .selected(entity.entity_id, ["TTRSBloc", "CATTPSTTRSData"])
             .filter(|field| field.parameters.count == 0 && field.references.count > 0)
         else {
-            return Ok((Vec::new(), 1));
+            return Ok((targets, 1));
         };
-        let mut selected = ctx.alloc_filled(field.references.count, None, OPERATION)?;
-        let mut used = 0;
         let mut unresolved = 0;
         for at in 0..field.references.count {
-            let candidate = (|| {
-                let (target, _) = self.record(field.references.reference(at)?.entity()?)?;
-                if inline_type(target, self.catalog)? != "CATMmrTTRS" {
-                    return None;
-                }
-                Some(InstanceTarget::new(PmiTarget::unresolved(
-                    cadmpeg_ir::codec_id!("catia"),
-                    cadmpeg_core::text::NonBlankString::new(target.id.clone())?,
-                )))
-            })();
-            if let Some(candidate) = candidate {
-                selected[used] = Some(candidate);
-                used += 1;
-            } else {
-                unresolved += 1;
+            let aspect = field
+                .references
+                .reference(at)
+                .and_then(ReferenceSlot::entity);
+            match aspect
+                .and_then(|id| self.record(id))
+                .filter(|(target, _)| inline_type(target, self.catalog) == Some(aspect::ASPECT))
+            {
+                Some((target, _)) => self.aspect(ctx, target, &mut targets)?,
+                None => unresolved += 1,
             }
-        }
-        let Some(first) = selected.first().and_then(Option::as_ref) else {
-            return Ok((Vec::new(), unresolved));
-        };
-        let mut targets = ctx.alloc_filled(used, first.clone(), OPERATION)?;
-        for (slot, target) in targets
-            .iter_mut()
-            .zip(selected.into_iter().take(used).flatten())
-        {
-            *slot = target;
         }
         Ok((targets, unresolved))
     }
@@ -493,9 +477,6 @@ impl<'a> Graph<'a, '_> {
         (classes == 1).then_some(entity)
     }
 
-    /// The `LENGTH` magnitude of a parameter that `owner` holds, `None` where
-    /// its value is not read, and the exactness of its encoding: a stored
-    /// binary64 is byte-exact, and an `E7` or `E8` control is derived.
     fn magnitude(
         &self,
         id: u32,
@@ -583,56 +564,17 @@ impl<'a> Graph<'a, '_> {
             return Some(());
         };
         let (entity, _) = self.record(id)?;
-        let CatiaEntityRecordBody::Nested {
-            definition_suffix, ..
-        } = &entity.body
-        else {
-            return None;
-        };
-        let suffix = View::over_retained(definition_suffix);
-        let mut matches = 0;
-        for offset in suffix.end().checked_sub(6)?..suffix.end() {
-            let mut end = suffix.child(offset, suffix.end())?;
-            if end.u8()? != 3 || compact(&mut end).is_none() || !end.is_empty() {
-                continue;
-            }
-            for length in [11, 15] {
-                let Some(start) = offset.checked_sub(length) else {
-                    continue;
-                };
-                let mut words = suffix.child(start, offset)?;
-                let matches_key = (|| {
-                    if words.u8()? != 0x80 || words.u32_le()? != expected || words.u8()? != 0x80 {
-                        return None;
-                    }
-                    words.u32_le()?;
-                    if length == 15 {
-                        if words.u8()? != 0x80 {
-                            return None;
-                        }
-                        words.u32_le()?;
-                    } else if words.u8()? != 0x81 {
-                        return None;
-                    }
-                    words.is_empty().then_some(())
-                })();
-                if matches_key.is_some() {
-                    matches += 1;
-                }
-            }
-        }
-        (matches == 1).then_some(())
+        let (_, keys) = entity.definition_class_and_keys()?;
+        let matches = keys.iter().filter(|key| **key == Some(expected));
+        (matches.count() == 1).then_some(())
     }
 
-    /// Whether exactly one distinct member of the field carries the stored
-    /// key, with every entity member resolved. A field without a stored key
-    /// needs no carrier.
-    fn field_key(&self, field: &Field<'_>, expected: Option<u32>) -> bool {
+    fn members_key(&self, groups: &[Group<'_>], expected: Option<u32>) -> bool {
         let Some(expected) = expected else {
             return true;
         };
         let mut carriers = [None; 2];
-        for group in [field.references, field.parameters] {
+        for group in groups {
             for at in 0..group.count {
                 let Some(id) = group.reference(at).and_then(ReferenceSlot::entity) else {
                     continue;
@@ -696,15 +638,24 @@ impl<'a> Graph<'a, '_> {
 
 fn characteristic(kind: &str, value: u32) -> Option<GeometricToleranceKind> {
     use GeometricToleranceKind::{
-        Angularity, Flatness, Parallelism, Perpendicularity, Position, SurfaceProfile,
+        Angularity, CircularRunout, Concentricity, Cylindricity, Flatness, LineProfile,
+        Parallelism, Perpendicularity, Position, Roundness, Straightness, SurfaceProfile,
+        TotalRunout,
     };
     match (kind, value) {
         ("CATTPSToleranceWithDRF", 0) => Some(Angularity),
-        ("CATTPSToleranceWithDRF", 3) => Some(Perpendicularity),
+        ("CATTPSToleranceWithDRF", 3 | 5 | 27) => Some(Perpendicularity),
         ("CATTPSToleranceWithDRF", 6) => Some(Parallelism),
-        ("CATTPSToleranceWithDRF", 9 | 11 | 12) => Some(Position),
+        ("CATTPSToleranceWithDRF", 9 | 11 | 12 | 13 | 29) => Some(Position),
+        ("CATTPSToleranceWithDRF", 14) => Some(Concentricity),
+        ("CATTPSToleranceWithDRF", 19) => Some(LineProfile),
         ("CATTPSToleranceWithDRF", 21 | 22) => Some(SurfaceProfile),
+        ("CATTPSToleranceWithDRF", 23) => Some(CircularRunout),
+        ("CATTPSToleranceWithDRF", 25) => Some(TotalRunout),
+        ("CATTPSToleranceWithoutDRF", 0) => Some(Straightness),
         ("CATTPSToleranceWithoutDRF", 6) => Some(Flatness),
+        ("CATTPSToleranceWithoutDRF", 9) => Some(Roundness),
+        ("CATTPSToleranceWithoutDRF", 11) => Some(Cylindricity),
         ("CATTPSToleranceWithoutDRF", 16) => Some(SurfaceProfile),
         _ => None,
     }
@@ -738,6 +689,21 @@ impl Frame<'_> {
         }
         Some((self, count))
     }
+}
+
+/// The labels of the first datums of `frame`, grouped by precedence.
+fn labels<'a>(frame: Option<(&Frame<'a>, usize)>) -> Vec<Vec<&'a str>> {
+    let mut labels = Vec::<Vec<_>>::new();
+    let Some((frame, count)) = frame else {
+        return labels;
+    };
+    for (at, datum) in frame.datums[..count].iter().flatten().enumerate() {
+        match labels.last_mut() {
+            Some(common) if frame.transitions[at - 1] != 1 => common.push(datum.label),
+            _ => labels.push(vec![datum.label]),
+        }
+    }
+    labels
 }
 
 impl<'a> Graph<'a, '_> {
@@ -865,14 +831,19 @@ impl Prepared<'_> {
     }
 }
 
+fn instances(targets: Targets) -> Vec<InstanceTarget<PmiTarget>> {
+    targets.found.into_iter().map(InstanceTarget::new).collect()
+}
+
 fn emit_frame(
     ctx: &DecodeContext<'_>,
     prepared: &mut Prepared<'_>,
     graph: &Graph<'_, '_>,
-    frame: &Frame<'_>,
-    count: usize,
+    (frame, count): (&Frame<'_>, usize),
+    tolerance: (&CatiaEntityRecord, &[Vec<DatumModifier>]),
     stats: &mut Transfer,
 ) -> Result<Option<PmiId>, CodecError> {
+    let (tolerance, modifiers) = tolerance;
     let first =
         frame.datums[0].ok_or_else(|| CodecError::malformed("admitted datum disappeared"))?;
     let first_id = identifier(first.entity.byte_offset, "datum", 0)?;
@@ -896,12 +867,12 @@ fn emit_frame(
             frame.datums[at].ok_or_else(|| CodecError::malformed("admitted datum disappeared"))?;
         let id = identifier(datum.entity.byte_offset, "datum", 0)?;
         let (targets, unresolved_targets) = graph.targets(ctx, datum.entity)?;
-        let target_count = targets.len();
+        let unbound = targets.unresolved;
         let admitted = prepared.append(
             ctx,
             PmiAnnotation::new(
                 id.clone(),
-                targets,
+                instances(targets),
                 PmiDefinition::Datum {
                     identification: cadmpeg_core::text::NonBlankString::new(datum.label.to_owned()),
                 },
@@ -914,17 +885,24 @@ fn emit_frame(
             return Ok(None);
         };
         if admitted {
-            stats.unresolved_bindings += target_count;
+            stats.unresolved_bindings += unbound;
             stats.unresolved_target_bindings += unresolved_targets;
         }
         *reference = DatumReference {
             datum: id,
             precedence: NonZeroU32::new(precedence)
                 .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
-            modifiers: Vec::new(),
+            modifiers: modifiers.get(at).cloned().unwrap_or_default(),
         };
     }
-    let id = identifier(frame.entity.byte_offset, "datum-system", count)?;
+    // The reference frame states no modifiers. Tolerances that share it can
+    // modify its datums differently.
+    let source = if modifiers.iter().all(Vec::is_empty) {
+        frame.entity
+    } else {
+        tolerance
+    };
+    let id = identifier(source.byte_offset, "datum-system", count)?;
     if prepared
         .append(
             ctx,
@@ -933,7 +911,7 @@ fn emit_frame(
                 Vec::new(),
                 PmiDefinition::DatumSystem { references },
             ),
-            frame.entity.byte_offset,
+            source.byte_offset,
             Exactness::ByteExact,
             stats,
         )?
@@ -951,6 +929,10 @@ struct Tolerance<'a> {
     magnitude: (Option<PmiMagnitude>, Exactness),
     frame: Option<(&'a Frame<'a>, usize)>,
     datum_system_unresolved: bool,
+    composite_of: Option<PmiId>,
+    statement: Option<Statement>,
+    /// A part of the display beside the rows has no reading.
+    display_unread: bool,
 }
 
 fn emit_tolerance(
@@ -960,12 +942,15 @@ fn emit_tolerance(
     tolerance: Tolerance<'_>,
     stats: &mut Transfer,
 ) -> Result<Admission, CodecError> {
-    let id = identifier(tolerance.entity.byte_offset, "geometric-tolerance", 0)?;
+    let id = identifier(tolerance.entity.byte_offset, TOLERANCE_ROLE, 0)?;
     let saved_length = prepared.used;
     let saved_stats = *stats;
     let mut unresolved_datum_system = tolerance.datum_system_unresolved;
-    let datum_system = if let Some((frame, count)) = tolerance.frame {
-        match emit_frame(ctx, prepared, graph, frame, count, stats)? {
+    let semantics_unresolved = tolerance.statement.is_none() || tolerance.display_unread;
+    let statement = tolerance.statement.unwrap_or_default();
+    let datum_system = if let Some(frame) = tolerance.frame {
+        let modified = (tolerance.entity, statement.datums.as_slice());
+        match emit_frame(ctx, prepared, graph, frame, modified, stats)? {
             Some(system) => Some(system),
             None => {
                 prepared.rollback(saved_length);
@@ -979,23 +964,27 @@ fn emit_tolerance(
         None
     };
     let (targets, unresolved_targets) = graph.targets(ctx, tolerance.target_owner)?;
-    let target_count = targets.len();
+    let unbound = targets.unresolved;
     let unresolved_magnitude = tolerance.magnitude.0.is_none();
+    let (defined_unit, defined_area_unit, defined_area_second_unit) =
+        statement.unit.map_or((None, None, None), |unit| {
+            (Some(unit.size), unit.area, unit.second)
+        });
     let mut annotation = PmiAnnotation::new(
         id,
-        targets,
+        instances(targets),
         PmiDefinition::GeometricTolerance {
             tolerance: tolerance.kind,
             magnitude: tolerance.magnitude.0,
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
+            defined_unit,
+            defined_area_unit,
+            defined_area_second_unit,
             datum_system,
-            modifiers: Vec::new(),
-            displacement: None,
+            modifiers: statement.modifiers,
+            displacement: statement.displacement,
             maximum_upper: None,
-            composite_of: None,
-            zones: Vec::new(),
+            composite_of: tolerance.composite_of,
+            zones: statement.zones,
         },
     );
     annotation.unstated = unresolved_datum_system.then_some(Unstated::Members);
@@ -1013,15 +1002,38 @@ fn emit_tolerance(
         return Ok(Admission::Collision);
     };
     if emitted {
-        stats.unresolved_bindings += target_count;
+        stats.unresolved_bindings += unbound;
         stats.unresolved_target_bindings += unresolved_targets;
         stats.unresolved_datum_systems += usize::from(unresolved_datum_system);
         stats.unresolved_magnitudes += usize::from(unresolved_magnitude);
-        stats.unresolved_semantics += 1;
+        stats.unresolved_semantics += usize::from(semantics_unresolved);
         Ok(Admission::New)
     } else {
         Ok(Admission::Existing)
     }
+}
+
+/// Adds the texts above and below `drawn` as notes on `tolerances`.
+fn emit_notes(
+    ctx: &DecodeContext<'_>,
+    prepared: &mut Prepared<'_>,
+    drawn: &ControlFrame<'_>,
+    offset: u64,
+    tolerances: &[PmiId],
+    stats: &mut Transfer,
+) -> Result<(), CodecError> {
+    for (at, text) in drawn.notes.iter().enumerate() {
+        let mut note = Presentation::new(Some(text.clone()), None, tolerances.to_vec());
+        note.form = Some(PresentationForm::Note);
+        let note = PmiAnnotation::new(
+            identifier(offset, "tolerance-note", at)?,
+            Vec::new(),
+            PmiDefinition::Presentation(note),
+        );
+        let added = prepared.append(ctx, note, offset, Exactness::Derived, stats)?;
+        stats.unresolved_identity_collisions += usize::from(added.is_none());
+    }
+    Ok(())
 }
 
 fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
@@ -1035,7 +1047,7 @@ fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
     add(annotation.id.as_str().len())?;
     for target in &annotation.targets {
         add(std::mem::size_of::<InstanceTarget<PmiTarget>>())?;
-        if let Some(source_id) = target.entity.unresolved_text() {
+        if let Some(source_id) = aspect::identity(&target.entity) {
             add(source_id.len())?;
         }
     }
@@ -1047,13 +1059,28 @@ fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
             for reference in references.as_slice() {
                 add(std::mem::size_of::<DatumReference>())?;
                 add(reference.datum.as_str().len())?;
+                add(size_of_val(reference.modifiers.as_slice()))?;
             }
         }
         PmiDefinition::GeometricTolerance {
-            datum_system: Some(system),
+            datum_system,
+            composite_of,
+            modifiers,
+            zones,
             ..
         } => {
-            add(system.as_str().len())?;
+            for id in [datum_system, composite_of].into_iter().flatten() {
+                add(id.as_str().len())?;
+            }
+            add(size_of_val::<[ToleranceModifier]>(modifiers))?;
+            add(size_of_val::<[ToleranceZone]>(zones))?;
+        }
+        PmiDefinition::Presentation(note) => {
+            add(note.text.as_ref().map_or(0, String::len))?;
+            for id in &note.semantics {
+                add(std::mem::size_of::<PmiId>())?;
+                add(id.as_str().len())?;
+            }
         }
         _ => {}
     }
@@ -1145,13 +1172,25 @@ fn commit(
     Ok(())
 }
 
+/// The records of a part that state its geometric tolerances.
+pub(crate) struct Source<'a> {
+    pub(crate) native: &'a CatiaNative,
+    pub(crate) named: &'a NamedRecords<'a>,
+    pub(crate) scope: &'a ModelingGraphScope,
+    pub(crate) targets: &'a SelectedTargets,
+}
+
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
-    native: &CatiaNative,
-    scope: &ModelingGraphScope,
+    &Source {
+        native,
+        named,
+        scope,
+        targets,
+    }: &Source<'_>,
 ) -> Result<Transfer, CodecError> {
     let mut stats = Transfer::default();
     let mut candidate_count = 0_usize;
@@ -1197,8 +1236,9 @@ pub(crate) fn transfer(
         return Ok(stats);
     }
     let limit = candidate_count
-        .checked_mul(MAX_INLINE_VALUES + 4)
+        .checked_mul(MAX_INLINE_VALUES + TOLERANCE_ANNOTATIONS)
         .ok_or_else(|| CodecError::malformed("PMI output bound exceeds its lane"))?;
+    let control_frames = ControlFrames::new(named);
     let (records, used) = {
         let mut prepared = Prepared {
             index: ModelIndex::new_model_only(ir),
@@ -1240,6 +1280,7 @@ pub(crate) fn transfer(
                 catalog,
                 entities,
                 source,
+                targets,
             };
             for entity in &graph.entities {
                 let Some(kind_name) = inline_type(entity, catalog) else {
@@ -1271,7 +1312,11 @@ pub(crate) fn transfer(
                     let number = field.parameters.reference(0)?.entity()?;
                     let tabulation = field.parameters.reference(1)?.entity()?;
                     graph.tabulation(tabulation, entity.entity_id, "TolTabValue")?;
-                    graph.parameter_key(number, declaration.key)?;
+                    let keyed = graph.parameter_key(number, declaration.key).is_some()
+                        || graph.members_key(&[field.references], declaration.key);
+                    if !keyed {
+                        return None;
+                    }
                     graph.magnitude(number, entity.entity_id, "TolNumValue")
                 })();
                 let with_drf =
@@ -1284,8 +1329,43 @@ pub(crate) fn transfer(
                     None
                 };
                 let main_frame = frame.as_ref().and_then(|f| f.admitted_prefix(f.count));
+                let secondary = with_drf
+                    .and_then(|field| scalar_declaration(entity, &field))
+                    .filter(|declaration| declaration.count == 4);
+                let segments = match (with_drf, &secondary) {
+                    (_, Some(secondary)) => Some(1 + usize::from(secondary.values[1] > 0)),
+                    (None, None) => Some(1),
+                    (Some(_), None) => None,
+                };
+                let link = graph
+                    .selected(entity.entity_id, ["AnnotBloc", "CATTPSAnnotDataUpgrade01"])
+                    .filter(|field| field.references.count == 1)
+                    .and_then(|field| field.references.reference(0));
+                let drawn = match link {
+                    Some(ReferenceSlot::Opaque(payload)) => control_frames.linked(ctx, payload)?,
+                    _ => None,
+                };
+                let drawn = drawn.filter(|drawn| Some(drawn.rows()) == segments);
+                let lengths = graph.lengths(named, entity);
+                let lower_lengths = lengths.lower();
+                let mut upper_segment = None;
+                let mut displayed = Vec::new();
                 if let Some(magnitude) = main {
-                    match emit_tolerance(
+                    let conditions = Conditions::new(
+                        declaration.values[2],
+                        declaration.values[3],
+                        secondary.as_ref().map(|secondary| secondary.values[3]),
+                    );
+                    let statement = conditions.and_then(|conditions| {
+                        let stated = Row {
+                            magnitude: magnitude.0?,
+                            datums: labels(main_frame),
+                            conditions: Some(conditions),
+                            lengths,
+                        };
+                        drawn.as_ref()?.statement(0, &stated)
+                    });
+                    let admission = emit_tolerance(
                         ctx,
                         &mut prepared,
                         &graph,
@@ -1297,50 +1377,60 @@ pub(crate) fn transfer(
                             frame: main_frame,
                             datum_system_unresolved: kind_name == "CATTPSToleranceWithDRF"
                                 && main_frame.is_none(),
+                            composite_of: None,
+                            statement,
+                            display_unread: drawn.as_ref().is_some_and(|drawn| drawn.unread),
                         },
                         &mut stats,
-                    )? {
-                        Admission::New => {
-                            stats.main_tolerances += 1;
-                            stats.unresolved_candidates -= 1;
-                        }
-                        Admission::Existing => stats.unresolved_candidates -= 1,
-                        Admission::Collision => {}
+                    )?;
+                    if !matches!(admission, Admission::Collision) {
+                        stats.unresolved_candidates -= 1;
+                        stats.main_tolerances += usize::from(matches!(admission, Admission::New));
+                        let id = identifier(entity.byte_offset, TOLERANCE_ROLE, 0)?;
+                        displayed.push(id.clone());
+                        upper_segment = Some(id);
                     }
                 }
-                if kind_name != "CATTPSToleranceWithDRF" {
-                    continue;
-                }
-                let Some(with_drf) = with_drf else {
-                    stats.unresolved_secondaries += 1;
-                    continue;
-                };
-                let Some(secondary) =
-                    scalar_declaration(entity, &with_drf).filter(|d| d.count == 4)
-                else {
-                    stats.unresolved_secondaries += 1;
-                    continue;
-                };
-                let datum_count = index_from_u32(secondary.values[1]);
-                if datum_count == 0 {
-                    continue;
-                }
-                let secondary_frame = frame.as_ref().and_then(|f| f.admitted_prefix(datum_count));
-                let staged = (|| {
-                    let number = with_drf.parameters.reference(0)?.entity()?;
-                    let tabulation = with_drf.parameters.reference(1)?.entity()?;
-                    graph.tabulation(tabulation, entity.entity_id, "RefTolTabValue")?;
-                    let magnitude = graph.magnitude(number, entity.entity_id, "RefTolNumValue")?;
-                    let (number, _) = graph.record(number)?;
-                    Some((number, magnitude))
-                })();
-                let Some((number, magnitude)) = staged else {
-                    stats.unresolved_secondaries += 1;
-                    continue;
-                };
-                let field_key_resolved = graph.field_key(&with_drf, secondary.key);
-                if matches!(
-                    emit_tolerance(
+                'secondary: {
+                    if kind_name != "CATTPSToleranceWithDRF" {
+                        break 'secondary;
+                    }
+                    let (Some(with_drf), Some(secondary)) = (with_drf, secondary) else {
+                        stats.unresolved_secondaries += 1;
+                        break 'secondary;
+                    };
+                    let datum_count = index_from_u32(secondary.values[1]);
+                    if datum_count == 0 {
+                        break 'secondary;
+                    }
+                    let secondary_frame =
+                        frame.as_ref().and_then(|f| f.admitted_prefix(datum_count));
+                    let staged = (|| {
+                        let number = with_drf.parameters.reference(0)?.entity()?;
+                        let tabulation = with_drf.parameters.reference(1)?.entity()?;
+                        graph.tabulation(tabulation, entity.entity_id, "RefTolTabValue")?;
+                        let magnitude =
+                            graph.magnitude(number, entity.entity_id, "RefTolNumValue")?;
+                        let (number, _) = graph.record(number)?;
+                        Some((number, magnitude))
+                    })();
+                    let Some((number, magnitude)) = staged else {
+                        stats.unresolved_secondaries += 1;
+                        break 'secondary;
+                    };
+                    let members = [with_drf.references, with_drf.parameters];
+                    let field_key_resolved = graph.members_key(&members, secondary.key);
+                    let composite = upper_segment.is_some();
+                    let statement = magnitude.0.and_then(|magnitude| {
+                        let stated = Row {
+                            magnitude,
+                            datums: labels(secondary_frame),
+                            conditions: None,
+                            lengths: lower_lengths,
+                        };
+                        drawn.as_ref()?.statement(1, &stated)
+                    });
+                    let admission = emit_tolerance(
                         ctx,
                         &mut prepared,
                         &graph,
@@ -1351,14 +1441,24 @@ pub(crate) fn transfer(
                             magnitude,
                             frame: secondary_frame,
                             datum_system_unresolved: secondary_frame.is_none(),
+                            composite_of: upper_segment,
+                            statement,
+                            display_unread: false,
                         },
-                        &mut stats
-                    )?,
-                    Admission::New
-                ) {
-                    stats.secondary_tolerances += 1;
-                    stats.unresolved_composite_links += 1;
-                    stats.unresolved_field_keys += usize::from(!field_key_resolved);
+                        &mut stats,
+                    )?;
+                    if matches!(admission, Admission::New) {
+                        stats.secondary_tolerances += 1;
+                        stats.unresolved_composite_links += usize::from(!composite);
+                        stats.unresolved_field_keys += usize::from(!field_key_resolved);
+                    }
+                    if !matches!(admission, Admission::Collision) {
+                        displayed.push(identifier(number.byte_offset, TOLERANCE_ROLE, 0)?);
+                    }
+                }
+                if let Some(drawn) = drawn.filter(|_| !displayed.is_empty()) {
+                    let offset = entity.byte_offset;
+                    emit_notes(ctx, &mut prepared, &drawn, offset, &displayed, &mut stats)?;
                 }
             }
         }

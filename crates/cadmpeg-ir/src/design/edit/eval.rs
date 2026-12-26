@@ -40,14 +40,16 @@ pub enum Value {
     Text(String),
 }
 
-/// The relative tolerance of a value that is neither a length nor an angle.
-const RELATIVE_TOLERANCE: f64 = 1e-9;
+/// The tolerance of a value that is neither a length nor an angle: relative
+/// for a magnitude above 1, and absolute below it, where operands that cancel
+/// leave a rounding error in place of zero.
+const NUMBER_TOLERANCE: f64 = 1e-9;
 
 impl Value {
     /// Whether two values of one parameter agree (part 10, Caches): a length
     /// within the linear tolerance, an angle within the angular tolerance,
-    /// another number within a relative 1e-9, and a Boolean or a text
-    /// exactly. Two values of a `rotation` agree modulo whole turns.
+    /// another number within 1e-9 (relative above a magnitude of 1), and a
+    /// Boolean or a text exactly. Two values of a `rotation` agree modulo whole turns.
     #[must_use]
     pub fn agrees(&self, other: &Self, tolerances: &Tolerances, rotation: bool) -> bool {
         let (
@@ -64,7 +66,7 @@ impl Value {
         let allowed = match *quantity {
             Quantity::LENGTH => tolerances.linear.get(),
             Quantity::ANGLE => tolerances.angular.get(),
-            _ => RELATIVE_TOLERANCE * value.abs().max(stated.abs()),
+            _ => NUMBER_TOLERANCE * value.abs().max(stated.abs()).max(1.0),
         };
         let mut difference = (value - stated).abs();
         if rotation && *quantity == Quantity::ANGLE {
@@ -144,7 +146,6 @@ fn same(left: Quantity, right: Quantity, what: &str) -> Result<Quantity, EvalErr
     }
 }
 
-/// The value of a literal exponent: a number, or a negated number.
 fn literal_exponent<R>(node: &Node<R>) -> Option<f64> {
     node.as_literal()
         .filter(|(_, unit)| unit.0.is_empty())
@@ -163,8 +164,6 @@ fn power(base: f64, exponent: f64) -> Result<f64, EvalError> {
     }
 }
 
-/// The quantity of a dimensioned base raised to a literal exponent `n`: every
-/// product of `n` and a base exponent is an integer.
 fn raised_quantity(quantity: Quantity, exponent: f64) -> Result<Quantity, EvalError> {
     let scale = |base: i8| -> Result<i8, EvalError> {
         let product = f64::from(base) * exponent;
@@ -240,8 +239,6 @@ fn compare(op: BinaryOp, left: Value, right: Value) -> Result<Value, EvalError> 
     Ok(Value::Boolean(result))
 }
 
-/// One step of a left-to-right evaluation: a `Binary` node's operator, or
-/// the operator between two operands of a chain.
 #[derive(Clone, Copy)]
 enum Pair {
     Binary(BinaryOp),
@@ -251,8 +248,6 @@ enum Pair {
     Or,
 }
 
-/// The first operand of a two-operand node or a chain; `None` for any other
-/// node, and for a run of `and` or `or` with no operand.
 fn run_first<R>(node: &Node<R>) -> Option<&Node<R>> {
     match node {
         Node::Binary { left, .. } => Some(left.as_ref()),
@@ -262,8 +257,6 @@ fn run_first<R>(node: &Node<R>) -> Option<&Node<R>> {
     }
 }
 
-/// Each later operand of a two-operand node or a chain with the step that
-/// joins it, in order.
 fn run_steps<R>(node: &Node<R>) -> Vec<(Pair, &Node<R>)> {
     match node {
         Node::Binary { op, right, .. } => vec![(Pair::Binary(*op), right.as_ref())],
@@ -482,10 +475,7 @@ enum Task<'a, R = ParameterRef> {
     Unary(UnaryOp),
     Binary(Pair, &'a Node<R>),
     Call(Function, usize),
-    /// Tests the ladder's first condition, or takes `otherwise` where no
-    /// case is left.
     Ladder(&'a [(Node<R>, Node<R>)], &'a Node<R>),
-    /// Takes the value of the condition just tested, or tests the rest.
     Branch(&'a Node<R>, &'a [(Node<R>, Node<R>)], &'a Node<R>),
 }
 
@@ -595,13 +585,9 @@ pub fn evaluate<R>(
 /// The type of an expression node (§5.13).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Type {
-    /// A number of a quantity.
     Number(Quantity),
-    /// A Boolean.
     Boolean,
-    /// A text.
     Text,
-    /// A reference to a parameter of a document that was not read.
     Unknown,
 }
 
@@ -619,7 +605,6 @@ impl Type {
     }
 }
 
-/// The quantity of a number operand, `None` where it is unknown.
 fn quantity_of(operand: Type, what: &str) -> Result<Option<Quantity>, String> {
     match operand {
         Type::Number(quantity) => Ok(Some(quantity)),
@@ -635,7 +620,6 @@ fn boolean_type(operand: Type, what: &str) -> Result<(), String> {
     }
 }
 
-/// The one quantity of operands that take the same quantity.
 fn same_type(
     left: Option<Quantity>,
     right: Option<Quantity>,
@@ -795,7 +779,6 @@ fn call_type(function: Function, args: &[Type]) -> Result<Type, String> {
     })
 }
 
-/// The one kind of the two branches of an `if`.
 fn branch_type(then: Type, otherwise: Type) -> Result<Type, String> {
     match (then, otherwise) {
         (Type::Number(a), Type::Number(b)) => same(a, b, "if")
@@ -813,24 +796,16 @@ enum Check<'a, R = ParameterRef> {
     Unary(UnaryOp),
     Binary(Pair, &'a Node<R>),
     Call(Function, usize),
-    /// A ladder of this many cases, its conditions, values, and `otherwise`
-    /// on the type stack.
     If(usize),
 }
 
-/// Where an expression occurs, which decides the variables in scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpressionSite {
-    /// A parameter's expression, an override's, or a program's: no law path
-    /// and no bend is in scope.
     Parameter,
-    /// An `AngleRange.value`: the bend variables are in scope.
     BendAllowance,
-    /// A `Law::Expression`: the law parameter, dimensionless, is in scope.
     Law,
 }
 
-/// The quantity of a bend variable.
 const fn bend_quantity(variable: BendVariable) -> Quantity {
     match variable {
         BendVariable::Angle => Quantity::ANGLE,
@@ -946,11 +921,6 @@ pub(crate) fn check_types<R>(
     Ok(pop(&mut types)?)
 }
 
-/// Whether a type is a value of the declared kind; an unknown type may be.
-///
-/// # Errors
-///
-/// Returns the difference where it is not.
 pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
     match (kind, found) {
         (ValueKind::Native(name), _) => Err(format!("the kind {name} has no neutral value")),

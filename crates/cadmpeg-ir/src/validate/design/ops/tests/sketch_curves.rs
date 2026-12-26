@@ -9,7 +9,7 @@ use super::*;
 use crate::design::ops::sketch::{EntityForm, SketchOffset};
 use crate::design::selection::PrincipalEntity;
 
-const TANGENT: &str = "a Tangent or Curvature operand is no curve";
+const TANGENT: &str = "design.tangent-curvature-operand-no-curve";
 
 fn related(relation: SketchRelation<Planar>) -> CadIr {
     let mut ir = sketched();
@@ -17,10 +17,10 @@ fn related(relation: SketchRelation<Planar>) -> CadIr {
     ir
 }
 
-fn finds(ir: &CadIr, fragment: &str) -> bool {
+fn finds(ir: &CadIr, rule: &str) -> bool {
     design_findings(ir)
         .iter()
-        .any(|finding| finding.severity == Severity::Error && finding.message.contains(fragment))
+        .any(|finding| finding.severity == Severity::Error && finding.rule.as_str() == rule)
 }
 
 #[test]
@@ -64,14 +64,17 @@ fn an_offset_relates_curves() {
             .push(sketch_entity("other", line, Vec::new()));
         ir
     };
-    assert!(!finds(&offset("line", "other"), "which is no curve"));
+    assert!(!finds(
+        &offset("line", "other"),
+        "design.offset-member-no-curve"
+    ));
     assert!(finds(
         &offset("line", "end"),
-        "entity test:design:sketch-entity#end, which is no curve"
+        "design.offset-member-no-curve"
     ));
     assert!(finds(
         &offset("start", "other"),
-        "entity test:design:sketch-entity#start, which is no curve"
+        "design.offset-member-no-curve"
     ));
 }
 
@@ -97,21 +100,21 @@ fn a_text_runs_along_a_curve_and_fits_a_frame_of_no_text() {
             json!({"kind": "path", "value": {"curve": format!("test:design:sketch-entity#{key}")}}),
         )
     };
-    let along = "a text layout runs along entity";
+    let along = "design.text-path-no-curve";
     assert!(!finds(&path("line"), along));
     assert!(finds(&path("start"), along));
     assert!(finds(&path("text"), along));
     let frame = |key: &str| {
         text(json!({"kind": "frame", "value": [format!("test:design:sketch-entity#{key}")]}))
     };
-    let names = "a text layout's frame names entity";
+    let names = "design.text-frame-names-text";
     assert!(!finds(&frame("line"), names));
     assert!(finds(&frame("text"), names));
 }
 
 #[test]
 fn the_first_radius_of_an_ellipse_is_its_greater_one() {
-    let exceeds = "the second radius of the entity's ellipse exceeds its first";
+    let exceeds = "design.ellipse-second-radius-exceeds-first";
     let ellipse = |major: f64, minor: f64| PlanarCurve::Ellipse {
         center: point(0.0, 0.0),
         major: crate::units::UnitVector2::new([1.0, 0.0]).unwrap(),

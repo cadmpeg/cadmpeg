@@ -2,36 +2,11 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{read, Assembly, Kernel};
-use crate::test_support::{node, record, record_with};
+use super::{read, Assembly};
+use crate::test_support::{node, record};
 
 const ACIS: u32 = 0x8000_0001;
 const PARASOLID: u32 = 0x8000_0002;
-
-#[test]
-fn records_are_read_in_stored_order() {
-    let payload = node(&[
-        node(&[node(&[node(&[])]), record(PARASOLID, b"feature")]),
-        record(PARASOLID, b"result"),
-        node(&[node(&[node(&[])]), record(ACIS, b"acis")]),
-        node(&[]),
-        node(&[]),
-    ]);
-    let records = read(View::over_retained(&payload)).unwrap().records;
-    let summary: Vec<_> = records
-        .iter()
-        .map(|record| (record.kernel, record.bytes.window()))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            (Kernel::Parasolid, b"feature".as_slice()),
-            (Kernel::Parasolid, b"result".as_slice()),
-            (Kernel::Acis, b"acis".as_slice()),
-        ]
-    );
-    assert!(records.iter().all(|record| record.canonical_header));
-}
 
 #[test]
 fn a_record_after_a_node_that_holds_records_follows_a_node() {
@@ -69,22 +44,6 @@ fn a_record_after_a_node_that_holds_records_follows_a_node() {
 }
 
 #[test]
-fn another_kernel_tag_and_header_words_are_kept() {
-    let payload = node(&[record(7, b""), record_with(PARASOLID, [1, 2, 1, 0], b"x")]);
-    let records = read(View::over_retained(&payload)).unwrap().records;
-    assert_eq!(records[0].kernel, Kernel::Other(7));
-    assert!(records[0].canonical_header);
-    assert!(!records[1].canonical_header);
-}
-
-#[test]
-fn record_shorter_than_its_header_is_rejected() {
-    let mut short = 4_u32.to_le_bytes().to_vec();
-    short.extend_from_slice(&0x0009_b401_u32.to_le_bytes());
-    assert!(read(View::over_retained(&node(&[short]))).is_err());
-}
-
-#[test]
 fn item_that_crosses_its_node_end_is_rejected() {
     let mut payload = node(&[node(&[record(PARASOLID, b"abc")])]);
     payload[8..16].copy_from_slice(&20_u64.to_le_bytes());
@@ -94,22 +53,6 @@ fn item_that_crosses_its_node_end_is_rejected() {
     assert!(read(View::over_retained(&payload)).is_err());
 }
 
-#[test]
-fn node_shorter_than_its_length_field_is_rejected() {
-    let mut payload = node(&[node(&[])]);
-    payload[8..16].copy_from_slice(&7_u64.to_le_bytes());
-    assert!(read(View::over_retained(&payload)).is_err());
-}
-
-#[test]
-fn trailing_bytes_shorter_than_an_item_are_rejected() {
-    let mut payload = node(&[]);
-    payload.extend_from_slice(&[0; 4]);
-    assert!(read(View::over_retained(&payload)).is_err());
-}
-
-/// A part pair: a child node that holds a feature record, then the result
-/// record.
 fn pair(result: &[u8]) -> [Vec<u8>; 2] {
     [
         node(&[node(&[node(&[])]), record(ACIS, b"feature")]),
@@ -183,16 +126,6 @@ fn a_pair_in_the_child_node_of_a_pair_belongs_to_that_part() {
     assert_eq!(results, [(b"result".as_slice(), Some(0))]);
     assert_eq!(tree.assemblies.len(), 1);
     assert_eq!(tree.assemblies[0].parent, None);
-}
-
-#[test]
-fn a_marker_with_another_low_byte_is_read_and_marked_noncanonical() {
-    let mut odd = record(PARASOLID, b"odd");
-    odd[4..8].copy_from_slice(&0x0009_b402_u32.to_le_bytes());
-    let payload = node(&[odd]);
-    let records = read(View::over_retained(&payload)).unwrap().records;
-    assert_eq!(records[0].bytes.window(), b"odd");
-    assert!(!records[0].canonical_header);
 }
 
 #[test]

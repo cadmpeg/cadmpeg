@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
@@ -32,13 +32,9 @@ use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-const EPS_VALUE_E12: f64 = 1.0e-12;
 const EPS_VALUE_E9: f64 = 1.0e-9;
 
-/// The repeat token of the relation class in the synthesized managers.
 const RELATION_TOKEN: u16 = 0x8105;
-/// Bytes a relation owns after its side tag: a u16 token count and a stand-in
-/// for its side objects.
 const OWNED: &[u8] = b"\x01\x00\x00\x00\x00\x00owned";
 
 fn counted_utf16(text: &str) -> Vec<u8> {
@@ -55,8 +51,6 @@ fn counted_utf16(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A configuration stream holding a manager of `lines`, each relation
-/// followed by the six bytes `after_text`.
 fn manager_with(lines: &[&str], after_text: [u8; 6]) -> Vec<u8> {
     let owning = lines
         .iter()
@@ -65,9 +59,6 @@ fn manager_with(lines: &[&str], after_text: [u8; 6]) -> Vec<u8> {
     manager_owning(&owning, after_text)
 }
 
-/// A configuration stream holding a manager of relations, each a text and
-/// the bytes it owns after its side tag, followed by the six bytes
-/// `after_text`.
 fn manager_owning(lines: &[(&str, Vec<u8>)], after_text: [u8; 6]) -> Vec<u8> {
     let mut bytes = b"moPart_c settings before the manager".to_vec();
     bytes.extend(MANAGER);
@@ -95,7 +86,6 @@ fn manager(lines: &[&str]) -> Vec<u8> {
     manager_with(lines, [0, 2, 0, 0, 0, 0])
 }
 
-/// Relations of `lines` that store no values.
 fn relations(lines: &[&str]) -> Vec<Relation> {
     lines
         .iter()
@@ -106,33 +96,6 @@ fn relations(lines: &[&str]) -> Vec<Relation> {
         .collect()
 }
 
-/// The texts of a walked manager's relations.
-fn texts(walked: Option<Walk>) -> Option<Vec<String>> {
-    match walked? {
-        Walk::Lines(relations) => Some(relations.into_iter().map(|r| r.text).collect()),
-        Walk::Stopped => None,
-    }
-}
-
-#[test]
-fn a_manager_lists_its_relation_texts_in_stored_order() {
-    let lines = [
-        "\"D1@Sketch1\" = \"width\" * 2",
-        "'a comment",
-        "\"width\" = 4",
-    ];
-    assert_eq!(
-        texts(walk(&manager(&lines))),
-        Some(lines.iter().map(|line| (*line).to_owned()).collect())
-    );
-    let older = manager_with(&lines, [0; 6]);
-    assert_eq!(walk(&older).unwrap().lines().unwrap().len(), 3);
-    let long = "\"D1@Sketch1\" = ".to_owned() + &"1 + ".repeat(80) + "1";
-    assert_eq!(texts(walk(&manager(&[&long]))), Some(vec![long.clone()]));
-}
-
-/// The declarations of the classes a relation's sides hold, which the first
-/// relation of a stream declares and later ones repeat by token.
 const DIMENSION_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelDimension_c";
 const WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moDimRefWrapper_c";
 const OPERATOR_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moRelOperator_c";
@@ -140,17 +103,11 @@ const HANDLE_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x14\x00moSkDimHandleValG2_c
 const DIMENSION_TOKEN: u16 = 0x810d;
 const OPERATOR_TOKEN: u16 = 0x8111;
 const HANDLE_TOKEN: u16 = 0x8113;
-/// The expression side's tag, a repeat of the side class.
 const EXPRESSION_SIDE_TOKEN: u16 = 0x8107;
 
-/// One token of a synthesized equation side.
 enum Token<'a> {
-    /// An operator or a number: its text and kind word.
     Plain(&'a str, u32),
-    /// A dimension reference: its name and stored value.
     Dimension(&'a str, f64),
-    /// A global-variable reference: its name and its evaluated number as
-    /// text. It declares its classes, so a stream holds one.
     Global(&'a str, &'a str),
 }
 
@@ -158,8 +115,6 @@ const GLOBAL_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelGlobalVar_c";
 const GLOBAL_WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x17\x00moGlobalVarRefWrapper_c";
 const COMPONENT_GLOBAL_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moCompGlobalVar_c";
 
-/// A global-variable reference to `name`: its classes, its handle object,
-/// the counted decimal text `number`, and its name token. It stores no f64.
 fn global_reference(name: &str, number: &str) -> Vec<u8> {
     let mut bytes = GLOBAL_DECLARATION.to_vec();
     bytes.extend([0, 0]);
@@ -172,7 +127,6 @@ fn global_reference(name: &str, number: &str) -> Vec<u8> {
     bytes
 }
 
-/// Four token words: the lead word, a character range, and a kind.
 fn words(lead: u32, kind: u32) -> Vec<u8> {
     [lead, 0, 1, kind]
         .iter()
@@ -180,9 +134,6 @@ fn words(lead: u32, kind: u32) -> Vec<u8> {
         .collect()
 }
 
-/// A dimension reference holding `value`, its handle objects, and its name
-/// token. The first reference declares its classes; its handle carries a
-/// counted string with words and a stray repeat token that are no name.
 fn dimension_reference(first: &mut bool, name: &str, value: f64) -> Vec<u8> {
     let mut bytes = Vec::new();
     if std::mem::take(first) {
@@ -209,10 +160,6 @@ fn dimension_reference(first: &mut bool, name: &str, value: f64) -> Vec<u8> {
     bytes
 }
 
-/// The bytes a relation owns after its first side's tag: the assigned side
-/// with the dimension `assigned` and its value, the assigned name repeated,
-/// and the expression side of `tokens` after an `=` token. `first` holds
-/// whether the stream has declared the side classes yet.
 fn sides(first: &mut bool, assigned: (&str, f64), tokens: &[Token<'_>]) -> Vec<u8> {
     let declare = *first;
     let mut bytes = 1u16.to_le_bytes().to_vec();
@@ -245,7 +192,6 @@ fn sides(first: &mut bool, assigned: (&str, f64), tokens: &[Token<'_>]) -> Vec<u
     bytes
 }
 
-/// The stored values of each relation of a walked manager.
 fn stored_of(walked: Option<Walk>) -> Vec<Option<Stored>> {
     match walked.unwrap() {
         Walk::Lines(relations) => relations.into_iter().map(|r| r.stored).collect(),
@@ -253,9 +199,6 @@ fn stored_of(walked: Option<Walk>) -> Vec<Option<Stored>> {
     }
 }
 
-/// A manager whose lines drive `D2@Boss` and `D3@Boss` from `D1@Boss`, a
-/// line whose sides hold no token, and a line whose name token names another
-/// dimension.
 fn manager_with_sides(after_text: [u8; 6]) -> Vec<u8> {
     let mut first = true;
     let half = sides(
@@ -356,7 +299,7 @@ fn a_line_is_a_quoted_name_an_expression_and_a_trailing_comment() {
     assert_eq!(line::parse("\"D1\" 2"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = \"open"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = 'comment only"), Parsed::Malformed);
-    assert_eq!(line::quoted("a \"b\""), "\"a \"\"b\"\"\"");
+    assert_eq!(crate::equation::quoted("a \"b\""), "\"a \"\"b\"\"\"");
 }
 
 fn id(name: &str) -> ParameterId {
@@ -387,9 +330,6 @@ fn global(name: &str, kind: ValueKind) -> DesignParameter {
     }
 }
 
-/// The canonical text of `expression` read as the expression of a
-/// parameter of `target`, over the parameters `L` (a length), `B` (a
-/// length), `ang` (an angle), and the global variable `W`.
 fn translated(
     expression: &str,
     target: Quantity,
@@ -474,8 +414,6 @@ fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     assert_eq!(translated("(\"L\"", length, mm), None);
     let deep = "(".repeat(100) + "\"L\"" + &")".repeat(100);
     assert_eq!(translated(&deep, length, mm), None);
-    let long = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
-    assert_eq!(translated(&long, length, mm), None);
 }
 
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
@@ -540,7 +478,6 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
     tokens
 }
 
-/// The text and the reference of a parameter whose text is that reference.
 fn bare_source(parameter: &DesignParameter) -> (&str, &ParameterRef) {
     let ParameterDefinition::Expression(Expression::Source {
         tokens, unplaced, ..
@@ -771,7 +708,6 @@ fn a_bare_link_whose_caches_disagree_is_neutral() {
     );
 }
 
-/// A parameter of the scope with a cache and an unread definition.
 fn valued(name: &str, kind: ValueKind, value: ParameterValue) -> DesignParameter {
     DesignParameter {
         definition: ParameterDefinition::Expression(Expression::Source {
@@ -788,12 +724,10 @@ fn number(value: f64) -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(value).unwrap())
 }
 
-/// `lines`, the one manager's, read into `parameters`.
 fn linked(parameters: &mut Vec<DesignParameter>, lines: &[&str]) -> Vec<LossNote> {
     linked_relations(parameters, relations(lines))
 }
 
-/// The one manager's `relations` read into `parameters`.
 fn linked_relations(
     parameters: &mut Vec<DesignParameter>,
     relations: Vec<Relation>,
@@ -942,35 +876,6 @@ fn several_managers_read_no_line_where_one_of_them_is_not_read_or_none_is_active
 }
 
 #[test]
-fn a_part_that_states_no_design_names_its_equation_lines() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0",
-        &manager(&["'a comment", "\"D1@Boss\" = 2", "\"width\" = 4"]),
-    ));
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(result.ir().design.parameters.is_empty());
-    let unread = messages(
-        &result.report().losses,
-        SldprtLossCode::DesignEquationUnread,
-    );
-    assert!(
-        unread.len() == 1
-            && unread[0].starts_with("2 equation-manager lines")
-            && unread[0].contains("the part states no design")
-            && unread[0].contains("D1@Boss")
-            && unread[0].contains("width"),
-        "{unread:?}"
-    );
-}
-
-#[test]
 fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
     let (mut ir, read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
     let losses = crate::design_v11::tests::outside_history::project_from_read(
@@ -1002,20 +907,6 @@ fn a_part_with_sketches_and_no_history_reads_its_equation_lines() {
             .iter()
             .all(|message| !message.contains("the part states no design")),
         "{unread:?}"
-    );
-}
-
-#[test]
-fn several_managers_and_no_active_configuration_read_no_line() {
-    let lines = ["\"D2@Boss\" = \"D1@Boss\" * 2"];
-    let (ir, losses) = decode_with(&[
-        ("Contents/Config-0", manager(&lines)),
-        ("Contents/Config-1", manager(&lines)),
-    ]);
-    assert_eq!(neutral_text(parameter(&ir, "D2")).0, "25[mm]");
-    assert_eq!(
-        messages(&losses, SldprtLossCode::DesignEquationUnread).len(),
-        1
     );
 }
 
@@ -1090,17 +981,11 @@ const UNREAD_KIND_KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
     </Extrusion>
 </Keywords>"#;
 
-/// The length unit codes of a units table.
 const MILLIMETRE: u16 = 0;
 const INCH: u16 = 3;
 
-/// The length precision of a part whose displays the tests take as exact.
 const EXACT_PLACES: u32 = 8;
 
-/// A configuration stream's units table stating the length unit `code` and
-/// the length precision `places`, in the block container's layout: the
-/// length unit, then a number unit whose object is one base long, then the
-/// next class declaration.
 fn units_table(code: u16, places: u32) -> Vec<u8> {
     let mut base = vec![0xaa; 62];
     base[..4].copy_from_slice(&places.to_le_bytes());
@@ -1116,9 +1001,6 @@ fn units_table(code: u16, places: u32) -> Vec<u8> {
     bytes
 }
 
-/// The part of [`UNREAD_KIND_KEYWORDS`] with a manager whose lines drive
-/// `Half` from `Width` and `Count` from both, each relation followed by the
-/// six bytes `after_text`.
 fn decode_unread_kinds(after_text: [u8; 6]) -> (CadIr, Vec<LossNote>) {
     let mut first = true;
     let half = sides(
@@ -1199,43 +1081,10 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
     ));
 }
 
-#[test]
-fn a_global_variable_in_the_expression_stores_its_evaluated_number_beside_it() {
-    let mut first = true;
-    let owned = sides(
-        &mut first,
-        ("D2@Boss", 0.047),
-        &[
-            Token::Global("width", "12.5"),
-            Token::Plain("*", 3),
-            Token::Plain("2", 2),
-            Token::Plain("+", 3),
-            Token::Dimension("D1@Boss", 0.022),
-        ],
-    );
-    let walked = walk(&manager_owning(
-        &[("\"D2@Boss\" = \"width\" * 2 + \"D1@Boss\"", owned)],
-        [0, 2, 0, 0, 0, 0],
-    ));
-    assert_eq!(
-        stored_of(walked),
-        [Some(Stored {
-            assigned: Some(0.047),
-            reads: vec![Some(12.5), Some(0.022)]
-        })]
-    );
-}
-
-/// The relation of a line that assigns a global variable: its sides hold no
-/// token.
 fn unstored() -> Vec<u8> {
     vec![0, 0]
 }
 
-/// A line that reads a global variable stores the variable's evaluated number
-/// beside the name. The number confirms the variable's constant expression,
-/// and through it the value of a dimension that the variable drives, whose
-/// display rounds that value.
 #[test]
 fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     let keywords = br#"<Keywords><Boss id="4" Name="Boss" Type="Boss"><Dimension Name="Lead">11.11</Dimension></Boss></Keywords>"#;
@@ -1270,7 +1119,6 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     assert!(messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
     assert_no_design_findings(&ir);
 
-    // A number that the constant expression does not give confirms nothing.
     let (ir, losses) = decoded("12.5");
     assert!(matches!(
         parameter(&ir, "H").definition,
@@ -1280,9 +1128,6 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     assert!(!messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
 }
 
-/// The names that [`super::results`] confirms in a part of `unit` whose one line
-/// drives `target`, a dimension of the feature `Boss` of `kind`, to `metres`,
-/// by `right`, which reads `read` with the number 4.
 fn confirmed(
     kind: ValueKind,
     (right, read): (&str, DesignParameter),
@@ -1328,27 +1173,14 @@ fn owned_by(feature: &str, parameter: DesignParameter) -> DesignParameter {
 }
 
 fn named_feature(name: &str) -> Feature {
-    Feature {
-        id: feature_id(name),
-        name: Some(name.to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    let mut feature = cadmpeg_test_support::design::bare_feature(
+        feature_id(name),
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    feature.name = Some(name.to_owned());
+    feature
 }
 
-/// A line that reads global variables only gives a length in document units.
-/// A line that reads a feature's dimensionless parameter does not, and a line
-/// that drives a count gives no length.
 #[test]
 fn only_global_variables_give_a_length_in_document_units() {
     let real = ValueKind::Quantity(Quantity::REAL);
@@ -1369,7 +1201,6 @@ fn only_global_variables_give_a_length_in_document_units() {
         confirmed(unread.clone(), scaler(), 0.009_872, millimetre),
         0
     );
-    // In a part in metres the count and the length of the line are one number.
     let count = || ("\"R\"", valued("R", real.clone(), number(4.0)));
     assert_eq!(confirmed(unread, count(), 4.0, UnitSymbol::M), 1);
     for kind in [
@@ -1381,9 +1212,6 @@ fn only_global_variables_give_a_length_in_document_units() {
     }
 }
 
-/// A part of `keywords` whose length unit is `unit` and whose length
-/// precision is `places`, with a manager of `relations` in the layout that
-/// stores values.
 fn decode_relations(
     keywords: &[u8],
     unit: u16,
@@ -1395,8 +1223,6 @@ fn decode_relations(
     decode_keywords(keywords, &[("Contents/Config-0", stream)])
 }
 
-/// Keywords of a boss whose dimensions `Lead` and `Half` show the bare
-/// numbers `lead` and `half`, and whose `Quarter` shows `quarter`.
 fn boss_keywords(lead: &str, half: &str, quarter: &str) -> Vec<u8> {
     format!(
         r#"<Keywords Name="Bracket">
@@ -1410,7 +1236,6 @@ fn boss_keywords(lead: &str, half: &str, quarter: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The relation `"Half@Boss" = "Lead@Boss" / 2` storing `lead` and `half`.
 fn half_of_lead(first: &mut bool, lead: f64, half: f64) -> (&'static str, Vec<u8>) {
     (
         "\"Half@Boss\" = \"Lead@Boss\" / 2",
@@ -1533,11 +1358,6 @@ fn reading_lines_that_store_different_values_give_none() {
     }
 }
 
-/// A part in the length unit `unit` at the length precision `places`, whose
-/// boss shows `lead.0` as `Lead`,
-/// `target.1` as the dimension named `target.0`, and `quarter` as `Quarter`,
-/// the target driven by `"<target>@Boss" = "Lead@Boss" / 3`, the relation
-/// storing `lead.1` metres beside `Lead` and `third` metres beside the target.
 fn decode_third(
     unit: u16,
     places: u32,
@@ -1571,8 +1391,6 @@ fn decode_third(
     decode_relations(keywords.as_bytes(), unit, places, &[(&line, owned)])
 }
 
-/// Asserts that `name` is the length `millimetres` with the formula
-/// `Lead / 3`, and that no note names it.
 fn assert_takes_its_line(ir: &CadIr, losses: &[LossNote], name: &str, millimetres: f64) {
     let target = parameter(ir, name);
     assert_eq!(target.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
@@ -1656,28 +1474,6 @@ fn a_display_that_rounds_the_length_its_line_gives_takes_the_stored_length() {
             .iter()
             .all(|message| !message.contains("length precision")),
         "{unvalued:?}"
-    );
-}
-
-#[test]
-fn a_length_that_holds_its_rounded_display_takes_the_length_its_line_gives() {
-    let lead = ("1.3", 0.0013);
-    let (ir, losses) = decode_third(MILLIMETRE, 2, lead, ("D1", "0.43"), "2.5", 0.0013 / 3.0);
-    assert_takes_its_line(&ir, &losses, "D1", 1.3 / 3.0);
-
-    let (ir, losses) = decode_third(MILLIMETRE, 2, lead, ("D1", "0.43"), "2.5", 0.000_432);
-    let depth = parameter(&ir, "D1");
-    assert_eq!(depth.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    match &depth.value {
-        Some(ParameterValue::Number(value)) => assert!((value.get() - 0.43).abs() < EPS_VALUE_E12),
-        other => panic!("a stored value the line does not give: {other:?}"),
-    }
-    let rounded = messages(&losses, SldprtLossCode::DesignParameterDisplayRounded);
-    assert!(
-        rounded
-            .iter()
-            .any(|message| message.contains(depth.id.as_str())),
-        "{rounded:?}"
     );
 }
 

@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -96,12 +96,68 @@ pub struct DesignConfiguration {
 }
 
 impl DesignConfiguration {
-    /// Whether the configuration states nothing of its own: no override, no
-    /// arrangement put in force, and no material.
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
             && self.active_arrangements.is_empty()
             && self.materials.is_empty()
+    }
+
+    /// The configuration and those it inherits from through `parent`. `held`
+    /// gives the configuration of an id.
+    pub fn chain<'a>(
+        &'a self,
+        held: impl Fn(&ConfigurationId) -> Option<&'a Self>,
+    ) -> ConfigurationChain<'a> {
+        let mut levels = vec![self];
+        let mut seen = HashSet::new();
+        let mut last = self;
+        let end = loop {
+            let Some(parent) = &last.parent else {
+                break ChainEnd::Base;
+            };
+            seen.insert(&last.id);
+            if seen.contains(parent) {
+                break ChainEnd::Cycle(parent);
+            }
+            let Some(next) = held(parent) else {
+                break ChainEnd::Missing(parent);
+            };
+            levels.push(next);
+            last = next;
+        };
+        ConfigurationChain { levels, end }
+    }
+}
+
+/// A configuration and those it inherits from (§5.11, Resolution).
+#[derive(Debug, Clone)]
+pub struct ConfigurationChain<'a> {
+    /// The configuration, then its parent, and so on.
+    pub levels: Vec<&'a DesignConfiguration>,
+    /// Why the chain has no further level.
+    pub end: ChainEnd<'a>,
+}
+
+/// The end of a [`ConfigurationChain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEnd<'a> {
+    /// The last level names no parent.
+    Base,
+    /// The last level names a level of the chain.
+    Cycle(&'a ConfigurationId),
+    /// The last level names a configuration that is not held.
+    Missing(&'a ConfigurationId),
+}
+
+impl<'a> ConfigurationChain<'a> {
+    /// The nearest level that is marked: what resolves through it is not
+    /// known.
+    #[must_use]
+    pub fn marked(&self) -> Option<&'a DesignConfiguration> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.unstated.is_some())
     }
 }
 
@@ -109,14 +165,11 @@ impl DesignConfiguration {
 /// parameters they state (§5.13).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stated {
-    /// Some override, material, or arrangement is stated.
     pub(crate) anything: bool,
-    /// Some occurrence override is stated.
     pub(crate) occurrences: bool,
 }
 
 impl Stated {
-    /// What a configuration chain states.
     pub(crate) fn of(chain: &[&DesignConfiguration]) -> Self {
         Self {
             anything: !chain.iter().all(|level| level.states_nothing()),
@@ -127,9 +180,6 @@ impl Stated {
     }
 }
 
-/// The parameters that the definition of `record` reads itself, or `None`
-/// where the definition alone keeps the record's own value from holding, as
-/// [`ParameterCaches`] states.
 fn own_reads<'a>(
     record: &'a DesignParameter,
     stated: Stated,
@@ -214,9 +264,6 @@ pub(crate) struct ParameterCaches<'a, 'f> {
 }
 
 impl<'a, 'f> ParameterCaches<'a, 'f> {
-    /// The caches where the overrides that apply state `stated`. `stating`
-    /// gives the nearest of them that states a parameter; `parameter` and
-    /// `program` look up records of the design.
     pub(crate) fn new(
         stated: Stated,
         stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
@@ -232,7 +279,6 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    /// The cache of the parameter `record`.
     pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
         match (self.stating)(&record.id) {
             Some(entry) => entry.value.as_ref(),
@@ -240,7 +286,6 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    /// Whether the own value of the parameter `id` holds.
     fn hold(&mut self, id: &ParameterId) -> bool {
         let Some(record) = (self.parameter)(id) else {
             return false;
@@ -624,8 +669,6 @@ pub struct Arrangement {
 }
 
 impl Arrangement {
-    /// Whether this arrangement stands in for `other` because both state the same kind.
-    /// An arrangement that states no kind replaces nothing.
     pub(crate) fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
     }

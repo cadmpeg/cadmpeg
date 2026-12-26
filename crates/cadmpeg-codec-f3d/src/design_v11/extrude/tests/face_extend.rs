@@ -31,7 +31,7 @@ fn with_word(mut document: Document, word: u32) -> Document {
 /// The target of the end, its `extend`, the kept option and the messages of
 /// the assumption.
 fn read(
-    document: Document,
+    document: &Document,
 ) -> (
     SetSelection,
     Option<Dimension<bool>>,
@@ -57,7 +57,7 @@ fn read(
 
 /// `document` states no choice, and keeps `word` as an option.
 #[track_caller]
-fn keeps(document: Document, word: i64) {
+fn keeps(document: &Document, word: i64) {
     let (target, extend, option, messages) = read(document);
     let chained = matches!(&target.picks, Picks::Rule { terms, .. }
         if terms.iter().any(|term| term.propagation.is_some()));
@@ -72,7 +72,7 @@ fn keeps(document: Document, word: i64) {
 
 #[test]
 fn option_one_extends_the_selected_face() {
-    let (target, extend, option, messages) = read(to_face(ONE_SIDED, 1));
+    let (target, extend, option, messages) = read(&to_face(ONE_SIDED, 1));
     assert_eq!(names(&target), vec![121]);
     assert_eq!(extend, Some(Dimension::Literal(true)));
     assert_eq!(option, None);
@@ -84,7 +84,7 @@ fn option_one_extends_the_selected_face() {
 
 #[test]
 fn option_two_takes_the_faces_that_adjoin_the_selected_face() {
-    let (target, extend, option, messages) = read(to_face(ONE_SIDED, 2));
+    let (target, extend, option, messages) = read(&to_face(ONE_SIDED, 2));
     let Picks::Rule {
         terms,
         excluded,
@@ -107,7 +107,7 @@ fn option_two_takes_the_faces_that_adjoin_the_selected_face() {
         panic!("expected one connected term")
     };
     assert!(excluded.is_empty());
-    let (selected, ..) = read(to_face(ONE_SIDED, 1));
+    let (selected, ..) = read(&to_face(ONE_SIDED, 1));
     assert_eq!(seeds.as_slice(), picks(&selected));
     assert_eq!((extend, option), (None, None));
     let [message] = messages.as_slice() else {
@@ -153,7 +153,7 @@ fn the_offset_of_the_target_stays_beside_the_option() {
 #[test]
 fn another_option_is_kept() {
     for word in [0, 3] {
-        keeps(to_face(ONE_SIDED, word), i64::from(word));
+        keeps(&to_face(ONE_SIDED, word), i64::from(word));
     }
 }
 
@@ -175,7 +175,7 @@ fn the_option_of_an_extrusion_with_two_sides_is_kept() {
                 vec![end(1, 120, 121)]
             };
             keeps(
-                length(document.groups(groups), "AgainstDistance", 2.0),
+                &length(document.groups(groups), "AgainstDistance", 2.0),
                 i64::from(word),
             );
         }
@@ -187,7 +187,7 @@ fn the_option_of_a_target_that_is_no_face_is_kept() {
     for word in [1, 2] {
         let mut document = to_face(ONE_SIDED, word);
         document.records.design_face_operands.clear();
-        keeps(document, i64::from(word));
+        keeps(&document, i64::from(word));
     }
 }
 
@@ -201,7 +201,7 @@ fn the_option_of_a_target_group_with_two_faces_is_kept() {
             .push(face_operand(122, 7));
         let mut both = group(1, 120, &[121, 122], DesignOperandRole::FACES);
         both.operand_role = end(1, 120, 121).operand_role;
-        keeps(document.groups([both]), i64::from(word));
+        keeps(&document.groups([both]), i64::from(word));
     }
 }
 
@@ -218,6 +218,6 @@ fn the_option_of_a_target_group_that_selects_a_face_set_is_kept() {
             member_evidence: Vec::new(),
         });
         let document = with_word(over_face(to(ONE_SIDED), UP, false), word);
-        keeps(document.groups([target]), i64::from(word));
+        keeps(&document.groups([target]), i64::from(word));
     }
 }

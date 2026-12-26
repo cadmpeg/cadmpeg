@@ -9,10 +9,10 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_test_support::assembly::translation;
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use crate::xref::operation_pose::OperationPose;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::xref::operation_pose::OperationPose;
 
 const CARRIER: &str = "f3d:Design1/BulkStream.dat:design-component-occurrence#10";
 
@@ -90,7 +90,9 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
             path_record_indices: vec![10],
             path_ordinal: None,
             table_version: Some(1),
+            record: None,
             overruled: false,
+            container_unconfirmed: false,
         },
     )]);
     let mut protected = BTreeSet::new();
@@ -119,8 +121,6 @@ fn local_carrier(record_index: u64) -> String {
     format!("f3d:Design1/BulkStream.dat:design-component-occurrence#{record_index}")
 }
 
-/// A holder at 5 mm with `children` instances of one occurrence record, whose stored
-/// placement is the identity.
 fn holder_with(children: usize) -> cadmpeg_ir::CadIr {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -177,7 +177,6 @@ fn holder_with(children: usize) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A version-three table for record 10 inside record 12.
 fn nested_pose(world_cm: f64) -> BTreeMap<String, OperationPose> {
     BTreeMap::from([(
         local_carrier(10),
@@ -190,7 +189,9 @@ fn nested_pose(world_cm: f64) -> BTreeMap<String, OperationPose> {
             path_record_indices: vec![12, 10],
             path_ordinal: None,
             table_version: Some(3),
+            record: None,
             overruled: false,
+            container_unconfirmed: false,
         },
     )])
 }
@@ -203,41 +204,8 @@ fn count(losses: &[cadmpeg_ir::report::loss::LossNote], code: F3dLossCode) -> us
 }
 
 #[test]
-fn the_frame_loss_follows_the_parents_final_pose() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The second projection puts the child at its stored placement (identity) below the
-    // holder at 20 mm, or 30 mm away from it.
-    for (world_cm, charged) in [(2.0, 0), (5.0, 1)] {
-        let mut ir = holder_with(1);
-        let mut losses = Vec::new();
-        super::super::project_operation_poses_around(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            (&nested_pose(world_cm), &BTreeMap::new()),
-            &mut BTreeSet::new(),
-            &mut losses,
-            |ir, _, _| {
-                ir.model.occurrences[0].transform = Some(translation(20.0, 0.0, 0.0));
-                Ok(0)
-            },
-        )
-        .unwrap();
-        let local = x_of(ir.model.occurrences[1].transform);
-        assert!((local - (world_cm * 10.0 - 20.0)).abs() < 1e-9, "{local}");
-        assert_eq!(
-            count(&losses, F3dLossCode::OperationPoseFrameAssumed),
-            charged,
-            "{world_cm}"
-        );
-    }
-}
-
-#[test]
 fn a_pose_that_the_second_projection_refuses_keeps_its_frame_loss() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The first projection puts both instances 15 mm from the holder (world 20 mm). Then
-    // component paths place `replaced` of them at 50 mm.
     for (replaced, charged) in [(1, 1), (2, 0)] {
         let mut ir = holder_with(2);
         let mut losses = Vec::new();

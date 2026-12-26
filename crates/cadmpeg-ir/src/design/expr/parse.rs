@@ -149,7 +149,6 @@ impl<R: Clone> Parser<'_, R> {
         }
     }
 
-    /// The operator that continues a chain of `spine` at the next token.
     fn chain_op(&self, spine: Spine) -> Option<Link> {
         match spine {
             Spine::Or => self.at_word("or").then_some(Link::Or),
@@ -174,8 +173,6 @@ impl<R: Clone> Parser<'_, R> {
         }
     }
 
-    /// Reads an `expr`. Each rule partly read waits as a frame on a work
-    /// stack, so the depth of the tree does not reach the thread's stack.
     fn expr(&mut self) -> Result<Node<R>, ExprError> {
         let mut frames = Vec::new();
         let mut rule = Rule::Expr;
@@ -196,8 +193,6 @@ impl<R: Clone> Parser<'_, R> {
         }
     }
 
-    /// Enters `rule` and the rules it starts with, down to the atom they
-    /// start with, and reads that atom, or enters the `expr` it opens.
     fn descend(
         &mut self,
         mut rule: Rule,
@@ -248,8 +243,6 @@ impl<R: Clone> Parser<'_, R> {
         }
     }
 
-    /// Gives `frame` the node it waits for: the rule ends with a node, or
-    /// waits again, on the stack, for the rule it reads next.
     fn resume(
         &mut self,
         frame: Frame<Node<R>>,
@@ -376,8 +369,6 @@ impl<R: Clone> Parser<'_, R> {
         }
     }
 
-    /// Reads an atom, or opens one that holds an `expr` and returns `None`:
-    /// a parenthesis, an `if`, or a call, which waits as a frame.
     fn atom(&mut self, frames: &mut Vec<Frame<Node<R>>>) -> Result<Option<Node<R>>, ExprError> {
         let node = match self.next() {
             Some(Tok::Num(text)) => {
@@ -440,7 +431,6 @@ impl<R: Clone> Parser<'_, R> {
     }
 }
 
-/// A rule of the grammar the parser enters next.
 #[derive(Clone, Copy)]
 enum Rule {
     Expr,
@@ -451,7 +441,6 @@ enum Rule {
     Neg,
 }
 
-/// A left-associative chain of operators of one precedence.
 #[derive(Clone, Copy)]
 enum Spine {
     Or,
@@ -461,7 +450,6 @@ enum Spine {
 }
 
 impl Spine {
-    /// The rule each operand of the chain reads.
     const fn operand(self) -> Rule {
         match self {
             Self::Or => Rule::And,
@@ -472,7 +460,6 @@ impl Spine {
     }
 }
 
-/// The operator that joins the next operand to a chain.
 #[derive(Clone, Copy)]
 enum Link {
     Add(AddOp),
@@ -482,8 +469,6 @@ enum Link {
 }
 
 impl Link {
-    /// `left` and `right` as one chain node, `right` joining the run of
-    /// `left` where `left` is a chain of the same level.
     fn join<R>(self, left: Node<R>, right: Node<R>) -> Node<R> {
         match self {
             Self::Add(op) => Node::add(left, op, right),
@@ -494,27 +479,17 @@ impl Link {
     }
 }
 
-/// A rule partly read, waiting for the node it reads next.
 enum Frame<N> {
-    /// A chain, with the operands read so far and the operator that follows
-    /// them.
     Chain {
         spine: Spine,
         left: Option<(N, Link)>,
     },
-    /// `not` before its operand.
     Not,
-    /// A comparison, with its left operand and operator once read.
     Cmp(Option<(N, BinaryOp)>),
-    /// `-` before its operand.
     Neg,
-    /// A power, with its base once read.
     Pow(Option<N>),
-    /// `(` before its `expr`.
     Paren,
-    /// An `if`, with the parts read so far.
     If(Vec<N>),
-    /// A call, with the arguments read so far.
     Call(Function, Vec<N>),
 }
 
@@ -524,11 +499,8 @@ impl<N> Frame<N> {
     }
 }
 
-/// What a frame does with the node it waited for.
 enum Next<N> {
-    /// The frame's rule ends with this node.
     Node(N),
-    /// The frame waits again for a node of this rule.
     Read(Rule),
 }
 

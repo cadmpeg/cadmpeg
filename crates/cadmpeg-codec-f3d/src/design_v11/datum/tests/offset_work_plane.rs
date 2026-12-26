@@ -5,10 +5,12 @@ use super::*;
 fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::construction::{InputRole, Relation, ScalarDimension, Subject};
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -25,24 +27,15 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
     const XY_PLANE: u64 = ORIGIN + 3;
     const XZ_PLANE: u64 = ORIGIN + 4;
     const YZ_PLANE: u64 = ORIGIN + 5;
-    /// The evaluated `AlongDistance` value in millimetres.
     const DISTANCE: f64 = 5.0;
-    /// The angular tolerance of the document, in radians.
     const ANGULAR: f64 = 1e-3;
 
-    /// The solved frame that a case's placement stores, relative to the
-    /// origin plane of the case.
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
-        /// The origin plane moved by the distance along its normal.
         Offset,
-        /// That plane with the opposite normal.
         Reversed,
-        /// That plane moved a further millimetre along its normal.
         Moved,
-        /// That plane with its normal turned by half the angular tolerance.
         TiltedWithin,
-        /// That plane with its normal turned by twice the angular tolerance.
         TiltedBeyond,
     }
     #[derive(Clone, Copy, PartialEq)]
@@ -184,7 +177,6 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             Alter::ExtraUnowned => None,
             _ => Some(local(EXTRA)),
         };
-        // The u direction, the v direction, and the normal of the origin plane.
         let (u, v, normal) = match case.plane {
             XY_PLANE => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
             XZ_PLANE => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -195,7 +187,6 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         } else {
             DISTANCE
         };
-        // The matrix stores centimetres.
         let origin = normal.map(|component: f64| component * reach / 10.0);
         let tilt = match case.stored {
             Stored::TiltedWithin => ANGULAR / 2.0,
@@ -256,7 +247,9 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         };
         scopes[0].work_plane_frame_mut().unwrap().input_selections = selections;
         let list = (
-            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+                .unwrap()
+                .to_owned(),
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
@@ -286,7 +279,9 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
                     version,
                     version_offset: 0,
                     module: module.into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        entities,
+                    ),
                 },
             )
             .unwrap()
@@ -430,10 +425,12 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
 fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::SELECTION_BASE;
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::SELECTION_BASE;
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::selection::PrincipalEntity;
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -448,7 +445,7 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
     const ORIGIN: u64 = 500;
     const XZ_PLANE: u64 = ORIGIN + 4;
     const DISTANCE: f64 = 5.0;
-    const PARENT_OFFSET: f64 = 2.0; // cm along +Y
+    const PARENT_OFFSET: f64 = 2.0;
 
     #[derive(Clone, Copy, PartialEq)]
     enum Mode {
@@ -493,7 +490,7 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
                 version,
                 version_offset: 0,
                 module: module.into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(entities),
             },
         )
         .unwrap()
@@ -603,7 +600,9 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
             None
         };
         let list = (
-            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+                .unwrap()
+                .to_owned(),
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
@@ -735,10 +734,12 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
 fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mismatches() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneSketchProfileInput};
-    use crate::records::placement_construction::PlacementReference;
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneSketchProfileInput,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::construction::FrameValue;
@@ -799,14 +800,17 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
                     sketch_record_offset: 32,
                 },
             )]);
-        let sketch_scope = DesignParameterScope::empty(
+        let sketch_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#200",
             DesignFeatureKind::Sketch,
             SKETCH_SCOPE,
-        );
+        )
+        .unwrap();
         let sketch_feature_id = crate::record_ids::neutral_feature_id(&sketch_scope);
         let list = (
-            crate::ids::native_stream(&wp_scope.id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&wp_scope.id)
+                .unwrap()
+                .to_owned(),
             wp_scope.record_index,
         );
         let mut document = Document::new([wp_scope, sketch_scope]);
@@ -830,9 +834,9 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
                     version: 0,
                     version_offset: 0,
                     module: "Fusion".into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(
-                        PROFILE,
-                    )]),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                        u64::from(PROFILE),
+                    ]),
                 },
             )
             .unwrap(),

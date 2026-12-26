@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` scene decode.
 
+use std::collections::HashMap;
+
 use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::KernelHeaderRef;
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::{DialectLayers, LayerInstance};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -29,23 +32,51 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
 use crate::binding::{self, Place, ResultSpan};
-use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS};
+use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
+use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
+use crate::image_data::IMAGE_DATA;
+use crate::legacy::{LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
+use crate::pmi_draft::PMI_DRAFT_DB;
 use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
 use crate::{
-    acis, container, dialect, document_properties, frame, kernel, parasolid, placement, preview,
-    tree, units,
+    acis, appearance, container, dialect, document_properties, feature_objects, frame, history,
+    image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects, tree,
+    units, vba,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
 use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::transform::Transform;
+
+enum BrepStream<'a> {
+    Modern(tree::Tree<'a>),
+    Legacy(View<'a>),
+}
+
+enum AccessStream<'a> {
+    Modern(View<'a>),
+    Legacy(LegacyAccessTree),
+}
+
+enum ContentsStream {
+    Modern(Vec<SceneObject>),
+    Legacy(LegacyShapeContents),
+}
+
+struct LegacyPlacement {
+    id: u32,
+    name: String,
+    transform: Option<Transform>,
+}
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
@@ -62,50 +93,143 @@ pub(crate) fn decode(
         let brep = container::read(&mut streams, ctx, &snapshot, BREP_DATA, |stream| {
             let frame = frame::payload(ctx, stream)?;
             trailing_loss(BREP_DATA, frame.trailing, &mut losses);
-            tree::read(frame.payload).map_err(CodecError::from)
+            if frame.block_size == frame::LEGACY_BLOCK_SIZE {
+                Ok(BrepStream::Legacy(frame.payload))
+            } else {
+                tree::read(frame.payload)
+                    .map(BrepStream::Modern)
+                    .map_err(CodecError::from)
+            }
         })?;
         let access = container::read(&mut streams, ctx, &snapshot, PUBLIC_ACCESS, |stream| {
-            let frame = frame::payload(ctx, stream)?;
-            trailing_loss(PUBLIC_ACCESS, frame.trailing, &mut losses);
-            Ok(frame.payload)
+            if frame::is_framed(stream.window()) {
+                let frame = frame::payload(ctx, stream)?;
+                trailing_loss(PUBLIC_ACCESS, frame.trailing, &mut losses);
+                Ok(AccessStream::Modern(frame.payload))
+            } else if legacy::is_legacy_public_access(stream.window()) {
+                legacy::parse_public_access(stream)
+                    .map(AccessStream::Legacy)
+                    .map_err(CodecError::from)
+            } else {
+                let frame = frame::payload(ctx, stream)?;
+                trailing_loss(PUBLIC_ACCESS, frame.trailing, &mut losses);
+                Ok(AccessStream::Modern(frame.payload))
+            }
         })?;
+        let read_shapes = ctx.depth() >= DecodeDepth::Design;
         let objects = container::read(&mut streams, ctx, &snapshot, SHAPE_CONTENTS, |stream| {
-            let frame = frame::payload(ctx, stream)?;
-            trailing_loss(SHAPE_CONTENTS, frame.trailing, &mut losses);
-            Ok(shape_contents::objects(frame.payload.window()))
+            let payload = if frame::is_framed(stream.window()) {
+                let frame = frame::payload(ctx, stream)?;
+                trailing_loss(SHAPE_CONTENTS, frame.trailing, &mut losses);
+                frame.payload
+            } else if legacy::is_legacy_shape_contents(stream.window()) {
+                stream
+            } else {
+                let frame = frame::payload(ctx, stream)?;
+                trailing_loss(SHAPE_CONTENTS, frame.trailing, &mut losses);
+                frame.payload
+            };
+            if legacy::is_legacy_shape_contents(payload.window()) {
+                let contents = legacy::parse_shape_contents(payload)?;
+                if read_shapes && contents.version == LegacyVersion::V14 {
+                    scene.shapes = feature_objects::legacy(payload.window());
+                }
+                Ok(ContentsStream::Legacy(contents))
+            } else {
+                if read_shapes {
+                    scene.shapes = feature_objects::modern(payload.window());
+                }
+                Ok(ContentsStream::Modern(shape_contents::objects(
+                    payload.window(),
+                )))
+            }
         })?;
         let document = container::read(&mut streams, ctx, &snapshot, DOCUMENT_DATA, Ok)?;
-        if snapshot.stream(BREP_DATA).is_none() {
-            losses.push(IronCadLossCode::FrameUnreadable.note("`Brep Data` is not a stream"));
-        }
-        if let Some(tree) = brep {
-            bodies = classify(ctx, &tree.records, &mut layers, &mut losses)?;
-            scene.record_assemblies = tree.records.iter().map(|record| record.assembly).collect();
-            scene.record_spans = tree
-                .records
-                .iter()
-                .map(|record| {
-                    record.child_start.map(|child_start| ResultSpan {
-                        child_start,
-                        end: record.end,
-                        assembly: record.assembly,
+        let is_legacy = matches!(brep, Some(BrepStream::Legacy(_)))
+            || matches!(access, Some(AccessStream::Legacy(_)))
+            || matches!(objects, Some(ContentsStream::Legacy(_)));
+        let shape_data = if is_legacy || read_shapes {
+            container::read(&mut streams, ctx, &snapshot, SHAPE_DATA, |stream| {
+                if frame::is_framed(stream.window()) {
+                    let frame = frame::payload(ctx, stream)?;
+                    trailing_loss(SHAPE_DATA, frame.trailing, &mut losses);
+                    Ok(frame.payload)
+                } else {
+                    Ok(stream)
+                }
+            })?
+        } else {
+            None
+        };
+        scene.shape_data = shape_data;
+        if is_legacy {
+            let legacy_brep = match brep {
+                Some(BrepStream::Legacy(payload)) => Some(payload),
+                _ => None,
+            };
+            let legacy_access = match access {
+                Some(AccessStream::Legacy(tree)) => Some(tree),
+                _ => None,
+            };
+            let legacy_contents = match objects {
+                Some(ContentsStream::Legacy(contents)) => Some(contents),
+                _ => None,
+            };
+            if snapshot.stream(BREP_DATA).is_none()
+                && !matches!(
+                    legacy_contents.as_ref().map(|c| c.version),
+                    Some(LegacyVersion::V11)
+                )
+            {
+                losses.push(IronCadLossCode::FrameUnreadable.note("`Brep Data` is not a stream"));
+            }
+            let (decoded_bodies, legacy_placements) = decode_legacy(
+                ctx,
+                legacy_access.as_ref(),
+                legacy_contents.as_ref(),
+                shape_data,
+                legacy_brep,
+                &mut layers,
+                &mut losses,
+            )?;
+            bodies = decoded_bodies;
+            scene.legacy_placements = legacy_placements;
+        } else {
+            if snapshot.stream(BREP_DATA).is_none() {
+                losses.push(IronCadLossCode::FrameUnreadable.note("`Brep Data` is not a stream"));
+            }
+            if let Some(BrepStream::Modern(tree)) = brep {
+                bodies = classify(ctx, &tree.records, &mut layers, &mut losses)?;
+                scene.record_assemblies =
+                    tree.records.iter().map(|record| record.assembly).collect();
+                scene.record_spans = tree
+                    .records
+                    .iter()
+                    .map(|record| {
+                        record.child_start.map(|child_start| ResultSpan {
+                            child_start,
+                            end: record.end,
+                            assembly: record.assembly,
+                        })
                     })
-                })
-                .collect();
-            scene.assemblies = tree.assemblies;
+                    .collect();
+                scene.assemblies = tree.assemblies;
+            }
+            if snapshot.stream(PUBLIC_ACCESS).is_none() {
+                losses.push(
+                    IronCadLossCode::PlacementUnbound
+                        .note("`Public Access` is not a stream; bodies stay in their part frames"),
+                );
+            }
+            if let Some(AccessStream::Modern(payload)) = access {
+                let records = placement::records(payload.window());
+                property_losses(&records, &mut losses);
+                scene.records = Some(records);
+            }
+            if let Some(ContentsStream::Modern(objects)) = objects {
+                scene.objects = Some(objects);
+            }
         }
-        if snapshot.stream(PUBLIC_ACCESS).is_none() {
-            losses.push(
-                IronCadLossCode::PlacementUnbound
-                    .note("`Public Access` is not a stream; bodies stay in their part frames"),
-            );
-        }
-        if let Some(payload) = access {
-            let records = placement::records(payload.window());
-            property_losses(&records, &mut losses);
-            scene.records = Some(records);
-        }
-        scene.objects = objects;
         scene.units = document
             .and_then(|stream| unit_losses(units::scene_units(stream.window()), &mut losses));
         scene_streams(&snapshot, &mut losses);
@@ -120,11 +244,18 @@ pub(crate) fn decode(
         std::collections::BTreeMap::default(),
     ));
     let digest = Sha256Digest::digest(root.window());
-    if bodies.brep.is_none() && bodies.parasolid.is_empty() && bodies.retained.is_empty() {
+    if bodies.brep.is_none()
+        && bodies.parasolid.is_empty()
+        && bodies.retained.is_empty()
+        && bodies.features.is_empty()
+    {
         let mut source_fidelity = SourceFidelity::new(digest);
-        for part in bodies.given_up {
-            losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-        }
+        losses.extend(GivenUpPart::commit_all(
+            bodies.given_up,
+            ctx,
+            &mut ir,
+            &mut source_fidelity,
+        )?);
         let mut decoded = Decoded {
             ir,
             body: {
@@ -134,72 +265,75 @@ pub(crate) fn decode(
             },
             source_fidelity,
         };
-        optional_last(ctx, &snapshot, &mut decoded)?;
+        optional_last(ctx, &snapshot, &[], &mut decoded)?;
         return Ok(decoded);
     }
+    let result_bodies: Vec<Vec<BodyId>> = if scene.legacy_placements.is_none() {
+        bodies.results.iter().map(|(_, ids)| ids.clone()).collect()
+    } else {
+        Vec::new()
+    };
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(ctx, &snapshot, &mut decoded)?;
+    optional_last(ctx, &snapshot, &result_bodies, &mut decoded)?;
     Ok(decoded)
 }
 
-/// States the scene preview, then the document properties, after every other
-/// part of the scene, so that they take only the budget the scene leaves.
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
+    result_bodies: &[Vec<BodyId>],
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     if ctx.container_only() {
         return Ok(());
     }
+    appearance::project(ctx, snapshot, result_bodies, &mut decoded.ir)?;
+    shared_objects::project(ctx, snapshot, &mut decoded.ir)?;
+    pmi_draft::project(ctx, snapshot, &mut decoded.body.losses)?;
     preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
-    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
+    image_data::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
+    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
+    vba::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
-/// The part and assembly records, the scene units, and the assemblies of the
-/// `Brep Data` tree.
 #[derive(Default)]
-struct Scene {
+struct Scene<'a> {
     records: Option<Vec<SceneRecord>>,
+    legacy_placements: Option<Vec<LegacyPlacement>>,
     units: Option<UnitSystem>,
-    /// The assembly nodes of `Brep Data`, in the order they end.
     assemblies: Vec<tree::Assembly>,
-    /// The assembly that holds each kernel record's pair, by record ordinal.
     record_assemblies: Vec<Option<usize>>,
-    /// The span of each part result record, by record ordinal.
     record_spans: Vec<Option<ResultSpan>>,
-    /// The scene objects of `Shape Contents`.
     objects: Option<Vec<SceneObject>>,
+    shapes: Vec<ObjectItems>,
+    shape_data: Option<View<'a>>,
 }
 
-/// The decoded ACIS graph, the decoded Parasolid bodies, the kernel records
-/// retained beside them, and the parts given up, among them the ACIS records
-/// the graph leaves out.
 #[derive(Default)]
 struct Bodies<'a> {
     brep: Option<AsmBrep>,
     parasolid: Vec<TransmitGeometry>,
     retained: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
-    /// The record ordinal and bodies of each part result record, in stored
-    /// order once settled.
     results: Vec<(usize, Vec<BodyId>)>,
-    /// Decoded part results before their identities settle.
-    pending: Vec<(KernelRecord<'a>, usize, PendingBody)>,
+    pending: Vec<(View<'a>, usize, PendingBody)>,
+    features: Vec<FeatureRecord<'a>>,
 }
 
-/// One decoded part result before its identities settle.
+impl Bodies<'_> {
+    /// Keeps the rank of a part result record that gives no body.
+    fn no_body(&mut self, record: &KernelRecord<'_>, ordinal: usize) {
+        if record.follows_node {
+            self.results.push((ordinal, Vec::new()));
+        }
+    }
+}
+
 enum PendingBody {
-    /// An ACIS graph, and whether its kernel record is also retained whole.
-    Acis {
-        brep: Box<AsmBrep>,
-        retained: bool,
-    },
+    Acis { brep: Box<AsmBrep>, retained: bool },
     Parasolid(Box<TransmitGeometry>),
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(face) => {
@@ -215,17 +349,14 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
                 faces.values().sum::<usize>()
             )))
         }
+        AsmLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
         AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
         AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
-        // One loss counts the retained records, and the record of an untyped
-        // surface construction is one of them.
         AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
@@ -235,14 +366,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     Some(code.note(loss.to_string()))
 }
 
-/// Moves the decoded ACIS graph, the decoded Parasolid bodies, and the
-/// retained kernel records into the document.
 fn transfer(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     mut ir: CadIr,
     bodies: Bodies<'_>,
-    scene: Scene,
+    scene: Scene<'_>,
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
@@ -253,6 +382,7 @@ fn transfer(
         given_up,
         results,
         pending: _,
+        features,
     } = bodies;
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
@@ -299,20 +429,17 @@ fn transfer(
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
-    retain_records(
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-        dialect::registry_ids::FORMAT,
-        unknowns,
-    )?;
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    )?);
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())
         .collect();
+    let parts = part_shapes(&scene, spans.as_deref());
     let results: Vec<(Option<usize>, Vec<BodyId>)> = results
         .into_iter()
         .map(|(ordinal, ids)| {
@@ -320,33 +447,58 @@ fn transfer(
             (assembly, ids)
         })
         .collect();
-    let placed = match &scene.records {
-        Some(records) => {
-            let places = match (&scene.objects, spans) {
-                (Some(objects), Some(spans)) if !objects.is_empty() => Some(identity_binding(
-                    records,
-                    objects,
-                    &spans,
-                    &scene.assemblies,
-                    &mut losses,
-                )),
-                _ => rank_binding(records, results.len(), &scene.assemblies, &mut losses),
-            };
-            match places {
-                Some(places) => place(
-                    ctx,
-                    &mut ir,
-                    &results,
-                    records,
-                    &places,
-                    &scene.assemblies,
-                    &mut losses,
-                )?,
-                None => Vec::new(),
+    let placed = if let Some(placements) = &scene.legacy_placements {
+        place_legacy(ctx, &mut ir, &results, placements)?
+    } else {
+        match &scene.records {
+            Some(records) => {
+                let places = match (&scene.objects, spans) {
+                    (Some(objects), Some(spans)) if !objects.is_empty() => Some(identity_binding(
+                        records,
+                        objects,
+                        &spans,
+                        &scene.assemblies,
+                        &mut losses,
+                    )),
+                    _ => rank_binding(records, results.len(), &scene.assemblies, &mut losses),
+                };
+                match places {
+                    Some(places) => place(
+                        ctx,
+                        &mut ir,
+                        &results,
+                        records,
+                        &places,
+                        &scene.assemblies,
+                        &mut losses,
+                    )?,
+                    None => Vec::new(),
+                }
             }
+            None => Vec::new(),
         }
-        None => Vec::new(),
     };
+    let settled = history::project(ctx, &mut ir, &parts, &features, &mut losses)?;
+    for record in features {
+        let class = match settled.get(&record.ordinal) {
+            Some(Held::All) => continue,
+            Some(Held::Solid) => ArenaClass::Model,
+            None => {
+                if ctx.depth() >= DecodeDepth::Design {
+                    losses.push(feature_shape(&record.carrier));
+                }
+                ArenaClass::Design
+            }
+        };
+        unknowns.push(retained_record(ctx, record.bytes, record.ordinal, class)?);
+    }
+    retain_records(
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        dialect::registry_ids::FORMAT,
+        unknowns,
+    )?;
     if let Some(root) = ir.state_root_definition(
         ctx,
         ProductDefinitionId::compose(
@@ -369,7 +521,48 @@ fn transfer(
     })
 }
 
-/// Charges the bytes of stream `name` after the last block of its frame.
+/// The shapes of each part, with the key of its product definition.
+fn part_shapes(scene: &Scene<'_>, spans: Option<&[ResultSpan]>) -> Vec<PartShapes> {
+    let Some(data) = scene.shape_data.map(View::window) else {
+        return Vec::new();
+    };
+    let work = feature_objects::work(data);
+    let shapes: Vec<Vec<FeatureObject>> = if let Some(placements) = &scene.legacy_placements {
+        let mut by_id: HashMap<u32, Vec<FeatureObject>> = HashMap::new();
+        for (id, shapes) in feature_objects::legacy_parts(&scene.shapes, data, &work) {
+            by_id.entry(id).or_insert(shapes);
+        }
+        placements
+            .iter()
+            .map(|placement| by_id.remove(&placement.id).unwrap_or_default())
+            .collect()
+    } else {
+        spans
+            .unwrap_or_default()
+            .iter()
+            .map(|span| {
+                feature_objects::modern_part(&scene.shapes, span.child_start..span.end, data, &work)
+            })
+            .collect()
+    };
+    shapes
+        .into_iter()
+        .enumerate()
+        .map(|(result, shapes)| PartShapes {
+            definition: definition_id(result),
+            result,
+            shapes,
+        })
+        .collect()
+}
+
+fn definition_id(result: usize) -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("ironcad", "model", "product-definition"),
+        u64_from_index(result),
+    )
+}
+
 fn trailing_loss(name: &str, trailing: usize, losses: &mut Vec<LossNote>) {
     if trailing > 0 {
         losses.push(IronCadLossCode::FrameTrailingBytes.note(format!(
@@ -378,8 +571,6 @@ fn trailing_loss(name: &str, trailing: usize, losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Adds a dialect layer for every kernel record and decodes the body of each
-/// part result record.
 fn classify<'a>(
     ctx: &DecodeContext<'_>,
     records: &[KernelRecord<'a>],
@@ -416,7 +607,7 @@ fn classify<'a>(
                             .note(format!("{carrier}: {error}")),
                     ),
                 }
-                parasolid_body(ctx, record, ordinal, &mut bodies, losses)?;
+                parasolid_body(ctx, record, ordinal, &mut bodies)?;
             }
             Kernel::Acis => {
                 let header = match kernel::acis_header(record.bytes) {
@@ -428,6 +619,7 @@ fn classify<'a>(
                             Cause::Undecoded,
                             CodecError::malformed(format_args!("{carrier}: {error}")),
                         )?);
+                        bodies.no_body(record, ordinal);
                         continue;
                     }
                 };
@@ -448,6 +640,7 @@ fn classify<'a>(
                 losses.push(IronCadLossCode::KernelUnrecognized.note(format!(
                     "{carrier}: kernel tag {tag:#010x} is not ACIS or Parasolid"
                 )));
+                bodies.no_body(record, ordinal);
             }
         }
     }
@@ -469,7 +662,6 @@ fn classify<'a>(
     Ok(bodies)
 }
 
-/// Decodes the ACIS body of a result record, or retains a feature record.
 fn acis_body<'a>(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'a>,
@@ -480,31 +672,37 @@ fn acis_body<'a>(
 ) -> Result<(), CodecError> {
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
-        losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        bodies.features.push(FeatureRecord {
+            ordinal,
+            carrier,
+            bytes: record.bytes,
+            key: Some(RecordKey::End(record.end)),
+            kernel: FeatureKernel::AcisBinary,
+        });
+        return Ok(());
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let mut cause = Cause::Undecoded;
     let decoded = ctx.run_part(|| {
         acis::decode(ctx, record.bytes, header, &stream)
-            .map(|decoded| (decoded.brep, decoded.reduced_records, decoded.unread))
+            .map(|decoded| (decoded.brep, decoded.extensions, decoded.unread))
             .map_err(|failure| {
                 cause = failure.cause;
                 failure.error
             })
     })?;
-    let (brep, reduced, unread) = match decoded {
+    let (brep, extensions, unread) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
+            bodies.no_body(record, ordinal);
             let part = kernel_part(record, ordinal);
             bodies.given_up.push(ctx.give_up_part(part, cause, error)?);
             return Ok(());
         }
     };
-    let retained = unread.is_some() || reduced > 0;
+    let retained = unread.is_some() || extensions.is_some();
     bodies.pending.push((
-        *record,
+        record.bytes,
         ordinal,
         PendingBody::Acis {
             brep: Box::new(brep),
@@ -517,52 +715,53 @@ fn acis_body<'a>(
              {offset} of the kernel bytes; the kernel record is retained"
         )));
     }
-    if reduced > 0 {
-        losses.push(IronCadLossCode::BodyExtensionsRetained.note(format!(
-            "{carrier}: {reduced} ACIS record(s) store an extended entity prefix whose \
-             extension integers have no neutral projection; the kernel record is retained"
-        )));
+    if let Some(text) = extensions {
+        losses.push(
+            IronCadLossCode::BodyExtensionsRetained
+                .note(format!("{carrier}: {text}; the kernel record is retained")),
+        );
     }
     if retained {
-        retain(ctx, record, ordinal, bodies)?;
+        let record = retained_record(ctx, record.bytes, ordinal, ArenaClass::Model)?;
+        bodies.retained.push(record);
     }
     Ok(())
 }
 
-/// Decodes the Parasolid body of a result record, or retains a feature record.
 fn parasolid_body<'a>(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'a>,
     ordinal: usize,
     bodies: &mut Bodies<'a>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
-        losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        bodies.features.push(FeatureRecord {
+            ordinal,
+            carrier,
+            bytes: record.bytes,
+            key: Some(RecordKey::End(record.end)),
+            kernel: FeatureKernel::Parasolid,
+        });
+        return Ok(());
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
-    match ctx.run_part(|| parasolid::decode(ctx, record.bytes, &stream))? {
-        Ok(decoded) => {
-            bodies
-                .pending
-                .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
+    let part = kernel_part(record, ordinal);
+    match ctx.decode_part(part, Cause::Undecoded, &mut bodies.given_up, || {
+        parasolid::decode(ctx, record.bytes, &stream)
+    })? {
+        Some(decoded) => {
+            bodies.pending.push((
+                record.bytes,
+                ordinal,
+                PendingBody::Parasolid(Box::new(decoded)),
+            ));
         }
-        Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
-            let part = kernel_part(record, ordinal);
-            bodies
-                .given_up
-                .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-        }
+        None => bodies.no_body(record, ordinal),
     }
     Ok(())
 }
 
-/// Moves the decoded part results into `bodies`, each under its record's
-/// namespace when more than one part result decoded, and gives up each ACIS
-/// record a graph leaves out as a part of its kernel record.
 fn settle(
     ctx: &DecodeContext<'_>,
     bodies: &mut Bodies<'_>,
@@ -570,25 +769,33 @@ fn settle(
 ) -> Result<(), CodecError> {
     let pending = std::mem::take(&mut bodies.pending);
     let qualify = pending.len() > 1;
-    for (record, ordinal, body) in pending {
+    for (record_bytes, ordinal, body) in pending {
         let carrier = format!("{BREP_DATA}/record {ordinal}");
         let namespace = format!("record-{ordinal}");
         let namespace = qualify.then_some(namespace.as_str());
-        let settled = ctx.run_part(|| match body {
-            PendingBody::Acis { brep, retained } => match namespace {
-                Some(namespace) => {
-                    acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
-                        brep: Box::new(brep),
-                        retained,
-                    })
-                }
-                None => Ok(PendingBody::Acis { brep, retained }),
+        let part = kernel_bytes_part(record_bytes, ordinal);
+        let settled = ctx.decode_part(
+            part,
+            Cause::Undecoded,
+            &mut bodies.given_up,
+            || match body {
+                PendingBody::Acis { brep, retained } => match namespace {
+                    Some(namespace) => {
+                        let brep =
+                            Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, *brep)?;
+                        Ok(PendingBody::Acis {
+                            brep: Box::new(brep),
+                            retained,
+                        })
+                    }
+                    None => Ok(PendingBody::Acis { brep, retained }),
+                },
+                PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
+                    .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
             },
-            PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
-                .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
-        })?;
+        )?;
         match settled {
-            Ok(PendingBody::Acis { mut brep, retained }) => {
+            Some(PendingBody::Acis { mut brep, retained }) => {
                 let stream = cadmpeg_ir::stream_name!("ironcad:")
                     .with_suffix(format!("{BREP_DATA}/record-{ordinal}"));
                 for withheld in std::mem::take(&mut brep.withheld) {
@@ -613,7 +820,7 @@ fn settle(
                     None => bodies.brep = Some(*brep),
                 }
             }
-            Ok(PendingBody::Parasolid(mut decoded)) => {
+            Some(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
                 for (code, message) in std::mem::take(&mut decoded.losses) {
                     losses.push(code.note(format!(
@@ -633,26 +840,23 @@ fn settle(
                 ));
                 bodies.parasolid.push(*decoded);
             }
-            Err(error) => {
-                bodies.results.push((ordinal, Vec::new()));
-                let part = kernel_part(&record, ordinal);
-                bodies
-                    .given_up
-                    .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-            }
+            None => bodies.results.push((ordinal, Vec::new())),
         }
     }
     bodies.results.sort_by_key(|(ordinal, _)| *ordinal);
     Ok(())
 }
 
-/// The kernel record at `ordinal` of `Brep Data`, as a part to give up.
 fn kernel_part<'r>(record: &'r KernelRecord<'_>, ordinal: usize) -> Part<'r> {
+    kernel_bytes_part(record.bytes, ordinal)
+}
+
+fn kernel_bytes_part(bytes: View<'_>, ordinal: usize) -> Part<'_> {
     Part::at(
         "ironcad",
         "kernel-record",
         0,
-        record.bytes.window(),
+        bytes.window(),
         [ArenaClass::Model],
     )
     .in_stream(
@@ -660,7 +864,218 @@ fn kernel_part<'r>(record: &'r KernelRecord<'_>, ordinal: usize) -> Part<'r> {
     )
 }
 
-/// The loss of a kernel record read as a feature shape.
+fn decode_legacy<'a>(
+    ctx: &DecodeContext<'a>,
+    access: Option<&LegacyAccessTree>,
+    contents: Option<&LegacyShapeContents>,
+    shape_data: Option<View<'a>>,
+    brep: Option<View<'a>>,
+    layers: &mut DialectLayers,
+    losses: &mut Vec<LossNote>,
+) -> Result<(Bodies<'a>, Option<Vec<LegacyPlacement>>), CodecError> {
+    let mut bodies = Bodies::default();
+    let (parts, placements, stream_name) =
+        if let (Some(access), Some(contents), Some(shape_data)) = (access, contents, shape_data) {
+            let resolved = match legacy::resolve_parts(access, contents, shape_data, brep) {
+                Ok(parts) => parts,
+                Err(error) => {
+                    losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+                        "legacy scene resolution failed: {}",
+                        CodecError::from(error)
+                    )));
+                    return Ok((bodies, None));
+                }
+            };
+            let source_stream = if contents.version == LegacyVersion::V11 {
+                SHAPE_DATA
+            } else {
+                BREP_DATA
+            };
+            if let (LegacyVersion::V14, Some(brep_view)) = (contents.version, brep) {
+                let part_offsets: Vec<usize> = resolved
+                    .iter()
+                    .filter_map(|part| part.brep_offset)
+                    .collect();
+                let max_end = resolved
+                    .iter()
+                    .filter_map(|part| part.brep_end)
+                    .max()
+                    .unwrap_or(0);
+                let features = legacy::feature_records_in_range(brep_view, max_end, &part_offsets);
+                for (index, (offset, sat)) in features.into_iter().enumerate() {
+                    bodies.features.push(FeatureRecord {
+                        ordinal: resolved.len() + index,
+                        carrier: format!("{BREP_DATA}/feature {index}"),
+                        bytes: sat,
+                        key: Some(RecordKey::Start(offset)),
+                        kernel: FeatureKernel::AcisText,
+                    });
+                }
+            }
+            let placements: Vec<LegacyPlacement> = resolved
+                .iter()
+                .map(|part| LegacyPlacement {
+                    id: part.id,
+                    name: part.name.clone(),
+                    transform: part.transform,
+                })
+                .collect();
+            let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();
+            (sats, Some(placements), source_stream)
+        } else if let Some(brep_view) = brep {
+            let walked = legacy::fallback_brep_records(brep_view);
+            let mut result_sats = Vec::new();
+            let mut feature_ordinal = 0usize;
+            for (is_result, sats) in walked {
+                if is_result {
+                    result_sats.push(sats);
+                } else {
+                    for sat in sats {
+                        bodies.features.push(FeatureRecord {
+                            ordinal: 10_000 + feature_ordinal,
+                            carrier: format!("{BREP_DATA}/feature {feature_ordinal}"),
+                            bytes: sat,
+                            key: None,
+                            kernel: FeatureKernel::AcisText,
+                        });
+                        feature_ordinal += 1;
+                    }
+                }
+            }
+            (result_sats, None, BREP_DATA)
+        } else {
+            return Ok((bodies, None));
+        };
+
+    let total_sats: usize = parts.iter().map(Vec::len).sum();
+    let acis_instance = if total_sats > 1 {
+        LayerInstance::Tagged
+    } else {
+        LayerInstance::Sole
+    };
+
+    for (ordinal, sats) in parts.into_iter().enumerate() {
+        let multi_sat = sats.len() > 1;
+        let mut merged: Option<AsmBrep> = None;
+        let mut retained_any = false;
+        let mut first_view = None;
+        for (sat_idx, sat_view) in sats.into_iter().enumerate() {
+            first_view.get_or_insert(sat_view);
+            let carrier = if sat_idx == 0 {
+                format!("{stream_name}/record {ordinal}")
+            } else {
+                format!("{stream_name}/record {ordinal}/{sat_idx}")
+            };
+            let stream = format!("{stream_name}/record-{ordinal}-{sat_idx}");
+            let mut cause = Cause::Undecoded;
+            let decoded = ctx.run_part(|| {
+                acis::decode_text(ctx, sat_view, &stream).map_err(|failure| {
+                    cause = failure.cause;
+                    failure.error
+                })
+            })?;
+            let decoded = match decoded {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    let part = kernel_bytes_part(sat_view, ordinal);
+                    bodies.given_up.push(ctx.give_up_part(part, cause, error)?);
+                    continue;
+                }
+            };
+            let matched = cadmpeg_asm::dialect::classify_layer(
+                KernelHeaderRef::Text(decoded.terminator, &decoded.header),
+                &carrier,
+                acis_instance,
+            );
+            if let Err(duplicate) = layers.insert(matched) {
+                losses.push(
+                    IronCadLossCode::DialectLayerCollision.note(duplicate.omission("the scene")),
+                );
+            }
+            if let Some(offset) = decoded.unread {
+                losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
+                    "{carrier}: the ACIS stream holds bytes after its solved records from offset \
+                     {offset} of the kernel bytes; the kernel record is retained"
+                )));
+                let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                bodies.retained.push(record);
+                retained_any = true;
+            }
+            let brep = if multi_sat {
+                let scope = format!("sat-{sat_idx}");
+                Qualifier::new(acis::ID_FORMAT, &scope).qualify(ctx, decoded.brep)?
+            } else {
+                decoded.brep
+            };
+            match &mut merged {
+                Some(existing) => existing.append(brep),
+                None => merged = Some(brep),
+            }
+        }
+        match (merged, first_view) {
+            (Some(brep), Some(view)) => {
+                bodies.pending.push((
+                    view,
+                    ordinal,
+                    PendingBody::Acis {
+                        brep: Box::new(brep),
+                        retained: retained_any,
+                    },
+                ));
+            }
+            _ => {
+                bodies.results.push((ordinal, Vec::new()));
+            }
+        }
+    }
+    for message in layers
+        .iter()
+        .filter_map(|matched| cadmpeg_asm::dialect::unverified_message("ACIS record", matched))
+    {
+        losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
+    }
+    settle(ctx, &mut bodies, losses)?;
+    Ok((bodies, placements))
+}
+
+fn place_legacy(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    results: &[(Option<usize>, Vec<BodyId>)],
+    placements: &[LegacyPlacement],
+) -> Result<Vec<OccurrenceId>, CodecError> {
+    if placements.is_empty() {
+        return Ok(Vec::new());
+    }
+    ctx.charge_entities(
+        u64_from_index(2 * placements.len()),
+        "IronCAD legacy part definitions and occurrences",
+    )?;
+    let mut placed = Vec::with_capacity(placements.len());
+    for (ordinal, placement) in placements.iter().enumerate() {
+        let bodies = results
+            .get(ordinal)
+            .map_or(&[][..], |(_, ids)| ids.as_slice());
+        let key = u64_from_index(ordinal);
+        let definition_id = definition_id(ordinal);
+        let mut definition = ProductDefinition::new(definition_id.clone(), Storage::Embedded);
+        definition.kind = Some(ProductDefinitionKind::Part);
+        definition.source_name = Some(placement.name.clone());
+        definition.bodies = bodies.to_vec();
+        ir.model.product_definitions.push(definition);
+        let occurrence_id = OccurrenceId::compose(
+            &cadmpeg_ir::identity_namespace!("ironcad", "model", "occurrence"),
+            key,
+        );
+        let mut occurrence =
+            Occurrence::new(occurrence_id.clone(), definition_id, placement.transform);
+        occurrence.name = Some(placement.name.clone());
+        ir.model.occurrences.push(occurrence);
+        placed.push(occurrence_id);
+    }
+    Ok(placed)
+}
+
 fn feature_shape(carrier: &str) -> LossNote {
     IronCadLossCode::FeatureShapeRetained.note(format!(
         "{carrier}: the record lies in the node before a part result record and is read as a \
@@ -668,8 +1083,6 @@ fn feature_shape(carrier: &str) -> LossNote {
     ))
 }
 
-/// Charges each record that holds a property the reader does not read, and
-/// each part or assembly record of an unrecognized version.
 fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
     for record in records.iter().filter(|record| record.version_unrecognized) {
         losses.push(
@@ -691,12 +1104,9 @@ fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Names the one body of a part by the `PartName` of the body property set
-/// that its record holds, and charges every other property of a set that a
-/// record holds before its matrix.
 fn embedded_set(
     ir: &mut CadIr,
-    body_positions: &std::collections::HashMap<BodyId, usize>,
+    body_positions: &HashMap<BodyId, usize>,
     record: &SceneRecord,
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
@@ -732,7 +1142,6 @@ fn embedded_set(
     }
 }
 
-/// Charges each record whose matrix a search found.
 fn matrix_losses(scene: &[SceneRecord], losses: &mut Vec<LossNote>) {
     for record in scene.iter().filter(|record| record.matrix_searched) {
         losses.push(IronCadLossCode::PlacementMatrixSearched.note(format!(
@@ -743,9 +1152,6 @@ fn matrix_losses(scene: &[SceneRecord], losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Binds each part record to the part result record of the same rank and
-/// each assembly record to the assembly node of the same rank, or returns
-/// `None` when the part counts differ.
 fn rank_binding(
     scene: &[SceneRecord],
     results: usize,
@@ -810,8 +1216,6 @@ fn rank_binding(
     Some(places)
 }
 
-/// Binds the records to the `Shape Contents` objects and charges each record
-/// that binds nothing.
 fn identity_binding(
     scene: &[SceneRecord],
     objects: &[SceneObject],
@@ -820,12 +1224,14 @@ fn identity_binding(
     losses: &mut Vec<LossNote>,
 ) -> Vec<Option<Place>> {
     let bound = binding::bind(scene, objects, spans, tree_assemblies);
-    losses.push(IronCadLossCode::PlacementBoundByIdentity.note(
-        "each `Public Access` record is bound to the `Shape Contents` object of its name and \
-         identifier, taken in stored order where several match, and the object to the part \
-         result record or assembly node that ends at its `Brep Data` end; the record matrix \
-         places the frame in its parent as a row-vector rotation and a translation in metres",
-    ));
+    if !bound.structural {
+        losses.push(IronCadLossCode::PlacementBoundByIdentity.note(
+            "each `Public Access` record is bound to the `Shape Contents` object of its name and \
+             identifier, taken in stored order where several match, and the object to the part \
+             result record or assembly node that ends at its `Brep Data` end; the record matrix \
+             places the frame in its parent as a row-vector rotation and a translation in metres",
+        ));
+    }
     for (position, record) in scene.iter().enumerate() {
         if bound.places[position].is_none() && !bound.repeats[position] {
             losses.push(IronCadLossCode::PlacementUnbound.note(format!(
@@ -871,12 +1277,6 @@ fn identity_binding(
     places
 }
 
-/// Places each record by its matrix: a part record as an occurrence of the
-/// definition of its body, and an assembly record as an occurrence of the
-/// definition of its assembly node. Records that place one body or one
-/// assembly node share one definition, named and described by the first of
-/// them that is not a copy record. Returns the occurrences that the root
-/// definition places.
 fn place(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -891,11 +1291,11 @@ fn place(
         return Ok(Vec::new());
     }
     ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(2 * count),
+        u64_from_index(2 * count),
         "IronCAD part and assembly definitions and occurrences",
     )?;
     matrix_losses(scene, losses);
-    let mut body_positions = std::collections::HashMap::new();
+    let mut body_positions = HashMap::new();
     for (at, body) in ir.geometry.bodies.iter().enumerate() {
         body_positions.entry(body.id.clone()).or_insert(at);
     }
@@ -918,7 +1318,7 @@ fn place(
         let Some(record) = owner.map(|position| &scene[position]) else {
             continue;
         };
-        let key = cadmpeg_core::decode::u64_from_index(tree);
+        let key = u64_from_index(tree);
         let definition_id = ProductDefinitionId::compose(
             &cadmpeg_ir::identity_namespace!("ironcad", "model", "assembly-definition"),
             key,
@@ -926,7 +1326,7 @@ fn place(
         let mut definition = ProductDefinition::new(definition_id, Storage::Embedded);
         definition.kind = Some(ProductDefinitionKind::Assembly);
         definition.source_name = Some(record.name.clone());
-        let rank = cadmpeg_core::decode::u64_from_index(results.len() + tree);
+        let rank = u64_from_index(results.len() + tree);
         part_properties(ctx, ir, record, &mut definition, rank)?;
         if let Some(mass) = mass_properties(record, &definition.id, rank) {
             ir.model.mass_properties.push(mass);
@@ -955,7 +1355,7 @@ fn place(
                 record.name
             )));
         }
-        let key = cadmpeg_core::decode::u64_from_index(ordinal);
+        let key = u64_from_index(ordinal);
         let (prototype, parent, namespace) = match *place {
             Place::Part(result) => {
                 let (pair_assembly, bodies) = &results[result];
@@ -1008,22 +1408,17 @@ fn place(
     Ok(placed)
 }
 
-/// The part definition of the body of result record `result`, named and
-/// described by `record`.
 fn part_definition(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    body_positions: &std::collections::HashMap<BodyId, usize>,
+    body_positions: &HashMap<BodyId, usize>,
     record: &SceneRecord,
     result: usize,
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
 ) -> Result<ProductDefinitionId, CodecError> {
-    let key = cadmpeg_core::decode::u64_from_index(result);
-    let definition_id = ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("ironcad", "model", "product-definition"),
-        key,
-    );
+    let key = u64_from_index(result);
+    let definition_id = definition_id(result);
     let mut definition = ProductDefinition::new(definition_id.clone(), Storage::Embedded);
     definition.kind = Some(ProductDefinitionKind::Part);
     definition.source_name = Some(record.name.clone());
@@ -1037,12 +1432,8 @@ fn part_definition(
     Ok(definition_id)
 }
 
-/// Kilograms per cubic metre to kilograms per cubic millimetre.
 const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
-/// States the properties of `part`: its name, part number, description, and
-/// title on `definition`, and every other one, except the mass and the density
-/// that [`mass_properties`] states, as an attribute of `definition`.
 fn part_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1051,7 +1442,7 @@ fn part_properties(
     rank: u64,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(part.properties.len()),
+        u64_from_index(part.properties.len()),
         "IronCAD part and assembly properties",
     )?;
     for (index, (name, value)) in part.properties.iter().enumerate() {
@@ -1090,7 +1481,6 @@ fn part_properties(
     Ok(())
 }
 
-/// The mass record of a part whose record states a mass or a density.
 fn mass_properties(
     part: &SceneRecord,
     definition: &ProductDefinitionId,
@@ -1123,7 +1513,6 @@ fn mass_properties(
     })
 }
 
-/// Charges the notes of `scene` and returns its unit system.
 fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
     for note in scene.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
@@ -1134,29 +1523,24 @@ fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<U
     scene.units
 }
 
-/// Retains the kernel bytes of `record` as a native record.
-fn retain(
+/// The kernel bytes of a record as a native record that can hold content of
+/// `class` undecoded.
+fn retained_record(
     ctx: &DecodeContext<'_>,
-    record: &KernelRecord<'_>,
+    bytes: View<'_>,
     ordinal: usize,
-    bodies: &mut Bodies<'_>,
-) -> Result<(), CodecError> {
-    let bytes = record.bytes.window();
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "IronCAD kernel record",
-    )?;
-    bodies.retained.push(UnknownRecord::retained(
+    class: ArenaClass,
+) -> Result<UnknownRecord, CodecError> {
+    Ok(UnknownRecord::retained(
         UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
             .map_err(CodecError::malformed)?,
-        cadmpeg_core::decode::u64_from_index(record.bytes.start()),
-        bytes.to_vec(),
+        u64_from_index(bytes.start()),
+        ctx.retained_copy(bytes.window(), "IronCAD kernel record")?,
         Vec::new(),
-    ));
-    Ok(())
+    )
+    .with_untyped([class]))
 }
 
-/// Charges every scene stream other than `Brep Data` that holds bytes.
 fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
     for entry in snapshot.entries() {
         let CompoundEntry::Stream(stream) = entry else {
@@ -1168,16 +1552,24 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             DOCUMENT_DATA,
             SHAPE_CONTENTS,
             PREVIEW,
+            IMAGE_DATA,
+            PMI_DRAFT_DB,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]
         .iter()
-        .any(|name| stream.path().eq_ignore_ascii_case(name));
+        .any(|name| stream.path().eq_ignore_ascii_case(name))
+            || vba::reads(stream.path());
         if read || stream.logical_size() == 0 || stream.chain_error().is_some() {
             continue;
         }
+        let state = if stream.path().eq_ignore_ascii_case(SHAPE_DATA) {
+            "is decoded in part"
+        } else {
+            "is not decoded"
+        };
         losses.push(IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{}` of {} bytes is not decoded",
+            "stream `{}` of {} bytes {state}",
             stream.path(),
             stream.logical_size()
         )));

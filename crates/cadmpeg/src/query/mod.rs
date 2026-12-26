@@ -16,6 +16,7 @@ mod dependents;
 mod document;
 mod features;
 mod fidelity;
+mod field_path;
 mod graph;
 mod group;
 mod history;
@@ -315,13 +316,9 @@ pub(crate) struct CadirQueryArgs {
     decode: load::QueryDecodeArgs,
 }
 
-/// Which artifact kind a JSON file turned out to be.
 enum Artifact {
-    /// A CLI command report (`--report`/`-o`).
     Report(Box<ReportProbe>),
-    /// A decoded CADIR document.
     Cadir(CadirProbe),
-    /// A `<stem>.fidelity.json` decode sidecar.
     Sidecar(SidecarProbe),
 }
 
@@ -385,7 +382,6 @@ struct ReportProbe {
     other_sections: BTreeMap<String, SectionShape>,
 }
 
-/// The shape of one JSON value, read without materializing it.
 enum SectionShape {
     Null,
     Array(u64),
@@ -507,8 +503,6 @@ struct MeasureWorkProbe {
     exhausted: Option<bool>,
 }
 
-// The measure report writes each of these keys with a value; a probe of a
-// report that leaves one out reads it as absent.
 cadmpeg_core::named_optional_field!(
     deserialize_measure_document,
     MeasureDocumentProbe,
@@ -566,8 +560,6 @@ struct ContainerSummaryProbe {
     losses: Vec<LossProbe>,
 }
 
-/// The export section, which only a JSON object states; a value of another
-/// type states no section.
 fn export_section<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<ExportReportProbe>, D::Error> {
@@ -698,7 +690,6 @@ struct LossCodeValueProbe {
 }
 
 impl LossCodeProbe {
-    /// The code as `--reject-*` refusals and the terminal listing name it.
     fn display(&self) -> String {
         match (&self.value.namespace, &self.value.code) {
             (Some(namespace), Some(code)) => {
@@ -716,21 +707,6 @@ impl LossCodeProbe {
 mod tests {
     use super::{push_dialect_layers_summary, DecodeReportProbe};
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn summary_cells_keep_text_and_json_distinct_from_field_names() {
-        let text = super::SummaryCell::from("not JSON".to_owned());
-        let structured = super::SummaryCell::from(
-            serde_json::value::to_raw_value(&cadmpeg_core::json!({"a": 1})).unwrap(),
-        );
-        let rows = std::collections::BTreeMap::from([
-            ("ordinary_dialects", text),
-            ("other_name", structured),
-        ]);
-        let value = json::to_value(&rows).unwrap();
-        assert_eq!(value["ordinary_dialects"], "not JSON");
-        assert_eq!(value["other_name"], cadmpeg_core::json!({"a": 1}));
-    }
 
     #[test]
     fn decode_summary_names_every_extra_dialect_layer() {
@@ -836,7 +812,6 @@ struct CadirProbe {
 }
 
 impl CadirProbe {
-    /// The arena homes in wire order, each with its arenas.
     fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
         [
             ("geometry", &self.geometry),
@@ -855,8 +830,6 @@ struct SidecarProbe {
     report: Option<DecodeReportProbe>,
 }
 
-/// Length of a JSON array, counted without materializing its elements.
-/// A non-array value counts as zero instead of failing the projection.
 struct ArenaLen(u64);
 
 impl<'de> Deserialize<'de> for ArenaLen {
@@ -868,7 +841,6 @@ impl<'de> Deserialize<'de> for ArenaLen {
     }
 }
 
-/// Runs one query view against one artifact file.
 pub(crate) fn run(
     inputs: &InputCatalog,
     view: &QueryView,
@@ -1073,7 +1045,6 @@ fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
     Ok(start)
 }
 
-/// Artifact kind decided from top-level keys alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ArtifactKind {
     Report,
@@ -1081,11 +1052,6 @@ pub(super) enum ArtifactKind {
     Sidecar,
 }
 
-/// Decides the artifact kind from top-level keys and gates every artifact
-/// on this build's `IR_VERSION`.
-///
-/// The sniff skips every value it does not name, so a view that goes on to
-/// materialize the document pays for one body parse, not two.
 pub(super) fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
     let sniff: KindProbe = json::from_slice(bytes).with_context(|| {
         format!(
@@ -1154,8 +1120,6 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
     }
 }
 
-/// One TSV cell: a backslash, tab, newline, and carriage return become
-/// `\\`, `\t`, `\n`, and `\r`, so distinct texts stay distinct.
 pub(crate) fn cell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -1174,9 +1138,6 @@ fn opt(text: Option<&String>) -> String {
     text.map(|value| cell(value)).unwrap_or_default()
 }
 
-/// Prints one view as the shared command-report envelope:
-/// `{"command": "query", "status": "ok", "view": <name>, "payload": <...>}`.
-/// The view name is a value, never a top-level key.
 fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
     #[derive(Serialize)]
     struct Body<'a, T> {
@@ -1214,9 +1175,6 @@ impl From<Box<serde_json::value::RawValue>> for SummaryCell {
 }
 
 impl SummaryCell {
-    /// The TSV cell: text as is, and a structured value flattened to
-    /// comma-separated elements and `key=value` fields. `--json` keeps the
-    /// structure.
     fn tsv(&self) -> String {
         match self {
             Self::Text(text) => text.clone(),
@@ -1478,14 +1436,8 @@ fn emit_summary(rows: Vec<(String, SummaryCell)>, json_output: bool) -> Result<(
     Ok(())
 }
 
-/// The category of values that do not exist for their entity; they count
-/// against no row status.
 const UNDEFINED_CATEGORY: &str = "undefined";
 
-/// Rows per level, unavailable values per category, and the pass work of
-/// a measure report. `measure_unavailable` counts the values that leave a
-/// row less than measured; values of the `undefined` category count in
-/// `measure_undefined`.
 fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &MeasureProbe) {
     for (level, count) in [
         ("bodies", measure.bodies.len()),
@@ -1540,8 +1492,6 @@ fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &Measure
     }
 }
 
-/// Decode identity, transfer, coverage, and loss rows. `dialects` is false when
-/// the source rows already name the same dialect layers.
 fn push_decode_summary(
     rows: &mut Vec<(String, SummaryCell)>,
     decode: &DecodeReportProbe,

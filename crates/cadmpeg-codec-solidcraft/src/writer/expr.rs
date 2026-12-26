@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Translation of neutral expressions to `SolidCraft` expressions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -16,11 +16,9 @@ pub(super) type Names = BTreeMap<ParameterId, String>;
 
 pub(super) struct Rendered {
     pub text: String,
-    pub reads: BTreeSet<ParameterId>,
     pub flattened_measure: bool,
 }
 
-/// Convert a canonical cache to the unit of the output parameter.
 pub(super) fn literal(value: &Value, declared: Option<UnitSymbol>) -> Option<String> {
     let Value::Number { value, quantity } = value else {
         return None;
@@ -39,7 +37,6 @@ pub(super) fn literal(value: &Value, declared: Option<UnitSymbol>) -> Option<Str
 
 struct Renderer<'a> {
     names: &'a Names,
-    reads: BTreeSet<ParameterId>,
     allow_measure: bool,
     flattened_measure: bool,
 }
@@ -52,7 +49,6 @@ pub(super) fn translate(
 ) -> Result<Rendered, String> {
     let mut renderer = Renderer {
         names,
-        reads: BTreeSet::new(),
         allow_measure,
         flattened_measure: false,
     };
@@ -74,8 +70,6 @@ pub(super) fn translate(
             }
             out
         }
-        // The decoder represents a bare name with a unit coercion as one
-        // unplaced reference. Emit the binding by ID, never the source text.
         WriterExpression::Own {
             tokens: [ExpressionToken::Text(text)],
             unplaced: [target],
@@ -87,20 +81,18 @@ pub(super) fn translate(
     };
     Ok(Rendered {
         text,
-        reads: renderer.reads,
         flattened_measure: renderer.flattened_measure,
     })
 }
 
 impl<'a> Renderer<'a> {
-    fn reference(&mut self, reference: &ParameterRef) -> Result<&'a str, String> {
+    fn reference(&self, reference: &ParameterRef) -> Result<&'a str, String> {
         if reference.through.is_some() {
             return Err("occurrence path".into());
         }
         let RefTarget::Parameter(id) = &reference.target else {
             return Err("external reference".into());
         };
-        self.reads.insert(id.clone());
         self.names
             .get(id)
             .map(String::as_str)
@@ -182,13 +174,35 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
         .ok_or_else(|| "no representable literal".into())
 }
 
-/// Radians. How far from a full turn a stored angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
-/// Whether a literal `angle`, in radians, is a full turn in either sense. An
-/// expression is not: `SolidCraft` evaluates it by its own limit.
 pub(super) fn is_full_turn(angle: f64) -> bool {
     (angle.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// The total angle, in radians, that the record of a circular pattern states
+/// for `count` copies `pitch` apart, and its expression where a parameter gives
+/// the count or the pitch. Each comes as its value and its expression.
+///
+/// `SolidCraft` divides a full turn by the count and any other angle by the
+/// count minus one. So `None` is a pitch that puts the last copy on the seed,
+/// which no record states, and literal copies that close the circle state a
+/// full turn.
+pub(super) fn pitch_total(
+    count: (u32, Option<&str>),
+    pitch: (f64, Option<String>),
+) -> Option<(f64, Option<String>)> {
+    let last = pitch.0 * f64::from(count.0.checked_sub(1)?);
+    if is_full_turn(last) {
+        return None;
+    }
+    if count.1.is_none() && pitch.1.is_none() {
+        let turn = last + pitch.0;
+        return Some((if is_full_turn(turn) { turn } else { last }, None));
+    }
+    let step = pitch.1.unwrap_or_else(|| format!("{} rad", pitch.0));
+    let count = count.1.map_or_else(|| count.0.to_string(), str::to_owned);
+    Some((last, Some(format!("({step}) * ({count} - 1)"))))
 }
 
 pub(super) fn dimension<T: Copy>(
@@ -222,6 +236,26 @@ mod tests {
     use super::*;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::expr::{parse, ExpressionDialect, Neutral};
+
+    #[test]
+    fn a_pitch_becomes_the_total_that_the_record_divides() {
+        use std::f64::consts::{FRAC_PI_2, TAU};
+        // Three steps to the last of four copies, of which a fourth would
+        // close the circle.
+        assert_eq!(pitch_total((4, None), (FRAC_PI_2, None)), Some((TAU, None)));
+        assert_eq!(pitch_total((3, None), (0.5, None)), Some((1.0, None)));
+        // The last of five copies stands on the seed.
+        assert_eq!(pitch_total((5, None), (FRAC_PI_2, None)), None);
+        assert_eq!(pitch_total((0, None), (0.5, None)), None);
+        assert_eq!(
+            pitch_total((3, Some("n")), (0.5, None)),
+            Some((1.0, Some("(0.5 rad) * (n - 1)".to_owned())))
+        );
+        assert_eq!(
+            pitch_total((3, None), (0.5, Some("-step".to_owned()))),
+            Some((1.0, Some("(-step) * (3 - 1)".to_owned())))
+        );
+    }
 
     fn render(text: &str) -> Result<String, String> {
         let tree = parse::<ParameterRef>(text, &[], &[]).unwrap();
