@@ -584,29 +584,76 @@ pub fn surface_intersection_point_near<'surface>(
     seed: Point3,
     beside: Point3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-    let supports = supports.map(|geometry| {
+    let mut supports = supports.map(|geometry| {
         let mut support = Support::from_section(admission, geometry.into());
         support.nappe = support.nappe_at(beside);
         support
     });
-    Ok(intersection_point_with_tangent(supports, seed)?
+    Ok(intersection_point_with_tangent(&mut supports, seed)?
         .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
 }
 
+/// Two surfaces of a model under successive intersection solves. Each solve
+/// starts its searches from the parameters of the previous one, so that seeds
+/// along one curve do not scan the surfaces again.
+pub struct SurfaceIntersection<'surface, 'ctx, 'arena> {
+    admission: admission::EvaluationAdmission<'ctx, 'arena>,
+    supports: [Support<'surface, 'ctx, 'arena>; 2],
+}
+
+impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
+    /// The pair of `surfaces`, each read as [`support_geometry`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a missing carrier.
+    pub fn of_model(
+        admission: admission::EvaluationAdmission<'ctx, 'arena>,
+        index: &crate::index::ModelIndex<'surface>,
+        surfaces: &[SurfaceId; 2],
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let [first, second] = surfaces;
+        let support = |surface: &SurfaceId| {
+            support_geometry(admission, index, surface)
+                .map(|geometry| Support::from_section(admission, geometry))
+        };
+        Ok(Self {
+            admission,
+            supports: [support(first)?, support(second)?],
+        })
+    }
+
+    /// The point on both surfaces nearest `seed`, or `None` when the solve does
+    /// not converge or the surfaces meet tangentially.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a support that has no
+    /// normal.
+    pub fn point_near(
+        &mut self,
+        seed: Point3,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        self.admission.model_step()?;
+        Ok(intersection_point_with_tangent(&mut self.supports, seed)?
+            .and_then(|(point, tangent)| tangent.map(|_| point)))
+    }
+}
+
 fn intersection_point(
-    supports: [Support<'_, '_, '_>; 2],
+    mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
-    Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
+    Ok(intersection_point_with_tangent(&mut supports, seed)?.map(|(point, _)| point))
 }
 
 fn intersection_point_with_tangent(
-    mut supports: [Support<'_, '_, '_>; 2],
+    supports: &mut [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
     for _ in 0..SECTION_ITERATIONS {
-        let [first_support, second_support] = &mut supports;
+        let [first_support, second_support] = &mut *supports;
         let (Some((first, first_normal)), Some((second, second_normal))) = (
             first_support.foot_and_normal(point)?,
             second_support.foot_and_normal(point)?,
