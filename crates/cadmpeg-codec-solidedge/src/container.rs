@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge compound directory access.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundStreamId,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -90,6 +93,7 @@ pub(crate) struct DocStreams<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
     prefix: Option<String>,
     member: Option<family::Selection>,
+    opened: Rc<RefCell<BTreeSet<CompoundStreamId>>>,
 }
 
 fn readable<'a>(
@@ -104,13 +108,26 @@ fn readable<'a>(
     }
 }
 
+fn is_signature_marker(path: &str) -> bool {
+    matches!(
+        path,
+        SITES_LIST | PSM_ROOTS | FAMILY_PUBLISH | "JDraftViewerInfo/JDraftDocumentInfo"
+    ) || path.ends_with("/PSMroots")
+        || path.ends_with("/JSitesList")
+}
+
 impl<'s, 'a> DocStreams<'s, 'a> {
     pub(crate) fn root(snapshot: &'s CompoundSnapshot<'a>) -> Self {
         Self {
             snapshot,
             prefix: Some(String::new()),
             member: None,
+            opened: Rc::new(RefCell::new(BTreeSet::new())),
         }
+    }
+
+    pub(crate) fn record_opened(&self, id: CompoundStreamId) {
+        self.opened.borrow_mut().insert(id);
     }
 
     pub(crate) fn select(
@@ -121,9 +138,13 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         if snapshot.stream(SITES_LIST).is_some() {
             return Ok(Self::root(snapshot));
         }
+        let opened = Rc::new(RefCell::new(BTreeSet::new()));
         let name = match snapshot.stream(FAMILY_INFO) {
-            Some(entry) => readable(ctx, snapshot, entry)?
-                .and_then(|stream| family::active_name(stream.window())),
+            Some(entry) => {
+                opened.borrow_mut().insert(entry.id());
+                readable(ctx, snapshot, entry)?
+                    .and_then(|stream| family::active_name(stream.window()))
+            }
             None => None,
         };
         let prefix = name
@@ -142,8 +163,11 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         let mut member = None;
         if let (Some(name), Some(_)) = (&name, &prefix) {
             let table = match snapshot.stream(family::MEMBERS_PATH) {
-                Some(entry) => readable(ctx, snapshot, entry)?
-                    .and_then(|stream| family::select(stream.window(), name)),
+                Some(entry) => {
+                    opened.borrow_mut().insert(entry.id());
+                    readable(ctx, snapshot, entry)?
+                        .and_then(|stream| family::select(stream.window(), name))
+                }
                 None => None,
             };
             match &table {
@@ -174,6 +198,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             snapshot,
             prefix,
             member,
+            opened,
         })
     }
 
@@ -228,7 +253,10 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         path: &str,
     ) -> Result<Option<View<'a>>, CodecError> {
         match self.stream(path) {
-            Some(entry) => readable(ctx, self.snapshot, entry),
+            Some(entry) => {
+                self.record_opened(entry.id());
+                readable(ctx, self.snapshot, entry)
+            }
             None => Ok(None),
         }
     }
@@ -238,6 +266,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             snapshot: self.snapshot,
             prefix: Some(format!("{}JSite{site}/", self.prefix.as_deref()?)),
             member: None,
+            opened: Rc::clone(&self.opened),
         };
         embedded.stream(PSM_ROOTS).is_some().then_some(embedded)
     }
@@ -271,7 +300,29 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         ctx: &DecodeContext<'a>,
         entry: &CompoundStreamEntry,
     ) -> Result<View<'a>, CodecError> {
+        self.record_opened(entry.id());
         self.snapshot.open(ctx, entry)
+    }
+
+    pub(crate) fn undecoded_streams_loss(&self) -> Option<LossNote> {
+        let opened = self.opened.borrow();
+        let names: Vec<&str> = self
+            .snapshot
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                CompoundEntry::Stream(stream)
+                    if !opened.contains(&stream.id()) && !is_signature_marker(stream.path()) =>
+                {
+                    Some(stream.path())
+                }
+                _ => None,
+            })
+            .collect();
+        (!names.is_empty()).then(|| {
+            SolidEdgeLossCode::ContainerStreamsUndecoded
+                .note(format!("streams without a decoder: {}", names.join(", ")))
+        })
     }
 }
 

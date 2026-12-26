@@ -39,11 +39,18 @@ pub(crate) enum OlderRole {
 const NAME_LIMIT: usize = 255;
 
 pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
-    let mut states = BTreeMap::new();
+    let mut states: BTreeMap<u32, Option<Entry>> = BTreeMap::new();
     let mut from = 0;
     while let Some((start, form)) = next_entry(bytes, from) {
         if let Some((identifier, entry)) = body_entry(bytes, start, form) {
-            states.entry(identifier).or_insert(entry);
+            states
+                .entry(identifier)
+                .and_modify(|slot| {
+                    if slot.as_ref() != Some(&entry) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(entry));
         }
         let Some(next) = start.checked_add(1) else {
             break;
@@ -51,6 +58,9 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
         from = next;
     }
     states
+        .into_iter()
+        .filter_map(|(id, entry)| Some((id, entry?)))
+        .collect()
 }
 
 /// Marks the names of `entries` that the owner record of their body states too.
@@ -169,4 +179,20 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
         .map(|unit| View::u16_le_at(text, unit * 2))
         .collect::<Option<Vec<u16>>>()?;
     String::from_utf16(&units).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{entries, DISPLAYED, FULL_ENTRY, KIND_DESIGN};
+    use crate::test_support::body_entry;
+
+    #[test]
+    fn conflicting_duplicate_body_entries_are_poisoned() {
+        let mut bytes = body_entry(FULL_ENTRY | DISPLAYED, KIND_DESIGN, 42, "BodyA");
+        bytes.extend_from_slice(&body_entry(FULL_ENTRY, KIND_DESIGN, 42, "BodyB"));
+        assert!(
+            !entries(&bytes).contains_key(&42),
+            "conflicting duplicate PartsLiteData body id must not silently keep the first entry"
+        );
+    }
 }

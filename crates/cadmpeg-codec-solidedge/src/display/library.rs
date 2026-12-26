@@ -18,6 +18,8 @@ const KIND_FACE_10: u32 = 10;
 const COMMON_SIG: [u8; 12] = [
     0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x01, 0x00, 0xf0, 0xf0,
 ];
+const COMMON_OFFSET: usize = 8;
+const COMMON_SHORT_OFFSET: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StyleRecord {
@@ -87,13 +89,23 @@ pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
 }
 
 pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, StyleRecord> {
-    let mut out = BTreeMap::new();
+    let mut found: BTreeMap<u32, Option<StyleRecord>> = BTreeMap::new();
     for record in records {
         if record.is_face_style() {
-            out.entry(record.key).or_insert(record);
+            found
+                .entry(record.key)
+                .and_modify(|slot| {
+                    if slot.as_ref() != Some(&record) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(record));
         }
     }
-    out
+    found
+        .into_iter()
+        .filter_map(|(key, style)| Some((key, style?)))
+        .collect()
 }
 
 fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {
@@ -158,22 +170,26 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
             }
             p = skip_texture_slot(bytes, p, version, false)?;
         }
-        while !is_common_start(bytes, p) && !is_common_short(bytes, p) {
+        while !has_common_sig(bytes, p, COMMON_OFFSET)
+            && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
+        {
             if p.checked_add(16).is_none_or(|limit| limit > bytes.len()) {
                 return Err(format!("missing style common header at {p}"));
             }
             p = skip_counted_block(bytes, p)?;
         }
-    } else if !is_common_start(bytes, p) && !is_common_short(bytes, p) {
+    } else if !has_common_sig(bytes, p, COMMON_OFFSET)
+        && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
+    {
         p = skip_texture_slot(bytes, p, version, true)?;
     }
 
-    if !is_common_start(bytes, p) && is_common_short(bytes, p) {
+    if !has_common_sig(bytes, p, COMMON_OFFSET) && has_common_sig(bytes, p, COMMON_SHORT_OFFSET) {
         p = p
             .checked_sub(4)
             .ok_or_else(|| format!("short style common header at {p}"))?;
     }
-    if !is_common_start(bytes, p) {
+    if !has_common_sig(bytes, p, COMMON_OFFSET) {
         return Err(format!("missing style common header at {p}"));
     }
 
@@ -261,17 +277,11 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     ))
 }
 
-fn is_common_start(bytes: &[u8], at: usize) -> bool {
-    let (Some(start), Some(end)) = (at.checked_add(8), at.checked_add(20)) else {
+fn has_common_sig(bytes: &[u8], at: usize, offset: usize) -> bool {
+    let Some(start) = at.checked_add(offset) else {
         return false;
     };
-    bytes
-        .get(start..end)
-        .is_some_and(|slice| slice == COMMON_SIG)
-}
-
-fn is_common_short(bytes: &[u8], at: usize) -> bool {
-    let (Some(start), Some(end)) = (at.checked_add(4), at.checked_add(16)) else {
+    let Some(end) = start.checked_add(COMMON_SIG.len()) else {
         return false;
     };
     bytes

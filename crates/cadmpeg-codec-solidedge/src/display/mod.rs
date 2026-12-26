@@ -326,7 +326,7 @@ fn read_libraries(
         .collect();
     library_paths.sort_by_key(|(index, _, _)| *index);
 
-    let mut style_map: BTreeMap<u32, (String, library::StyleRecord)> = BTreeMap::new();
+    let mut style_map: BTreeMap<u32, Option<(String, library::StyleRecord)>> = BTreeMap::new();
     for (_, rel, entry) in library_paths {
         let Some(packed_stream) = open_and_unpack(ctx, member, entry, &rel, losses)? else {
             continue;
@@ -342,10 +342,20 @@ fn read_libraries(
             }
         };
         for (key, style) in library::index_face_styles(records) {
-            style_map.entry(key).or_insert_with(|| (rel.clone(), style));
+            style_map
+                .entry(key)
+                .and_modify(|slot| {
+                    if slot.as_ref().map(|(_, existing)| existing) != Some(&style) {
+                        *slot = None;
+                    }
+                })
+                .or_insert_with(|| Some((rel.clone(), style)));
         }
     }
-    Ok(style_map)
+    Ok(style_map
+        .into_iter()
+        .filter_map(|(key, entry)| Some((key, entry?)))
+        .collect())
 }
 
 fn read_default_styles(
@@ -839,6 +849,20 @@ fn build_appearance(id: AppearanceId, style: &library::StyleRecord) -> Option<Ap
             }
         }
     }
+    for (channel, rgba) in [
+        ("ambient", style.colors[0]),
+        ("specular", style.colors[2]),
+        ("secondary", style.colors[3]),
+        ("emission", style.colors[4]),
+    ] {
+        for (component, value) in ["r", "g", "b", "a"].into_iter().zip(rgba) {
+            if let Some(real) = FiniteReal::new(f64::from(value)) {
+                if let Some(key) = NonBlankString::new(format!("{channel}.{component}")) {
+                    properties.insert(key, real);
+                }
+            }
+        }
+    }
     let name = (!style.name.is_empty()).then(|| style.name.clone());
     if base_color.is_none() && name.is_none() && properties.is_empty() {
         return None;
@@ -1115,5 +1139,53 @@ mod tests {
             .losses
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::DisplayFaceStyleAssumed.note("").code));
+    }
+
+    #[test]
+    fn non_diffuse_style_colors_are_transferred_to_appearance_properties() {
+        let lib_plain =
+            library::synthetic_face_style(0x8000_0007, "Paint", [0.8, 0.2, 0.1, 1.0], 0.0);
+        let streams = vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            (
+                "Display/Styles/Library0",
+                packed::encode_packed_stored(&lib_plain),
+            ),
+            (
+                "Display/Styles/DefaultStyles",
+                default_styles_bytes(0x8000_0007, 0x8000_0007),
+            ),
+        ];
+        let decoded = test_support::decode(test_support::document(&streams));
+        let props = &decoded.ir().model.appearances[0].properties;
+        for (key, expected) in [
+            ("ambient.r", 0.1_f64),
+            ("specular.r", 0.9_f64),
+            ("secondary.r", 0.4_f64),
+            ("emission.r", 0.0_f64),
+        ] {
+            let value = props.iter().find(|(k, _)| k.as_str() == key).map_or_else(
+                || panic!("missing appearance property {key}"),
+                |(_, v)| v.get(),
+            );
+            assert!((value - expected).abs() < 1e-5, "{key}: {value}");
+        }
+    }
+
+    #[test]
+    fn conflicting_duplicate_face_style_keys_are_poisoned() {
+        let mut raw = library::synthetic_face_style(0x8000_0007, "Red", [0.9, 0.1, 0.1, 1.0], 0.0);
+        raw.extend_from_slice(&library::synthetic_face_style(
+            0x8000_0007,
+            "Blue",
+            [0.1, 0.1, 0.9, 1.0],
+            0.0,
+        ));
+        let records = library::parse_library(&raw).unwrap();
+        let indexed = library::index_face_styles(records);
+        assert!(
+            !indexed.contains_key(&0x8000_0007),
+            "conflicting duplicate style key should not silently keep the first entry"
+        );
     }
 }

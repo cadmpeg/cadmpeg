@@ -46,7 +46,7 @@ pub(crate) fn is_drawing<'a>(
 
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -196,7 +196,7 @@ fn view_sources(
 
 fn model_references<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     ir: &mut CadIr,
@@ -226,7 +226,7 @@ fn model_references<'a>(
             models.insert(view, definition.clone());
             continue;
         }
-        let document = site_document(ctx, &DocStreams::root(snapshot), site.id, losses)?;
+        let document = site_document(ctx, snapshot, site.id, losses)?;
         let model = (document.id.clone(), document.unstated.is_none());
         ir.model.product_definitions.push(document);
         definitions.insert(site.id, model.clone());
@@ -265,13 +265,19 @@ fn transfer(
     )));
     let mut set = DrawingSet::default();
     let mut seen = std::collections::BTreeSet::new();
-    let mut found = false;
+    let mut group_count = 0_usize;
+    let mut sheet_offset = 0_usize;
     let mut owners = std::collections::BTreeMap::<u32, Vec<DrawingId>>::new();
     for object in cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSheetGroup"))
     {
-        found = true;
+        group_count += 1;
+        if group_count > 1 {
+            losses.push(Loss::DrawingSheetReferenceUnresolved.note(
+                "multiple working sheet groups present; sheet numbers continue across groups",
+            ));
+        }
         let Some(count) =
             View::u32_le_at(object.bytes, group::COUNT).and_then(|n| usize::try_from(n).ok())
         else {
@@ -287,7 +293,8 @@ fn transfer(
             losses
                 .push(Loss::DrawingSheetReferenceUnresolved.note("sheet group list is truncated"));
         }
-        for index in 0..count.min(room) {
+        let entries = count.min(room);
+        for index in 0..entries {
             let Some(target) = View::u32_le_at(object.bytes, group::LEN + index * 4)
                 .and_then(|n| cluster.object(n))
                 .filter(|o| types.class_name(o.form, o.flags) == Some("JSheet Object"))
@@ -299,6 +306,10 @@ fn transfer(
                 continue;
             };
             if !seen.insert(target.id) {
+                losses.push(Loss::DrawingSheetReferenceUnresolved.note(format!(
+                    "sheet object {:#x} is listed more than once; duplicate entry is skipped",
+                    target.id
+                )));
                 continue;
             }
             for reference in sheet_references(target.bytes) {
@@ -316,12 +327,15 @@ fn transfer(
             drawing.name = name;
             set.sheets.push(SetSheet {
                 sheet: drawing.id.clone(),
-                number: cadmpeg_core::text::NonBlankString::new((index + 1).to_string()),
+                number: cadmpeg_core::text::NonBlankString::new(
+                    (sheet_offset + index + 1).to_string(),
+                ),
             });
             ir.model.drawings.push(drawing);
         }
+        sheet_offset += entries;
     }
-    if !found {
+    if group_count == 0 {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
     if projection.is_some() && !set.sheets.is_empty() {
@@ -1392,8 +1406,8 @@ fn curve_table(body: &[u8], losses: &mut Vec<LossNote>) -> CurveTable {
 }
 
 use crate::layout::{
-    drawing_arc as ca, drawing_conic_header as cp, drawing_segment_header as cs,
-    drawing_spline_header as sp, drawing_spline_tail as st,
+    drawing_arc as ca, drawing_conic_header as cp, drawing_spline_header as sp,
+    drawing_spline_tail as st,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::units::UnitVector2;
@@ -1443,30 +1457,7 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                 size = ca::LEN;
                 geometries.push((conic(raw, Some(arc_parameters(raw)?))?, None));
             } else if *raw.get(cp::FORM)? == 6 {
-                let count = bounded_len(
-                    u64::from(View::u32_le_at(raw, cs::COUNT)?),
-                    1,
-                    raw.get(cs::LEN..)?.len(),
-                )?;
-                if count < 2 {
-                    return None;
-                }
-                let angles = cs::LEN.checked_add(count)?;
-                let edge = angles.checked_add((count - 1).checked_mul(8)?)?;
-                size = edge.checked_add(4)?;
-                let mut start = 0.0;
-                for i in 0..count {
-                    let end = if i + 1 == count {
-                        std::f64::consts::TAU
-                    } else {
-                        read(angles + i * 8)?
-                    };
-                    geometries.push((
-                        conic(raw, Some([start, end]))?,
-                        interval_display(*raw.get(cs::LEN + i)?).0,
-                    ));
-                    start = end;
-                }
+                return None;
             } else {
                 size = cc::LEN;
                 geometries.push((conic(raw, None)?, None));

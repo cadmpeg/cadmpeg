@@ -22,41 +22,11 @@ pub(crate) mod property_set_header {
 ///
 /// Spec §2.3. Record length 48 B.
 pub(crate) mod material_set_header {
-    /// Offset of `byte_order` (`u16`, little-endian). Spec §2.3.
-    pub(crate) const BYTE_ORDER: usize = 0;
-    /// Stated value of `byte_order` (`u16`). Spec §2.3.
-    pub(crate) const BYTE_ORDER_VALUE: u16 = 0xfffe;
-    /// Offset of `format_identifier` (`bytes[16]`). Spec §2.3.
-    pub(crate) const FORMAT_IDENTIFIER: usize = 28;
     /// Stated value of `format_identifier` (`bytes[16]`). Spec §2.3.
     pub(crate) const FORMAT_IDENTIFIER_VALUE: [u8; 16] = [
         0xca, 0x4f, 0x02, 0xcc, 0xb5, 0x6e, 0xce, 0x11, 0x8a, 0xa2, 0x08, 0x00, 0x36, 0x01, 0xe9,
         0x88,
     ];
-    /// Offset of `section_offset` (`u32`, little-endian). Spec §2.3.
-    pub(crate) const SECTION_OFFSET: usize = 44;
-}
-
-/// Byte offsets for the `material_section_header` record.
-///
-/// Spec §2.3. Record length 8 B.
-pub(crate) mod material_section_header {
-    /// Record length in bytes. Spec §2.3.
-    pub(crate) const LEN: usize = 8;
-    /// Offset of `count` (`u32`, little-endian). Spec §2.3.
-    pub(crate) const COUNT: usize = 4;
-}
-
-/// Byte offsets for the `material_property_entry` record.
-///
-/// Spec §2.3. Record length 8 B.
-pub(crate) mod material_property_entry {
-    /// Record length in bytes. Spec §2.3.
-    pub(crate) const LEN: usize = 8;
-    /// Offset of `id` (`u32`, little-endian). Spec §2.3.
-    pub(crate) const ID: usize = 0;
-    /// Offset of `value_offset` (`u32`, little-endian). Spec §2.3.
-    pub(crate) const VALUE_OFFSET: usize = 4;
 }
 
 /// Byte offsets for the `space_map_header` record.
@@ -1773,16 +1743,6 @@ pub(crate) mod drawing_arc {
     pub(crate) const START: usize = 42;
     /// Offset of `end` (`f64`, little-endian). Spec §14.6.
     pub(crate) const END: usize = 50;
-}
-
-/// Byte offsets for the `drawing_segment_header` record.
-///
-/// Spec §14.6. Record length 47 B.
-pub(crate) mod drawing_segment_header {
-    /// Record length in bytes. Spec §14.6.
-    pub(crate) const LEN: usize = 47;
-    /// Offset of `count` (`u32`, little-endian). Spec §14.6.
-    pub(crate) const COUNT: usize = 43;
 }
 
 /// Byte offsets for the `drawing_spline_header` record.
