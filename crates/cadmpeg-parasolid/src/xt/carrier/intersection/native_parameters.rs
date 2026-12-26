@@ -224,8 +224,13 @@ fn fork_chart_parameters(
     if budget.remaining() < work_limit {
         return None;
     }
-    let (tangents, orders) = search(index, supports, chart, budget, |_| true).ok()?;
-    if orders || budget.exhausted() {
+    let local_budget = GeometryWorkBudget::from_context(budget.ctx, work_limit);
+    let (tangents, orders) = search(index, supports, chart, &local_budget, |_| true).ok()?;
+    if orders || local_budget.exhausted() {
+        return None;
+    }
+    let work_used = local_budget.consumed();
+    if !budget.charge_by(work_used) {
         return None;
     }
     let parameters = tangents
@@ -233,7 +238,7 @@ fn fork_chart_parameters(
         .map(Arc::from);
     Some(ForkPointChartSolve {
         parameters,
-        work_used: budget.consumed(),
+        work_used,
         required_remaining: work_limit,
         cache_key,
         from_cache: false,
