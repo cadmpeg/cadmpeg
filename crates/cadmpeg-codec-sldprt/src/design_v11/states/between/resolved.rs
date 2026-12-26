@@ -481,7 +481,12 @@ pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
         }
         _ => {}
     }
-    picks.retain(|pick| matches!(pick.target, PickTarget::Entity(_) | PickTarget::Native { .. }));
+    picks.retain(|pick| {
+        matches!(
+            pick.target,
+            PickTarget::Entity(_) | PickTarget::Native { .. }
+        )
+    });
     picks
 }
 

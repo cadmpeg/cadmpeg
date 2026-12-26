@@ -814,7 +814,9 @@ fn larger_cube() -> HeldState {
             let EntityRef::Face(face) = entity else {
                 panic!("the cube names only faces")
             };
-            let renamed = face.as_str().replace("synthetic:cube:", "synthetic:larger:");
+            let renamed = face
+                .as_str()
+                .replace("synthetic:cube:", "synthetic:larger:");
             let face = FaceId::mint(renamed).unwrap();
             (EntityRef::Face(face), name)
         })
@@ -1062,7 +1064,9 @@ fn one_configuration_keeps_the_resolved_operation_byte_for_byte() {
     };
     between.settle(None, &[]);
     assert_eq!(
-        json::to_value(&between.resolved[0].operation).unwrap().to_string(),
+        json::to_value(&between.resolved[0].operation)
+            .unwrap()
+            .to_string(),
         before
     );
     assert_eq!(between.resolved[0].derived, fields);
