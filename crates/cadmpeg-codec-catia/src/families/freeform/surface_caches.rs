@@ -400,17 +400,7 @@ fn caches(
                 else {
                     continue;
                 };
-                let evaluated = Support::new(
-                    &index,
-                    surface,
-                    |surface| {
-                        constructions
-                            .get(surface.geometry.procedural_construction()?)
-                            .copied()
-                    },
-                    |id| surfaces.get(id).copied(),
-                    curve,
-                );
+                let evaluated = Support::new(&index, surface);
                 let Some(window) = evaluated
                     .map(|evaluated| foot_window(ctx, &evaluated, support, points))
                     .transpose()?

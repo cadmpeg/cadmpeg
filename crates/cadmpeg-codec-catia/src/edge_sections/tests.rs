@@ -319,14 +319,7 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
         source_object: None,
     });
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |_| None,
-        |_| None,
-        |_| None,
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         for (u, v) in [(0.0, 41.3), (0.4, 133.7), (1.0, 200.2), (0.7, 311.9)] {
             let uv = Point2::new(u, v);
@@ -424,14 +417,7 @@ fn a_foot_on_a_narrow_knot_span_has_the_normal_of_the_surface() {
             source_object: None,
         });
         let index = ModelIndex::new_model_only(&ir);
-        let support = Support::new(
-            &index,
-            &ir.geometry.surfaces[0],
-            |_| None,
-            |_| None,
-            |_| None,
-        )
-        .expect("support");
+        let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
         crate::test_support::with_service_context(|ctx| {
             for point in [0.0, 3.1, 7.7, 10.0].map(grazed) {
                 let foot = support.foot(ctx, point, None).expect("work").expect("foot");
@@ -480,14 +466,7 @@ fn a_foot_on_a_rolling_ball_has_the_partials_of_its_arc() {
     });
     ir.geometry.procedural_surfaces.push(construction);
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |_| ir.geometry.procedural_surfaces.first(),
-        |_| None,
-        |_| None,
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     let (sin, cos) = (0.3 * FRAC_PI_2).sin_cos();
     let radial = Vector3::new(cos, sin, 0.0);
     let point = Point3::new(0.0, 0.0, 4.0).translated(radial, 3.0);
@@ -556,22 +535,8 @@ fn an_offset_over_an_extrusion_has_points() {
             source_object: None,
         });
     }
-    let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &geometry.surfaces[1],
-        |surface| {
-            let id = surface.geometry.procedural_construction()?;
-            geometry
-                .procedural_surfaces
-                .iter()
-                .find(|item| item.id == *id)
-        },
-        |id| geometry.surfaces.iter().find(|item| item.id == *id),
-        |_| geometry.curves[0].geometry.solved(),
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[1]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         let point = support
             .point(ctx, Point2::new(4.0, 3.0))
@@ -1241,20 +1206,7 @@ fn a_cycle_of_offset_supports_has_no_foot() {
         ));
     }
     let index = ModelIndex::new_model_only(&ir);
-    let ordinal = |id: &SurfaceId| {
-        ir.geometry
-            .surfaces
-            .iter()
-            .position(|surface| surface.id == *id)
-    };
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |surface| ir.geometry.procedural_surfaces.get(ordinal(&surface.id)?),
-        |id| ir.geometry.surfaces.get(ordinal(id)?),
-        |_| None,
-    );
-    assert!(support.is_none());
+    assert!(Support::new(&index, &ir.geometry.surfaces[0]).is_none());
 }
 
 #[test]
@@ -1466,14 +1418,7 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
         source_object: None,
     });
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |_| None,
-        |_| None,
-        |_| None,
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         let seed = support
             .foot_at(ctx, Point2::new(0.0, 1.0))
@@ -1540,14 +1485,8 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
         source_object: None,
     });
     let periodic_index = ModelIndex::new_model_only(&periodic_ir);
-    let periodic_support = Support::new(
-        &periodic_index,
-        &periodic_ir.geometry.surfaces[0],
-        |_| None,
-        |_| None,
-        |_| None,
-    )
-    .expect("periodic support");
+    let periodic_support =
+        Support::new(&periodic_index, &periodic_ir.geometry.surfaces[0]).expect("periodic support");
     crate::test_support::with_service_context(|ctx| {
         let seed = periodic_support
             .foot_at(ctx, Point2::new(0.02, 0.5))

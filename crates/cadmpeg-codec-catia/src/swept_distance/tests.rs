@@ -90,6 +90,26 @@ fn an_extrusion_holds_the_points_of_its_translated_profile() {
 }
 
 #[test]
+fn an_extrusion_with_non_unit_direction_holds_its_translated_profile() {
+    let circle = CircleCurve::try_new(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .expect("circle");
+    let sweep = LinearSweepSurfaceConstruction::try_new(directrix(), Vector3::new(0.0, 0.0, 2.0))
+        .expect("sweep");
+    let (sine, cosine) = 1.234_f64.sin_cos();
+    let at = |radius: f64| Point3::new(1.0 + radius * cosine, 2.0 + radius * sine, -40.0);
+    holds(
+        ProceduralSurfaceDefinition::LinearSweep(sweep),
+        SolvedCurveGeometry::Circle(circle),
+        &[(at(2.0), true), (at(2.001), false), (at(1.999), false)],
+    );
+}
+
+#[test]
 fn a_revolution_holds_the_points_of_its_turned_profile() {
     let profile = NurbsCurve::from_lanes(
         2,
