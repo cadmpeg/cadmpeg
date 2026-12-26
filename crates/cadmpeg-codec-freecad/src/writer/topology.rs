@@ -2,7 +2,6 @@
 //! Neutral topology to text B-rep construction.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -14,7 +13,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{NonZeroReal, PositiveLength};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, Face, Loop, LoopBoundary, Sense, Shell, ShellMember,
 };
@@ -616,7 +615,7 @@ fn nurbs_text(surface: &NurbsSurface) -> Result<String, CodecError> {
         let row = (0..surface.v_count()).map(|v| {
             let p = surface.pole(u, v)?.get();
             let mut pole = vec![p.x, p.y, p.z];
-            pole.extend(surface.weight(u, v).map(PositiveReal::get));
+            pole.extend(surface.weight(u, v).map(NonZeroReal::get));
             Some(pole)
         });
         let row: Option<Vec<_>> = row.collect();

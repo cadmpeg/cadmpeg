@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
     Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point, Sense,
     ShellMember, Vertex,
@@ -322,11 +322,9 @@ fn joined_tube(reach: f64) -> CadIr {
     let carrier = ir.geometry.surfaces.iter_mut().find(|s| s.id == id);
     carrier.expect("the side").geometry =
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.expect("joined rows")));
-    let bottom = ir.geometry.pcurves.iter_mut();
-    let bottom = bottom
-        .into_iter()
-        .find(|p| p.id.as_str().ends_with("side-bottom"));
-    let poles = [0.0, 4.0, 4.0, 8.0].map(|u| [u, 0.0].into()).to_vec();
+    let mut pcurves = ir.geometry.pcurves.iter_mut();
+    let bottom = pcurves.find(|p| p.id.as_str().ends_with("side-bottom"));
+    let poles = [0.0, 4.0, 4.0, 8.0].map(|u| Point2::new(u, 0.0)).to_vec();
     let joined = PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 4.0, 4.0, 8.0, 8.0], poles, None, false);
     bottom.expect("the lower curve").geometry = PcurveGeometry::Nurbs {
         nurbs: joined.expect("joined lines"),
@@ -448,7 +446,10 @@ fn a_join_of_two_arcs_is_written_with_one_pole() {
         let SolvedCurveGeometry::Nurbs(spline) = curve.geometry.solved()? else {
             return None;
         };
-        Some((spline.poles().count(), spline.knots().as_slice().to_vec()))
+        Some((
+            spline.control_points().len(),
+            spline.knots().as_slice().to_vec(),
+        ))
     });
     let knots = vec![0.0, 0.0, 0.0, 2.0, 2.0, 4.0, 4.0, 6.0, 6.0, 8.0, 8.0, 8.0];
     assert_eq!(splines.collect::<Vec<_>>(), vec![(9, knots); 2]);
@@ -550,7 +551,9 @@ index = 0
 while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
     document = App.openDocument(os.path.join(directory, f"{index}.FCStd"))
     shape = document.getObject("Body0").Shape
-    print("\nSOLID", shape.isValid(), shape.ShapeType, shape.Volume, flush=True)
+    points, triangles = shape.tessellate(0.01)
+    meshed = sum(points[a].dot(points[b].cross(points[c])) for a, b, c in triangles) / 6
+    print("\nSOLID", shape.isValid(), shape.ShapeType, shape.Volume, meshed, flush=True)
     App.closeDocument(document.Name)
     index += 1
 "#,
@@ -563,13 +566,13 @@ while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
     let mut wrong = Vec::new();
     for ((name, _, volume), line) in solids.iter().zip(found) {
         let words = line.split(' ').collect::<Vec<_>>();
-        let computed: f64 = words[2].parse().expect("a number");
         // FreeCAD integrates over a spline without a split at its knots.
-        let tolerance = if name.starts_with("tube") {
-            2.0e-3
+        let (word, tolerance) = if name.starts_with("tube") {
+            (words[3], 2.0e-4)
         } else {
-            1.0e-6
+            (words[2], 1.0e-6)
         };
+        let computed: f64 = word.parse().expect("a number");
         if words[..2] != ["True", "Solid"] || (computed - volume).abs() > tolerance * volume {
             wrong.push(format!("{name}: {line}, expected {volume}"));
         }
