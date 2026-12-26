@@ -5635,6 +5635,23 @@ fn analytic_segment_for_entity(
     }
 }
 
+/// The parameters over which a curve is whole, a full circle and a full
+/// ellipse from zero to a full turn.
+pub(super) fn whole_curve_range(
+    geometry: &crate::design::sketches::SketchGeometry,
+) -> Option<[f64; 2]> {
+    match geometry {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. },
+        ) => Some([0.0, std::f64::consts::TAU]),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        }) => Some([start.get(), end.get()]),
+        _ => sketch_geometry_parameter_range(geometry),
+    }
+}
+
 pub(super) fn sketch_geometry_parameter_range(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Option<[f64; 2]> {

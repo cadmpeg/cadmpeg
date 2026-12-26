@@ -36,6 +36,17 @@ fn region_holes(bytes: &[u8], name: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Whether the decode of a corpus file reports `code`.
+fn charged(bytes: &[u8], code: F3dLossCode) -> bool {
+    F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file")
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind())
+}
+
 #[test]
 fn each_selected_profile_of_a_fusion_extrude_is_one_region() {
     let cases: [(&[u8], &str, &[usize]); 4] = [
@@ -129,6 +140,49 @@ fn the_stored_rings_of_a_fusion_extrude_state_its_profiles_without_an_assumption
             );
         }
     }
+}
+
+#[test]
+fn a_whole_ellipse_is_the_region_of_its_extrude() {
+    let bytes = include_bytes!("../../../../corpus/f3d/region_ellipse.f3d");
+    let ir = decoded(bytes);
+    let extrude = operation(feature(&ir, "Extrude1"), "extrude");
+    let [pick] = picks(&extrude["profile"]) else {
+        panic!("one profile pick: {extrude}");
+    };
+    assert_eq!(pick["target"]["kind"], "sketch_region", "{pick}");
+    let region = &pick["target"]["value"]["region"];
+    assert_eq!(rows(&region["outer"]).len(), 1, "{pick}");
+    assert_eq!(rows(&region["holes"]).len(), 0, "{pick}");
+    assert!(!charged(bytes, F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+/// Each operand of the Extrude selects one square, each on a Sketch of its own.
+#[test]
+fn an_extrude_takes_the_regions_of_two_sketches() {
+    let bytes = include_bytes!("../../../../corpus/f3d/region_two_sketches.f3d");
+    let ir = decoded(bytes);
+    let extrude = operation(feature(&ir, "Extrude1"), "extrude");
+    let [first, second] = picks(&extrude["profile"]) else {
+        panic!("two profile picks: {extrude}");
+    };
+    for pick in [first, second] {
+        assert_eq!(pick["target"]["kind"], "sketch_region", "{pick}");
+        let outer = rows(&pick["target"]["value"]["region"]["outer"]);
+        assert_eq!(outer.len(), 4, "{pick}");
+    }
+    for (pick, sketch) in [(first, "T"), (second, "U")] {
+        let named = operation(feature(&ir, sketch), "sketch");
+        assert_eq!(&pick["target"]["value"]["sketch"], named, "{pick}");
+    }
+    assert!(charged(
+        bytes,
+        F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed
+    ));
+    assert!(!charged(
+        bytes,
+        F3dLossCode::FeatureExtrudeProfileGroupNative
+    ));
 }
 
 fn point(value: &serde_json::Value) -> [f64; 2] {

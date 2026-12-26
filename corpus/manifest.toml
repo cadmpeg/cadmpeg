@@ -1251,6 +1251,18 @@ sha256 = "07690dbbec0bb8bd77b31937795eaa5cacc89b7f1feab7ca6a8980a1ad573576"
 notes = "CC0 Fusion API save. Extrude of two separate selected regions in one profile-region selection."
 
 [[file]]
+filename = "f3d/region_ellipse.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "0fbf3aa310e5f0b8d1d1f968e2aafa6d8faa28ecc6c5a256574737dbacf3e0f0"
+notes = "CC0 Fusion API save. Extrude of a whole ellipse with radii of 10 mm and 5 mm by 5 mm."
+
+[[file]]
 filename = "f3d/region_loop_added_later.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1297,6 +1309,18 @@ acquisition_date = "2026-12-24"
 license = "CC0-1.0"
 sha256 = "615ba9b63b7f20edef17389b5e426acbfe18274aa711534efc597f192629c71b"
 notes = "CC0 Fusion API save. Extrude by 5 mm of a rectangle around two inner rectangles that a line joins. The region has one hole ring for each inner rectangle, and no entry names the line."
+
+[[file]]
+filename = "f3d/region_two_sketches.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "9233dc1181dd48c334da4820fcb7a4808e440aef30f786d64c19ca9dc918208e"
+notes = "CC0 Fusion API save. New Body Extrude by 5 mm of one 10 mm square of each of two Sketches on the XY plane."
 
 [[file]]
 filename = "f3d/strip_cut.f3d"

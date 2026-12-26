@@ -10,16 +10,19 @@ use std::collections::{HashMap, HashSet};
 use crate::design::profiles::{
     PlanarProfileRef, ProfileRef, SketchProfileLoops, SketchProfileRegion,
 };
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
-use crate::design::profile_select::resolved_sketch_profile_regions;
+use crate::design::profile_select::ellipse_rings::stated_regions;
 use crate::design::revolutions::Revolution;
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::history::extrude_target::Targets;
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveTravel;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -33,6 +36,7 @@ use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
@@ -361,7 +365,7 @@ impl OperandSources<'_> {
             operand.entity_id.suffix(),
         )?);
         let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
-        let loops = resolved_sketch_profile_regions(
+        let loops = stated_regions(
             stream,
             operand,
             sketch,
@@ -399,10 +403,12 @@ fn spatial_profile_curves(
     (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
 }
 
+/// Returns the losses of each Extrude whose operands name several sketches.
 pub(crate) fn bind_operand_regions(
     scopes: &mut [DesignParameterScope],
     sources: &OperandSources<'_>,
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     let mut grouped = HashMap::<_, Vec<_>>::new();
     for group in sources.groups {
         if let Some(operand) = &group.sketch_profile {
@@ -423,8 +429,13 @@ pub(crate) fn bind_operand_regions(
     for scope in scopes {
         let stream = native_stream(&scope.id);
         let grouped = grouped.get(&(stream, scope.record_index));
+        let separate = scope
+            .extrude_native_profiles()
+            .filter(|profiles| separate_sketch_profiles(profiles))
+            .unwrap_or_default();
         let operands = scope
             .sketch_profiles()
+            .chain(separate)
             .chain(grouped.into_iter().flatten().copied());
         let mut bound = Vec::<DesignProfileRegions>::new();
         for operand in operands {
@@ -439,6 +450,15 @@ pub(crate) fn bind_operand_regions(
                     .bound_regions(stream, operand)
                     .or_else(|| sources.regions(stream, operand))
             }));
+        }
+        if !separate.is_empty() {
+            let others = other_profile_members(scope, separate, sources.groups);
+            losses.extend(separate_profile_losses(
+                &crate::record_ids::neutral_feature_id(scope),
+                separate,
+                &bound,
+                others,
+            ));
         }
         scope.profile_regions = bound;
         let mut group_profiles = Vec::<DesignGroupProfile>::new();
@@ -470,6 +490,71 @@ pub(crate) fn bind_operand_regions(
         }
         scope.group_profiles = group_profiles;
     }
+    losses
+}
+
+/// The number of members of the profile groups of `scope` that are neither one
+/// of `operands` nor a group.
+fn other_profile_members(
+    scope: &DesignParameterScope,
+    operands: &[DesignSketchProfileOperand],
+    groups: &[DesignConstructionOperandGroup],
+) -> usize {
+    let stream = native_stream(&scope.id);
+    let held = groups
+        .iter()
+        .filter(|group| {
+            group.scope_record_index == scope.record_index && native_stream(&group.id) == stream
+        })
+        .collect::<Vec<_>>();
+    held.iter()
+        .filter(|group| group.role() == DesignOperandRole::PROFILE)
+        .flat_map(|group| group.members())
+        .filter(|member| {
+            !operands
+                .iter()
+                .any(|operand| operand.record_index == member.value)
+                && !held.iter().any(|group| group.record_index == member.value)
+        })
+        .count()
+}
+
+/// The losses of the Extrude `feature`, whose `operands` name several
+/// sketches. `bound` holds the regions that are read, and `others` counts the
+/// further members of the profile.
+fn separate_profile_losses(
+    feature: &FeatureId,
+    operands: &[DesignSketchProfileOperand],
+    bound: &[DesignProfileRegions],
+    others: usize,
+) -> Vec<LossNote> {
+    let listed = operands.len();
+    let read = operands
+        .iter()
+        .filter(|operand| {
+            bound
+                .iter()
+                .any(|held| held.record_index == operand.record_index)
+        })
+        .count();
+    let mut losses = Vec::new();
+    if read > 1 {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
+            "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
+        )));
+    }
+    if read < listed {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
+            "Feature {feature} keeps {} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165).",
+            listed - read
+        )));
+    }
+    if others > 0 {
+        losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
+            "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
+        )));
+    }
+    losses
 }
 
 fn member_slots(

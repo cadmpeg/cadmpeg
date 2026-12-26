@@ -5,8 +5,9 @@ use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length};
-use std::f64::consts::PI;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use std::f64::consts::{PI, TAU};
 
 fn id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
@@ -118,4 +119,33 @@ fn a_clockwise_arc_bounds_the_side_that_it_runs_along() {
     assert_eq!(uses.len(), 2);
     assert!(uses.contains(&(id("arc"), Some(false))));
     assert!(uses.contains(&(id("chord"), Some(true))));
+}
+
+#[test]
+fn whole_curves_around_an_ellipse_need_no_arrangement() {
+    let ellipse = SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [2.0, 1.0].map(|radius| PositiveLength::new(radius).unwrap()),
+        range: None,
+    });
+    let unread = SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+        through: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        direction: UnitVector2::new([1.0, 0.0]).unwrap(),
+    });
+    let entities = [
+        SketchEntity::new(id("ellipse"), sketch(), ellipse),
+        SketchEntity::new(id("unread"), sketch(), unread),
+    ];
+    let region = |range| {
+        TrimmedRegions::within(1.0e-6).region(
+            &entities,
+            &sketch(),
+            &[usage("ellipse", range)],
+            NO_HOLES,
+        )
+    };
+    let whole = region([0.0, TAU]).expect("the ellipse");
+    assert_eq!(whole.outer, vec![BoundaryUse::whole(id("ellipse"))]);
+    assert_eq!(region([0.0, PI]), None);
 }

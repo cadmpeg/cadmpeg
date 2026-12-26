@@ -346,6 +346,7 @@ fn spline_inside_circle_and_touching_spline() {
 }
 
 mod circular_boundaries;
+mod separate_operands;
 
 #[test]
 fn review_sole_square_accepts_document_join_gap() {

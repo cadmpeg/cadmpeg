@@ -2116,7 +2116,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
-    crate::history::swept_selections::bind_operand_regions(
+    losses.extend(crate::history::swept_selections::bind_operand_regions(
         &mut design.design_parameter_scopes,
         &crate::history::swept_selections::OperandSources {
             groups: &design.design_construction_operand_groups,
@@ -2131,7 +2131,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
-    );
+    ));
     crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {

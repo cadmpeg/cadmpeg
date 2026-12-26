@@ -560,6 +560,7 @@ pub(crate) enum F3dLossCode {
     DimensionUnprojected,
     FeatureExtrudeProfileGroupNative,
     FeatureExtrudeSketchTextSkipped,
+    /// Several region operands of one Extrude are composed as the union of their regions.
     FeatureExtrudeProfileGroupUnionAssumed,
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
