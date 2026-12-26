@@ -2,15 +2,15 @@
 //! Feature output binding, history states, and sweep result modes.
 
 use super::brep_source::historical_brep_source;
-use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, HistoricalBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
-use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -90,29 +90,6 @@ fn inserted_body_kind(
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
     inserted_bodies_kind(&before, &after)
-}
-
-/// The one kind of the bodies with faces that `after` has and `before` lacks.
-pub(crate) fn inserted_bodies_kind(
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
-) -> Option<BodyKind> {
-    let bodies = HistoricalBodyIndex::new(after);
-    let mut kinds = after
-        .bodies
-        .iter()
-        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
-        .map(|body| {
-            bodies.has_complete_solid_topology(*body).then(|| {
-                if bodies.is_solid(*body) {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                }
-            })
-        });
-    let kind = kinds.next()??;
-    kinds.all(|other| other == Some(kind)).then_some(kind)
 }
 
 pub(crate) struct SourceOutputs {

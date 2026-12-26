@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::body_index::inserted_bodies_kind;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::topology::BodyKind;
 
@@ -18,7 +19,6 @@ use super::{cap_profile_selection, CapPlane, Step};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-use crate::history::feature_outputs::inserted_bodies_kind;
 
 /// The regions that the inserted faces in the plane of `sketch` show, when each
 /// of the curves `named` bounds one of them and each region has such a curve.

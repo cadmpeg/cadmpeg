@@ -2787,6 +2787,7 @@ pub enum AsmTransitionError {
 pub use chain::AsmStateSnapshot;
 pub use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies};
 pub mod archive;
+pub mod body_index;
 pub mod chain;
 pub mod face_points;
 pub mod fast_map;
