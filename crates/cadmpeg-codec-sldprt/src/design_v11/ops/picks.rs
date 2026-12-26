@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
+    PathStep, PickContext, PickTarget, Picked, Picks, PrincipalEntity, Selection, StepRef,
 };
 use cadmpeg_ir::ids::Identity;
 
@@ -258,7 +258,9 @@ impl<'a> Reader<'a> {
     ) -> Option<Picked> {
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, held } => {
-                self.sketch_point(*sketch, *slot, point_m.or(*held)?)
+                let point = point_m.or(*held);
+                let point = point.and_then(|point| self.sketch_point(*sketch, *slot, point));
+                point.or_else(|| self.origin_point(*sketch))
             }
             _ => self.entity(entity),
         }
@@ -301,6 +303,27 @@ impl<'a> Reader<'a> {
         });
         let line = lines.next().filter(|_| lines.next().is_none())?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
+    }
+
+    /// The pick of the point of the origin feature, where `source` is its number.
+    /// The feature is a datum of the design where the design holds it.
+    fn origin_point(&self, source: u32) -> Option<Picked> {
+        let record = self.context.read.record_of_source(source)?;
+        if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
+            return None;
+        }
+        let datum = |feature: &FeatureId| PickTarget::Datum {
+            feature: feature.clone(),
+            part: None,
+        };
+        let feature = self.context.features.get(&record.id);
+        Some(Picked::new(feature.map_or(
+            PickTarget::Principal {
+                entity: PrincipalEntity::Origin,
+                container: None,
+            },
+            datum,
+        )))
     }
 
     /// Where several points lie there, the one that `slot`, the position of its
