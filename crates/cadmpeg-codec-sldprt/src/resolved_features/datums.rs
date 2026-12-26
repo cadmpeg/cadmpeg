@@ -12,7 +12,7 @@ use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_display_length};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -185,13 +185,12 @@ impl Datums {
     }
 
     pub(crate) fn read(
-        ctx: &DecodeContext<'_>,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         length_unit: Option<UnitSymbol>,
     ) -> Result<Self, CodecError> {
         Ok(Self {
-            planes: reference_planes(ctx, histories, lanes, length_unit)?,
+            planes: reference_planes(histories, lanes, length_unit)?,
             points: reference_points(histories, lanes),
             frames: coordinate_systems(histories, lanes),
             ..Self::default()

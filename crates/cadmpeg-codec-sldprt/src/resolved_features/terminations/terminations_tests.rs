@@ -27,7 +27,6 @@ fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local
 
 #[test]
 fn extrusion_termination_stops_before_the_following_profile_object() {
-    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 520];
     let anchor = 100;
     set_fields(
@@ -76,15 +75,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         ..feature_lane("lane#7", payload)
     };
 
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     enrich_history_extrusion_terminations(
-        &ctx,
         &mut histories,
         std::slice::from_ref(&lane),
         &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
@@ -99,8 +90,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         histories[0].features[0].properties.get("Face"),
         Some(&"sldprt:feature-input:single-face-ref:7:220".to_string())
     );
-    let selections =
-        compact_surface_selections(&identity_ctx, &histories, &lane, &mut Vec::new()).unwrap();
+    let selections = compact_surface_selections(&histories, &lane, &mut Vec::new()).unwrap();
     assert_eq!(selections.len(), 1);
     assert_eq!(selections[0].offset, 220);
 }
@@ -172,15 +162,7 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     };
     let resolve = |native_payload: Vec<u8>| {
         let (mut histories, lane) = extrusion_lane(native_payload);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &lane.native_payload,
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
         enrich_history_extrusion_terminations(
-            &ctx,
             &mut histories,
             std::slice::from_ref(&lane),
             &crate::resolved_features::extrusion_start::WalkedStartTags::default(),

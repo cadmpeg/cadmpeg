@@ -606,7 +606,7 @@ impl SldprtNative {
                 }
             }
             for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input surface selection {} disagrees with its payload",
                         record.id
@@ -683,7 +683,7 @@ impl SldprtNative {
                 }
             }
             for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input surface selection {} has inconsistent ownership",
                         record.id
@@ -967,18 +967,16 @@ fn edge_selection_disagrees_with_payload(
 }
 
 fn surface_selection_disagrees_with_payload(
-    ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
     record: &FeatureInputSurfaceSelection,
     features: &FeatureIndex<'_>,
-) -> Result<bool, cadmpeg_ir::NativeConvertError> {
+) -> bool {
     let matches_payload = match usize::try_from(record.offset) {
         Ok(offset) => crate::resolved_features::selections::surface_reference_matches_at(
-            ctx,
             &lane.native_payload,
             offset,
             &record.components,
-        )?,
+        ),
         Err(_) => false,
     };
     let selector_matches = record.endpoint_selector().is_none_or(|selector| {
@@ -988,7 +986,7 @@ fn surface_selection_disagrees_with_payload(
             .and_then(|offset| View::u32_le_at(&lane.native_payload, offset))
             == Some(selector)
     });
-    Ok(!matches_payload
+    !matches_payload
         || !selector_matches
         || crate::resolved_features::component_paths::surface_selection_producer_features(
             &record.components,
@@ -1005,7 +1003,7 @@ fn surface_selection_disagrees_with_payload(
                 )
             }
             Err(_) => None,
-        } != record.terminal_feature_ref)
+        } != record.terminal_feature_ref
 }
 
 fn group_by_parent<'a, T>(

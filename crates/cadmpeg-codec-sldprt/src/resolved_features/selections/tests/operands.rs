@@ -6,7 +6,6 @@ use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource, O
 use crate::resolved_features::bindings::finalize_lane_bindings;
 use crate::test_support::history::{bare_feature, history};
 use crate::test_support::records::{feature_lane, input_name};
-use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -64,7 +63,6 @@ fn stored_by(
         ..feature_lane("lane", payload)
     };
     let notes = finalize_lane_bindings(
-        &service_decode_context(),
         std::slice::from_ref(&history),
         &mut lane,
         cadmpeg_ir::units::Tolerances::default().linear,

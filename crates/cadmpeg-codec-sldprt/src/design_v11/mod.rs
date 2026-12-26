@@ -380,7 +380,7 @@ pub(crate) fn project(
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
     let hems = crate::resolved_features::hems::read(histories, lanes);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
-    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
+    let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()

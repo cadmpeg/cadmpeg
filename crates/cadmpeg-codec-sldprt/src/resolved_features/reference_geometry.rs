@@ -21,7 +21,7 @@ use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,
 };
-use cadmpeg_core::decode::{unique_index, DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
@@ -106,7 +106,6 @@ fn is_plane_data(class: &FeatureInputClass) -> bool {
 }
 
 pub(super) fn reference_planes(
-    ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     length_unit: Option<UnitSymbol>,
@@ -210,9 +209,7 @@ pub(super) fn reference_planes(
                         .push(owner.id.clone());
                 }
             }
-            if let Some((relative_offset, components)) =
-                component_face_reference_in_record(ctx, bytes)?
-            {
+            if let Some((relative_offset, components)) = component_face_reference_in_record(bytes) {
                 face_candidates.entry(key).or_default().push(PlaneFace {
                     lane: lane.id.clone(),
                     at: start + relative_offset,

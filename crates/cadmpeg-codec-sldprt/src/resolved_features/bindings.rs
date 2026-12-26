@@ -150,13 +150,12 @@ pub(crate) fn bind_scalar_operands_beside(
                 scalar.feature_ref = Some((*parent_id).to_owned());
             }
         }
-        notes.extend(finalize_lane_bindings(ctx, histories, lane, linear)?);
+        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
     }
     Ok(notes)
 }
 
 pub(crate) fn finalize_lane_bindings(
-    ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lane: &mut FeatureInputLane,
     linear: PositiveLength,
@@ -251,7 +250,7 @@ pub(crate) fn finalize_lane_bindings(
     lane.relation_instances = relations.instances;
     lane.body_selections = compact_body_selections(histories, lane)?;
     lane.edge_selections = compact_edge_selections(histories, lane, &mut notes)?;
-    lane.surface_selections = compact_surface_selections(ctx, histories, lane, &mut notes)?;
+    lane.surface_selections = compact_surface_selections(histories, lane, &mut notes)?;
     lane.generated_surface_identities = generated_surface_identities(lane)?;
     Ok(notes)
 }
@@ -317,7 +316,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         bind_detached_legacy_sketch_objects(ctx, histories, &represented, lane)?;
-        notes.extend(finalize_lane_bindings(ctx, histories, lane, linear)?);
+        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
     }
     Ok(notes)
 }

@@ -512,9 +512,6 @@ fn a_line_ends_on_the_point_records_at_its_positions() {
     );
     assert_eq!(
         [lines[2], lines[3]].map(|line| unresolved_handle_reason(&payload, &lists, line, None)),
-        [
-            "point-record-coordinates-unread",
-            "point-record-index-out-of-range"
-        ]
+        [SELECTOR_BIT_0_UNRESOLVED, "point-record-index-out-of-range"]
     );
 }
