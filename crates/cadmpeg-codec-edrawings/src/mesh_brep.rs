@@ -392,6 +392,7 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                 crack_tolerance,
                 &adjacency.open_he,
             )? {
+                mesh.dropped += tris.len() - merged.tris.len();
                 tris = merged.tris;
                 groups = merged.groups;
                 adjacency = adjacency::build(&tris)?;
