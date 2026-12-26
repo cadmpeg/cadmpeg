@@ -775,14 +775,14 @@ mod tests {
 
     fn with_scanned_part<T>(
         file: &[u8],
-        f: impl FnOnce(&DecodeContext<'_>, crate::decode::Scan<'_>) -> T,
+        f: impl FnOnce(&DecodeContext<'_>, crate::scan::Scan<'_>) -> T,
     ) -> T {
         with_decode_context_over(
             file,
             |_| {},
             |ctx| {
                 let root = cadmpeg_core::decode::View::over_retained(file);
-                let scan = crate::decode::scan(ctx, root).expect("valid segment container");
+                let scan = crate::scan::scan(ctx, root).expect("valid segment container");
                 f(ctx, scan)
             },
         )

@@ -29,7 +29,7 @@ use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::written_with_losses;
 use crate::{StepCodec, StepSchema};
-use cadmpeg_ir::codec::write::approximation::Approximator;
+use cadmpeg_ir::eval::approximation::Approximator;
 
 const BOTTOM_RADIUS: f64 = 10.0;
 const TOP_RADIUS: f64 = 5.0;

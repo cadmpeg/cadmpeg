@@ -4,9 +4,8 @@
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::codec::Confidence;
 
-use crate::container::{
-    read_mfc_utf16_string, MfcStringOutcome, MAX_THUMBNAIL_BYTES, PNG_SIGNATURE,
-};
+use crate::mfc::{read_mfc_utf16_string, MfcStringOutcome};
+use crate::thumbnail::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
 
 pub(crate) const VERSION_MAP_MARKER: [u8; 17] = [
     0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, b'C', b'V', b'e', b'r', b's', b'i', b'o', b'n', b'M', b'a',

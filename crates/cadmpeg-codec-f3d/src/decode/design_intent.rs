@@ -1752,6 +1752,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_entities: &sketches.entities,
         spatial_sketches: &sketches.spatial,
         spatial_sketch_entities: &sketches.spatial_entities,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
@@ -3334,6 +3336,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         crate::design::decode::operands::datum_inputs::DatumInputRecords {
             headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,

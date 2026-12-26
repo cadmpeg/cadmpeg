@@ -10,8 +10,52 @@ pub const ID_FORMAT: cadmpeg_asm::ids::IdFormat = cadmpeg_asm::asm_format!("f3d"
 
 pub const DEFAULT_STREAM: &str = "f3d:design";
 
+#[inline]
+fn rsplit_once_ascii(s: &str, needle: u8) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == needle {
+            return Some((&s[..i], &s[i + 1..]));
+        }
+    }
+    None
+}
+
+#[inline]
 pub fn native_stream(id: &str) -> Option<&str> {
-    id.rsplit_once(':').map(|(stream, _)| stream)
+    rsplit_once_ascii(id, b':').map(|(stream, _)| stream)
+}
+
+/// Parse a signed ASCII decimal integer with exact `str::parse::<i64>` semantics.
+#[inline]
+pub fn parse_ascii_i64(bytes: &[u8]) -> Option<i64> {
+    let (neg, digits) = match bytes {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        rest => (false, rest),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    if neg {
+        for &b in digits {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            acc = acc.checked_mul(10)?.checked_sub(i64::from(b - b'0'))?;
+        }
+    } else {
+        for &b in digits {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            acc = acc.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+        }
+    }
+    Some(acc)
 }
 
 pub fn member_key(id: &str) -> Option<&str> {
@@ -78,9 +122,10 @@ pub fn same_native_occurrence(left: &str, right: &str) -> bool {
     member_key(left) == member_key(right)
 }
 
+#[inline]
 pub fn design_segment(id: &str) -> Option<&str> {
     let stream = native_stream(id)?;
-    let (segment, entry) = stream.rsplit_once('/')?;
+    let (segment, entry) = rsplit_once_ascii(stream, b'/')?;
     matches!(entry, "MetaStream.dat" | "BulkStream.dat").then_some(segment)
 }
 

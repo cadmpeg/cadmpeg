@@ -13,7 +13,9 @@
 //! names each point of a curve where two such point entities tie. A relation
 //! on such a point of a curve names that point entity, else a point entity
 //! minted there. The stored sketch origin point is the operand
-//! `Frame(Origin)` and no entity (§6.1). A native relation states each
+//! `Frame(Origin)` and no entity (§6.1); a line whose middle is the origin
+//! names the point entity that a coincidence holds there, else one minted
+//! there with its coincidence. A native relation states each
 //! operand its record holds. A dimension that binds no parameter of its scope states the value
 //! that its parameter record stores, and a reference dimension binds a
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
@@ -829,6 +831,7 @@ fn restate(
 ) -> Result<(), ResourceLimit> {
     let record = held.sketch;
     let mut derived = DerivedEntities::default();
+    let before = out.entities.len();
     let mut layouts = text::Layouts::new(held);
     let mut points = Points::new(
         scope.ctx,
@@ -900,6 +903,7 @@ fn restate(
         points.locate(scope.ctx, &stated.places())?;
     }
     out.entities.extend(points.minted(&record.id));
+    points.hold_origin(out.entities.get(before..).unwrap_or_default(), &stated);
     for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
         if layouts.consumed(&constraint.id) {
             continue;
@@ -1137,6 +1141,7 @@ fn relation(
     let statement = stated
         .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
+        .or_else(|| points.origin_midpoint(stated, &constraint.sketch, &mut out.entities))
         .unwrap_or_else(|| {
             let stored = relations::stored(kind, points, at);
             let values = value.into_iter().collect();
