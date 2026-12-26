@@ -62,6 +62,11 @@ pub(crate) enum LegacySurfaceGeometry {
         second: LegacyHermiteSpline,
         v_bounds: [f64; 2],
     },
+    RevolvedSpline {
+        frame: surface::PositionalFrame,
+        profile: LegacyHermiteSpline,
+        u_bounds: [f64; 2],
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +155,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "used_by_feat_id"
                 | "offset_type"
                 | "tan_cond"
+                | "flip"
                 | "crv_id"
                 | "type"
                 | "crv_pnt_dir"
@@ -464,6 +470,14 @@ fn namespace(
                 index.real_fields,
                 namespace,
             ),
+            SurfaceKind::Revolution => revolution_surface_carrier(
+                row_object,
+                &row,
+                index.objects,
+                index.integer_fields,
+                index.real_fields,
+                namespace,
+            ),
             SurfaceKind::Extrusion(_) => extrusion_surface_carrier(
                 row_object,
                 &row,
@@ -557,9 +571,14 @@ fn hermite_spline(
     reals: &RealFieldIndex<'_>,
 ) -> Option<LegacyHermiteSpline> {
     (integer_field(integers, object.offset, "type") == Some(12)).then_some(())?;
-    let points = real_vector_array(reals, object.offset, "i_pnts")?;
-    let tangents = real_vector_array(reals, object.offset, "tangts")?;
-    let params = real_scalar_array(reals, object.offset, "params")?;
+    let flipped = match integer_field(integers, object.offset, "flip") {
+        None | Some(1) => false,
+        Some(-1) => true,
+        Some(_) => return None,
+    };
+    let mut points = real_vector_array(reals, object.offset, "i_pnts")?;
+    let mut tangents = real_vector_array(reals, object.offset, "tangts")?;
+    let mut params = real_scalar_array(reals, object.offset, "params")?;
     let count = points.len();
     (count >= 2 && tangents.len() == count && params.len() == count).then_some(())?;
     if !params
@@ -567,6 +586,29 @@ fn hermite_spline(
         .all(|pair| pair[0].is_finite() && pair[1].is_finite() && pair[0] < pair[1])
     {
         return None;
+    }
+    if flipped {
+        let p_sum = params[0] + params[count - 1];
+        if !p_sum.is_finite() {
+            return None;
+        }
+        points.reverse();
+        tangents.reverse();
+        for tangent in &mut tangents {
+            for coord in tangent {
+                *coord = -*coord;
+            }
+        }
+        params.reverse();
+        for param in &mut params {
+            *param = p_sum - *param;
+        }
+        if !params
+            .windows(2)
+            .all(|pair| pair[0].is_finite() && pair[1].is_finite() && pair[0] < pair[1])
+        {
+            return None;
+        }
     }
     Some(LegacyHermiteSpline {
         points,
@@ -700,14 +742,43 @@ fn extrusion_surface_carrier(
     }
 }
 
+fn revolution_surface_carrier(
+    row_object: &ObjectRecord,
+    row: &SurfaceRow,
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+    reals: &RealFieldIndex<'_>,
+    namespace: LegacySurfaceNamespace,
+) -> Option<LegacySurfaceCarrier> {
+    let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
+    (primitive.name == "srf_prim_ptr(srf_rev)").then_some(())?;
+    let [u_min, _, u_max, _] = real_envelope(reals, row_object.offset)?;
+    (u_max > u_min).then_some(())?;
+    let frame = local_system_frame(reals, primitive.offset)?;
+    let curve = objects.child(Some(primitive.offset), "curve(spline)")?;
+    let profile = hermite_spline(curve, integers, reals)?;
+    Some(LegacySurfaceCarrier {
+        namespace,
+        surface_id: row.id,
+        geometry: LegacySurfaceGeometry::RevolvedSpline {
+            frame,
+            profile,
+            u_bounds: [u_min, u_max],
+        },
+        offset: primitive.offset,
+    })
+}
+
 fn surface_row(row_object: &ObjectRecord, integers: &IntegerFieldIndex<'_>) -> Option<SurfaceRow> {
     let type_byte = u8::try_from(integer_field(integers, row_object.offset, "geom_type")?).ok()?;
-    let kind = SurfaceKind::from_byte(type_byte)?;
+    let kind = SurfaceKind::from_byte(type_byte)
+        .or_else(|| (type_byte == 43).then_some(SurfaceKind::Revolution))?;
     let feature_id = u32::try_from(integer_field(integers, row_object.offset, "feat_id")?).ok()?;
     let id = u32::try_from(integer_field(integers, row_object.offset, "geom_id")?).ok()?;
-    let boundary_type =
-        u8::try_from(integer_field(integers, row_object.offset, "boundary_type")?).ok()?;
-    let boundary_type = surface::BoundaryType::from_byte(boundary_type)?;
+    let boundary_type = match integer_field(integers, row_object.offset, "boundary_type")? {
+        -1 => surface::BoundaryType::CodeF6,
+        raw => surface::BoundaryType::from_byte(u8::try_from(raw).ok()?)?,
+    };
     let orientation = integer_field(integers, row_object.offset, "orient")?;
     let reversed = match orientation {
         1 => false,
@@ -779,7 +850,7 @@ fn surface_carrier(
         SurfaceKind::Cone => (AnalyticFamily::Cone, "srf_prim_ptr(cone)"),
         SurfaceKind::TorusOrSphere => (AnalyticFamily::TorusOrSphere, "srf_prim_ptr(torus)"),
         SurfaceKind::Spline => return None,
-        SurfaceKind::Fillet | SurfaceKind::Extrusion(_) => return None,
+        SurfaceKind::Fillet | SurfaceKind::Revolution | SurfaceKind::Extrusion(_) => return None,
     };
     (primitive.name == expected_name).then_some(())?;
 
@@ -1765,5 +1836,154 @@ $0,{p1}
                 },
             ]
         );
+    }
+
+    #[test]
+    fn maps_negative_one_boundary_type_flips_hermite_and_decodes_revolved_spline() {
+        let real = |v: f64| format!("{:016X}", v.to_bits());
+        let data = format!(
+            "\
+@Sld_VisGeom 1 0
+0 1 ->
+@active_geom 2 0
+1 2 ->
+@srf_array 3 0
+2 3 [4]
+3 3 ->
+@geom_type 4 1
+4 4 34
+@geom_id 5 1
+4 5 201
+@feat_id 6 1
+4 6 1
+@boundary_type 7 1
+4 7 -1
+@next_geom_ptr 8 1
+4 8 0
+@orient 9 1
+4 9 1
+@envlp 10 2
+4 10 [2][2]
+$0,0
+${p1},{p1}
+@srf_prim_ptr(plane) 11 0
+4 11 ->
+@local_sys 12 2
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+3 3 ->
+4 4 34
+4 5 202
+4 6 1
+4 7 -2
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p1}
+4 11 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+3 3 ->
+4 4 44
+4 5 203
+4 6 1
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${p1},{p2}
+@srf_prim_ptr(tab_cyl) 13 0
+4 13 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+@curve(spline) 14 0
+5 14 ->
+@type 15 1
+6 15 12
+@flip 16 1
+6 16 -1
+@i_pnts 17 2
+6 17 [2][3]
+$0,0,0
+${p2},0,0
+@tangts 18 2
+6 18 [2][3]
+${p2},0,0
+${p2},0,0
+@params 19 2
+6 19 [2]
+$0,{p1}
+3 3 ->
+4 4 43
+4 5 204
+4 6 1
+4 7 0
+4 8 0
+4 9 1
+4 10 [2][2]
+$0,0
+${pi},{p1}
+@srf_prim_ptr(srf_rev) 20 0
+4 20 ->
+5 12 [4][3]
+${p1},0,0,0,{p1},0,0,0,{p1},0,0,0
+5 14 ->
+6 15 12
+6 16 1
+6 17 [2][3]
+${p2},0,0
+${p2},0,{p1}
+6 18 [2][3]
+$0,0,{p1}
+$0,0,{p1}
+6 19 [2]
+$0,{p1}
+",
+            p1 = real(1.0),
+            p2 = real(2.0),
+            pi = real(std::f64::consts::PI),
+        );
+        let persistence = crate::test_support::legacy_persistence(data.as_bytes());
+        let result = scan(&persistence);
+        // Row 202 with boundary_type = -2 is refused; 201 (-1 -> CodeF6), 203, 204 are kept.
+        assert_eq!(
+            result.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![201, 203, 204]
+        );
+        assert_eq!(
+            result.rows[0].boundary_type,
+            crate::surface::BoundaryType::CodeF6
+        );
+        assert_eq!(result.rows[2].kind, crate::surface::SurfaceKind::Revolution);
+
+        // Flipped tab_cyl directrix starts at x=2 and ends at x=0 with negated tangents.
+        let tab = result
+            .carriers
+            .iter()
+            .find(|c| c.surface_id == 203)
+            .expect("flipped tab_cyl carrier");
+        match &tab.geometry {
+            LegacySurfaceGeometry::TabulatedCylinder { directrix, .. } => {
+                assert_eq!(directrix.points, vec![[2.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+                assert_eq!(directrix.tangents, vec![[-2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]]);
+            }
+            other => panic!("expected TabulatedCylinder, got {other:?}"),
+        }
+
+        // Revolved spline captures the local system, angular bounds, and profile spline.
+        let rev = result
+            .carriers
+            .iter()
+            .find(|c| c.surface_id == 204)
+            .expect("revolved spline carrier");
+        assert!(matches!(
+            &rev.geometry,
+            LegacySurfaceGeometry::RevolvedSpline { u_bounds, profile, .. }
+                if (u_bounds[0] - 0.0).abs() < 1.0e-12
+                    && (u_bounds[1] - std::f64::consts::PI).abs() < 1.0e-12
+                    && profile.points.len() == 2
+        ));
     }
 }

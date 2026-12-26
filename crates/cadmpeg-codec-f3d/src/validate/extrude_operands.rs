@@ -64,10 +64,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                             .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
                             == Some(&profile.record_index)
                     }
-                    (Some(group), None) => {
-                        group.members().first().map(|member| &member.value)
-                            == Some(&profile.record_index)
-                    }
+                    (Some(group), None) => group.has_member(profile.record_index),
                     (Some(_), Some(_)) => false,
                 }
             });

@@ -2,6 +2,7 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
 mod draft_witness;
@@ -54,6 +55,8 @@ pub(super) struct Out {
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    /// The body moves whose stored rotation is not that of their angles.
+    body_move_angles: Vec<FeatureId>,
     thin_corners: Vec<FeatureId>,
     /// The split lines whose projection is taken to run both ways.
     split_line_ways: Vec<FeatureId>,
@@ -307,6 +310,15 @@ impl Out {
                 NamedCount::of(&self.split_line_ways),
             )),
             );
+        }
+        if !self.body_move_angles.is_empty() {
+            let features = self.body_move_angles.iter();
+            notes.push(SldprtLossCode::DesignBodyMoveAnglesDiffer.note(format!(
+                "the angles that {} body moves store do not make the transform that they store, \
+                 which the design states in place of turns: {}",
+                self.body_move_angles.len(),
+                NamedCount::of(features)
+            )));
         }
         if !self.split_pieces.is_empty() {
             let features = self.split_pieces.iter();

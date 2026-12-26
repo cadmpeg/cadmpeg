@@ -5,7 +5,8 @@
 ## 1. Container
 
 An IronCAD `.ics` scene file uses Microsoft Compound File Binary. All scene
-streams are entries of the root storage. Entry names compare without regard to
+streams are entries of the root storage, except the streams of the VBA project
+(§1.8). Entry names compare without regard to
 ASCII case.
 
 ### 1.1 Document identity
@@ -34,6 +35,7 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | `View`, `Animation`, `MetaInfo` | raw | |
 | `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
+| `Vba`, `apc/The VBA Project/...` | raw | VBA project (§1.8). |
 | `\x05SummaryInformation`, `\x05DocumentSummaryInformation` | raw | OLE property sets (§1.4). |
 
 ### 1.3 Preview bitmap
@@ -188,6 +190,87 @@ The decoder projects each layer as a neutral presentation layer with its name,
 optional non-empty description, and visibility flag under the remaining optional
 budget. Because other drafting styles in `Shared Objects` are not decoded, the
 stream remains charged with `ironcad/scene.decode-pending`.
+
+### 1.8 VBA project (`Vba`, `apc`)
+
+A legacy scene can store a VBA project. The `Vba` stream then holds the
+little-endian `u32` `1`, and the storage `apc/The VBA Project` holds the
+project. IronCAD writes this project also when the user has added no macro. The
+storage `_VBA_Project` in it is a VBA project as MS-OVBA defines it, and the
+other streams hold records of the host application.
+
+The decoder reads each stream on its own. It admits only the form that this
+section gives, which is a project whose one module is the document module
+`ThisDocument` without macro source. A stream of another form stays undecoded
+with `ironcad/scene.decode-pending`, whose message names the first check that
+the stream fails. The decoder states these source attributes, after the document
+properties (§1.4) and under the remaining optional retained-byte budget:
+
+| Attribute | Stored in |
+|---|---|
+| `vba_project_name` | `dir`, record `0x0004`. |
+| `vba_project_version` | `dir`, record `0x0009`: the major and the minor version, joined by `.`. |
+| `vba_reference` | `dir`, record `0x000D`: the type library identifier. |
+| `vba_project_id` | `PROJECT`, the `ID` line. |
+| `vba_document_path` | `VBA Project Data`, record `0x01C2`. |
+
+#### 1.8.1 MS-OVBA streams
+
+- `_VBA_Project/VBA/dir` holds one compressed container (MS-OVBA §2.4.1) of one
+  chunk. The records follow the order of MS-OVBA §2.3.4.2 and state system kind
+  `1`, locale `0x0409`, code page `1252`, no description, no help file, no
+  compilation constants, one registered reference named `stdole`, and one
+  document module `ThisDocument`. The two forms of each name agree. MS-OVBA has
+  readers ignore the two cookie records.
+- `_VBA_Project/VBA/ThisDocument` holds a compiler cache up to the source offset
+  that `dir` states in record `0x0031`, and then one compressed container of one
+  chunk. The source is the eight `Attribute` lines of a document module and
+  nothing else: `VB_Name` `"ThisDocument"`, `VB_Base`
+  `"0{3DE05005-922D-11CF-AC2E-00A024581E5C}"`, `VB_GlobalNameSpace` `False`,
+  `VB_Creatable` `False`, `VB_PredeclaredId` `True`, `VB_Exposed` `True`,
+  `VB_TemplateDerived` `False`, and `VB_Customizable` `True`.
+- `_VBA_Project/VBA/_VBA_PROJECT` starts with the `u16` `0x61CC`, a `u16`
+  version, and a zero byte. MS-OVBA has readers ignore the rest.
+- `_VBA_Project/PROJECT` holds the text lines of MS-OVBA §2.3.1: the project
+  identifier, the document module, the name that `dir` states, help context `0`,
+  the three protection settings, and the `[Host Extender Info]` section. The
+  settings `CMG`, `DPB`, and `GC` decrypt (MS-OVBA §2.4.3.3) to protection state
+  `0`, no password, and visibility `0xFF`. The key byte of each setting is the
+  byte sum of the project identifier.
+- `_VBA_Project/PROJECTwm` maps the one name `ThisDocument` to its UTF-16LE
+  form.
+
+#### 1.8.2 Host streams
+
+Each host stream is a sequence of records: a little-endian `u16` identifier, a
+`u32` byte length, and that many bytes. The streams in this table hold one `u32`
+in each record, and the decoder admits only these values:
+
+| Stream in `apc/The VBA Project` | Records |
+|---|---|
+| `VBA Project Signature` | `0x01CD` = `0`. |
+| `Host Project Item Names/Host Project Item List Data` | `0x0136` = `0`, `0x0140` = `2`. |
+| `Host Project Item Names/Project_Data_CurVer` | `0x012C` = `1`. |
+| `Host Project Item Names/ThisDocument/Project Item Data` | `0x014A` = `1`. |
+| `Host Project Item Names/ThisDocument/Control List Data/Control List Data` | `0x00D2` = `0`, `0x00DC` = `0`, `0x00E6` = `0`, `0x00F0` = `1`. |
+| `Host Project Item Names/ThisDocument/Control List Data/Control_Data_CurVer` | `0x00C8` = `1`. |
+| `Host Project Item Names/ThisDocument/ReqControl List Data/ReqControl List Data` | `0x0262` = `0`. |
+
+`VBA Project Data` holds these records in this order:
+
+| Record | Type | Meaning |
+|---|---|---|
+| `0x0190` | `u32` | `1`. |
+| `0x019A` | `u32` | `1`. |
+| `0x01A4` | `u32` | UTF-16 code units in `0x01AE`. |
+| `0x01AE` | UTF-16LE | Class of the host document, `{3DE03008-922D-11CF-AC2E-00A024581E5C}`. |
+| `0x01B8` | `u32` | UTF-16 code units in `0x01C2`. |
+| `0x01C2` | UTF-16LE | Path of the scene file when the project was saved. |
+| `0x01CC` | `u32` | Unknown (DR-4065C). |
+
+The decoder charges `ironcad/property.unread` for the value of `0x01CC`. The
+stream `Host Project Items` holds values without a known meaning (DR-4065C) and
+stays undecoded with `ironcad/scene.decode-pending`.
 
 ## 2. Compressed stream frame
 

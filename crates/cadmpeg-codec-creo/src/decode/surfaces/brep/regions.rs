@@ -140,6 +140,26 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
     }
     let scale = radius.max(length).max(1.0);
     let contact = EPS_REGION * scale * scale / (2.0 * radius);
+    let dir = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+    let rel = [center[0] - start[0], center[1] - start[1]];
+    let perp = (rel[0] * dir[1] - rel[1] * dir[0]).abs();
+    if (perp - radius).abs() <= contact {
+        let foot_t = (rel[0] * dir[0] + rel[1] * dir[1]) / length;
+        let foot = [
+            start[0] + foot_t * (end[0] - start[0]),
+            start[1] + foot_t * (end[1] - start[1]),
+        ];
+        let tangent_span = (2.0 * radius * contact).sqrt().max(EPS_REGION * scale);
+        let shared_tangent_endpoint = [start, end].into_iter().any(|seg_end| {
+            arc.endpoints.iter().any(|arc_end| {
+                parameter_points_agree(seg_end, *arc_end)
+                    && (foot[0] - seg_end[0]).hypot(foot[1] - seg_end[1]) <= tangent_span
+            })
+        });
+        if shared_tangent_endpoint {
+            return false;
+        }
+    }
     let [start, end, center] = [start, end, center].map(point2);
     let crosses = |(parameter, point): (FiniteReal, FinitePoint2)| {
         let point = coordinates(point);
@@ -156,6 +176,30 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
     )
 }
 
+fn strict_arc_contains(arc: &CircularArc, point: [f64; 2]) -> bool {
+    if arc
+        .endpoints
+        .iter()
+        .any(|end| parameter_points_agree(point, *end))
+    {
+        return false;
+    }
+    let center = arc.circle.0;
+    let reference = [
+        arc.endpoints[0][0] - center[0],
+        arc.endpoints[0][1] - center[1],
+    ];
+    let radial = [point[0] - center[0], point[1] - center[1]];
+    let orientation = arc.turn();
+    let sine = orientation * reference[0].mul_add(radial[1], -reference[1] * radial[0]);
+    let cosine = reference[0].mul_add(radial[0], reference[1] * radial[1]);
+    if orientation == 0.0 || !sine.is_finite() || !cosine.is_finite() {
+        return true;
+    }
+    let angle = sine.atan2(cosine).rem_euclid(std::f64::consts::TAU);
+    angle > EPS_REGION && angle < arc.span - EPS_REGION
+}
+
 fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     let (a, ar) = first.circle;
     let (b, br) = second.circle;
@@ -165,7 +209,20 @@ fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
         return true;
     }
     if distance <= tolerance {
-        return (ar - br).abs() <= tolerance;
+        if (ar - br).abs() > tolerance {
+            return false;
+        }
+        return parameter_points_agree(first.midpoint, second.midpoint)
+            || strict_arc_contains(first, second.midpoint)
+            || strict_arc_contains(second, first.midpoint)
+            || second
+                .endpoints
+                .iter()
+                .any(|endpoint| strict_arc_contains(first, *endpoint))
+            || first
+                .endpoints
+                .iter()
+                .any(|endpoint| strict_arc_contains(second, *endpoint));
     }
     let shared_endpoint = |point: [f64; 2]| {
         [first, second].iter().all(|arc| {
