@@ -1122,6 +1122,7 @@ fn finalize_result(
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
+    crate::decode::refresh_parameter_unit_loss(ctx, token, &ir, &mut body.losses)?;
     if ctx.wants(Product::ModelingHistory) {
         crate::decode::report_unstated_embosses(&ir, &mut body.losses);
     }
