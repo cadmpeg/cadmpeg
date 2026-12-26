@@ -1442,6 +1442,53 @@ fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
 }
 
 #[test]
+fn a_search_from_the_same_starts_finds_the_known_feet_at_any_tolerance() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use cadmpeg_core::decode::test_support::work_charged;
+
+    const GAP: f64 = 0.25;
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let place = blend_surface_point(ctx, &ir, &surface, 1.1, 0.5)
+            .unwrap()
+            .unwrap();
+        let point = Point3::new(place.x, place.y, place.z - GAP);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let known = GeometryWorkBudget::from_context(ctx, usize::MAX);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &known)
+            .unwrap()
+            .unwrap();
+        let find = |tolerance: f64, budget: &GeometryWorkBudget<'_>| {
+            work_charged(|| {
+                blend_surface_parameters_from_grid_for_fit_and_budget(
+                    &index,
+                    &surface,
+                    point,
+                    tolerance,
+                    &grid,
+                    BlendSectionDomain::Canonical,
+                    budget,
+                )
+                .unwrap()
+            })
+        };
+        let (narrow, searched) = find(1.0e-7, &known);
+        assert_eq!(narrow, None);
+        assert!(searched > 0);
+        let (wide, again) = find(2.0 * GAP, &known);
+        assert_eq!(again, 0);
+        let fresh = GeometryWorkBudget::from_context(ctx, usize::MAX);
+        assert!(wide.is_some());
+        assert_eq!(wide, find(2.0 * GAP, &fresh).0);
+    });
+}
+
+#[test]
 fn a_chart_point_searches_the_blend_grid_once_for_all_its_seeds() {
     use crate::xt::carrier::blend::{
         blend_surface_parameter_grid_with_index_and_budget,

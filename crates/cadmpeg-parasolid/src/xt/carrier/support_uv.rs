@@ -864,9 +864,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let coarse = if let Some(domain) =
-        surface_parameter_domain_with_index(index, surface_id, geometry_budget.ctx)?
-    {
+    let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
         None

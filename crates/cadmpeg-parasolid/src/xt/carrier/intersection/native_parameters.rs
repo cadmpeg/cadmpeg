@@ -20,7 +20,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
 use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
-use cadmpeg_ir::eval::swept::offset_base;
+use cadmpeg_ir::eval::swept::{offset_base, SweepMotion};
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
@@ -875,9 +875,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         for end in some!(self.directrix_ends(surface)) {
             let jet = some!(self.jet(surface, Point2::new(end, 0.0), None)?);
             let [_, ruling] = some!(jet.partials).map(FiniteVector3::get);
-            let way = target.vector_from(jet.point.get());
-            let along = way.dot(ruling) / ruling.dot(ruling);
-            let miss = (way - ruling.scale(along)).norm();
+            let (miss, along) = SweepMotion::Line(ruling).reach(jet.point.get(), target);
+            let along = some!(along);
             if nearest.is_none_or(|(least, _)| miss < least) {
                 nearest = Some((miss, Point2::new(end, along)));
             }
@@ -985,7 +984,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 return Ok(None);
             }
         }
-        surface_parameter_domain_with_index(self.index, surface, self.budget.ctx)
+        Ok(surface_parameter_domain_with_index(self.index, surface))
     }
 
     /// Where a search for the foot of `target` on `surface`, about `distance`
@@ -995,11 +994,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         let (base, reach) = (&carrier.id, distance + offset.abs());
         let start = match &carrier.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
-                let domain = some!(surface_parameter_domain_with_index(
-                    self.index,
-                    base,
-                    self.budget.ctx
-                )?);
+                let domain = some!(surface_parameter_domain_with_index(self.index, base));
                 coarse_model_surface_parameters(self.index, base, target, domain, self.budget)?
             }
             SurfaceGeometry::Solved(solved) => {

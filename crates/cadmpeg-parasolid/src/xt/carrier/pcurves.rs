@@ -2664,8 +2664,7 @@ fn exact_boundary_pcurve_with_index(
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = carrier.geometry.solved() else {
         return Ok(None);
     };
-    let Some(domain) = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?
-    else {
+    let Some(domain) = surface_parameter_domain_with_index(index, surface) else {
         return Ok(None);
     };
     let axes = domain;

@@ -16,8 +16,8 @@ use crate::xt::emitted::replay_solves::ReplaySolves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::foot::{
-    bounded_pcurve_foot, curve_foot, surface_foot, Foot, FootAxis, FootJet, FootSearch,
-    SecondOrderJet,
+    bounded_pcurve_foot, curve_foot, definitely_farther, surface_foot, Foot, FootAxis, FootJet,
+    FootSearch, SecondOrderJet,
 };
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -82,7 +82,7 @@ const BLEND_SECTION_SOURCE_CONTINUATION_DOMAIN: [f64; 2] = [-1.0, 2.0];
 const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
 const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum BlendSectionDomain {
     Canonical,
     SourceContinuation,
@@ -750,6 +750,13 @@ pub(crate) fn refine_blend_surface_parameters(
     Ok(foot.map(|foot| Point2::new(foot.parameters[0].get(), foot.parameters[1].get())))
 }
 
+/// The place of a foot on a blend, and its distance from the point.
+#[derive(Clone, Copy)]
+struct BlendFoot {
+    parameters: [cadmpeg_ir::scalar::FiniteReal; 2],
+    distance: f64,
+}
+
 fn blend_surface_foot(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -758,10 +765,49 @@ fn blend_surface_foot(
     depth: usize,
     section_domain: BlendSectionDomain,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<BlendFoot>, cadmpeg_core::decode::ResourceLimit> {
     if depth >= 32 {
         return Ok(None);
     }
+    let query = BlendFootQuery {
+        surface: surface.as_str(),
+        point: [point.x, point.y, point.z].map(f64::to_bits),
+        start: [parameters.u, parameters.v].map(f64::to_bits),
+        section_domain,
+    };
+    let cache = geometry_budget.blend_frame_cache();
+    let known = cache.borrow_mut().blend_foot(query);
+    if let Some(foot) = known {
+        return Ok(foot);
+    }
+    let foot = search_blend_surface_foot(
+        index,
+        surface,
+        point,
+        parameters,
+        depth,
+        section_domain,
+        geometry_budget,
+    )?
+    .map(|foot| BlendFoot {
+        parameters: foot.parameters,
+        distance: foot.distance,
+    });
+    if !geometry_budget.exhausted() && geometry_budget.ctx.resource_refusal().is_none() {
+        cache.borrow_mut().remember_blend_foot(query, foot);
+    }
+    Ok(foot)
+}
+
+fn search_blend_surface_foot(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    parameters: Point2,
+    depth: usize,
+    section_domain: BlendSectionDomain,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
     let Some(CircularBlendDefinition { spine, .. }) =
         blend_surface_definition_with_index(index, surface)
     else {
@@ -795,7 +841,7 @@ fn blend_surface_foot(
     surface_foot(&search, point, [seed_u, seed_v], |[u, v], limit| {
         let (u, v) = (u.get(), v.get());
         let Some(position) = point_at(u, v)?
-            .filter(|position| position.distance(point) <= limit)
+            .filter(|position| !definitely_farther(*position, point, limit))
             .and_then(cadmpeg_ir::units::FinitePoint3::new)
         else {
             return Ok(None);
@@ -990,6 +1036,18 @@ impl BitEq for SurfaceFit {
     }
 }
 
+impl BitEq for Option<BlendFoot> {
+    fn bit_eq(&self, other: &Self) -> bool {
+        let bits = |foot: &Self| {
+            foot.map(|foot| {
+                let [u, v] = foot.parameters;
+                [u.get(), v.get(), foot.distance].map(f64::to_bits)
+            })
+        };
+        bits(self) == bits(other)
+    }
+}
+
 impl BitEq for UnitVector3 {
     fn bit_eq(&self, other: &Self) -> bool {
         self.as_raw().bit_eq(other.as_raw())
@@ -1096,6 +1154,38 @@ impl CertKeyRef<SurfaceFitKey> for SurfaceFitQuery<'_> {
             self.point,
             self.seed,
             self.tolerance,
+        )
+    }
+}
+
+/// What decides the foot that a search on a blend finds. A tolerance decides
+/// only whether the foot is admitted.
+#[derive(Clone, Copy)]
+struct BlendFootQuery<'a> {
+    surface: &'a str,
+    point: [u64; 3],
+    start: [u64; 2],
+    section_domain: BlendSectionDomain,
+}
+
+impl CertKeyRef<BlendFootKey> for BlendFootQuery<'_> {
+    fn key_hash(&self) -> u64 {
+        hash_cert_key(&(self.surface, self.point, self.start, self.section_domain))
+    }
+
+    fn matches(&self, key: &BlendFootKey) -> bool {
+        key.0.as_ref() == self.surface
+            && key.1 == self.point
+            && key.2 == self.start
+            && key.3 == self.section_domain
+    }
+
+    fn into_owned(self) -> BlendFootKey {
+        (
+            Arc::from(self.surface),
+            self.point,
+            self.start,
+            self.section_domain,
         )
     }
 }
@@ -1390,6 +1480,7 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
 type FrameKey = (Arc<str>, u64, bool);
 type BoundaryPointKey = (Arc<str>, u64, usize);
 type SurfaceFitKey = (Arc<str>, [u64; 3], Option<[u64; 2]>, u64);
+type BlendFootKey = (Arc<str>, [u64; 3], [u64; 2], BlendSectionDomain);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettledRailOrder {
@@ -1402,6 +1493,7 @@ pub(super) struct BlendSurfaceFrameCache {
     boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
     section_starts: Arc<Certificates<Arc<str>, usize>>,
     surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
+    blend_feet: Arc<Certificates<BlendFootKey, Option<BlendFoot>>>,
     section_orders_assumed: BTreeSet<String>,
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
@@ -1417,6 +1509,7 @@ impl Default for BlendSurfaceFrameCache {
             boundary_points: Arc::new(Certificates::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES)),
             section_starts: Arc::new(Certificates::new(MAX_BLEND_SECTION_START_CACHE_ENTRIES)),
             surface_fits: Arc::new(Certificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES)),
+            blend_feet: Arc::new(Certificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES)),
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
             settled_section_starts: Arc::new(BTreeMap::new()),
@@ -1435,6 +1528,7 @@ impl BlendSurfaceFrameCache {
                 boundary_points: Arc::clone(&self.boundary_points),
                 section_starts: Arc::clone(&self.section_starts),
                 surface_fits: Arc::clone(&self.surface_fits),
+                blend_feet: Arc::clone(&self.blend_feet),
                 section_orders_assumed: BTreeSet::new(),
                 section_orders_read: BTreeMap::new(),
                 settled_section_starts: Arc::clone(&self.settled_section_starts),
@@ -1451,6 +1545,7 @@ impl BlendSurfaceFrameCache {
             boundary_points: Arc::new(Certificates::fork(&base.boundary_points)),
             section_starts: Arc::new(Certificates::fork(&base.section_starts)),
             surface_fits: Arc::new(Certificates::fork(&base.surface_fits)),
+            blend_feet: Arc::new(Certificates::fork(&base.blend_feet)),
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
             settled_section_starts: Arc::new(BTreeMap::new()),
@@ -1480,6 +1575,9 @@ impl BlendSurfaceFrameCache {
             && self
                 .surface_fits
                 .admits(&fork.surface_fits, base.surface_fits.written)
+            && self
+                .blend_feet
+                .admits(&fork.blend_feet, base.blend_feet.written)
             && fork.settled_reads.iter().all(|(surface, seen)| {
                 self.settled_section_starts.get(surface.as_ref()).copied() == *seen
             })
@@ -1519,6 +1617,10 @@ impl BlendSurfaceFrameCache {
             let surface_fits =
                 Arc::try_unwrap(fork.surface_fits).unwrap_or_else(|arc| (*arc).clone());
             Arc::make_mut(&mut self.surface_fits).absorb(surface_fits);
+        }
+        if fork.blend_feet.has_writes() {
+            let blend_feet = Arc::try_unwrap(fork.blend_feet).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.blend_feet).absorb(blend_feet);
         }
         if !fork.settled_section_starts.is_empty() {
             for surface in fork.settled_section_starts.keys() {
@@ -1613,6 +1715,16 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.surface_fits).insert(base, query.into_owned(), fit);
     }
 
+    fn blend_foot(&mut self, query: BlendFootQuery<'_>) -> Option<Option<BlendFoot>> {
+        let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
+        Arc::make_mut(&mut self.blend_feet).get(base, query)
+    }
+
+    fn remember_blend_foot(&mut self, query: BlendFootQuery<'_>, foot: Option<BlendFoot>) {
+        let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
+        Arc::make_mut(&mut self.blend_feet).insert(base, query.into_owned(), foot);
+    }
+
     fn section_start(&mut self, surface: &SurfaceId) -> Option<usize> {
         let base = self
             .base
@@ -1693,6 +1805,7 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.boundary_points).clear();
         Arc::make_mut(&mut self.section_starts).clear();
         Arc::make_mut(&mut self.surface_fits).clear();
+        Arc::make_mut(&mut self.blend_feet).clear();
         Arc::make_mut(&mut self.settled_section_starts).clear();
         Arc::make_mut(&mut self.warm_surfaces).clear();
     }
@@ -3865,14 +3978,9 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
                 let cached_seed = contact_seeds.seed_for(support, spine, parameter, offset_surface);
                 let inverse_seed = if cached_seed.is_some() {
                     cached_seed
-                } else if let Some(domain) = match surface_parameter_domain_with_index(
-                    index,
-                    offset_surface,
-                    geometry_budget.ctx,
-                ) {
-                    Ok(value) => value,
-                    Err(limit) => return Some(Err(limit)),
-                } {
+                } else if let Some(domain) =
+                    surface_parameter_domain_with_index(index, offset_surface)
+                {
                     match coarse_model_surface_parameters(
                         index,
                         offset_surface,

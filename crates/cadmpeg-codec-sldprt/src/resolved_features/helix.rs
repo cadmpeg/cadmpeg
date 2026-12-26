@@ -232,13 +232,7 @@ fn linear_model(
         }
         solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
         let [_, _, cosine, sine] = rhs.map(|row| Vector3::new(row[0], row[1], row[2]));
-        let axis = cosine
-            .unit()
-            .zip(sine.unit())
-            .and_then(|(c, s)| UnitVector3::normalized(c.cross(s)))
-            .or_else(|| {
-                UnitVector3::normalized_with_length(cosine.cross(sine)).map(|(axis, _)| axis)
-            })?;
+        let (axis, _) = UnitVector3::normalized_with_length(cosine.cross(sine))?;
         let radius_estimate =
             (axis.perpendicular_part(cosine).norm() + axis.perpendicular_part(sine).norm()) * 0.5;
         if !radius_estimate.is_finite() || radius_estimate <= 0.0 {
