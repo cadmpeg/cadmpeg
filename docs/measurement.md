@@ -253,7 +253,7 @@ Confirmed faces drop `reading` and `candidates`. Conflicting faces report `consi
 
 **Evaluated constructions.** Curve-bounded constructions inherit their support chart. Without a solved cache, the IR model-surface evaluator directly evaluates:
 
-- NURBS-directrix extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
+- Extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
 - Linear sweeps of a directrix (`u` along the directrix)
 - Axis revolutions of a directrix (`u` as the angle with period `2*pi`, `v` along the directrix)
 - Offsets whose support chain ends at one of these constructions or at a NURBS carrier
