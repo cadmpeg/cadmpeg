@@ -541,6 +541,7 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.history-omitted",
+                "writer.history-frozen",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",
