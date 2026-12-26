@@ -2827,10 +2827,14 @@ body placement. A mapped item directly owned by a drawing graph, or contained
 in its geometric or tessellated item sets, is presentation geometry and does
 not infer a product body placement.
 
-A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
-the attribute name, whose definition is a product definition or its
-`PRODUCT_DEFINITION_SHAPE`, and that `GENERAL_PROPERTY_ASSOCIATION`s relate
-to `GENERAL_PROPERTY`s of the same name. A
+A user-defined attribute is a `PROPERTY_DEFINITION` whose name is the
+attribute name, whose definition is the owner, and that
+`GENERAL_PROPERTY_ASSOCIATION`s relate to `GENERAL_PROPERTY`s of the same
+name. The owner of a part attribute is a product definition or its
+`PRODUCT_DEFINITION_SHAPE`. The owner of an occurrence attribute is a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` or its `PRODUCT_DEFINITION_SHAPE`. The owner
+of a face, edge or body attribute is a `SHAPE_ASPECT` that identifies the
+item. A
 `PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
 item, which holds the value. A `DESCRIPTIVE_REPRESENTATION_ITEM` states text
 in its description, and a `VALUE_REPRESENTATION_ITEM` a typed value, in their
@@ -2838,27 +2842,48 @@ own attribute after the inherited name. An `INTEGER_REPRESENTATION_ITEM`, a
 `REAL_REPRESENTATION_ITEM` and a `BOOLEAN_REPRESENTATION_ITEM` state an
 integer, a real and a boolean: after the name in a simple instance, and in a
 complex one in the item's own partial or in its `INT_LITERAL`,
-`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A property named `semantic text` is PMI semantic
+`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A
+`MEASURE_REPRESENTATION_ITEM` states a number and its unit after the name, or
+in its `MEASURE_WITH_UNIT` partial. A property named `semantic text` is PMI semantic
 text. An `attribute validation property` of the product definition states,
 in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
 `part user attributes`, the number of the part's user-defined attributes.
 
-The decoder reads each such attribute of a product definition that the
-product structure reads, other than semantic text, as a source attribute of
-that product definition, with the property name and its one value. A
+The decoder reads each such attribute with a name that is not blank, other
+than semantic text, as a source attribute with the property name and its one
+value. Its target is the product definition or the occurrence, or each entity
+that the aspect identifies: one source attribute for each, in the order of the
+aspect's items (see the shape aspects below). A
 `COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
 `NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
-real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
-attribute that it does not read with `user-attribute.unread`: a name that is
-not valid text, a general property of another name, no single linked representation, a representation
-without a single item, a `MEASURE_REPRESENTATION_ITEM` or another typed value
-with a unit, which an attribute value does not carry, an item of another
-type, or an item without a value of its type. It compares the part count of
-the attribute validation property with the attributes it finds on the part,
-read or reported, and reports a difference with
+real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text.
+
+CADIR decision: the unit of a measure gives its quantity, and the measure type
+does not, because a density or an inertia has a `POSITIVE_RATIO_MEASURE` or a
+`NUMERIC_MEASURE` with a `DERIVED_UNIT`. The value is in the canonical unit of
+that quantity, and the source unit is not kept. A measure whose quantity has no
+dimension is a real. The decoder reads an `SI_UNIT` metre, gram, radian,
+second, hertz, newton, pascal, joule or watt with any prefix, a
+`CONVERSION_BASED_UNIT` of a unit that it reads, a `DERIVED_UNIT` of such units
+with integer exponents, and a `RATIO_UNIT`. A unit whose `LENGTH_UNIT`,
+`MASS_UNIT`, `PLANE_ANGLE_UNIT`, `TIME_UNIT`, `AREA_UNIT`, `VOLUME_UNIT` or
+`RATIO_UNIT` partial disagrees with its quantity is not read. A
+`VALUE_REPRESENTATION_ITEM` with another measure type has the one unit of that
+kind that the context of its representation assigns.
+
+The decoder reports an attribute that it does not read, whatever its owner,
+with `user-attribute.unread` and the attribute name: a name that is
+not valid text, a general property of another name, no single linked
+representation, a representation without a single item, a measure without a
+unit, a unit that it does not read, which the loss names, an item of another
+type, an item without a value of its type, or an owner that is not a decoded
+part, occurrence or shape aspect. Where some items of an aspect do not decode,
+the attribute is on the others and the loss names those items. It compares the
+part count of the attribute validation property with the attributes it finds
+on the part, read or reported, and reports a difference with
 `user-attribute.count-differs`; the counts of each value kind are not
-compared, and a count that does not read, or part
-counts that differ between properties, with `user-attribute.count-unread`.
+compared, and a count that does not read, or part counts that differ between
+properties, with `user-attribute.count-unread`.
 
 The ISO 10303-41 management resources assign categories, contexts, security
 classifications, approvals, dates, and persons to products. The decoder reads
@@ -3283,7 +3308,9 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 
 CADIR decision: the targets of an annotation are the items of the aspect that
 its attribute names, in the order of the usage records, each once in each
-component that the aspects name. The items of
+component that the aspects name. An item that is a `GEOMETRIC_SET` or a
+`GEOMETRIC_CURVE_SET` stands for its members, and it does not decode when a
+member does not. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
@@ -3524,10 +3551,8 @@ material names compare exactly.
 
 The decoder reads a material property of a product definition whose shape the
 product structure reads, or of such a shape. It reads a density whose unit is
-a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
-unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
-a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
-any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+a mass over the cube of a length, by the rules for the unit of a user-defined
+attribute. The material name becomes a
 physical material, and the mass properties of the product definition carry
 the density and refer to the material. Properties of one quantity on one
 product definition read once when they state the same name, or densities of

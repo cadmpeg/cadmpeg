@@ -492,6 +492,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
