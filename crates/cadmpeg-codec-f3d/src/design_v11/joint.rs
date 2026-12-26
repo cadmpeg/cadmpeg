@@ -58,6 +58,7 @@ mod geometric_relationship;
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
 const MM_PER_CM: f64 = 10.0;
+const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Source<'a> {
@@ -498,6 +499,7 @@ pub(super) fn project(
     let mut unread_ranges = Vec::new();
     let mut omitted = Vec::new();
     let mut unplaced_origins = Vec::new();
+    let mut unresolved_members = Vec::new();
     let mut assumed_ranges = Vec::new();
     let mut assumed_senses = Vec::new();
     let mut driven = Vec::new();
@@ -573,6 +575,16 @@ pub(super) fn project(
         };
         if source.group && site.assumes_an_origin(joint) {
             unplaced_origins.push(feature.id.to_string());
+        }
+        if let FeatureOperation::RigidGroup(group) = &operation {
+            let members = group
+                .native_options
+                .keys()
+                .filter(|name| name.as_str().starts_with(UNRESOLVED_MEMBER_OPTION))
+                .count();
+            if members > 0 {
+                unresolved_members.push(format!("{} ({members} members)", feature.id));
+            }
         }
         if cleared {
             omitted.push(feature.id.to_string());
@@ -689,6 +701,13 @@ pub(super) fn project(
             "{} Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed: {}",
             unplaced_origins.len(),
             unplaced_origins.join(", ")
+        )));
+    }
+    if !unresolved_members.is_empty() {
+        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+            "{} Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options: {}",
+            unresolved_members.len(),
+            unresolved_members.join(", ")
         )));
     }
     if !native_ranges.is_empty() {
@@ -1218,15 +1237,15 @@ impl<'a> Site<'_, 'a> {
             if seen.contains(&ordinal) {
                 continue;
             }
-            let Some(path) = locator.qualifier.occurrence_path() else {
-                continue;
+            let listing = match locator.qualifier.occurrence_path() {
+                Some(path) => path
+                    .occurrence_guids()
+                    .iter()
+                    .map(|key| key.value.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                None => format!("record {}", locator.frame.reference_record_index),
             };
-            let listing = path
-                .occurrence_guids()
-                .iter()
-                .map(|key| key.value.as_str())
-                .collect::<Vec<_>>()
-                .join("/");
             if let Some(frame) =
                 crate::design::components::neutral_affine(locator.frame.transform.rows())
             {
