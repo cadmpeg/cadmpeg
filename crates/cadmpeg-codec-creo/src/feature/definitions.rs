@@ -6175,8 +6175,13 @@ fn definitions_in_ranges(
         enclosing_placement = if positional {
             // A labelled feature opens its own record. Only the section replays
             // that follow a feature share its placement.
-            section_frames::enclosing_placement(payload, previous_start, start, &cache)
-                .unwrap_or(enclosing_placement.filter(|_| owner_override.is_none()))
+            match section_frames::enclosing_placement(payload, previous_start, start, &cache) {
+                section_frames::EnclosingFeature::Placed(placement) => Some(placement),
+                section_frames::EnclosingFeature::Unplaced => None,
+                section_frames::EnclosingFeature::Absent => {
+                    enclosing_placement.filter(|_| owner_override.is_none())
+                }
+            }
         } else {
             None
         };

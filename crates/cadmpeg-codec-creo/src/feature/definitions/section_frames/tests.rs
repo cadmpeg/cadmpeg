@@ -78,10 +78,11 @@ fn enclosing_feature_records_keep_their_placement_out_of_section_coordinates() {
             ]
             .concat();
             bytes.extend_from_slice(&positional_array(if copied { 0x14 } else { 0x0c }));
-            let (frame, has_copy) =
+            let EnclosingFeature::Placed((frame, has_copy)) =
                 enclosing_placement(&bytes, 0, bytes.len(), &scalar::ScalarCache::default())
-                    .expect("feature record")
-                    .expect("complete placement record");
+            else {
+                panic!("complete placement record")
+            };
             assert_eq!(frame.owner, FeatureParameterFrameOwner::PlacementRecord);
             assert_eq!(frame.decoded_values, None);
             assert_eq!(has_copy, copied);
@@ -93,7 +94,7 @@ fn enclosing_feature_records_keep_their_placement_out_of_section_coordinates() {
                     truncated.len(),
                     &scalar::ScalarCache::default()
                 ),
-                Some(None)
+                EnclosingFeature::Unplaced
             );
         }
     }
@@ -124,6 +125,13 @@ fn only_a_row_of_the_transform_array_marks_a_copied_feature() {
     let behind = [positional_array(0x0c).as_slice(), b"\xe3\x14\xf6\x00"].concat();
     assert!(!positional_copy(&behind, &cache));
     assert!(!positional_copy(b"\xe3\x14\xf6\x00", &cache));
+    // A named array in front of it has a type field, but holds no transform.
+    let instructions = b"\xf8\x03\xf7\x80\xef\xfb\xe3\xe0\x01type\0\x87\x3d\xe0\x02offset\0\x18";
+    for (kind, copied) in [(0x0c, false), (0x14, true)] {
+        let bytes = [instructions.as_slice(), &positional_array(kind)].concat();
+        assert_eq!(positional_copy(&bytes, &cache), copied);
+    }
+    assert!(!positional_copy(instructions, &cache));
     // An array that opens but cannot be read to its end may hold a copy.
     let array = positional_array(0x0c);
     let last_row = [0x0c, 0xf6, 0x00].len() + IDENTITY.len() + 1;
