@@ -1212,7 +1212,7 @@ pub(crate) fn stream_types_by_entity<'a>(
     StreamTypes::Cached { types, by_entity }
 }
 
-const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
+pub(crate) const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
 const ORIGIN_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

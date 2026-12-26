@@ -1394,9 +1394,10 @@ fn push_body_map_bindings(
                 .get(&binding.entity_suffix)
                 .is_some_and(|node| node.hidden);
             let consumers = consumed.get(&binding.entity_suffix);
-            let history_only = memberships.complete
-                && owner.is_none()
-                && (consumers.is_some() || (hidden && cluster_owner.is_none()));
+            let history_only = owner.is_none()
+                && memberships
+                    .lists
+                    .omit(consumers.is_some(), hidden && cluster_owner.is_none());
             let effective_owner = match owner {
                 Some(owner) => Some(owner),
                 None if !history_only => memberships.back_owners.get(&binding.entity_suffix),

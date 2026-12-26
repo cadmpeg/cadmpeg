@@ -74,21 +74,14 @@ pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
     false
 }
 
-pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
-    parameters
-        .iter()
-        .filter(|parameter| {
-            parameter.text_value().is_none()
-                && parameter
-                    .unit()
-                    .map(|field| field.value.as_str())
-                    .is_some_and(|unit| {
-                        !design_length_unit(unit)
-                            && !design_angle_unit(unit)
-                            && !design_no_unit(unit)
-                    })
-        })
-        .count()
+pub(crate) fn has_untyped_unit(parameter: &DesignParameter) -> bool {
+    parameter.text_value().is_none()
+        && parameter
+            .unit()
+            .map(|field| field.value.as_str())
+            .is_some_and(|unit| {
+                !design_length_unit(unit) && !design_angle_unit(unit) && !design_no_unit(unit)
+            })
 }
 
 #[derive(Default)]

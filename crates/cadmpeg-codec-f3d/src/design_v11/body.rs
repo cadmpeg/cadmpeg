@@ -3,6 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -71,6 +72,12 @@ pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     )
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum UnboundLink {
+    Owner(u32),
+    Parameter(cadmpeg_ir::design::ids::ParameterId),
+}
+
 pub(super) struct Source<'a> {
     pub(super) feature: &'a FeatureId,
     pub(super) scope: &'a DesignParameterScope,
@@ -83,6 +90,8 @@ pub(super) struct Source<'a> {
     unstated: Vec<std::borrow::Cow<'static, str>>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
+    severed: RefCell<BTreeSet<u32>>,
+    charged_links: RefCell<BTreeSet<UnboundLink>>,
     pub(super) bound_move_faces: bool,
     absent_limits: bool,
 }
@@ -112,6 +121,8 @@ impl<'a> Source<'a> {
             unstated: Vec::new(),
             marks: Vec::new(),
             assumed: Vec::new(),
+            severed: RefCell::default(),
+            charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: true,
         }
@@ -183,6 +194,30 @@ impl<'a> Source<'a> {
             self.assume(F3dLossCode::FeatureDirectionFrameAssumed, text);
         }
         Some(resolved)
+    }
+
+    pub(super) fn charge_zero(&mut self, parameter: Option<&DesignParameter>, operand: &str) {
+        let Some(parameter) = parameter.filter(|parameter| {
+            matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
+                && parameter.definition.expression().is_some()
+                && !super::rib::literal_zero(parameter)
+        }) else {
+            return;
+        };
+        let link = self.owner_record(parameter).map_or_else(
+            || UnboundLink::Parameter(parameter.id.clone()),
+            UnboundLink::Owner,
+        );
+        if !self.charged_links.borrow_mut().insert(link) {
+            return;
+        }
+        self.assume(
+            F3dLossCode::FeatureParameterValueUnbound,
+            format_args!(
+                "the expression of parameter {} gives its {operand} the value 0; the operation has no {operand} and does not name the parameter",
+                parameter.id
+            ),
+        );
     }
 
     pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
@@ -507,6 +542,46 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         record: u32,
     ) -> Dimension<T> {
+        let stated = self.linked(literal, value, quantity, record);
+        if matches!(stated, Dimension::Literal(_)) {
+            self.sever(self.scope.record_index, record);
+        }
+        stated
+    }
+
+    pub(super) fn counted(&self, count: u32, record: u32) -> Dimension<u32> {
+        let parameter = self
+            .owner(record, &ValueKind::Integer)
+            .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))));
+        match parameter {
+            Some(parameter) => Dimension::Parameter(parameter.id.clone()),
+            None => {
+                self.sever(self.scope.record_index, record);
+                Dimension::Literal(count)
+            }
+        }
+    }
+
+    fn sever(&self, list: u32, record: u32) {
+        if self
+            .own_parameters()
+            .any(|parameter| self.is_listed_by(parameter, list, record))
+            && self
+                .charged_links
+                .borrow_mut()
+                .insert(UnboundLink::Owner(record))
+        {
+            self.severed.borrow_mut().insert(record);
+        }
+    }
+
+    pub(super) fn linked<T>(
+        &self,
+        literal: T,
+        value: f64,
+        quantity: Quantity,
+        record: u32,
+    ) -> Dimension<T> {
         matched(
             self.owner(record, &ValueKind::Quantity(quantity)),
             literal,
@@ -527,7 +602,10 @@ impl<'a> Source<'a> {
         });
         match matched(parameter, (), value) {
             Dimension::Parameter(id) => Dimension::Parameter(id),
-            _ => Dimension::Literal(literal),
+            _ => {
+                self.sever(list, record);
+                Dimension::Literal(literal)
+            }
         }
     }
 }
@@ -618,6 +696,8 @@ pub(super) fn project(
             unstated: Vec::new(),
             marks: Vec::new(),
             assumed: Vec::new(),
+            severed: RefCell::default(),
+            charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: false,
         };
@@ -679,6 +759,18 @@ pub(super) fn project(
             }
             super::profile_operands::charge(&mut source);
             losses.append(&mut source.assumed);
+            let severed = source.severed.take();
+            if !severed.is_empty() {
+                losses.push(F3dLossCode::FeatureParameterValueUnbound.note(format!(
+                    "feature {}: the parameter of owner record(s) {} has another value than the operation, no known unit, or no unique binding; the operation states its value without the parameter.",
+                    feature.id,
+                    severed
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(

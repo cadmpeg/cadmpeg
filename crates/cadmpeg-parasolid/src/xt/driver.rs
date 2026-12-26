@@ -365,11 +365,13 @@ pub(crate) fn spun_frame_assumption(
     spun: &crate::xt::topology::SpunSurface,
     stream: usize,
 ) -> Option<XtLoss> {
-    (!spun.full_revolution).then_some(XtLoss::CarrierSpunFrameAssumed {
-        stream,
-        offset: spun.pos,
-        full_revolution: spun.full_revolution,
-    })
+    (!spun.full_revolution && spun.profile_range.is_none()).then_some(
+        XtLoss::CarrierSpunFrameAssumed {
+            stream,
+            offset: spun.pos,
+            full_revolution: spun.full_revolution,
+        },
+    )
 }
 
 fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
@@ -2765,6 +2767,42 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
+/// States `range` as the bounds of the curve `profile`: on that curve, or
+/// where `copy` names one, on a copy of it, which other carriers do not see.
+fn bound_spun_profile(
+    ir: &mut CadIr,
+    profile: &CurveId,
+    copy: Option<&CurveId>,
+    range: [f64; 2],
+) -> Result<(), CodecError> {
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| &curve.id == profile)
+        .ok_or_else(|| CodecError::malformed("SPUN_SURF profile is absent"))?;
+    let scale = if matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(_))) {
+        crate::precision::MM_PER_METRE
+    } else {
+        1.0
+    };
+    let mut range = range.map(|value| value * scale);
+    range.sort_by(f64::total_cmp);
+    let bounds = cadmpeg_ir::topology::IncreasingParameterInterval::new(range)
+        .ok_or_else(|| CodecError::malformed("SPUN_SURF profile bounds are not increasing"))?;
+    if let Some(id) = copy {
+        let bounded = cadmpeg_ir::geometry::Curve {
+            id: id.clone(),
+            parameter_range: Some(bounds),
+            ..curve.clone()
+        };
+        ir.geometry.curves.push(bounded);
+    } else {
+        curve.parameter_range = Some(bounds);
+    }
+    Ok(())
+}
+
 fn emit_swept_and_spun_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -2882,12 +2920,63 @@ fn emit_swept_and_spun_surfaces(
         surfaces_by_xmt.insert(swept.xmt, surface_id);
         counts.swept_surfaces += 1;
     }
+    // The profiles whose bounds are not of one spun surface alone: a carrier
+    // without those bounds uses the curve, or an earlier spun surface set its own.
+    let mut shared_profiles: BTreeSet<CurveId> = view
+        .graph
+        .carried_curve_xmts()
+        .into_iter()
+        .chain(view.swept_surfaces.iter().map(|swept| swept.section))
+        .chain(
+            view.spun_surfaces
+                .iter()
+                .filter(|spun| spun.profile_range.is_none())
+                .map(|spun| spun.profile),
+        )
+        .filter_map(|xmt| curves_by_xmt.get(&xmt).cloned())
+        .collect();
     for (ri, spun) in view.spun_surfaces.iter().enumerate() {
         if surfaces_by_xmt.contains_key(&spun.xmt) {
             continue;
         }
         let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
             continue;
+        };
+        let profile = if let Some(range) = spun
+            .profile_range
+            .filter(|_| shared_profiles.contains(&profile))
+        {
+            let bounded_id: CurveId = scope.id_from_display_kind(
+                host.profiles.identity.kind(XtIdentityKind::SpunSurface),
+                format!(
+                    "{}-profile",
+                    host.profiles.identity.carrier_key(ri, Some(spun.xmt))
+                ),
+            )?;
+            bound_spun_profile(ir, &profile, Some(&bounded_id), range)?;
+            annotations.note(
+                &bounded_id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(spun.pos),
+                Some(
+                    host.profiles
+                        .annotation
+                        .label(XtAnnotationSite::SpunSurface),
+                ),
+            );
+            write_fields(
+                annotations,
+                projection,
+                XtProjectionSite::Curve,
+                &bounded_id,
+            )?;
+            bounded_id
+        } else {
+            if let Some(range) = spun.profile_range {
+                bound_spun_profile(ir, &profile, None, range)?;
+                shared_profiles.insert(profile.clone());
+            }
+            profile
         };
         let axis = spun.axis.as_raw();
         let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])

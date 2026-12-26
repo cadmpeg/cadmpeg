@@ -17,6 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
@@ -373,12 +374,12 @@ pub(crate) fn bind(
             cadmpeg_core::decode::insert_unique_btree_with(&mut paths, path, || target.clone());
         }
     }
-    let mut unbound = 0;
-    let mut unread = 0;
-    let mut ambiguous = 0;
+    let mut unbound = NamedRecords::default();
+    let mut unread = NamedRecords::default();
+    let mut ambiguous = NamedRecords::default();
     for record in &mut rows {
         if record.tagged_from.is_some_and(|first| first != 0) {
-            unbound += 1;
+            unbound.push(&record.id);
             record.binding = SceneBinding::Unbound {};
             continue;
         }
@@ -387,29 +388,36 @@ pub(crate) fn bind(
                 occurrence: occurrence.clone(),
             },
             Some(None) => {
-                ambiguous += 1;
+                ambiguous.push(&record.id);
                 SceneBinding::Ambiguous {}
             }
             None => {
                 if continues_unread(&record.path.0, &paths, &unread_paths) {
-                    unread += 1;
+                    unread.push(&record.id);
                 } else {
-                    unbound += 1;
+                    unbound.push(&record.id);
                 }
                 SceneBinding::Unbound {}
             }
         };
     }
-    if unbound > 0 {
-        losses.push(F3dLossCode::SceneOverrideUnbound.note(format!("{unbound} display override row(s) have no neutral occurrence at their alternating record-index path")));
+    if !unbound.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideUnbound.note_records(
+            &unbound,
+            "display override row(s) have no neutral occurrence at their alternating record-index path.",
+        ));
     }
-    if unread > 0 {
-        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note(format!(
-            "{unread} display override row(s) belong to an external document that was not read"
-        )));
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note_records(
+            &unread,
+            "display override row(s) belong to an external document that was not read.",
+        ));
     }
-    if ambiguous > 0 {
-        losses.push(F3dLossCode::SceneOverrideAmbiguous.note(format!("{ambiguous} display override row(s) share their alternating record-index path with multiple neutral occurrences")));
+    if !ambiguous.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideAmbiguous.note_records(
+            &ambiguous,
+            "display override row(s) share their alternating record-index path with multiple neutral occurrences.",
+        ));
     }
     ir.native
         .own_mut(token)

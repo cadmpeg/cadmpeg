@@ -30,7 +30,7 @@ pub(crate) fn bind_sketch_names(
     sketches: &mut [Sketch],
     spatial_sketches: &mut [SpatialSketch],
 ) -> Vec<LossNote> {
-    let mut composed = 0usize;
+    let mut composed = Vec::new();
     let mut owners = HashMap::new();
     for feature in features
         .iter()
@@ -62,22 +62,24 @@ pub(crate) fn bind_sketch_names(
         let spatial = neutral_spatial_sketch_id(placement);
         for sketch in sketches.iter_mut().filter(|sketch| sketch.id == planar) {
             sketch.name = Some(name.to_owned());
-            composed += 1;
+            composed.push(sketch.id.as_str().to_owned());
         }
         for sketch in spatial_sketches
             .iter_mut()
             .filter(|sketch| sketch.id == spatial)
         {
             sketch.name = Some(name.to_owned());
-            composed += 1;
+            composed.push(sketch.id.as_str().to_owned());
         }
     }
-    if composed == 0 {
+    if composed.is_empty() {
         Vec::new()
     } else {
-        vec![F3dLossCode::SketchNameComposedFromFeatureOrdinal.note(format!(
-            "{composed} sketch name(s) use the projected Feature name composed from the stored scope kind spelling and feature ordinal; this assumes the default timeline name."
-        ))]
+        composed.sort_unstable();
+        vec![F3dLossCode::SketchNameComposedFromFeatureOrdinal.note_records(
+            &composed.iter().map(String::as_str).collect(),
+            "sketch name(s) use the projected Feature name composed from the stored scope kind spelling and feature ordinal; this assumes the default timeline name.",
+        )]
     }
 }
 
