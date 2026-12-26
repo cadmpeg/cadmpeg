@@ -257,22 +257,18 @@ fn combine_prologues(
 ) -> Vec<CombinePrologue> {
     let compact = parameter_scope_payload_length(scope) == Some(314);
     let extended_reference = scope.canonical_name_frame_length() == Some(363);
-    if compact && scope.combine_named_tail().is_none() {
-        return compact_prologue(bytes, start).into_iter().collect();
-    }
-    if extended_reference && scope.combine_named_tail().is_none() {
-        return extended_reference_prologue(bytes, start)
-            .into_iter()
-            .collect();
-    }
-    let mut prologues = usize::try_from(scope.reference_count_offset())
+    let lists = usize::try_from(scope.reference_count_offset())
         .ok()
         .and_then(|table_at| bytes.get(..table_at))
-        .and_then(|prologue| operand_list_prologue(prologue, start))
-        .into_iter()
-        .collect::<Vec<_>>();
-    prologues.extend(standard_prologue(bytes, start));
-    prologues
+        .and_then(|prologue| operand_list_prologue(prologue, start));
+    let [first, second] = if compact && scope.combine_named_tail().is_none() {
+        [compact_prologue(bytes, start), lists]
+    } else if extended_reference && scope.combine_named_tail().is_none() {
+        [extended_reference_prologue(bytes, start), lists]
+    } else {
+        [lists, standard_prologue(bytes, start)]
+    };
+    first.into_iter().chain(second).collect()
 }
 
 fn compact_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {

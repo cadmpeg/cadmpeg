@@ -498,3 +498,206 @@ fn demand_driven_reach_matches_full_string_reach_for_small_body_subset() {
         .collect();
     assert_eq!(actual_two, expected_two);
 }
+
+#[test]
+fn local_to_global_projects_whole_and_partial_extents_after_view_drops() {
+    use crate::design::edit::{GlobalRowHandle, TopologyArena};
+    use crate::design::evaluation::{
+        CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use crate::design::ids::{ContainerId, EvaluationId};
+    use crate::design::refs::{Evaluated, Position};
+    use crate::design::scope::DesignScope;
+    use crate::ids::ProductDefinitionId;
+
+    let (combined, _) = two_cubes();
+    assert_eq!(combined.bodies.len(), 2);
+    let body_a = combined.bodies[0].id.clone();
+    let body_b = combined.bodies[1].id.clone();
+
+    let def = ProductDefinitionId::mint("test:edit:product-definition#root").unwrap();
+    let cid = ContainerId::mint("test:edit:container#1").unwrap();
+    let pos_whole = Position::Start(cid.clone());
+    let pos_partial_b = Position::After(crate::design::refs::Member::Container(cid.clone()));
+    let cid_empty = ContainerId::mint("test:edit:container#empty").unwrap();
+    let pos_empty = Position::Start(cid_empty);
+
+    let mut ir = crate::CadIr::empty();
+    ir.geometry = combined;
+    ir.design.scopes.push(DesignScope {
+        definition: def.clone(),
+        roots: vec![cid.clone()],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: vec![
+            CurrentState {
+                at: pos_whole.clone(),
+                bodies: vec![body_a.clone(), body_b.clone()],
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            },
+            CurrentState {
+                at: pos_partial_b.clone(),
+                bodies: vec![body_b.clone()],
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            },
+            CurrentState {
+                at: pos_empty.clone(),
+                bodies: Vec::new(),
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            },
+        ],
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+
+    // 1. Partial extent: global = [A, B], extent = [B] maps local 0 -> global 1,
+    //    and every projected handle resolves directly against &ir.geometry after view drops.
+    let (partial_body_handle, partial_face_handles, partial_face_ids) = {
+        let view = ir
+            .resolved_current_state_view(&def, &pos_partial_b)
+            .unwrap();
+        assert!(!view.is_whole_extent());
+        assert_eq!(view.records().bodies.len(), 1);
+        assert_eq!(view.records().bodies[0].id, body_b);
+
+        let body_handle = view.local_to_global(TopologyArena::Bodies, 0).unwrap();
+        assert_eq!(body_handle, GlobalRowHandle::new(TopologyArena::Bodies, 1));
+        assert!(view.local_to_global(TopologyArena::Bodies, 1).is_none());
+
+        let face_handles: Vec<GlobalRowHandle> = (0..view.records().faces.len())
+            .map(|local| view.local_to_global(TopologyArena::Faces, local).unwrap())
+            .collect();
+        let face_ids: Vec<String> = view
+            .records()
+            .faces
+            .iter()
+            .map(|f| f.id.as_str().to_owned())
+            .collect();
+        assert!(view
+            .local_to_global(TopologyArena::Faces, view.records().faces.len())
+            .is_none());
+
+        // Check every arena's local rows project cleanly into &ir.geometry.
+        macro_rules! check_all_arenas {
+            ($($field:ident => $variant:ident),* $(,)?) => {
+                $(
+                    for (local_idx, row) in view.records().$field.iter().enumerate() {
+                        let handle = view.local_to_global(TopologyArena::$variant, local_idx).unwrap();
+                        assert_eq!(handle.arena(), TopologyArena::$variant);
+                        assert_eq!(
+                            ir.geometry.$field[handle.global_index()].record_identity(),
+                            row.record_identity()
+                        );
+                        assert_eq!(
+                            handle.record_identity(&ir.geometry),
+                            Some(row.record_identity())
+                        );
+                    }
+                )*
+            };
+        }
+        check_all_arenas!(
+            bodies => Bodies,
+            regions => Regions,
+            shells => Shells,
+            faces => Faces,
+            loops => Loops,
+            coedges => Coedges,
+            edges => Edges,
+            vertices => Vertices,
+            points => Points,
+            surfaces => Surfaces,
+            curves => Curves,
+            subds => Subds,
+            pcurves => Pcurves,
+            procedural_surfaces => ProceduralSurfaces,
+            procedural_curves => ProceduralCurves,
+        );
+
+        (body_handle, face_handles, face_ids)
+    };
+    // ResolvedStateView has dropped; handles still resolve directly from &ir.geometry.
+    assert_eq!(
+        ir.geometry.bodies[partial_body_handle.global_index()].id,
+        body_b
+    );
+    assert_eq!(
+        partial_body_handle.record_identity(&ir.geometry),
+        Some(body_b.as_str())
+    );
+    for (handle, expected_id) in partial_face_handles.iter().zip(&partial_face_ids) {
+        assert_eq!(
+            ir.geometry.faces[handle.global_index()].id.as_str(),
+            expected_id
+        );
+        assert_eq!(
+            handle.record_identity(&ir.geometry),
+            Some(expected_id.as_str())
+        );
+    }
+
+    // 2. Whole extent: local index i -> global index i across all arenas, with bounds checking.
+    {
+        let view = ir.resolved_current_state_view(&def, &pos_whole).unwrap();
+        assert!(view.is_whole_extent());
+        assert_eq!(
+            view.local_to_global(TopologyArena::Bodies, 0),
+            Some(GlobalRowHandle::new(TopologyArena::Bodies, 0))
+        );
+        assert_eq!(
+            view.local_to_global(TopologyArena::Bodies, 1),
+            Some(GlobalRowHandle::new(TopologyArena::Bodies, 1))
+        );
+        assert_eq!(view.local_to_global(TopologyArena::Bodies, 2), None);
+        for (idx, face) in ir.geometry.faces.iter().enumerate() {
+            let handle = view.local_to_global(TopologyArena::Faces, idx).unwrap();
+            assert_eq!(handle.global_index(), idx);
+            assert_eq!(handle.record_identity(&ir.geometry), Some(face.id.as_str()));
+        }
+    }
+
+    // 3. Owned ResolvedState from resolved_current_state preserves local_to_global too.
+    {
+        let owned = ir.resolved_current_state(&def, &pos_partial_b).unwrap();
+        assert_eq!(
+            owned.local_to_global(TopologyArena::Bodies, 0),
+            Some(GlobalRowHandle::new(TopologyArena::Bodies, 1))
+        );
+    }
+
+    // 4. Empty extent maps nothing.
+    {
+        let empty = ir.resolved_current_state_view(&def, &pos_empty).unwrap();
+        assert!(!empty.is_whole_extent());
+        assert_eq!(empty.local_to_global(TopologyArena::Bodies, 0), None);
+    }
+
+    // 5. Evaluation state returns None for local_to_global while preserving PartialEq with
+    //    the identical current state.
+    let eval_id = EvaluationId::mint("test:edit:evaluation#1").unwrap();
+    ir.design.evaluations.push(Evaluation {
+        id: eval_id.clone(),
+        scope: def.clone(),
+        configuration: None,
+        of: Evaluated::State(pos_partial_b.clone()),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(pos_partial_b.clone()),
+            delta: StateDelta::default(),
+        }),
+        native_ref: None,
+    });
+    let current_owned = ir.resolved_current_state(&def, &pos_partial_b).unwrap();
+    let eval_state = ir
+        .resolved_evaluation_state(&eval_id, &cadmpeg_core::decode::ResourceLimits::default())
+        .unwrap();
+    assert_eq!(eval_state.local_to_global(TopologyArena::Bodies, 0), None);
+    assert_eq!(current_owned, eval_state);
+}
