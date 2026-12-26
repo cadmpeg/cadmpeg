@@ -2400,6 +2400,17 @@ impl Patched {
         let undo = self.undo?;
         undo.restore(&self.kept, self.records.records, self.records.unknowns)
     }
+
+    /// The transfer that built these records: only the live patch leaves an
+    /// undo of the rows it changed in the last state.
+    #[cfg(test)]
+    pub(super) fn transfer(&self) -> super::engine::TransferEligibility {
+        if self.undo.is_some() {
+            super::engine::TransferEligibility::LivePatch
+        } else {
+            super::engine::TransferEligibility::FullPatch
+        }
+    }
 }
 
 struct Full {
@@ -2676,9 +2687,23 @@ impl Patch {
         })
     }
 
-    pub(super) fn commit(&mut self, asm: AsmBrep, patched: Patched) -> StateRecords {
+    /// Takes `patched` as the records of the last state. The decode by units
+    /// takes `asm` back for the next table only where it decoded `asm`, which
+    /// gave the `origins` of its rows: a graph decoded for its state has no
+    /// units for it to follow, and its kept rows would join the rows that the
+    /// next table decodes a second time.
+    pub(super) fn commit(
+        &mut self,
+        asm: AsmBrep,
+        patched: Patched,
+        origins: Option<&Origins>,
+    ) -> StateRecords {
         self.arenas.commit(patched.kept);
-        self.units.keep(asm);
+        if origins.is_some() {
+            self.units.keep(asm);
+        } else {
+            self.units = StreamUnits::new();
+        }
         self.admitted = patched.admitted;
         self.sequence = Some(patched.records.sequence);
         self.procedurals = patched.procedurals;

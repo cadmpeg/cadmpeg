@@ -80,6 +80,7 @@
 //! [`cadmpeg_ir::unknown::UnknownRecord`] values.
 
 mod act;
+pub(crate) mod archive_pool;
 mod brep;
 mod cam;
 mod clock;

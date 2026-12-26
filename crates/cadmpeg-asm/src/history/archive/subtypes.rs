@@ -322,24 +322,22 @@ fn estimate_span_bytes(bytes: &[u8], width: RefWidth, start: u64, end: u64) -> O
         match lexed {
             Lexed::Terminator => break,
             Lexed::Str(value) => {
-                string_bytes = string_bytes.saturating_add(u64_from_index(value.len()));
-                tokens += 1;
+                string_bytes = string_bytes.checked_add(u64_from_index(value.len()))?;
+                tokens = tokens.checked_add(1)?;
             }
             Lexed::Ident(raw) | Lexed::SubIdent(raw) => {
                 let text = raw.text().ok()?;
-                string_bytes = string_bytes.saturating_add(u64_from_index(text.len()));
-                tokens += 1;
+                string_bytes = string_bytes.checked_add(u64_from_index(text.len()))?;
+                tokens = tokens.checked_add(1)?;
             }
             Lexed::Value(_) => {
-                tokens += 1;
+                tokens = tokens.checked_add(1)?;
             }
         }
     }
-    Some(
-        tokens
-            .saturating_mul(u64_from_index(std::mem::size_of::<Token>()))
-            .saturating_add(string_bytes),
-    )
+    tokens
+        .checked_mul(u64_from_index(std::mem::size_of::<Token>()))?
+        .checked_add(string_bytes)
 }
 
 struct Counter(usize);
@@ -421,12 +419,14 @@ impl CheckpointBuilder {
             return true;
         };
         let scanned = if table_pos == self.table_pos {
-            start.saturating_sub(cp_start)
+            start.checked_sub(cp_start)
         } else {
-            self.bytes_before_record
-                .saturating_add(start.saturating_sub(self.record_start))
+            start
+                .checked_sub(self.record_start)
+                .and_then(|delta| self.bytes_before_record.checked_add(delta))
         };
-        self.defs_since >= self.max_stride_defs || scanned >= self.max_stride_bytes
+        self.defs_since >= self.max_stride_defs
+            || scanned.is_none_or(|bytes| bytes >= self.max_stride_bytes)
     }
 
     fn def(&self, ordinal: u32, start: u64, end: u64) -> ByteSubtypeDef {
@@ -502,7 +502,11 @@ impl DefVisitor for CheckpointBuilder {
         if let Some(checkpoint) = open.checkpoint.and_then(|at| self.checkpoints.get_mut(at)) {
             checkpoint.def.byte_end = end;
         }
-        if open.checkpoint.is_none() && end.saturating_sub(open.start) > self.max_stride_bytes {
+        if open.checkpoint.is_none()
+            && end
+                .checked_sub(open.start)
+                .is_some_and(|len| len > self.max_stride_bytes)
+        {
             let def = self.def(open.ordinal, open.start, end);
             self.oversized.insert(open.ordinal, def);
         }
@@ -522,7 +526,10 @@ struct Seek {
 impl DefVisitor for Seek {
     fn open(&mut self, start: u64) -> bool {
         let ordinal = self.next;
-        self.next = self.next.saturating_add(1);
+        let Some(next) = self.next.checked_add(1) else {
+            return false;
+        };
+        self.next = next;
         self.open += 1;
         if ordinal == self.target {
             self.start = Some(start);
@@ -536,7 +543,9 @@ impl DefVisitor for Seek {
             self.end = Some(end);
             return false;
         }
-        self.open = self.open.saturating_sub(1);
+        if let Some(next) = self.open.checked_sub(1) {
+            self.open = next;
+        }
         true
     }
 }
@@ -575,8 +584,13 @@ impl ByteSubtypeTable {
         let mut counter = Counter(0);
         walk(&mut |_, _, extent| walk_defs(bytes, width, extent, false, &mut counter).map(drop))?;
         let total = counter.0;
-        let dense_bytes =
-            u64_from_index(total.saturating_mul(std::mem::size_of::<ByteSubtypeDef>()));
+        let dense_bytes = u64_from_index(total)
+            .checked_mul(u64_from_index(std::mem::size_of::<ByteSubtypeDef>()))
+            .ok_or_else(|| {
+                MaterializeError::Malformed(cadmpeg_core::CodecError::malformed(
+                    "subtype definition table byte size overflows u64",
+                ))
+            })?;
         let dense_reservation = match options.storage {
             StoragePreference::Dense => Some(ledger.reserve_mandatory(dense_bytes)),
             StoragePreference::Auto => ledger.try_reserve(dense_bytes),
@@ -631,12 +645,20 @@ impl ByteSubtypeTable {
                     } else {
                         builder.record_start
                     };
-                    builder.bytes_before_record = builder
-                        .bytes_before_record
-                        .saturating_add(builder.record_end.saturating_sub(from));
+                    if let Some(total) = builder
+                        .record_end
+                        .checked_sub(from)
+                        .and_then(|delta| builder.bytes_before_record.checked_add(delta))
+                    {
+                        builder.bytes_before_record = total;
+                    }
                 }
                 builder.revision = revision;
-                builder.table_pos = u32::try_from(pos).unwrap_or(u32::MAX);
+                let Ok(table_pos) = u32::try_from(pos) else {
+                    builder.overflow = true;
+                    return Ok(());
+                };
+                builder.table_pos = table_pos;
                 builder.record_start = u64_from_index(start);
                 builder.record_end = u64_from_index(end);
                 builder.open.clear();
@@ -841,7 +863,7 @@ impl ByteSubtypeTable {
     ) -> Option<SubtypeTokens<'l>> {
         let def = self.def(lease, ordinal)?;
         let cursor = lease.span_cursor(def.byte_start, def.byte_end)?;
-        let span = def.byte_end.saturating_sub(def.byte_start);
+        let span = def.byte_end.checked_sub(def.byte_start)?;
         if span > self.cache.max_span_bytes || self.cache.max_entries == 0 {
             return Some(SubtypeTokens::Streaming(cursor));
         }
@@ -860,14 +882,19 @@ impl ByteSubtypeTable {
         if bytes > self.cache.max_bytes {
             return Some(SubtypeTokens::Streaming(cursor));
         }
-        while inner.bytes.saturating_add(bytes) > self.cache.max_bytes
+        while inner
+            .bytes
+            .checked_add(bytes)
+            .is_none_or(|next| next > self.cache.max_bytes)
             || inner.entries.len() >= self.cache.max_entries
         {
             let Some(oldest) = inner.order.pop_front() else {
                 break;
             };
             if let Some((_, evicted)) = inner.entries.remove(&oldest) {
-                inner.bytes = inner.bytes.saturating_sub(evicted.bytes());
+                if let Some(remaining) = inner.bytes.checked_sub(evicted.bytes()) {
+                    inner.bytes = remaining;
+                }
             }
         }
         let Some(reservation) = ledger.try_reserve(bytes) else {
@@ -878,7 +905,9 @@ impl ByteSubtypeTable {
             .entries
             .insert(def.ordinal, (Arc::clone(&tokens), reservation));
         inner.order.push_back(def.ordinal);
-        inner.bytes = inner.bytes.saturating_add(bytes);
+        if let Some(total) = inner.bytes.checked_add(bytes) {
+            inner.bytes = total;
+        }
         Some(SubtypeTokens::Leased(tokens))
     }
 
@@ -899,7 +928,9 @@ impl ByteSubtypeTable {
                         * (std::mem::size_of::<u32>() + std::mem::size_of::<ByteSubtypeDef>())
             }
         };
-        u64_from_index(bytes).saturating_add(self.revisions.resident_bytes())
+        u64_from_index(bytes)
+            .checked_add(self.revisions.resident_bytes())
+            .unwrap_or_else(|| u64_from_index(bytes))
     }
 }
 
@@ -1054,8 +1085,9 @@ impl ReferenceReach {
         self.component.push(UNVISITED);
         self.edges.push(Edges::Stored(Vec::new()));
         self.followed.push(false);
-        let held = self.reservation.bytes().saturating_add(VERTEX_BYTES);
-        self.reservation.resize_mandatory(held);
+        if let Some(held) = self.reservation.bytes().checked_add(VERTEX_BYTES) {
+            self.reservation.resize_mandatory(held);
+        }
         local_idx
     }
 
@@ -1108,9 +1140,9 @@ impl ReferenceReach {
             let held = self
                 .reservation
                 .bytes()
-                .saturating_add(u64_from_index(std::mem::size_of::<usize>()));
+                .checked_add(u64_from_index(std::mem::size_of::<usize>()));
             if self.stored_edges + targets.len() >= self.edge_budget
-                || !self.reservation.resize(held)
+                || !held.is_some_and(|bytes| self.reservation.resize(bytes))
             {
                 lazy = true;
                 break;
@@ -1118,11 +1150,10 @@ impl ReferenceReach {
             targets.push(target);
         }
         if lazy {
-            let held = self
-                .reservation
-                .bytes()
-                .saturating_sub(u64_from_index(targets.len() * std::mem::size_of::<usize>()));
-            self.reservation.shrink(held);
+            let drop_bytes = u64_from_index(targets.len() * std::mem::size_of::<usize>());
+            if let Some(held) = self.reservation.bytes().checked_sub(drop_bytes) {
+                self.reservation.shrink(held);
+            }
             self.lazy_vertices += 1;
             self.edges[local_idx] = Edges::Lazy(def);
             return;
@@ -1168,8 +1199,9 @@ impl ReferenceReach {
         self.visit(table, lease, root, &mut stack);
         let mut frames = vec![(root, self.cursor_of(lease, root))];
         let scratch = VERTEX_BYTES;
-        self.reservation
-            .resize_mandatory(self.reservation.bytes().saturating_add(scratch));
+        if let Some(held) = self.reservation.bytes().checked_add(scratch) {
+            self.reservation.resize_mandatory(held);
+        }
         while let Some((index, mut cursor)) = frames.pop() {
             if let Some(target) = self.next_target(index, &mut cursor) {
                 frames.push((index, cursor));
@@ -1190,8 +1222,9 @@ impl ReferenceReach {
                 self.close_component(lease, index, &mut stack);
             }
         }
-        self.reservation
-            .shrink(self.reservation.bytes().saturating_sub(scratch));
+        if let Some(held) = self.reservation.bytes().checked_sub(scratch) {
+            self.reservation.shrink(held);
+        }
     }
 
     fn close_component(&mut self, lease: &ArchiveLease<'_>, root: usize, stack: &mut Vec<usize>) {

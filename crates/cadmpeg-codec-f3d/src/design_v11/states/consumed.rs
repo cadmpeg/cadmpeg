@@ -93,6 +93,7 @@ pub(crate) struct ConsumedTimeline {
     /// Strictly increasing distinct consumer positions (`len == k`).
     group_consumers: Vec<usize>,
     /// Start index in `events` for each suffix group (`len == k + 1`, last is `events.len()`).
+    #[cfg(test)]
     group_starts: Vec<u32>,
     /// Lexicographic content rank for each suffix group (`len == k + 1`, last is `EMPTY`).
     rank_of_group: Vec<ConsumedRank>,
@@ -148,11 +149,11 @@ impl ConsumedTimeline {
         group_starts.push(event_count);
 
         let k = group_consumers.len();
-        let mut rank_of_group = vec![ConsumedRank::EMPTY; k + 1];
-        let mut suffix_start_of_rank = vec![event_count; k + 1];
+        let mut rank_of_group: Vec<ConsumedRank> = (0..=k).map(|_| ConsumedRank::EMPTY).collect();
+        let mut suffix_start_of_rank: Vec<u32> = (0..=k).map(|_| event_count).collect();
 
         if k > 0 {
-            let mut suffix_max = vec![0_u64; k];
+            let mut suffix_max: Vec<u64> = (0..k).map(|_| 0_u64).collect();
             suffix_max[k - 1] = batch_max[k - 1];
             for g in (0..(k - 1)).rev() {
                 suffix_max[g] = suffix_max[g + 1].max(batch_max[g]);
@@ -173,6 +174,7 @@ impl ConsumedTimeline {
             history_timeline_id,
             events,
             group_consumers,
+            #[cfg(test)]
             group_starts,
             rank_of_group,
             suffix_start_of_rank,
@@ -396,7 +398,7 @@ fn lexicographic_suffix_order(batch_min: &[u64], suffix_max: &[u64]) -> Vec<usiz
     }
 
     // Iterative segment tree storing `(min_key, index)` over `0..k`.
-    let mut tree = vec![(u64::MAX, usize::MAX); 2 * k];
+    let mut tree: Vec<(u64, usize)> = (0..(2 * k)).map(|_| (u64::MAX, usize::MAX)).collect();
     for (idx, &min_key) in batch_min.iter().enumerate() {
         tree[k + idx] = (min_key, idx);
     }

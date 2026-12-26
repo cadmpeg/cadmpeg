@@ -147,6 +147,7 @@ pub(crate) enum RhinoLossCode {
     ContainerInstanceDefinitionDegraded,
     ObjectRecordCensus,
     ObjectFamilyNotTransferred,
+    SettingsRecordNotTyped,
     ObjectAttributesDegraded,
     ObjectDecodeDiagnostic,
     PolycurveJoinGap,
@@ -235,6 +236,7 @@ impl RhinoLossCode {
             Self::ContainerInstanceDefinitionDegraded => "container.instance-definition-degraded",
             Self::ObjectRecordCensus => "object.record-census",
             Self::ObjectFamilyNotTransferred => "object.family-not-transferred",
+            Self::SettingsRecordNotTyped => "settings.record-not-typed",
             Self::ObjectAttributesDegraded => "object.attributes-degraded",
             Self::ObjectDecodeDiagnostic => "object.decode-diagnostic",
             Self::PolycurveJoinGap => "curve.polycurve-join-gap",
@@ -326,6 +328,7 @@ impl RhinoLossCode {
             Self::ObjectAttributesDegraded => LossTaxonomy::AttributesNotTransferred,
             Self::TopologyBrepFallback => LossTaxonomy::TopologyNotTransferred,
             Self::HatchFillNotTransferred
+            | Self::SettingsRecordNotTyped
             | Self::PolyedgeReferencesNotResolved
             | Self::DrawingFactUnstated
             | Self::MorphDeformationNotApplied
@@ -439,6 +442,7 @@ mod tests {
                 "container.instance-definition-degraded",
                 "object.record-census",
                 "object.family-not-transferred",
+                "settings.record-not-typed",
                 "object.attributes-degraded",
                 "object.decode-diagnostic",
                 "curve.polycurve-join-gap",
