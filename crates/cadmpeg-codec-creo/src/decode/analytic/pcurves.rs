@@ -72,17 +72,10 @@ fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> 
 }
 
 fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<usize> {
-    for prefix in MODEL_SURFACE_PREFIXES {
-        let mut matches = surfaces.iter().enumerate().filter_map(|(index, surface)| {
-            crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, face_id)
-                .then_some(index)
-        });
-        let Some(index) = matches.next() else {
-            continue;
-        };
-        return matches.next().is_none().then_some(index);
-    }
-    None
+    MODEL_SURFACE_PREFIXES
+        .into_iter()
+        .find_map(|prefix| NamedSurfaces::find(surfaces, prefix, face_id))?
+        .unique()
 }
 
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
@@ -178,6 +171,21 @@ pub(in crate::decode) enum NamedSurfaces<T> {
     Duplicate,
 }
 
+impl NamedSurfaces<usize> {
+    /// The position of the surface that `prefix` and `number` name, by one
+    /// search. [`ModelSurfacePositions`] answers many such questions.
+    pub(in crate::decode) fn find(surfaces: &[Surface], prefix: &str, number: u32) -> Option<Self> {
+        let mut matches = surfaces.iter().enumerate().filter(|(_, surface)| {
+            crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, number)
+        });
+        let (position, _) = matches.next()?;
+        Some(match matches.next() {
+            None => Self::Unique(position),
+            Some(_) => Self::Duplicate,
+        })
+    }
+}
+
 impl<T> NamedSurfaces<T> {
     pub(in crate::decode) fn unique(self) -> Option<T> {
         match self {
@@ -186,7 +194,7 @@ impl<T> NamedSurfaces<T> {
         }
     }
 
-    fn map<U>(self, f: impl FnOnce(T) -> U) -> NamedSurfaces<U> {
+    pub(in crate::decode) fn map<U>(self, f: impl FnOnce(T) -> U) -> NamedSurfaces<U> {
         match self {
             Self::Unique(surface) => NamedSurfaces::Unique(f(surface)),
             Self::Duplicate => NamedSurfaces::Duplicate,

@@ -333,15 +333,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
         .into_iter()
         .filter(|row| row.feature_id == feature_id)
         .any(|row| {
-            let Some(face) =
-                crate::decode::uniqueness::exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        row.id,
-                    )
-                }))
-            else {
+            let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
                 return false;
             };
             let Some(shell) = crate::decode::uniqueness::exactly_one(

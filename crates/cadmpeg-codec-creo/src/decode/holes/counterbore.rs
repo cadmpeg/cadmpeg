@@ -28,27 +28,19 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-fn unique_model_surface_geometries(
+/// The stored geometries of those `ids` that the model holds, or `None` when it
+/// holds one of them more than once.
+fn visible_geometries(
     ir: &CadIr,
     source_carriers: &SourceUnitCarriers,
+    ids: impl IntoIterator<Item = u32>,
 ) -> Option<BTreeMap<u32, SurfaceGeometry>> {
-    let mut geometries = BTreeMap::new();
-    for surface in &ir.geometry.surfaces {
-        let Some(surface_id) = surface
-            .id
-            .as_str()
-            .strip_prefix("creo:visibgeom:surface#")
-            .and_then(|id| id.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if geometries.contains_key(&surface_id) {
-            return None;
-        }
-        let geometry = source_carriers.surface_geometry(surface).clone();
-        geometries.insert(surface_id, geometry);
-    }
-    Some(geometries)
+    ids.into_iter()
+        .filter_map(|id| {
+            let geometry = source_carriers.visible_surface(ir, id)?;
+            Some(geometry.unique().map(|geometry| (id, geometry.clone())))
+        })
+        .collect()
 }
 
 pub(in crate::decode) fn counterbore_dimensions(
@@ -66,21 +58,16 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_cylinders.insert(surface_id);
     }
-    let existing_geometries = unique_model_surface_geometries(ir, source_carriers)?;
+    let existing_geometries = visible_geometries(ir, source_carriers, generated_cylinders)?;
     let mut generated_radii = Vec::new();
-    for radius in existing_geometries
-        .into_iter()
-        .filter_map(|(surface_id, geometry)| {
-            generated_cylinders.contains(&surface_id).then_some(())?;
-            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
-                geometry
-            else {
-                return None;
-            };
-            let radius = cylinder_surface.radius().get();
-            Some(radius)
-        })
-    {
+    for radius in existing_geometries.into_values().filter_map(|geometry| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = geometry
+        else {
+            return None;
+        };
+        let radius = cylinder_surface.radius().get();
+        Some(radius)
+    }) {
         generated_radii.push(radius);
     }
     let dimension_tables = || {
@@ -356,7 +343,11 @@ pub(in crate::decode) fn counterbore_patch_geometries<'a>(
     let Some(cylinder_sources) = counterbore_cylinder_sources(scan, feature_id) else {
         return Ok(None);
     };
-    let Some(existing_geometries) = unique_model_surface_geometries(ir, source_carriers) else {
+    let Some(existing_geometries) = visible_geometries(
+        ir,
+        source_carriers,
+        cylinder_sources.iter().flatten().copied(),
+    ) else {
         return Ok(None);
     };
     if let Some(geometries) = counterbore_source_patch_geometries(
@@ -486,9 +477,15 @@ pub(in crate::decode) fn counterbore_axis_placement(
         counterbore_dimensions(scan, ir, source_carriers, feature_id)
     {
         if let Some(sources) = counterbore_cylinder_sources(scan, feature_id) {
-            unique_model_surface_geometries(ir, source_carriers).and_then(|geometries| {
-                counterbore_axis_placement_from_sources(&sources, &geometries, counterbore_diameter)
-            })
+            visible_geometries(ir, source_carriers, sources.iter().flatten().copied()).and_then(
+                |geometries| {
+                    counterbore_axis_placement_from_sources(
+                        &sources,
+                        &geometries,
+                        counterbore_diameter,
+                    )
+                },
+            )
         } else {
             None
         }
@@ -848,15 +845,8 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
                     };
                     let plane = crate::surface::unique_surface_row(&scan.surfaces.rows, other)?;
                     (plane.kind == crate::surface::SurfaceKind::Plane).then_some(())?;
-                    let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
-                        crate::identity::matches_numbered_identity(
-                            curve.id.as_str(),
-                            "creo:visibgeom:curve#",
-                            edge.id,
-                        )
-                    }))?;
                     let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-                        source_carriers.curve_geometry(curve).solved()
+                        source_carriers.visible_curve(ir, edge.id)?.solved()
                     else {
                         return None;
                     };

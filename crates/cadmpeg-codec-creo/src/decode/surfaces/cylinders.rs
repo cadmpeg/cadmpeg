@@ -229,9 +229,9 @@ mod tests;
 
 pub(in super::super) fn report_unresolved_round_carriers(
     scan: &ContainerScan,
-    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     let round_feature_ids = scan
         .features
         .rows
@@ -244,19 +244,17 @@ pub(in super::super) fn report_unresolved_round_carriers(
         &scan.features.entity_tables,
         &scan.surfaces.rows,
     ) {
-        if ir.geometry.surfaces.iter().any(|surface| {
-            crate::identity::matches_numbered_identity(
-                surface.id.as_str(),
-                "creo:visibgeom:surface#",
-                rowless_id,
-            )
-        }) {
+        if source_carriers.holds_surface(&crate::identity::compose_checked(
+            &crate::identity::VISIBGEOM_SURFACE,
+            rowless_id,
+        )?) {
             continue;
         }
         transfer_losses.push(crate::loss::CreoLossCode::RoundCarrierOwnerUnresolved.note(
             format!("Generated round entry {rowless_id} has no owned surface carrier; neighboring surface geometry is not inherited."),
         ));
     }
+    Ok(())
 }
 
 fn admit_cap_outline_cylinder(

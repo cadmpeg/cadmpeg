@@ -764,11 +764,22 @@ fn rowless_round_identity_input() -> (
     (scan, ir)
 }
 
+fn source_carriers_of(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> crate::decode::source_carriers::SourceUnitCarriers {
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    for surface in &ir.geometry.surfaces {
+        source_carriers.record_surface(surface);
+    }
+    source_carriers
+}
+
 #[test]
 fn rowless_round_entry_stays_unresolved_without_owned_geometry() {
     let (scan, ir) = rowless_round_identity_input();
     let mut losses = Vec::new();
-    super::report_unresolved_round_carriers(&scan, &ir, &mut losses);
+    super::report_unresolved_round_carriers(&scan, &source_carriers_of(&ir), &mut losses)
+        .expect("round carriers");
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),

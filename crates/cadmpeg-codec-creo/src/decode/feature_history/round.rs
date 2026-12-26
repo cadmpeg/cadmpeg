@@ -8,6 +8,7 @@ use crate::container::ContainerScan;
 use crate::decode::analytic::equations::{
     circular_cone, solve_planes, ConeEquation, CylinderEquation, PlaneEquation,
 };
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::feature::dimensions::RoundDimensionRadius;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
@@ -816,20 +817,15 @@ fn round_placed_cylinder_radius(
     row: &crate::surface::SurfaceRow,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Option<f64> {
-    exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            row.id,
-        )
-    }))
-    .and_then(|surface| match source_carriers.surface_geometry(surface) {
+    match source_carriers
+        .visible_surface(ir, row.id)
+        .and_then(NamedSurfaces::unique)?
+    {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let radius = cylinder_surface.radius().get();
-            Some(radius)
+            Some(cylinder_surface.radius().get())
         }
         _ => None,
-    })
+    }
 }
 
 fn round_direct_radii(scan: &ContainerScan, feature_id: u32) -> Option<Vec<f64>> {
@@ -979,15 +975,10 @@ fn chamfer_cone_equation(
             frame.half_angle().get().get(),
         );
     }
-    let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            row.id,
-        )
-    }))?;
-    let Some(SolvedSurfaceGeometry::Cone(cone_surface)) =
-        source_carriers.surface_geometry(surface).solved()
+    let Some(SolvedSurfaceGeometry::Cone(cone_surface)) = source_carriers
+        .visible_surface(ir, row.id)
+        .and_then(NamedSurfaces::unique)?
+        .solved()
     else {
         return None;
     };
@@ -1050,25 +1041,13 @@ pub(in super::super) fn chamfer_constant_distance(
         let first_row = rows.next();
         let second_row = rows.next();
         let is_support_plane = match (first_row, second_row) {
-            (None, None) => {
-                let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-                    crate::identity::matches_numbered_identity(
-                        surface.id.as_str(),
-                        "creo:visibgeom:surface#",
-                        *id,
-                    )
-                });
-                let first = model_surfaces.next();
-                let second = model_surfaces.next();
-                match (first, second) {
-                    (None, None) => false,
-                    (Some(surface), None) => matches!(
-                        source_carriers.surface_geometry(surface).solved(),
-                        Some(SolvedSurfaceGeometry::Plane(_))
-                    ),
-                    _ => return Ok(None),
+            (None, None) => match source_carriers.visible_surface(ir, *id) {
+                None => false,
+                Some(NamedSurfaces::Unique(geometry)) => {
+                    matches!(geometry.solved(), Some(SolvedSurfaceGeometry::Plane(_)))
                 }
-            }
+                Some(NamedSurfaces::Duplicate) => return Ok(None),
+            },
             (Some(row), None) => row.kind == crate::surface::SurfaceKind::Plane,
             (Some(first), Some(second))
                 if first.kind == crate::surface::SurfaceKind::Plane

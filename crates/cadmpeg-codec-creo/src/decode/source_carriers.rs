@@ -21,6 +21,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
+use super::analytic::pcurves::NamedSurfaces;
 use super::feature_record::FeatureRecord;
 use super::operation::Operation;
 use super::parameter::Parameter;
@@ -686,11 +687,51 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn remove_surface(&mut self, id: &SurfaceId) {
-        self.topology_bound_planes.remove(id);
-        self.topology_bound_cylinders.remove(id);
-        self.surfaces.remove(id);
+    /// The stored geometry of the visible surface `number`.
+    pub(super) fn visible_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<NamedSurfaces<&'a SurfaceGeometry>> {
+        let surfaces = &ir.geometry.surfaces;
+        let found = NamedSurfaces::find(surfaces, "creo:visibgeom:surface#", number)?;
+        Some(found.map(|position| self.surface_geometry(&surfaces[position])))
     }
+
+    /// The stored geometry of the surface under the visible face `number`.
+    pub(super) fn visible_face_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a SurfaceGeometry> {
+        let face = visible_face(ir, number)?;
+        let surfaces = ir.geometry.surfaces.iter();
+        let surface = exactly_one(surfaces.filter(|surface| surface.id == face.surface))?;
+        Some(self.surface_geometry(surface))
+    }
+
+    /// The stored geometry of the only visible curve `number`.
+    pub(super) fn visible_curve<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a CurveGeometry> {
+        let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
+            crate::identity::matches_numbered_identity(
+                curve.id.as_str(),
+                "creo:visibgeom:curve#",
+                number,
+            )
+        }))?;
+        Some(self.curve_geometry(curve))
+    }
+}
+
+/// The only visible face `number`.
+pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
+    exactly_one(ir.geometry.faces.iter().filter(|face| {
+        crate::identity::matches_numbered_identity(face.id.as_str(), "creo:visibgeom:face#", number)
+    }))
 }
 
 #[cfg(test)]

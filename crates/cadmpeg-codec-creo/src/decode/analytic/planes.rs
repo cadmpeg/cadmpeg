@@ -31,6 +31,7 @@ use super::equations::{
     intersect_plane_with_two_quadrics, intersect_two_planes_with_quadric,
     intersect_two_planes_with_torus, solve_planes, CarrierEquation, PlaneEquation, SphereEquation,
 };
+use super::pcurves::NamedSurfaces;
 use super::vertices::{finite_model_point, model_points_agree};
 use crate::vecmath::{dot, local_system_lanes};
 
@@ -377,25 +378,15 @@ pub(in crate::decode) fn reconciled_model_plane(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
 ) -> Option<PlaneEquation> {
-    let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let first = model_surfaces.next();
-    let second = model_surfaces.next();
-    let model_plane = match (first, second) {
-        (None, None) => None,
-        (Some(surface), None) => match source_carriers.surface_geometry(surface) {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                Some(PlaneEquation::of(plane_surface))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-            _ => return None,
-        },
-        _ => return None,
+    let model_plane = match source_carriers.visible_surface(ir, surface_id) {
+        None
+        | Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            ..
+        }))) => None,
+        Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            plane_surface,
+        )))) => Some(PlaneEquation::of(plane_surface)),
+        Some(_) => return None,
     };
     match (local_planes.get(&surface_id).copied(), model_plane) {
         (Some(local), Some(model)) => agreed_plane(&[local, model]),

@@ -35,6 +35,7 @@ use super::outputs::{
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
 };
@@ -339,28 +340,11 @@ pub(in super::super) fn schema_operation(
         });
         let placed_drilled_recipe = drilled_recipe.filter(|recipe| {
             recipe.table.surface_ids_iter().all(|surface_id| {
-                let Some(face) = exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        surface_id,
-                    )
-                })) else {
-                    return false;
-                };
-                let Some(surface) = exactly_one(
-                    ir.geometry
-                        .surfaces
-                        .iter()
-                        .filter(|surface| surface.id == face.surface),
-                ) else {
-                    return false;
-                };
                 matches!(
-                    source_carriers.surface_geometry(surface),
-                    SurfaceGeometry::Solved(
+                    source_carriers.visible_face_surface(ir, surface_id),
+                    Some(SurfaceGeometry::Solved(
                         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)
-                    )
+                    ))
                 )
             })
         });
@@ -833,14 +817,10 @@ fn reconciled_datum_plane_operation(
         .get(&surface_id)
         .map(|surface| Vector3::from(surface.u_axis))
         .or_else(|| {
-            let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-                crate::identity::matches_numbered_identity(
-                    surface.id.as_str(),
-                    "creo:visibgeom:surface#",
-                    surface_id,
-                )
-            }))?;
-            match source_carriers.surface_geometry(surface) {
+            match source_carriers
+                .visible_surface(ir, surface_id)
+                .and_then(NamedSurfaces::unique)?
+            {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
                     let u_axis = plane_surface.frame().reference().as_raw();
                     Some(*u_axis)

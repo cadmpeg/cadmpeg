@@ -58,6 +58,7 @@ use crate::decode::analytic::carriers::{
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
+    NamedSurfaces,
 };
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
@@ -354,7 +355,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     report_non_visible_carriers(ir, transfer_losses);
     report_point_outline_cylinders(scan, ir, transfer_losses, source_carriers)?;
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
-    report_unresolved_round_carriers(scan, ir, transfer_losses);
+    report_unresolved_round_carriers(scan, source_carriers, transfer_losses)?;
     super::super::assembly::transfer_assembly_members(
         ctx,
         scan,
@@ -932,19 +933,13 @@ fn transfer_periodic_twin_surfaces(
         else {
             continue;
         };
-        let partner_id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            partner,
-        )?;
-        let Some(partner_surface) = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == partner_id)
+        let Some(geometry) = source_carriers
+            .visible_surface(ir, partner)
+            .and_then(NamedSurfaces::unique)
+            .cloned()
         else {
             continue;
         };
-        let geometry = source_carriers.surface_geometry(partner_surface).clone();
         if !matches!(
             geometry,
             cadmpeg_ir::geometry::SurfaceGeometry::Solved(

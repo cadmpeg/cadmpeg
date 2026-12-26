@@ -9,6 +9,7 @@ use super::planes::{
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::uniqueness::{exactly_one, UniqueById};
@@ -31,31 +32,6 @@ const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 pub(in super::super) struct ExtrusionCarrierSpan {
     pub(in super::super) starts: Vec<[f64; 3]>,
     pub(in super::super) vector: [f64; 3],
-}
-
-enum SourceSurfaceGeometry<'a> {
-    Missing,
-    Present(&'a SurfaceGeometry),
-}
-
-fn unique_source_surface_geometry<'a>(
-    ir: &'a CadIr,
-    source_carriers: &'a crate::decode::source_carriers::SourceUnitCarriers,
-    surface_id: u32,
-) -> Option<SourceSurfaceGeometry<'a>> {
-    let mut surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let surface = surfaces.next();
-    surfaces.next().is_none().then(|| {
-        surface.map_or(SourceSurfaceGeometry::Missing, |surface| {
-            SourceSurfaceGeometry::Present(source_carriers.surface_geometry(surface))
-        })
-    })
 }
 
 /// The planes and the solved carriers that the visible rows of a feature state.
@@ -92,16 +68,16 @@ impl<'a> FeatureExtentSurfaces<'a> {
             if !(is_plane || is_carrier(row.kind)) || visible.get(row.id) != Some(row) {
                 return None;
             }
-            let solved = match unique_source_surface_geometry(ir, source_carriers, row.id)? {
-                SourceSurfaceGeometry::Missing => {
+            let solved = match source_carriers.visible_surface(ir, row.id) {
+                None => {
                     surfaces.has_absent_carrier = true;
                     None
                 }
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(
+                Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(
                     SolvedSurfaceGeometry::Unknown { .. },
-                )) => None,
-                SourceSurfaceGeometry::Present(SurfaceGeometry::Solved(solved)) => Some(solved),
-                SourceSurfaceGeometry::Present(_) => return None,
+                ))) => None,
+                Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(solved))) => Some(solved),
+                Some(_) => return None,
             };
             match (is_plane, solved) {
                 (true, None) => surfaces
