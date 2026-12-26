@@ -14,6 +14,7 @@ use cadmpeg_core::decode::View;
 
 use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::sole::unanimous;
 
 const RADIUS_NAME: &str = "D1";
 const BODY_THICKNESS_NAME: &str = "D7";
@@ -34,7 +35,6 @@ pub(crate) struct TemplateDimensions {
     pub(crate) radius: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Reading {
     thickness: Option<u64>,
     radius: Option<u64>,
@@ -59,29 +59,16 @@ pub(crate) fn read(
                 .iter()
                 .filter_map(|lane| lane_reading(lane, feature, source, &by_source))
                 .collect::<Vec<_>>();
-            let stated = agreed(&readings);
+            let stated =
+                |of: fn(&Reading) -> Option<u64>| unanimous(readings.iter().filter_map(of));
             templates.push(TemplateDimensions {
                 feature: feature.id.clone(),
-                thickness: stated.thickness.map(f64::from_bits),
-                radius: stated.radius.map(f64::from_bits),
+                thickness: stated(|reading| reading.thickness).map(f64::from_bits),
+                radius: stated(|reading| reading.radius).map(f64::from_bits),
             });
         }
     }
     templates
-}
-
-fn agreed(readings: &[Reading]) -> Reading {
-    let Some((first, rest)) = readings.split_first() else {
-        return Reading::default();
-    };
-    Reading {
-        thickness: first
-            .thickness
-            .filter(|_| rest.iter().all(|other| other.thickness == first.thickness)),
-        radius: first
-            .radius
-            .filter(|_| rest.iter().all(|other| other.radius == first.radius)),
-    }
 }
 
 fn lane_reading(
@@ -170,14 +157,11 @@ pub(crate) fn body_thicknesses(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
     {
-        let mut values = lanes
+        let values = lanes
             .iter()
             .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
-        let Some(first) = values.next() else {
-            continue;
-        };
-        if values.all(|other| other == first) {
-            thicknesses.insert(feature.id.clone(), f64::from_bits(first));
+        if let Some(thickness) = unanimous(values) {
+            thicknesses.insert(feature.id.clone(), f64::from_bits(thickness));
         }
     }
     thicknesses
@@ -293,5 +277,16 @@ mod tests {
         let found = read(&[history()], &[first, second]);
         assert_eq!(found[0].thickness, None);
         assert_eq!(found[0].radius, Some(0.0015));
+    }
+
+    #[test]
+    fn a_lane_without_a_value_leaves_it_to_the_lanes_that_store_it() {
+        let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
+        let silent = lane(vec![7; 60], Vec::new());
+        for lanes in [[first.clone(), silent.clone()], [silent, first]] {
+            let found = read(&[history()], &lanes);
+            assert_eq!(found[0].thickness, Some(0.0025));
+            assert_eq!(found[0].radius, Some(0.0015));
+        }
     }
 }
