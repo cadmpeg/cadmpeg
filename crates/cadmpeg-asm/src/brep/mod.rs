@@ -36,7 +36,6 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
-pub mod units;
 
 use crate::asm_header;
 use crate::ids::{BrepIdScope, IdFormat};
@@ -171,53 +170,7 @@ pub struct AsmBrep {
     /// fitting a B-spline approximation rather than an exact analytic curve.
     #[serde(skip)]
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
-    /// The pass and record that emitted each row, where a decode by unit
-    /// records them ([`units`]).
-    #[serde(skip)]
-    pub order: Option<Box<units::RowOrder>>,
 }
-
-/// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
-macro_rules! asm_arenas {
-    ($callback:ident) => {
-        $callback! {
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves,
-            edge_continuities,
-            edge_ownerships,
-            vertex_ownerships,
-            face_sidedness,
-            face_native_keys,
-            tolerant_coedge_parameters,
-            tolerant_edge_tails,
-            tolerant_vertex_tails,
-            mesh_surface_sentinels,
-            transform_hints,
-            body_native_keys,
-            wire_topologies,
-            attributes,
-            unknowns,
-            annotation_records,
-            unbounded_faces,
-            withheld,
-            undecoded_procedural_curve_edges,
-            approximated_procedural_curve_edges
-        }
-    };
-}
-pub(crate) use asm_arenas;
 
 /// A face record that states no loop on a surface whose domain is unbounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -383,7 +336,6 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
-            order: None,
         })
     }
 }
@@ -398,7 +350,6 @@ impl AsmBrep {
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
         self.chain_order = ChainOrder::default();
-        self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
                 $(append_vec(&mut self.$field, &mut other.$field);)+
@@ -966,11 +917,7 @@ fn decode_graph_with_workers(
     (shared, workers): (Option<&carriers::StreamCarriers<'_>>, usize),
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
-    let is_unit = matches!(purpose, Purpose::Unit(_));
-    let mut out = AsmBrep {
-        order: is_unit.then(Box::default),
-        ..AsmBrep::default()
-    };
+    let mut out = AsmBrep::default();
 
     let view = dense::RecordTableView::new(Some(ctx), records)?;
     match shared {
@@ -1002,6 +949,7 @@ fn decode_graph_with_workers(
         .and_then(|count| i64::try_from(count).ok());
 
     let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
+    reach_bits.unit = matches!(purpose, Purpose::Unit(_));
     let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
     let mut visited = dense::VisitedMarks::new(&view);
     let mut id_cache = dense::IdCache::new_qualified(format, None, &view);
@@ -1246,7 +1194,6 @@ fn decode_graph_with_workers(
     if matches!(purpose, Purpose::Neutral(_)) {
         out.face_sidedness.clear();
     }
-    out.mark(units::Pass::End, 0);
 
     Ok(out)
 }
