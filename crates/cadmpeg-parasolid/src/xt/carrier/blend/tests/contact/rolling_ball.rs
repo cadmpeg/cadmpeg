@@ -1484,9 +1484,10 @@ fn a_search_from_the_same_starts_finds_the_known_feet_at_any_tolerance() {
         assert_eq!(again, 0);
         let fresh = GeometryWorkBudget::from_context(ctx, usize::MAX);
         assert!(wide.is_some());
-        let (searched_wide, work) = find(2.0 * GAP, &fresh);
-        assert_eq!(wide, searched_wide);
+        assert_eq!(wide, find(2.0 * GAP, &fresh).0);
 
+        let work = fresh.consumed();
+        assert!(work > 32);
         for part in 0..32 {
             let short = GeometryWorkBudget::from_context(ctx, work * part / 32);
             let (stopped, _) = find(2.0 * GAP, &short);
