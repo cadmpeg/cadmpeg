@@ -18,7 +18,7 @@ fn length(value: f64) -> PositiveLength {
 fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
     assert!(!circle_contains_point(
         Point2::new(-35.0, -5.85),
-        length(1.25),
+        1.25,
         Point2::new(-75.0, -8.85),
         EPS_ON_CURVE,
     ));
@@ -76,23 +76,25 @@ impl PlanarEdge {
         super::project_edge(
             &self.edge,
             &vertices,
+            &HashMap::new(),
             &points,
             &curves,
-            xy_frame(),
+            &xy_plane(),
             range,
             &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
         )
     }
 }
 
-fn xy_frame() -> super::SketchPlaneFrame {
+fn xy_plane() -> cadmpeg_ir::geometry::analytic::PlaneSurface {
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    super::SketchPlaneFrame {
-        origin: Point3::new(0.0, 0.0, 0.0),
-        u_axis: Vector3::new(1.0, 0.0, 0.0),
-        v_axis: Vector3::new(0.0, 1.0, 0.0),
-    }
+    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("the xy plane")
 }
 
 fn segment_carrier(
@@ -288,13 +290,13 @@ fn a_one_vertex_edge_keeps_its_whole_carrier_when_its_range_does_not_clamp() {
     let vertices = HashMap::from([(&vertex, &point)]);
     let points = HashMap::from([(&point, Point3::new(0.0, 0.0, 0.0))]);
     let curves = HashMap::from([(&curve_id, &geometry)]);
-    let frame = xy_frame();
     let (geometry, _) = super::project_edge(
         &edge,
         &vertices,
+        &HashMap::new(),
         &points,
         &curves,
-        frame,
+        &xy_plane(),
         Some([5.0, 6.0]),
         &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
@@ -398,13 +400,13 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     .expect("both vertices invert");
     assert!((range[0] - 0.25).abs() < EPS_PARAMETER_E9);
     assert!((range[1] - 0.75).abs() < EPS_PARAMETER_E9);
-    let frame = xy_frame();
     let (geometry, start_aligned) = super::project_edge(
         &edge,
         &vertices,
+        &HashMap::new(),
         &points,
         &curves,
-        frame,
+        &xy_plane(),
         Some(range),
         &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
@@ -747,4 +749,71 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
     assert!(
         ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
     );
+}
+
+#[test]
+fn an_ellipse_edge_is_bounded_at_the_nearest_points_of_its_vertices() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::planar::ellipse;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let (radii, tolerance) = ([20.0, 1.0], 0.1);
+    let curve = EllipseCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radii[0],
+        radii[1],
+    )
+    .expect("valid ellipse");
+    let ends = [Point2::new(19.0, 0.4), Point2::new(0.0, 1.0)];
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(curve)),
+        ends.map(|end| Point3::new(end.u, end.v, 0.0)),
+        None,
+        Some(tolerance),
+    )
+    .expect("the ellipse edge projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Ellipse {
+        bounds: Some(bounds),
+        ..
+    } = geometry.definition()
+    else {
+        panic!("the edge is a bounded ellipse");
+    };
+    for (bound, end) in bounds.iter().zip(ends) {
+        let nearest =
+            ellipse::parameter(end, Point2::new(0.0, 0.0), [1.0, 0.0], radii, tolerance).unwrap();
+        assert!(
+            (bound.get() - nearest).abs() < EPS_ANGLE,
+            "{bound:?} {nearest}"
+        );
+    }
+}
+
+#[test]
+fn an_accurate_circle_edge_ends_within_half_the_linear_resolution() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("valid circle");
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        [Point3::new(1.000_004, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        None,
+        None,
+    )
+    .expect("the arc edge projects");
+    assert!(matches!(
+        geometry.definition(),
+        crate::design_read::sketches::SketchGeometryDefinition::Arc { .. }
+    ));
 }

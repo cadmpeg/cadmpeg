@@ -422,7 +422,7 @@ fn linked_polygon_faces(
     {
         return None;
     }
-    let mut faces = join(records, sides);
+    let faces = join(records, sides);
     faces.iter().all(Option::is_some).then_some(faces)
 }
 

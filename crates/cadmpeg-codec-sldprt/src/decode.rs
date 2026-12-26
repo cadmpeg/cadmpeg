@@ -3212,21 +3212,10 @@ fn build_ir(
     let (mut relation_points, unbound_readings, outside_profile) = if let Some(lane_cache) =
         &lane_cache
     {
-        crate::resolved_features::sketch_lists::report_unread_splines(
+        crate::resolved_features::sketch_lists::report_unread_records(
             sketch_lanes,
             lane_cache,
             &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_assumed_spline_lists(
-            sketch_lanes,
-            lane_cache,
-            &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_unread_record_heads(
-            sketch_lanes,
-            lane_cache,
             &mut pmi_losses,
         );
         (read.spatial_sketches, read.spatial_sketch_entities) =

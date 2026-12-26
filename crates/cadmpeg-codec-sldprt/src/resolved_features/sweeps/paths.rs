@@ -1,6 +1,6 @@
 use super::super::sketch_lists::{
-    curve_form, external_record, identifier_trailer_line, off_chord_arc, record_role,
-    record_selector, spatial_coordinates_at, CurveForm, ListedRecord, SketchRecordLists,
+    curve_form, external_record, identifier_trailer_line, listed_entity, record_role,
+    record_selector, spatial_coordinates_at, ChordTest, CurveForm, ListedRecord, SketchRecordLists,
 };
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
@@ -159,19 +159,18 @@ pub(super) fn planar(
             Some(ListedRecord::Curve { later: false, .. }) => {}
             _ => return None,
         }
-        let entity = off_chord_arc(
+        let entity = listed_entity(
             &lane.native_payload,
             &lists,
             offset,
+            &|_| true,
             &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
+            ChordTest::Waived,
             classes,
-        )?;
+        )?
+        .ok()?;
         let assumed = None;
         let geometry = entity.geometry;
-        if matches!(geometry.definition(), SketchGeometryDefinition::Line { start, end } if start == end)
-        {
-            return None;
-        }
         let [start, end] = geometry
             .edge_ends()?
             .map(|end| Point3::new(end.u, end.v, 0.0));

@@ -4,20 +4,23 @@ use super::assembly::contains_ascii_case_insensitive;
 use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
 use super::names::configuration;
 use super::sketch_edges::{
-    nurbs_edge_trim_range, project_edge, project_endpoint_constraints, project_point,
-    EndpointConstraintSource,
+    nurbs_edge_trim_range, project_edge, project_endpoint_constraints, EndpointConstraintSource,
 };
 use crate::container::ContainerScan;
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
+use crate::loss::SldprtLossCode;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
@@ -450,6 +453,12 @@ fn project_brep(
         .map(|curve| (&curve.id, &curve.geometry))
         .collect::<HashMap<_, _>>();
 
+    let edge_vertices = model
+        .edges
+        .iter()
+        .flat_map(cadmpeg_ir::topology::Edge::vertices)
+        .collect::<HashSet<_>>();
+
     for (face_ordinal, face) in model.faces.iter().enumerate() {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))) =
             surfaces.get(&face.surface).copied()
@@ -468,10 +477,8 @@ fn project_brep(
         else {
             continue;
         };
-        let v_axis = normal.cross(*u_axis);
         let first_entity = entities.len();
         let mut edge_entities = HashMap::<&cadmpeg_ir::ids::EdgeId, (SketchEntityId, bool)>::new();
-        let mut used_vertices = HashSet::<&cadmpeg_ir::ids::VertexId>::new();
         let mut profiles = Vec::new();
         let mut refusals = Vec::new();
         let mut refused_edges = HashSet::<&cadmpeg_ir::ids::EdgeId>::new();
@@ -491,9 +498,6 @@ fn project_brep(
                 let Some(edge) = edges.get(&coedge.edge) else {
                     continue;
                 };
-                for vertex_id in edge.vertices() {
-                    used_vertices.insert(vertex_id);
-                }
                 if refused_edges.contains(&edge.id) {
                     continue;
                 }
@@ -523,34 +527,47 @@ fn project_brep(
                     let projected = project_edge(
                         edge,
                         &vertices,
+                        &vertex_tolerances,
                         &points,
                         &curves,
-                        super::sketch_edges::SketchPlaneFrame {
-                            origin,
-                            u_axis: *u_axis,
-                            v_axis,
-                        },
+                        plane_surface,
                         nurbs_trim,
                         &mut edge_refusal,
                     );
-                    let edge_refusals = edge_refusal.take_records();
-                    if !edge_refusals.is_empty() {
-                        let record = edge_refusals.join("; ");
-                        refusals.push((record, loop_id, id));
+                    let mut edge_refusals = edge_refusal.take_records();
+                    let place = |vertex: Option<_>| vertices.get(vertex?);
+                    let (Some((geometry, start_aligned)), Some(start_point), Some(end_point), true) = (
+                        projected,
+                        place(edge.start()),
+                        place(edge.end()),
+                        edge_refusals.is_empty(),
+                    ) else {
+                        if edge_refusals.is_empty() {
+                            edge_refusals.push(format!(
+                                "edge {} has no two placed ends that a sketch curve joins",
+                                edge.id
+                            ));
+                        }
+                        refusals.push((edge_refusals.join("; "), loop_id, id));
                         refused_edges.insert(&edge.id);
                         minted += 1;
                         continue;
+                    };
+                    let straight = edge
+                        .curve()
+                        .and_then(|id| curves.get(id))
+                        .is_none_or(|curve| {
+                            matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
+                        });
+                    if !straight
+                        && matches!(geometry.definition(), SketchGeometryDefinition::Line { .. })
+                    {
+                        losses.push(SldprtLossCode::SketchEdgeCurveUnplaced.note(format!(
+                            "Sketch {sketch_id} draws edge {} as a line: the curve of the edge \
+                             does not run between its vertices in the sketch plane.",
+                            edge.id
+                        )));
                     }
-                    let Some((geometry, start_aligned)) = projected else {
-                        continue;
-                    };
-                    let Some(start_point) = edge.start().and_then(|start| vertices.get(start))
-                    else {
-                        continue;
-                    };
-                    let Some(end_point) = edge.end().and_then(|end| vertices.get(end)) else {
-                        continue;
-                    };
                     crate::annotations::derived(annotations, &id);
                     let native_edge_ref = format!("{stream_ordinal}:{}", edge.id.as_str());
                     let geometry_ref = edge
@@ -593,23 +610,28 @@ fn project_brep(
                 profiles.push(profile);
             }
         }
-        join_line_ends_to_curves(&mut entities[first_entity..])?;
+        join_line_ends_to_curves(&mut entities[first_entity..]);
         for vertex in &model.vertices {
-            if used_vertices.contains(&vertex.id) {
+            if edge_vertices.contains(&vertex.id) {
                 continue;
             }
             let Some(position) = points.get(&vertex.point) else {
                 continue;
             };
+            let (position, height) = plane_surface.project(*position);
+            let tolerance = vertex.tolerance.map_or(0.0, PositiveLength::get);
+            if height.abs() > tolerance.max(LINEAR_RESOLUTION_MM) {
+                continue;
+            }
             let Ok(id) = SketchEntityId::mint(format!(
                 "sldprt:model:sketch-entity#{block_offset}:{stream_ordinal}:{face_ordinal}:{}",
                 minted + (entities.len() - first_entity)
             )) else {
                 continue;
             };
-            let Ok(geometry) = SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: project_point(*position, origin, *u_axis, v_axis),
-            }) else {
+            let Ok(geometry) =
+                SketchGeometry::try_from(SketchGeometryDefinition::Point { position })
+            else {
                 continue;
             };
             crate::annotations::derived(annotations, &id);
@@ -698,7 +720,7 @@ fn project_brep(
     Ok(())
 }
 
-fn join_line_ends_to_curves(entities: &mut [SketchEntity]) -> Result<(), cadmpeg_core::CodecError> {
+fn join_line_ends_to_curves(entities: &mut [SketchEntity]) {
     let mut curve_ends = HashMap::<String, cadmpeg_ir::math::Point2>::new();
     for entity in entities.iter() {
         if !matches!(
@@ -730,15 +752,17 @@ fn join_line_ends_to_curves(entities: &mut [SketchEntity]) -> Result<(), cadmpeg
                 moved = true;
             }
         }
-        if moved {
-            entity.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: ends[0],
-                end: ends[1],
-            })
-            .map_err(cadmpeg_core::CodecError::malformed)?;
+        // A line shorter than the join distance can have no length after it.
+        if !moved || ends[0] == ends[1] {
+            continue;
+        }
+        if let Ok(joined) = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: ends[0],
+            end: ends[1],
+        }) {
+            entity.geometry = joined;
         }
     }
-    Ok(())
 }
 
 fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: &[SketchEntity]) {

@@ -3,8 +3,6 @@ use crate::test_support::records::feature_lane;
 use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{sketch_record_head, spline_record};
 
-const EPS_TEST: f64 = 1.0e-12;
-
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 1, u, v)
 }
@@ -82,7 +80,15 @@ fn read(
     project: &impl Fn([f64; 2]) -> Option<Point2>,
 ) -> Option<Result<ListedEntity, ChordConflict>> {
     let lists = SketchRecordLists::new(payload);
-    listed_entity(payload, &lists, offset, &|_| true, project, None)
+    listed_entity(
+        payload,
+        &lists,
+        offset,
+        &|_| true,
+        project,
+        ChordTest::Required,
+        None,
+    )
 }
 
 #[test]
@@ -93,7 +99,15 @@ fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     let owns = |at: usize| at != outside;
     for offset in [sample.line, sample.arc] {
         assert_eq!(
-            listed_entity(&sample.payload, &lists, offset, &owns, &millimetres, None),
+            listed_entity(
+                &sample.payload,
+                &lists,
+                offset,
+                &owns,
+                &millimetres,
+                ChordTest::Required,
+                None
+            ),
             None
         );
     }
@@ -103,7 +117,8 @@ fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
         sample.circle,
         &owns,
         &millimetres,
-        None,
+        ChordTest::Required,
+        None
     )
     .is_some_and(|read| read.is_ok()));
 }
@@ -134,30 +149,6 @@ fn spline_conflict(payload: &[u8], record: usize) -> &'static str {
     }
 }
 
-#[test]
-fn a_spline_ends_where_de_boor_evaluates_its_domain_ends() {
-    let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
-    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
-    assert_eq!(spline_end(2, &knots, &poles, false), Some([0.0, 0.0]));
-    assert_eq!(spline_end(2, &knots, &poles, true), Some([4.0, 0.0]));
-    let unclamped = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let start = spline_end(2, &unclamped, &poles, false).expect("a start span");
-    assert!((start[0] - 0.5).abs() <= EPS_TEST && (start[1] - 1.0).abs() <= EPS_TEST);
-}
-
-#[test]
-fn a_spline_point_needs_ordered_knots_and_finite_poles() {
-    let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
-    assert_eq!(
-        spline_end(2, &[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0], &poles, false),
-        None
-    );
-    let infinite = [[0.0, 0.0], [f64::INFINITY, 2.0], [3.0, 2.0], [4.0, 0.0]];
-    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
-    assert_eq!(spline_end(2, &knots, &infinite, false), None);
-    assert_eq!(spline_point(2, &knots, &infinite, 0.25), None);
-}
-
 /// `docs/formats/sldprt.md` §2.3: the spline passes through each fit point.
 /// The quadratic Bézier curve of [`spline_sample`] (control points (0, 0),
 /// (0.01, 0.02) and (0.02, 0) m) is (0.02 t, 0.04 t (1 - t)) m: de Boor's
@@ -168,20 +159,6 @@ fn a_spline_point_needs_ordered_knots_and_finite_poles() {
 #[test]
 fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let poles = [[0.0, 0.0], [0.01, 0.02], [0.02, 0.0]];
-    let apex = spline_point(2, &knots, &poles, 0.5).expect("the apex evaluates");
-    assert!((apex[0] - 0.01).abs() <= EPS_TEST && (apex[1] - 0.01).abs() <= EPS_TEST);
-    let off = span_distance(2, &knots, &poles, 2, [0.01, 0.012]).expect("the span evaluates");
-    assert!((off - 0.002).abs() <= EPS_TEST);
-    assert_eq!(
-        passes_near(2, &knots, &poles, [0.01, 0.012], 0.002 + EPS_TEST),
-        Some(true)
-    );
-    assert_eq!(
-        passes_near(2, &knots, &poles, [0.01, 0.012], EPS_SPLINE_END_M),
-        Some(false)
-    );
-
     let (mut payload, points, record) = spline_sample(&knots, 0);
     let [u, v] = [points[1] + 64 + 2, points[1] + 64 + 2 + 8];
     payload[u..u + 8].copy_from_slice(&0.006f64.to_le_bytes());
@@ -216,7 +193,7 @@ fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
     let lanes = std::slice::from_ref(&lane);
     let cache = LaneScanCache::new(&[], lanes);
     let mut losses = Vec::new();
-    report_unread_record_heads(lanes, &cache, &mut losses);
+    report_unread_records(lanes, &cache, &|_| None, &mut losses);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -367,4 +344,96 @@ fn a_line_with_a_short_head_is_no_helper_line() {
     assert_eq!(record_selector(&payload, 0), Some(5));
     assert_eq!(curve_fields(&payload, 0), Some(fields));
     assert_eq!(helper_line(&payload, 0), None);
+}
+
+fn spline_through(places: &[[f64; 2]], fit: &[u16], knots: &[f64], poles: &[[f64; 3]]) -> Vec<u8> {
+    let mut payload = vec![0; 7];
+    header(&mut payload, u32::try_from(places.len()).unwrap());
+    for [u, v] in places {
+        point(&mut payload, *u, *v);
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    spline_record(&mut payload, fit, knots, poles, 0);
+    payload
+}
+
+fn last_curve(payload: &[u8]) -> usize {
+    let lists = SketchRecordLists::new(payload);
+    lists.curves_in(0..usize::MAX).last().expect("a curve")
+}
+
+/// The curve ((t - 1/32)(t - 1/2), (t - 1/32)/100) m passes through the origin
+/// at t = 1/32, and near it at t = 1/2.
+#[test]
+fn a_fit_point_that_a_spline_passes_fast_is_on_the_spline() {
+    let poles = [
+        [0.015_625, -0.000_312_5, 0.0],
+        [-0.25, 0.004_687_5, 0.0],
+        [0.484_375, 0.009_687_5, 0.0],
+    ];
+    let [[a, b, _], _, [c, d, _]] = poles;
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let payload = spline_through(&[[a, b], [0.0, 0.0], [c, d]], &[0, 1, 2], &knots, &poles);
+    let entity = read(&payload, last_curve(&payload), &millimetres);
+    assert!(matches!(entity, Some(Ok(_))), "{entity:?}");
+}
+
+#[test]
+fn a_spline_with_too_many_fit_points_for_its_spans_is_not_searched() {
+    let count = 20_000u16;
+    let poles = (0..count)
+        .map(|index| [f64::from(index), 0.0, 0.0])
+        .collect::<Vec<_>>();
+    let mut knots = vec![0.0; 2];
+    knots.extend((0..=count - 2).map(f64::from));
+    knots.extend([f64::from(count - 2); 2]);
+    let mut fit = vec![1; usize::from(count)];
+    fit[0] = 0;
+    fit[usize::from(count) - 1] = 2;
+    let places = [[0.0, 0.0], [0.0, 1.0], [f64::from(count - 1), 0.0]];
+    let payload = spline_through(&places, &fit, &knots, &poles);
+    assert!(spline_conflict(&payload, last_curve(&payload)).contains("too many"));
+}
+
+#[test]
+fn a_curve_with_one_end_word_after_its_centre_index_is_no_arc() {
+    let Sample {
+        mut payload, arc, ..
+    } = sample();
+    let second = arc + CURRENT_FIELDS + MINUS_TWO + 4;
+    payload[second..second + 4].fill(0);
+    assert_eq!(curve_form(&payload, arc), None);
+    assert_eq!(framed_curve(&payload, arc), None);
+}
+
+#[test]
+fn a_listed_line_between_points_at_one_place_is_a_degenerate_line() {
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::{finalize_unread_marker_entities, HeldMarkerGeometry};
+    use cadmpeg_test_support::ids::mint;
+
+    let Sample {
+        mut payload,
+        points,
+        line,
+        ..
+    } = sample();
+    let second = points[2] + CURRENT_FIELDS + 2;
+    payload.copy_within(
+        points[1] + CURRENT_FIELDS + 2..points[1] + CURRENT_FIELDS + 18,
+        second,
+    );
+    let Some(Ok(entity)) = read(&payload, line, &millimetres) else {
+        panic!("the line record gives an entity");
+    };
+    assert_eq!(entity.endpoints, Some([points[1], points[2]]));
+    let mut entities = vec![crate::design_read::sketches::SketchEntity::new(
+        mint("synthetic:test:id#line"),
+        mint("synthetic:test:id#sketch"),
+        entity.geometry,
+    )];
+    let mut losses = Vec::new();
+    finalize_unread_marker_entities(&mut entities, HeldMarkerGeometry::default(), &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, SldprtLossCode::SketchLineDegenerate.kind());
 }
