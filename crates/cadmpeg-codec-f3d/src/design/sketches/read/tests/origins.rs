@@ -40,9 +40,8 @@ fn a_translation_beside_the_origin_foot_is_charged_and_its_sketch_is_read() {
         panic!("one loss: {losses:?}");
     };
     assert_eq!(loss.code, F3dLossCode::SketchOriginAssumed.kind());
-    assert!(loss
-        .message
-        .starts_with(&format!("1 planar sketch(es) in {scope} store")));
+    assert!(loss.message.contains(&placements[0].id));
+    assert!(!loss.message.contains(&placements[1].id));
     let origins = sketches
         .planar
         .iter()
