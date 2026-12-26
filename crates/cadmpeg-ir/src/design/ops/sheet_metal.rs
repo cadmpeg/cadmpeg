@@ -439,6 +439,12 @@ pub enum SheetMetalKind {
         /// The transition radius.
         transition_radius: Dimension<NonNegativeLength>,
     },
+    /// A bend child that joins its preceding wall to no edge and leaves the
+    /// body unchanged.
+    UnchangedBend {
+        /// The preceding wall.
+        plate: FeatureId,
+    },
     /// A corner child that preserves its preceding bend's geometry and topology.
     UnchangedCorner {
         /// The preceding bend.
