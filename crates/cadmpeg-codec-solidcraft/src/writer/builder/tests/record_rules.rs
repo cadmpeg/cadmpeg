@@ -528,45 +528,82 @@ fn a_refused_joint_names_its_cause() {
     assert_eq!(reasons.len(), 3, "{reasons:?}");
 }
 
+fn cached_design(edit: impl FnOnce(&mut Value)) -> CadIr {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    let decoded = crate::SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::cached_design_editing(edit)),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    cadmpeg_test_support::EditableDecodeResult::from(decoded)
+        .ir()
+        .clone()
+}
+
+/// The looks that the written document states, what the writer says of the
+/// appearance arenas, and the count of the reports of omitted looks.
+fn looks(ir: &CadIr) -> (Value, ArenaDisposition, usize) {
+    let body = exported(
+        ir,
+        Encoding::Json,
+        super::super::super::import::test_step_exporter,
+    );
+    let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
+    let ArenaCoverage::Declared(coverage) = body.coverage else {
+        panic!("declared arenas")
+    };
+    assert_eq!(coverage.appearances, coverage.appearance_bindings);
+    (
+        document["appearances"].clone(),
+        coverage.appearances,
+        codes(&body.losses, SolidcraftLossCode::WriterLookOmitted),
+    )
+}
+
+#[test]
+fn a_material_and_an_unbound_appearance_are_not_called_written() {
+    let red = json!({"name": "Red", "color": [255, 0, 0], "opacity": 1.0});
+    let steel = json!({"Body1": "Steel"});
+    let material = cached_design(|document| document["materials"] = steel.clone());
+    let both = cached_design(|document| {
+        document["materials"] = steel.clone();
+        document["appearances"] = json!({"bodies": {"Body1": red}});
+    });
+    let mut unbound = cached_design(|document| {
+        document["appearances"] = json!({"bodies": {"Body1": red}});
+    });
+    unbound.model.appearance_bindings.clear();
+    for ir in [material, both, unbound] {
+        assert_eq!(ir.model.appearances.len(), 1);
+        assert_eq!(looks(&ir).1, ArenaDisposition::Omitted);
+    }
+}
+
+#[test]
+fn a_hole_whose_face_or_body_name_does_not_read_stays_on_its_body() {
+    for (face, body) in [("F1:+z", "Body1"), ("F1:+z", "Main"), ("F1:top", "Body1")] {
+        let hole = json!({"id": 2, "name": "Hole", "type": "hole", "position": [102.0, 2.0, 5.0],
+            "direction": [0.0, 0.0, -1.0], "diameter": "1 mm", "depth": "2 mm",
+            "hole": {"type": "simple"}, "face_names": [face], "body": body});
+        let records = records(vec![block(1, "new_body"), hole]);
+        assert_eq!(records[0]["type"], "box", "{face} {body}");
+        assert_eq!(records[1]["type"], "hole", "{face} {body}");
+        assert_eq!(records[1]["body"], "Body1", "{face} {body}");
+    }
+}
+
 #[test]
 fn a_look_is_written_on_its_body_and_on_its_named_face() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::names::{NameEntry, NameTable};
     let red = json!({"name": "Red", "color": [255, 0, 0], "opacity": 1.0});
     let decoded = |faces: Value| {
-        let bytes = crate::test_support::cached_design_editing(|document| {
+        cached_design(|document| {
             document["appearances"] = json!({"bodies": {"Body1": red}, "faces": faces});
-        });
-        let decoded = crate::SolidcraftCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap();
-        cadmpeg_test_support::EditableDecodeResult::from(decoded)
-            .ir()
-            .clone()
-    };
-    let looks = |ir: &CadIr| {
-        let body = exported(
-            ir,
-            Encoding::Json,
-            super::super::super::import::test_step_exporter,
-        );
-        let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
-        let ArenaCoverage::Declared(coverage) = body.coverage else {
-            panic!("declared arenas")
-        };
-        assert_eq!(coverage.appearances, coverage.appearance_bindings);
-        let omitted = codes(&body.losses, SolidcraftLossCode::WriterLookOmitted);
-        (
-            document["appearances"].clone(),
-            coverage.appearances,
-            omitted,
-        )
+        })
     };
 
     let (written, coverage, omitted) = looks(&decoded(json!([])));
