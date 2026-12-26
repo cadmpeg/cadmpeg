@@ -10,7 +10,7 @@
 //! record vectors into domain sub-structs. JT graph admission rejects
 //! inconsistent owners before attachment.
 
-use crate::jt::ArithmeticWorkBound;
+use cadmpeg_jt::packets::ArithmeticWorkBound;
 
 use super::parasolid::deltas_instance::{ParasolidDeltasInstance, ParasolidDeltasSchema};
 use super::parasolid::deltas_metadata::ParasolidDeltasMetadata;

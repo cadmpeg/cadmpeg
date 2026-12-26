@@ -77,8 +77,10 @@ fn tessellate_scene(
         DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData, DisplayJtPolygonMesh,
         DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding, DisplayJtShapeLodElement,
         DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
-        DisplayJtVertexCoordinates, JtArea, JtBounds, JtVertexVersion, QuantizedRange,
+        DisplayJtVertexCoordinates,
     };
+    use cadmpeg_jt::elements::{JtArea, JtBounds, JtVertexVersion};
+    use cadmpeg_jt::packets::QuantizedRange;
 
     let mesh = |id: &str, coordinate_header: &str| {
         DisplayJtPolygonMesh::try_from(DisplayJtPolygonMeshWire {
