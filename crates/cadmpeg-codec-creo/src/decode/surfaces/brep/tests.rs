@@ -79,14 +79,19 @@ fn native_parameter_loop_polygon_service(
         native_parameter_loop_polygon(
             ctx,
             lp,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::FaceBoundary {
+                face_id: face_id,
+                surface: surface,
+                incidence: incidence,
+                vertices: solved_vertices,
+                native_pcurves: native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("build the native parameter loop polygon")
+    .map(|stored| stored.polygon)
 }
 
 fn ordered_native_parameter_face_loops_service<'a>(
@@ -102,11 +107,15 @@ fn ordered_native_parameter_face_loops_service<'a>(
         ordered_native_parameter_face_loops(
             ctx,
             loops,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::FaceBoundary {
+                face_id: face_id,
+                surface: surface,
+                incidence: incidence,
+                vertices: solved_vertices,
+                native_pcurves: native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("order the native parameter face loops")
@@ -1178,33 +1187,45 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             assert_eq!(
                 super::projected_circle_loop_polygon(
                     &first_hole,
-                    (5, &surface),
-                    &incidence,
-                    &points,
-                    &BTreeMap::new(),
-                    evidence
+                    &super::FaceBoundary {
+                        face_id: 5,
+                        surface: &surface,
+                        incidence: &incidence,
+                        vertices: &points,
+                        native_pcurves: &BTreeMap::new(),
+                        two_chart_pcurves: &[],
+                        curves: evidence
+                    }
                 ),
                 Some(vec![[-1.0, 0.0], [-3.0, 0.0]])
             );
             points.insert(1, [-1.0, 0.0, 1.0]);
             assert!(super::projected_circle_loop_polygon(
                 &first_hole,
-                (5, &surface),
-                &incidence,
-                &points,
-                &BTreeMap::new(),
-                evidence
+                &super::FaceBoundary {
+                    face_id: 5,
+                    surface: &surface,
+                    incidence: &incidence,
+                    vertices: &points,
+                    native_pcurves: &BTreeMap::new(),
+                    two_chart_pcurves: &[],
+                    curves: evidence
+                }
             )
             .is_none());
             points.insert(1, [-1.0, 0.0, 0.0]);
             let native = BTreeMap::from([((5, 5), vec![([[99.0, 99.0], [99.0, 99.0]], 0)])]);
             assert!(super::projected_circle_loop_polygon(
                 &first_hole,
-                (5, &surface),
-                &incidence,
-                &points,
-                &native,
-                evidence
+                &super::FaceBoundary {
+                    face_id: 5,
+                    surface: &surface,
+                    incidence: &incidence,
+                    vertices: &points,
+                    native_pcurves: &native,
+                    two_chart_pcurves: &[],
+                    curves: evidence
+                }
             )
             .is_none());
         }
@@ -1619,14 +1640,18 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
         super::ordered_chart_polygon_hole_loops(
             ctx,
             &loops,
-            (5, &surface),
-            &incidence,
-            &solved_vertices,
-            &native_pcurves,
-            NativeCurveEvidence {
-                model_curves: &model_curves,
-                curve_positions: &curve_positions,
-                source_carriers: &source_carriers,
+            &super::FaceBoundary {
+                face_id: 5,
+                surface: &surface,
+                incidence: &incidence,
+                vertices: &solved_vertices,
+                native_pcurves: &native_pcurves,
+                two_chart_pcurves: &[],
+                curves: NativeCurveEvidence {
+                    model_curves: &model_curves,
+                    curve_positions: &curve_positions,
+                    source_carriers: &source_carriers,
+                },
             },
         )
     })

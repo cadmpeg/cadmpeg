@@ -115,17 +115,21 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         ordered_chart_polygon_hole_loops(
             ctx,
             &loop_refs,
-            (5, &surface),
-            &incidence,
-            &points,
-            &NativePcurveCandidates::new(),
-            NativeCurveEvidence {
-                model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
-                    curves.iter().map(|curve| curve.id.as_str()),
-                    "creo:visibgeom:curve#",
-                ),
-                source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &super::super::FaceBoundary {
+                face_id: 5,
+                surface: &surface,
+                incidence: &incidence,
+                vertices: &points,
+                native_pcurves: &NativePcurveCandidates::new(),
+                two_chart_pcurves: &[],
+                curves: NativeCurveEvidence {
+                    model_curves: &curves,
+                    curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                        curves.iter().map(|curve| curve.id.as_str()),
+                        "creo:visibgeom:curve#",
+                    ),
+                    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                },
             },
         )
     })

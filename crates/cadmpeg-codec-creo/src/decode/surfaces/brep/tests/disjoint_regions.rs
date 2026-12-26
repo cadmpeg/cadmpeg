@@ -23,11 +23,15 @@ fn disjoint_native_parameter_regions_service<'a>(
         disjoint_native_parameter_regions(
             ctx,
             loops,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::super::FaceBoundary {
+                face_id: face_id,
+                surface: surface,
+                incidence: incidence,
+                vertices: solved_vertices,
+                native_pcurves: native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("split the disjoint native parameter regions")
@@ -318,24 +322,42 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         offset: 0,
     };
     let loops = [&first, &second];
-    assert!(super::super::regions::disjoint_planar_regions(
-        &[],
+    let boundary = super::super::FaceBoundary {
+        face_id: 5,
+        surface: &surface,
+        incidence: &incidence,
+        vertices: &vertices,
+        native_pcurves: &NativePcurveCandidates::new(),
+        two_chart_pcurves: &[],
+        curves: NativeCurveEvidence {
+            model_curves: &[],
+            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                std::iter::empty::<&str>(),
+                "creo:visibgeom:curve#",
+            ),
+            source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        },
+    };
+    assert!(super::super::regions::planar_regions(
         &loops,
-        (5, &surface),
-        &incidence,
-        &vertices,
+        &super::super::FaceBoundary {
+            two_chart_pcurves: &[],
+            ..boundary
+        },
+        super::super::regions::PolygonGroupMode::DisjointOnly
     )
     .is_none());
     for samples in [
         chord_samples.clone(),
         chord_samples.into_iter().rev().collect(),
     ] {
-        let groups = super::super::regions::disjoint_planar_regions(
-            &[make_record(samples)],
+        let groups = super::super::regions::planar_regions(
             &loops,
-            (5, &surface),
-            &incidence,
-            &vertices,
+            &super::super::FaceBoundary {
+                two_chart_pcurves: &[make_record(samples)],
+                ..boundary
+            },
+            super::super::regions::PolygonGroupMode::DisjointOnly,
         )
         .expect("sampled curved loop separates from the lower loop");
         assert_eq!(groups.len(), 2);
