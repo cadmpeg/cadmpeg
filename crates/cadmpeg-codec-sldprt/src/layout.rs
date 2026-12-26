@@ -1890,6 +1890,59 @@ pub(crate) mod coordinate_system_xy_tail {
     pub(crate) const TERMINATOR: usize = 27;
 }
 
+/// Byte offsets for the `coordinate_system_numerical_frame` record.
+///
+/// Spec §2. Record length 366 B.
+pub(crate) mod coordinate_system_numerical_frame {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 366;
+    /// Offset of `header_zeros` (`bytes[7]`). Spec §2.
+    pub(crate) const HEADER_ZEROS: usize = 0;
+    /// Stated value of `header_zeros` (`bytes[7]`). Spec §2.
+    pub(crate) const HEADER_ZEROS_VALUE: [u8; 7] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `schema` (`u8`). Spec §2.
+    pub(crate) const SCHEMA: usize = 7;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 8;
+    /// Offset of `zero_after_id` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_AFTER_ID: usize = 12;
+    /// Stated value of `zero_after_id` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_AFTER_ID_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const ORIGIN: usize = 259;
+    /// Offset of `form_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const FORM_WORD: usize = 283;
+    /// Stated value of `form_word` (`u32`). Spec §2.
+    pub(crate) const FORM_WORD_VALUE: u32 = 0x0000_0004;
+    /// Offset of `zero_before_axes` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_AXES: usize = 287;
+    /// Stated value of `zero_before_axes` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_AXES_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `x_axis_ordinal` (`u16`, little-endian). Spec §2.
+    pub(crate) const X_AXIS_ORDINAL: usize = 299;
+    /// Stated value of `x_axis_ordinal` (`u16`). Spec §2.
+    pub(crate) const X_AXIS_ORDINAL_VALUE: u16 = 0x0001;
+    /// Offset of `y_axis_ordinal` (`u16`, little-endian). Spec §2.
+    pub(crate) const Y_AXIS_ORDINAL: usize = 301;
+    /// Stated value of `y_axis_ordinal` (`u16`). Spec §2.
+    pub(crate) const Y_AXIS_ORDINAL_VALUE: u16 = 0x0002;
+    /// Offset of `zero_before_repeated_origin` (`bytes[7]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_REPEATED_ORIGIN: usize = 303;
+    /// Stated value of `zero_before_repeated_origin` (`bytes[7]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_REPEATED_ORIGIN_VALUE: [u8; 7] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `repeated_origin` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const REPEATED_ORIGIN: usize = 310;
+    /// Offset of `translation_flag` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRANSLATION_FLAG: usize = 334;
+    /// Offset of `rotation_flag` (`u32`, little-endian). Spec §2.
+    pub(crate) const ROTATION_FLAG: usize = 338;
+    /// Offset of `rotation_angles` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const ROTATION_ANGLES: usize = 342;
+}
+
 /// Byte offsets for the `constructed_reference_plane_fixed_frame` record.
 ///
 /// Spec §2. Record length 97 B.

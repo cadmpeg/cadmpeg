@@ -322,25 +322,28 @@ fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &
 fn report_unresolved_configuration_rules(
     report: &mut DecodeBody,
     configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
-    unbound_roots: usize,
+    unbound_roots: &NamedRecords,
 ) {
-    if unbound_roots != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationActiveRowUnbound,
-            format_args!(
-                "{unbound_roots} Design configuration root record(s) were retained without an admitted active row of a unique table document."
-            ),
-        );
-    }
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ConfigurationActiveRowUnbound,
+        unbound_roots,
+        "Design configuration root record(s) were retained without an admitted active row of a unique table document.",
+    );
     let count =
         crate::design::configurations::unresolved_configuration_member_count(configurations);
     if count != 0 {
+        let documents = configurations
+            .iter()
+            .filter(|document| document.unknown_member_count() != 0)
+            .map(cadmpeg_f3d_native::records::configuration::DesignConfiguration::id)
+            .collect::<Vec<_>>();
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::ConfigurationMemberUnassigned,
             format_args!(
-                "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics."
+                "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics. Records: {}.",
+                documents.iter().map(String::as_str).collect::<NamedRecords>()
             ),
         );
     }
@@ -2033,17 +2036,17 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(prereqs.design_component_occurrence_losses.iter().cloned());
         self.report.losses.extend(
             crate::design::decode::components::superseded_occurrences_loss(
-                prereqs.design_superseded_component_occurrences,
+                &prereqs.design_superseded_component_occurrences,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::ambiguous_current_poses_loss(
-                prereqs.design_ambiguous_current_poses,
+                &prereqs.design_ambiguous_current_poses,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::unbound_naming_spaces_loss(
-                prereqs.design_unbound_component_naming_spaces,
+                &prereqs.design_unbound_component_naming_spaces,
             ),
         );
         let path = self.decode_products(path, &mut prereqs, material_assets)?;
@@ -2595,16 +2598,14 @@ impl<'a> F3dDecodeSession<'a> {
                     has_assembly,
                 )
             })
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
+            .map(|link| link.id().as_str())
+            .collect::<NamedRecords>();
+        push_named(
+            &mut self.report.losses,
+            F3dLossCode::ActComponentLinkUnresolved,
+            &unresolved_links,
+            "ACT component link(s) were retained natively without a resolved product-structure role.",
+        );
 
         crate::xref_compose::state_file_identity(
             &mut self.ir.model,
@@ -2625,11 +2626,9 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        if native_visibility != 0 {
-            self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
-                "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
-            )));
-        }
+        self.report.losses.extend(
+            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
+        );
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
@@ -2779,7 +2778,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
                     let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
-                    let roots_unbound = design.configuration_roots_unbound;
+                    let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
                         ctx,
@@ -2798,7 +2797,7 @@ impl<'a> F3dDecodeSession<'a> {
                     report_unresolved_configuration_rules(
                         &mut self.report,
                         &self.native.design_configurations,
-                        roots_unbound,
+                        &roots_unbound,
                     );
                     self.report
                         .losses
@@ -2828,7 +2827,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let xref = prereqs.store(&mut self.native);
                 let projected = match design {
                     DesignState::Projected(design) => {
-                        let roots_unbound = design.configuration_roots_unbound;
+                        let roots_unbound = design.configuration_roots_unbound.clone();
                         (self.scope_histories, self.parameters) = store_bodyless_design(
                             ctx,
                             scan,
@@ -2841,7 +2840,7 @@ impl<'a> F3dDecodeSession<'a> {
                         report_unresolved_configuration_rules(
                             &mut self.report,
                             &self.native.design_configurations,
-                            roots_unbound,
+                            &roots_unbound,
                         );
                         true
                     }

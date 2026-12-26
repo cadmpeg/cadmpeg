@@ -3968,7 +3968,17 @@ fn named_prototype_frames_cached<'a>(
                     truncated_at_close = true;
                 }
             }
-            if scalar_body {
+            let closed_local_system = (scalar_body && name == "local_sys")
+                .then(|| {
+                    revolution::complete_rows::closed_local_system_len(
+                        &payload[value_offset..value_end],
+                    )
+                })
+                .flatten();
+            if let Some(length) = closed_local_system {
+                value_end = value_offset + length;
+                truncated_at_close = true;
+            } else if scalar_body {
                 let mut bounded = false;
                 if name == "local_sys" {
                     let Some(field) = payload.get(value_offset..value_end) else {
@@ -4693,6 +4703,9 @@ fn inline_surface_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    if let Some(layout) = revolution::complete_rows::inline_body(kind, body) {
+        return Ok(Some(layout));
+    }
     if kind == SurfaceKind::Cylinder {
         if let Some((_, layout)) = cylinder_frame_readers::complete_rows::layout(body) {
             return Ok(Some(layout));
@@ -4709,11 +4722,6 @@ fn inline_surface_body(
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
             }));
-        }
-    }
-    if kind == SurfaceKind::Cone {
-        if let Some(layout) = revolution::inline_cone_body(body, cache) {
-            return Ok(Some(layout));
         }
     }
     if kind == SurfaceKind::Cylinder {

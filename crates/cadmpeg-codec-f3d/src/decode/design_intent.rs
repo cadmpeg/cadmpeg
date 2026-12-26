@@ -151,7 +151,7 @@ pub(super) struct DesignNative {
     pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
-    pub(super) configuration_roots_unbound: usize,
+    pub(super) configuration_roots_unbound: NamedRecords,
     design_parameter_scopes: Vec<DesignParameterScope>,
     design_record_headers: Vec<DesignRecordHeader>,
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,

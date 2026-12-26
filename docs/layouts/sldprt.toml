@@ -9189,6 +9189,125 @@ source = "spec"
 anchor = "The final u16 token is nonzero"
 
 [[record]]
+name = "coordinate_system_numerical_frame"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs"
+kind = "byte"
+section = "2"
+anchor = "stores a 366-byte solved numerical frame relative to the byte after its UTF-16LE feature name"
+size = 366
+endianness = "little"
+
+[[record.field]]
+name = "header_zeros"
+offset = 0
+type = "bytes[7]"
+source = "spec"
+anchor = "Name-end +0 stores seven zero bytes and schema byte `40` or `c0`"
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "schema"
+offset = 7
+type = "u8"
+source = "spec"
+anchor = "Name-end +0 stores seven zero bytes and schema byte `40` or `c0`"
+
+[[record.field]]
+name = "object_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "+8 stores the feature object ID as u32 LE"
+
+[[record.field]]
+name = "zero_after_id"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and +12 stores four zero bytes"
+value = [0, 0, 0, 0]
+
+[[record.gap]]
+offset = 16
+size = 243
+note = "Feature block metadata, timestamps, and flags between the object ID header and the solved numerical origin."
+
+[[record.field]]
+name = "origin"
+offset = 259
+type = "f64[3]"
+source = "spec"
+anchor = "Name-end +259 stores three finite f64 LE values as the origin in metres"
+
+[[record.field]]
+name = "form_word"
+offset = 283
+type = "u32"
+source = "spec"
+anchor = "+283 stores u32 LE `4`"
+value = 4
+
+[[record.field]]
+name = "zero_before_axes"
+offset = 287
+type = "bytes[12]"
+source = "spec"
+anchor = "+287 stores twelve zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "x_axis_ordinal"
+offset = 299
+type = "u16"
+source = "spec"
+anchor = "+299 stores u16 LE `1`"
+value = 1
+
+[[record.field]]
+name = "y_axis_ordinal"
+offset = 301
+type = "u16"
+source = "spec"
+anchor = "+301 stores u16 LE `2`"
+value = 2
+
+[[record.field]]
+name = "zero_before_repeated_origin"
+offset = 303
+type = "bytes[7]"
+source = "spec"
+anchor = "and +303 stores seven zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "repeated_origin"
+offset = 310
+type = "f64[3]"
+source = "spec"
+anchor = "Name-end +310 repeats the three finite f64 LE origin values in metres"
+
+[[record.field]]
+name = "translation_flag"
+offset = 334
+type = "u32"
+source = "spec"
+anchor = "Name-end +334 stores a u32 LE translation flag (`0` or `1`)"
+
+[[record.field]]
+name = "rotation_flag"
+offset = 338
+type = "u32"
+source = "spec"
+anchor = "+338 stores a u32 LE rotation flag (`0` or `1`)"
+
+[[record.field]]
+name = "rotation_angles"
+offset = 342
+type = "f64[3]"
+source = "spec"
+anchor = "and +342 stores three finite f64 LE rotation angles `(rx, ry, rz)` in radians"
+
+[[record]]
 name = "constructed_reference_plane_fixed_frame"
 kind = "byte"
 section = "2"

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated};
+use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -221,4 +220,87 @@ fn the_thread_of_a_hole_charges_an_unread_length() {
         hole.thread.as_ref().unwrap().length,
         Some(ThreadLength::Full)
     );
+}
+
+#[test]
+fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
+    let located = cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    };
+    let owner = || {
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+                id: format!("{STREAM}:design-parameter-owner#41"),
+                byte_offset: 120,
+                frame_length: 104,
+                class_tag: "292".to_owned().try_into().unwrap(),
+                record_index: 41,
+                scope_record_index: 40,
+                local_ordinal: 1,
+                evaluated_value: 0.4,
+                evaluated_value_offset: 160,
+                parameter_record_index: 40,
+                owned_ordinal: 0,
+                variant: Some(0),
+                companion_record_index: 42,
+            },
+        )
+        .unwrap()
+    };
+    let unread = "the end that the thread is measured from";
+    for (form, stored_end, expected, assumed) in [
+        (
+            DesignThreadForm::CompactExtended(located),
+            Some(DesignThreadEnd::Low),
+            Some("low"),
+            true,
+        ),
+        (
+            DesignThreadForm::CompactExtended(located),
+            None,
+            None,
+            false,
+        ),
+        (
+            DesignThreadForm::Compact(Some(located)),
+            None,
+            Some("low"),
+            true,
+        ),
+    ] {
+        let mut stored = construction();
+        stored.form = form;
+        stored.full_length = None;
+        if matches!(form, DesignThreadForm::Compact(_)) {
+            stored.extended = None;
+        } else {
+            stored.extended.as_mut().unwrap().end = stored_end;
+        }
+        let thread = referring(
+            scope_at(DesignScopePayload::Thread(Some(stored)), 40),
+            &[41],
+        );
+        let mut document = Document::new([scope(DesignFeatureKind::Hole), thread]);
+        document.records.design_parameter_owners.push(owner());
+        let stated = document.stated();
+        let FeatureOperation::Hole(hole) = &stated.operation else {
+            panic!("expected a hole")
+        };
+        assert!(matches!(
+            hole.thread.as_ref().unwrap().length,
+            Some(ThreadLength::Blind(_))
+        ));
+        assert_eq!(
+            hole.native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:thread_end")),
+            expected
+                .map(|end| {
+                    NativeOption::Text(Dimension::Literal(NonBlankString::new(end).unwrap()))
+                })
+                .as_ref()
+        );
+        assert_eq!(stated.lost(unread), expected.is_none());
+        assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
+    }
 }
