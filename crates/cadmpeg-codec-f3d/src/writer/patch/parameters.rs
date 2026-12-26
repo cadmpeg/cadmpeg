@@ -276,10 +276,8 @@ impl Parameters {
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
             self.written.keys().map(ToString::to_string),
         ));
-        let status = |status| match status {
-            EvaluationStatus::Current => None,
-            EvaluationStatus::Stale => Some("stale"),
-            EvaluationStatus::Failed => Some("failed"),
+        let status = |status: EvaluationStatus| {
+            (status != EvaluationStatus::Current).then_some(status.as_str())
         };
         let evaluations = target.design.evaluations.iter().filter_map(|evaluation| {
             status(evaluation.status).map(|status| format!("{} ({status})", evaluation.id))

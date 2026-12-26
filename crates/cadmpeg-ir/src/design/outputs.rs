@@ -49,10 +49,7 @@ impl Design {
             .scopes
             .iter()
             .flat_map(|scope| &scope.current)
-            .filter_map(|state| match &state.at {
-                Position::After(Member::Feature(feature)) => Some((&state.bodies, feature)),
-                _ => None,
-            })
+            .filter_map(|state| state.at.feature().map(|feature| (&state.bodies, feature)))
             .flat_map(|(bodies, feature)| bodies.iter().map(move |body| (body, feature)));
         stored
             .chain(named)

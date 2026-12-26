@@ -1403,14 +1403,9 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
         let definition = &scope.definition;
         for state in &scope.current {
             let at = position(&state.at);
-            match state.status {
-                EvaluationStatus::Current => {}
-                EvaluationStatus::Stale => {
-                    stale.push(format!("{definition} current state {at} (stale)"));
-                }
-                EvaluationStatus::Failed => {
-                    stale.push(format!("{definition} current state {at} (failed)"));
-                }
+            if state.status != EvaluationStatus::Current {
+                let status = state.status.as_str();
+                stale.push(format!("{definition} current state {at} ({status})"));
             }
             poses.extend(state.poses.keys().map(|path| {
                 let steps = path
@@ -1442,8 +1437,7 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
         match evaluation.status {
             EvaluationStatus::Current if restated.contains(&evaluation.id) => {}
             EvaluationStatus::Current => evaluations.push(entry),
-            EvaluationStatus::Stale => stale.push(format!("{entry} (stale)")),
-            EvaluationStatus::Failed => stale.push(format!("{entry} (failed)")),
+            status => stale.push(format!("{entry} ({})", status.as_str())),
         }
     }
     let mut losses = Vec::new();

@@ -2788,8 +2788,8 @@ fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation
     let emitted: HashSet<&FeatureId> = out
         .iter()
         .filter_map(|evaluation| match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
-            _ => None,
+            Evaluated::State(position) => position.feature(),
+            Evaluated::Tool(_) => None,
         })
         .collect();
     planned
