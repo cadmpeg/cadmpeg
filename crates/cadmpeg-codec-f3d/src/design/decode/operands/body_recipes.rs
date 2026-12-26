@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
 
-use crate::bytes::{is_guid_relaxed, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
 use crate::design::decode::dimension_frames::RecipeTags;
@@ -16,7 +15,7 @@ use crate::metastream::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;

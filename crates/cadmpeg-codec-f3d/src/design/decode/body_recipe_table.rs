@@ -5,8 +5,8 @@ use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::lp_ascii_filtered_view;
 use crate::layout::body_recipe_single_entry as recipe_record;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 
 /// Ten zero bytes and the u32 values `1`, `3` and `1` before the entry count.
 const PROLOGUE: [u8; 22] = [
