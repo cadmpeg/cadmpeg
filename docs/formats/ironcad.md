@@ -639,13 +639,22 @@ terminating item is the end of the last item.
 The placement parameter block is a placement table (§6.2). Its lengths are
 metres in version `0x14` and centimetres in version `0x11`.
 
-A part object holds an item of kind `12`. Its shapes are the objects that come
-before it, after the preceding part, assembly, light, or camera. A light holds
-an item of kind `8`, a camera an item of kind `49`. The profile of a sweep comes
-before the sweep; it has an empty name and the identifier `0`. Zero bytes can
-stand between the last shape and the part. A shape whose first list is absent
-starts with its identifier directly after the second list of the object before
-it. It links the shape of another object and has no kernel record.
+A part object holds an item of kind `12`. Its shapes are the children of its
+node in the `Public Access` tree, in the order of the children. The objects of
+`Shape Contents` have the same order, and each part comes after its shapes. The
+profile of a sweep comes before the sweep; it has an empty name and the
+identifier `0`. Zero bytes can stand between the last shape and the part.
+
+A child of a part can be a part. This **nested part** comes directly after its
+own shapes. It holds an item of kind `12` that locates its own part result, and
+it has one placement, from the frame of that result to the frame of the outer
+part. The solid of a nested part is a shape of the outer part.
+
+A shape whose first list is absent starts with its identifier directly after the
+second list of the object before it. This **linked shape** repeats another shape
+at its own placement and has no kernel record. The copy path of its node holds
+the identifier of a part and then the identifier of the shape that it repeats.
+The linked shape can come before that shape.
 
 ### 6.2 Shapes of a part
 
@@ -657,9 +666,9 @@ The item kinds of a shape, a profile, and a part are:
 | 3 | Profile | Two `u32` words, then a profile curve. The second word is the ordinal of the curve. One item for each curve. |
 | 4 | All | A `u32`, then table 6: placement. |
 | 5 | All | A `u32`, then table 5: anchor. |
-| 12 | Part | Kernel record reference. |
+| 12 | Part | In a legacy scene, the `u32` words `1` and `1` and the `u32` offset of the part result in `Brep Data`. |
 | 13 | Edge treatment | Table 17: edge treatment. |
-| 14 | Sweep | A topology block, then table 13: sweep definition. |
+| 14 | Sweep | A topology block, table 13: sweep definition, and the sweep ends. |
 | 20 | Shape, part | Table 19, then the placement matrix in a modern scene. |
 
 A **parameter table** holds the parameters of an item. All words are
@@ -712,13 +721,17 @@ sweep.
 | 3 | Radius of a rounded corner. For a circle, `x` of a vector from the centre to a point of the circle. |
 | 4 | Not `0` for an arc. For a circle, `y` of that vector. |
 | 9 | Bulge of the edge that ends at the point: the height of the arc over the length of its chord. It is positive where the arc lies to the left of the chord, so the arc turns clockwise. |
-| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. |
+| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. In a legacy scene, the first point of a construction circle has `1` and of a profile circle `0`. In a modern scene, the first point of a profile circle has `1`. |
 
 After the table come a `u32` edge count `n` and the edges. The curve has the
 points `0` to `n`; the arrays can hold more elements, which have no meaning. The
 second `u32` after the table is the kind of the first edge: `0` a line, `1` an
 arc, `3` a circle, `7` a rounded corner. In a legacy scene, each edge is the
 `u32` kind and a `u32` identifier.
+
+Where the first edge of a closed chain is a rounded corner, it rounds the corner
+between the last edge and the second edge. Two arcs of one circle that together
+make a full turn are that circle.
 
 A circle has one edge. Its first point is the centre, and its radius is the
 length of the vector in slots `3` and `4`. The second point is the centre or the
@@ -733,13 +746,33 @@ does not close is a reference line and bounds no region.
 | Slot | Meaning |
 |---|---|
 | 1 | `1` where the shape removes material. No value where it adds material. |
-| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. |
+| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. The turn starts at the profile plane and is right-handed about that axis. |
+| 47 | Draft angle of an extrusion. No value where the side faces are parallel to the normal of the profile plane. |
 | 55 | Length ahead of the profile plane, along its normal. |
 | 56 | Length behind the profile plane. |
 
 A shape with a value in slot `55` and none in slot `37` is an extrusion. A shape
 with a value in slot `37` and none in slot `55` is a revolution. Modern tables
 also hold `3` in slot `62`, `1` in slot `75`, and `2` in slot `78`.
+
+An extrusion with a draft has the section of the profile in the profile plane.
+Each side face leans by the draft angle from the normal of that plane. A negative
+angle makes the section smaller with the distance from the plane.
+
+**Sweep ends.** After table 13 of an extrusion come the kinds of its two ends:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 4 | `revolved` | `0` for an extrusion, `1` for a revolution. |
+| 4 | 4 | `constant` | `1`. |
+| 8 | 8 | `varying` | Two words without a known meaning. |
+| 16 | 4 | `ahead` | Kind of the end ahead of the profile plane. |
+| 20 | 4 | `behind` | Kind of the end behind the profile plane. |
+
+The kind `0` is an end at the length in slot `55` or `56`. The kind `1` is an end
+through all of the part: the slot holds a length that has no effect, and the
+kernel record ends at or past the material of the part. The kind `2` is an end at
+a face of the part.
 
 In a legacy scene, the topology block of item 14 starts with the `u32` words `1`
 and `1` and the `u32` offset of the kernel record of the shape in `Brep Data`.
@@ -755,28 +788,40 @@ the end of an empty node.
 ### 6.3 Feature history
 
 The decoder states an ordered body container for each part whose shapes read and
-have different identifiers, with one feature for each shape in stored order. It types a shape as an extruded
-or revolved profile only where all of these conditions hold:
+have different identifiers, with one feature for each shape in stored order. It
+types a shape as an extruded or revolved profile only where all of these
+conditions hold:
 
 - Each slot of table 13 that has a value is in the table of §6.2 or is one of
   the three constant slots with its constant.
 - The profile has at most 4096 edges.
-- A revolution is a full turn, its profile lies on one side of the axis, and no
-  arc of it is a half circle or more.
+- The profile of a revolution lies on one side of the axis, and no arc of it is
+  a half circle or more.
+- The profile of an extrusion with a draft is one closed curve whose edges are
+  tangent where they meet, and no material lies behind the profile plane.
 - The kernel record holds one solid body. Each face of the body lies on a face
   of the sweep with the same outward normal, and each face of the sweep holds a
   face of the body. The vertices and the arcs of the two are the same.
 - The placement of the shape puts faces of the sweep on faces of the part
   result, with opposite normals where the shape removes material. The planes
   must have two directions, or one face must be curved.
+- An end through all of the part has no vertex of the part result past it.
 - The first shape of a part adds material. The one shape of a part has all of
   the faces of the part result and no others.
+
+A nested part is a shape of its outer part where the faces of its own part result
+lie on faces of the outer part result in the same way. As the first shape it is
+a stored body. As a later shape it is a native operation with that solid as its
+tool body, because no field states whether it adds or removes material. A linked
+shape has the profile, the sweep definition, and the kernel record of the shape
+that it repeats, and is typed under the same conditions where that shape is
+typed.
 
 A closed curve inside an odd number of other closed curves bounds a hole. The
 first typed shape makes a new body. Each later typed shape joins its solid to
 the body or cuts it from the body. The decoder states the profile as a sketch
-that a sketch feature holds. A construction line and an open chain are
-construction curves of the sketch.
+that a sketch feature holds. A construction line, a construction
+circle, and an open chain are construction curves of the sketch.
 
 The solid of a typed shape is a stored state of the design: the state after the
 first shape, or the tool body of a later shape. The current model is the state of
@@ -788,8 +833,8 @@ example a loop or a surface, and charges
 
 Every other sweep is an extrusion or a revolution without operands. An edge
 treatment is a fillet or a chamfer without operands, or a native operation where
-slot `1` has no value, and states its sizes. A linked shape is a native
-operation. A kernel record without a typed shape is retained with
+slot `1` has no value, and states its sizes. A nested part that is not a shape of
+its outer part is a native operation. A kernel record without a typed shape is retained with
 `ironcad/body.feature-shape-retained`. The decoder does not read the shapes of a
 version `0x11` scene. A decode at geometry depth reads no shapes and does not
 charge the retained kernel records.

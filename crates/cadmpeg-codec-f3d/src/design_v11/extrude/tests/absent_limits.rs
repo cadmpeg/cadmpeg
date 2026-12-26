@@ -33,11 +33,15 @@ fn withdraw(operation: &mut FeatureOperation) {
         let Limit::ToGeometry { target, .. } = &mut **limit else {
             continue;
         };
-        let mut withdrawn = picks(target).to_vec();
+        let mut withdrawn = selected(target).to_vec();
         for pick in &mut withdrawn {
             assert!(pick.witness.take().is_some());
         }
-        target.picks = Picks::Named(Members::new(withdrawn).unwrap());
+        let withdrawn = Members::new(withdrawn).unwrap();
+        match &mut target.picks {
+            Picks::Rule { terms, .. } => terms[0].seeds = withdrawn,
+            named => *named = Picks::Named(withdrawn),
+        }
     }
 }
 

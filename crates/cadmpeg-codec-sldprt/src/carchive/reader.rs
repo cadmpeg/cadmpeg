@@ -982,7 +982,8 @@ pub(crate) enum WalkedEndTarget {
         foreign: Option<ForeignVertex>,
     },
     Plane(u32),
-    Body(Vec<u32>),
+    /// A solid or surface body, by one of its faces.
+    Body(Box<WalkedEntity>),
 }
 
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
@@ -1153,6 +1154,21 @@ pub(crate) struct PatternSeedList {
     pub(crate) table_pattern: Option<TablePatternData>,
 }
 
+/// The walked skipped-instance records of a table-driven pattern (`moTablePatternItemId_c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TablePatternSkipped {
+    /// Distinct one-based row indices in `1..=points.len()`, sorted in ascending order.
+    Rows(Vec<u32>),
+    /// A skipped-instance array contained a malformed, duplicate, or out-of-range entry.
+    Unread,
+}
+
+impl Default for TablePatternSkipped {
+    fn default() -> Self {
+        Self::Rows(Vec::new())
+    }
+}
+
 /// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TablePatternData {
@@ -1164,8 +1180,8 @@ pub(crate) struct TablePatternData {
     pub(crate) reference_point: [f64; 3],
     /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
     pub(crate) has_selected_reference_point: bool,
-    /// Whether any skipped instance records (`moTablePatternItemId_c`) were present.
-    pub(crate) has_skipped_instances: bool,
+    /// Skipped one-based table row indices, or `Unread` when the skip array could not be decoded.
+    pub(crate) skipped_instances: TablePatternSkipped,
 }
 
 /// The values of a circular body pattern that have no portable

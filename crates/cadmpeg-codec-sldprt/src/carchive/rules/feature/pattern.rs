@@ -380,17 +380,17 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = &*class;
     let (count, seeds) = seed_head(reader, class)?;
     reader.ptr(Some(&["suObList"]))?;
-    let has_skipped_instances =
+    let skipped_items =
         if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
             reader.skip(4);
             let items = reader.ptr(Some(&["suObArray"]))?;
             reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
-            matches!(items.value(), Some(V::List(entries)) if !entries.is_empty())
+            Some(items)
         } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
             || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
         {
             reader.skip(11);
-            false
+            None
         } else {
             return Err(bad(format!("pattern head at +{}", reader.p)));
         };
@@ -451,7 +451,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             count,
             later,
             body_ids.as_deref(),
-            has_skipped_instances,
+            skipped_items.as_ref(),
         );
     } else {
         let block = if class == "moCirPattern_c" { 228 } else { 192 };
@@ -469,7 +469,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         count,
         later,
         body_ids.as_deref(),
-        has_skipped_instances,
+        skipped_items.as_ref(),
     )
 }
 
@@ -553,10 +553,10 @@ fn pattern_fields(
     count: V,
     later: bool,
     body_ids: Option<&[V]>,
-    has_skipped_instances: bool,
+    skipped_items: Option<&Ptr>,
 ) -> Res<V> {
     if class == "moTablePattern_c" {
-        return super::table_pattern::table_pattern_fields(reader, count, has_skipped_instances);
+        return super::table_pattern::table_pattern_fields(reader, count, skipped_items);
     }
     display_objects(reader)?;
     if class == "moLPattern_c" {
