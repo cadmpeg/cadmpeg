@@ -798,6 +798,7 @@ fn support_foot(
                 point,
                 seed,
                 &mut span_hint,
+                evaluate::CollapsedNormal::AlongFoot,
             );
             refiner.span_hints.borrow_mut()[slot] = span_hint;
             match outcome {

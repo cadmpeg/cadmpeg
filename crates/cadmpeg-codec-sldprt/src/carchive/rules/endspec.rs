@@ -344,7 +344,12 @@ fn end_target(
         return None;
     };
     let class = match fields.first()? {
-        V::Str(form) if form == "up-to-surface" => FACE_REFERENCE,
+        V::Str(form) if form == "up-to-surface" => {
+            // The surface can be a face, or a whole surface body.
+            let read = r.trace.get(objects..)?;
+            let mut read = read.iter().map(|object| &*object.class);
+            read.find(|class| [FACE_REFERENCE, SURFACE_REFERENCE].contains(class))?
+        }
         V::Str(form) if form == "up-to-vertex" => {
             let V::Str(class) = fields.get(1)? else {
                 return None;
@@ -357,6 +362,7 @@ fn end_target(
 }
 
 const FACE_REFERENCE: &str = "moSingleFaceRef_w";
+const SURFACE_REFERENCE: &str = "moConstSurfRef_w";
 const POINT_REFERENCE: &str = "moPointRef_w";
 const END_POINT_REFERENCE: &str = "moEndPointRef_w";
 
@@ -396,11 +402,12 @@ fn target_of(
             _ => None,
         };
     }
-    if matches!(class, "moSolidRef_w" | "moConstSurfRef_w") {
-        return match r.entity_in(at..end)? {
-            WalkedEntity::Body(list) if foreign.is_none() => list.map(WalkedEndTarget::Body),
-            _ => None,
-        };
+    if matches!(class, "moSolidRef_w" | SURFACE_REFERENCE) {
+        let body = r.entity_in(at..end).filter(|body| {
+            let named = matches!(body, WalkedEntity::Body(Some(_)) | WalkedEntity::BodyBy(_));
+            named && foreign.is_none()
+        })?;
+        return Some(WalkedEndTarget::Body(Box::new(body)));
     }
     if class != FACE_REFERENCE {
         let entity = foreign
@@ -988,4 +995,31 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
         ("v", V::List(values.to_vec())),
         ("more", V::Bool(more)),
     ])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::end_target;
+    use crate::carchive::reader::{Trace, WalkedEndTarget, WalkedEntity, V};
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn an_end_up_to_a_surface_takes_the_body_of_a_surface_reference() {
+        let body = WalkedEntity::Body(Some(vec![77, 7, 3, 0, 1]));
+        for (class, known) in [("moConstSurfRef_w", true), ("moLineRef_w", false)] {
+            read_with(&[0; 40], None, |reader| {
+                reader.trace.push(Trace {
+                    class: class.into(),
+                    at: 10,
+                    body: 12,
+                });
+                reader.entity_reads = vec![(20, Some(body.clone()))];
+                reader.p = 30;
+                let form = V::List(vec![V::from("up-to-surface")]);
+                let target = end_target(reader, [0; 3], &form);
+                let expected = WalkedEndTarget::Body(Box::new(body.clone()));
+                assert_eq!(target, known.then_some(expected));
+            });
+        }
+    }
 }
