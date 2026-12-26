@@ -1173,7 +1173,7 @@ pub(crate) mod operation_pose {
     }
 
     fn record_pose(pose: &cadmpeg_f3d_native::records::xref::XrefCurrentPose) -> Option<Transform> {
-        crate::design::components::neutral_affine(pose_rows(pose.transform))
+        crate::design::components::neutral_affine(crate::xref::pose_rows(pose.transform))
     }
 
     #[cfg(test)]
