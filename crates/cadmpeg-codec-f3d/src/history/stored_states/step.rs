@@ -10,10 +10,17 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
+use super::row_snapshot::RequestedSnapshot;
 use super::{
-    state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
-    StateDecoder, StateRecords, Want,
+    state_task_snapshot, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink,
+    SlotVersions, StateDecoder, StepVersions, Want,
 };
+
+pub(super) struct PredecodedWaveStep<'a> {
+    pub(super) output: &'a cadmpeg_asm::brep::incremental::AsmStepOutput,
+    pub(super) checkpoint: &'a cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
+    pub(super) accepted: &'a mut bool,
+}
 
 pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
@@ -219,13 +226,13 @@ impl StateDecoder<'_> {
             #[cfg(test)]
             self.check_state(ctx, |ctx| {
                 Ok(self
-                    .head(ctx, versions, held)?
-                    .map(|(head, records)| (head, records.stated())))
+                    .head_snapshot(ctx, versions, held)?
+                    .map(|(head, snap)| (head, snap.rows.to_state_records(snap.sequence).stated())))
             });
-            self.head(ctx, versions, held)
+            self.head_snapshot(ctx, versions, held)
         })?;
-        Ok(head.map(|(found, records)| {
-            sink.head_records(records);
+        Ok(head.map(|(found, snapshot)| {
+            sink.head_snapshot(snapshot);
             HeadState {
                 held,
                 id,
@@ -239,48 +246,62 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        versions: &SlotVersions,
-        read: WantRead<'_>,
-        prior: Option<StateRecords>,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
-        *self.prior.borrow_mut() = prior;
+        (head, versions, read): (&HeadState<'_>, StepVersions<'_>, WantRead<'_>),
+        prior: Option<RequestedSnapshot>,
+        mut predecoded: Option<PredecodedWaveStep<'_>>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
+        let follows = prior.is_some();
         let WantRead { want, role } = read;
-        let state = |ctx: &DecodeContext<'_>| {
-            self.state(
+        #[cfg(test)]
+        let has_predecoded = predecoded.is_some();
+        let snapshot = state_task_snapshot(ctx, sink.kept(), |ctx| {
+            #[cfg(test)]
+            if !has_predecoded {
+                self.check_state(ctx, |ctx| {
+                    Ok(self
+                        .state_snapshot(
+                            ctx,
+                            versions,
+                            (head.held, &head.found, &want.consumed),
+                            !role.is_projection(),
+                            follows,
+                            None,
+                        )?
+                        .map(|snap| snap.to_state_records().stated()))
+                });
+            }
+            self.state_snapshot(
                 ctx,
                 versions,
-                head.held,
-                &head.found,
-                &want.consumed,
+                (head.held, &head.found, &want.consumed),
                 !role.is_projection(),
+                follows,
+                predecoded.take(),
             )
-        };
-        let records = state_task(ctx, sink.kept(), |ctx| {
-            #[cfg(test)]
-            self.check_state(ctx, |ctx| Ok(state(ctx)?.map(StateRecords::stated)));
-            state(ctx)
         });
-        if let Some(prior) = self.prior.take() {
-            sink.restore(prior);
+        if let Some(prior) = prior {
+            sink.restore_snapshot(prior);
         }
-        records
+        snapshot
     }
 
     pub(super) fn step(
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        (versions, ambiguous): (&SlotVersions, &Ambiguous),
-        read: WantRead<'_>,
+        (head, (versions, ambiguous), read): (
+            &HeadState<'_>,
+            (StepVersions<'_>, &Ambiguous),
+            WantRead<'_>,
+        ),
         refusals: &mut Refusals,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
+        predecoded: Option<PredecodedWaveStep<'_>>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
         if let Some(reason) = refusals.next(ambiguous) {
             return Ok(Err(reason));
         }
-        let prior = sink.release(read.want);
-        let records = self.read_state(ctx, sink, head, versions, read, prior)?;
+        let prior = sink.release_snapshot(read.want);
+        let records = self.read_state(ctx, sink, (head, versions, read), prior, predecoded)?;
         Ok(refusals.settle(StepDisposition::of(records, read.role)))
     }
 }

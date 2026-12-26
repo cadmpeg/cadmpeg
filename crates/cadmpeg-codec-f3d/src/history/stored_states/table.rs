@@ -250,6 +250,14 @@ impl<'a> RecordTable<'a> {
         );
     }
 
+    /// Marks `slots` as dirty when an incremental walk tracks slot changes
+    /// outside `RecordTable` (used only by test/shadow oracle checks).
+    pub(super) fn mark_changed(&mut self, slots: &[i64]) {
+        if let Some(changed) = &mut self.changed {
+            changed.extend_from_slice(slots);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn records<V: VersionMap>(
         &mut self,
