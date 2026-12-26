@@ -111,6 +111,10 @@ pub enum StateBase {
     Evaluation(EvaluationId),
 }
 
+impl crate::document::records::RecordWeight for RecordRef {
+    const HEAVY: bool = false;
+}
+
 /// A state's difference from its base. The state is the base's records, minus
 /// `removed`, with each record of `records` inserted or replacing the base's
 /// record of the same id; each map sets (`Some`) or removes (`None`) entries
@@ -123,9 +127,13 @@ pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
     /// The base's records the state does not hold.
+    #[serde(serialize_with = "crate::document::records::records")]
     pub removed: Vec<RecordRef>,
     /// The state's name table entries.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(EntityRef, Option<NameEntry>)>")
@@ -138,7 +146,10 @@ pub struct StateDelta {
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub members: BTreeMap<OccurrenceId, Option<ProductDefinitionId>>,
     /// An instance's bodies, keyed by the instance's path.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Vec<BodyId>>)>")
@@ -146,7 +157,10 @@ pub struct StateDelta {
     pub instance_bodies: BTreeMap<OccurrencePath, Option<Vec<BodyId>>>,
     /// A placed instance's placement in the state, only where it differs from
     /// the placement the state's configuration resolves to.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Transform>)>")

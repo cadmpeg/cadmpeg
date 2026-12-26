@@ -3189,10 +3189,10 @@ impl AsmHistory {
         }
     }
 
-    pub fn identity_memberships(
+    pub fn identity_memberships<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
         &self,
-        requested: &std::collections::HashSet<i64>,
-        entities: &std::collections::HashSet<i64>,
+        requested: &std::collections::HashSet<i64, S1>,
+        entities: &std::collections::HashSet<i64, S2>,
     ) -> AsmIdentityMemberships {
         type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [

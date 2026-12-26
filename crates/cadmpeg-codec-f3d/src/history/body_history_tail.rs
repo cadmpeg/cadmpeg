@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The body changes after the last feature that states a result.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -13,7 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::body_closures::{BodyClosures, WalkedClosures};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::{gallop_partition_point, SlidingTopologies};
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::PlacedState;
 use cadmpeg_f3d_native::history_records::tail::TailRecord;
 use cadmpeg_f3d_native::history_records::{
@@ -750,7 +750,7 @@ fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
     history: &'h AsmHistory,
-    states: &HashMap<i64, Option<&'h AsmDeltaState>>,
+    states: &FastMap<i64, Option<&'h AsmDeltaState>>,
     group_jobs: &[(usize, &BodyId, &Change<'_>)],
     (pool, limit, workers): (
         &std::sync::Arc<cadmpeg_core::decode::AtomicWorkPool>,
@@ -1163,7 +1163,7 @@ fn eval_job<'h>(
     unique_history: bool,
     (history_index, history, body, change): (usize, &'h AsmHistory, &BodyId, &Change<'_>),
     work: &WorkBudget,
-    states: &HashMap<i64, Option<&AsmDeltaState>>,
+    states: &FastMap<i64, Option<&AsmDeltaState>>,
     (touch_store, revisions, inverted): (
         &mut TouchStore<'_, 'h>,
         &mut Option<Revisions<'h>>,
@@ -2210,13 +2210,8 @@ fn attribute_only(
     let old_deleted = lookup(old, &records.deleted);
     let new_updated = lookup(new, &records.updated);
     let new_inserted = lookup(new, &records.inserted);
-    let updated = (bodies.updated.len() > 8).then(|| {
-        bodies
-            .updated
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>()
-    });
+    let updated =
+        (bodies.updated.len() > 8).then(|| bodies.updated.iter().copied().collect::<FastSet<_>>());
     for ((slot, left), right) in records.updated.iter().zip(old_updated).zip(new_updated) {
         let (Some(left), Some(right)) = (left, right) else {
             return false;
@@ -2336,7 +2331,7 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
-    let mut owners = HashMap::new();
+    let mut owners = FastMap::default();
     if !found.tails.is_empty() {
         for (index, definition) in definitions.iter().enumerate() {
             for body in &definition.bodies {

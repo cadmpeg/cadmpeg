@@ -201,30 +201,7 @@ pub struct NameTable(
 
 impl Serialize for NameTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Pair<'a>(&'a EntityRef, &'a NameEntry);
-
-        impl Serialize for Pair<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeTuple;
-                let mut tuple = s.serialize_tuple(2)?;
-                tuple.serialize_element(self.0)?;
-                tuple.serialize_element(self.1)?;
-                tuple.end()
-            }
-        }
-
-        impl crate::document::records::RecordWeight for Pair<'_> {
-            const HEAVY: bool = false;
-        }
-
-        if self.0.len() >= 512
-            && cadmpeg_core::parallelism() > 1
-            && cadmpeg_core::finite_json::current_walk().is_some()
-        {
-            let pairs: Vec<Pair<'_>> = self.0.iter().map(|(k, v)| Pair(k, v)).collect();
-            return crate::document::records::records(&pairs, serializer);
-        }
-        cadmpeg_core::distinct_keys::pairs::serialize(&self.0, serializer)
+        crate::document::records::serialize_pairs(&self.0, serializer)
     }
 }
 
