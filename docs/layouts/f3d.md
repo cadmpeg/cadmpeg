@@ -8613,6 +8613,46 @@ Unstated regions:
 - `196..197` (1 B): Zero separator.
 - `206..208` (2 B): Zero trailing field of the repeated component-record reference.
 
+## `local_component_occurrence_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 219 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 196 | 11 | `source_reference` | `bytes[11]` | little | spec | an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196 |
+| 207 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is at offset 207 |
+| 218 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 218 |
+
+Unstated regions:
+
+- `0..196` (196 B): The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets.
+- `216..218` (2 B): Zero trailing field of the repeated component-record reference.
+
+## `local_component_occurrence_empty_attributes_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 223 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 11 | `source_reference` | `bytes[11]` | little | spec | is assumed to store the same reference in place of its zero byte at offset 200 |
+| 211 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is then at offset 211 |
+| 222 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 222 |
+
+Unstated regions:
+
+- `0..200` (200 B): The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets.
+- `220..222` (2 B): Zero trailing field of the repeated component-record reference.
+
 ## `local_component_occurrence_identity_tail`
 
 Spec §3.1 · layout: byte offsets · size: 20 B
@@ -16100,6 +16140,53 @@ Parsed by:
 | 4 | 3 | `class_tag` | `bytes[3]` | little | spec | the indexed header with the conic's record index |
 | 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
 | 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sketch_spline_carrier_head`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes |
+| 8 | 4 | `class_tag_length` | `u32` | little | derived | The nested header follows the eight-byte carrier reference. · value `3` |
+| 12 | 3 | `class_tag` | `bytes[3]` | little | derived | The class tag follows the four-byte `u32 3`. |
+| 15 | 4 | `record_index` | `u32` | little | derived | The record index follows the three-byte class tag. |
+| 19 | 8 | `zero_run` | `bytes[8]` | little | derived | The zero bytes follow the four-byte record index. · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sketch_spline_tolerance_run`
+
+Spec §3.1 · layout: byte offsets · size: 12 B
+
+Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_run` | `bytes[4]` | little | derived | The zero bytes follow the first reference. · value `[0, 0, 0, 0]` |
+| 4 | 8 | `fit_tolerance` | `f64` | little | derived | The tolerance follows the four zero bytes. |
+
+## `sketch_spline_degree_run`
+
+Spec §3.1 · layout: byte offsets · size: 14 B
+
+Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `first_flag` | `u8` | little | derived | The first Boolean byte follows the last reference. |
+| 1 | 1 | `second_flag` | `u8` | little | derived | The second Boolean byte follows the first. |
+| 2 | 4 | `degree` | `u32` | little | derived | The degree follows the two Boolean bytes. |
+| 6 | 8 | `token` | `bytes[8]` | little | derived | The token follows the four-byte degree. · value `[149, 214, 38, 232, 11, 46, 17, 62]` |
 
 ## `sketch_item_relation_head`
 

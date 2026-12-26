@@ -170,7 +170,7 @@ impl StateDecoder<'_> {
         working: &BTreeMap<BodyId, i64>,
     ) -> BTreeSet<BodyId> {
         match self.archive {
-            super::table::StateArchive::Lease { lease, .. } => {
+            super::engine::StateArchive::Lease { lease, .. } => {
                 let archive = lease.archive();
                 working
                     .iter()
@@ -192,7 +192,7 @@ impl StateDecoder<'_> {
                     .map(|(body, _)| body.clone())
                     .collect()
             }
-            super::table::StateArchive::Legacy(archive) => {
+            super::engine::StateArchive::Legacy(archive) => {
                 let keyed = |revision| {
                     let key = archive.get(revision).and_then(|body| body.chunk(1));
                     matches!(key, Some(Token::Long(key)) if *key >= 0)

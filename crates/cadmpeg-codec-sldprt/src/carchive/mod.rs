@@ -53,8 +53,23 @@ pub(crate) enum Status {
     Stop(reader::Stop),
 }
 
+/// The number of an object that is no feature.
+const UNNUMBERED: u32 = u32::MAX;
+
+/// The object of a feature: its map index, the number of the feature and where its tag stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NumberedObject {
+    pub(crate) index: u32,
+    pub(crate) number: u32,
+    pub(crate) at: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Walk {
+    /// Where the stream names an object of an earlier stream in place of one of its own, and the
+    /// map index of that object.
+    pub(crate) top_references: Vec<(usize, u32)>,
+    pub(crate) numbered: Vec<NumberedObject>,
     pub(crate) status: Status,
     #[cfg(test)]
     pub(crate) trace: Vec<reader::Trace>,
@@ -350,14 +365,19 @@ fn read<'b>(
     if !opening.passed_indices {
         r.without_passed_indices();
     }
+    let mut top_references = Vec::new();
     #[cfg(test)]
     let mut tops = 0;
-    let mut status = loop {
+    let status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
+        let at = r.p;
         match r.ptr(None) {
-            Ok(_) => {
+            Ok(object) => {
+                if let reader::Ptr::Ref { index, .. } = object {
+                    top_references.push((at, index));
+                }
                 #[cfg(test)]
                 {
                     tops += 1;
@@ -366,7 +386,22 @@ fn read<'b>(
             Err(stop) => break Status::Stop(stop),
         }
     };
-    if status == Status::End && r.p > resolved.len() {
+    let (mut walk, rest) = finish(r, status, names);
+    walk.top_references = top_references;
+    #[cfg(test)]
+    {
+        walk.tops = tops;
+    }
+    (walk, rest)
+}
+
+/// What the reader `r` read of its stream, where it ended with `status`.
+fn finish(
+    mut r: reader::Reader<'_>,
+    mut status: Status,
+    names: &[crate::records::FeatureInputName],
+) -> (Walk, Rest) {
+    if status == Status::End && r.p > r.len() {
         status = Status::Stop(reader::Stop::End(r.p));
     }
     let stop_site = r.stop_site.clone().or_else(|| {
@@ -402,7 +437,18 @@ fn read<'b>(
         .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
         .map(|(&index, class)| (index, class.to_string()))
         .collect();
+    let numbered = r.positions.iter().filter_map(|(&index, at)| {
+        let number = *r.feature_numbers.get(at)?;
+        (number != UNNUMBERED).then_some(NumberedObject {
+            index,
+            number,
+            at: *at,
+        })
+    });
+    let numbered = numbered.collect();
     let walk = Walk {
+        top_references: Vec::new(),
+        numbered,
         stop_site,
         stop_at: r.p,
         counter: r.counter,
@@ -476,7 +522,7 @@ fn read<'b>(
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]
-        tops,
+        tops: 0,
     };
     let rest = Rest {
         mates: r.mates,
@@ -531,6 +577,25 @@ pub(crate) fn walk_mates(
     }))
 }
 
+/// What the walk of the `Config-N` stream `config` of a part reads. `None` where the walk does not
+/// read the stream to its end.
+pub(crate) fn walk_part(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
+    let first = crate::archive::first_map_index(config);
+    let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
+    let read = r.ptr(Some(&["moPart_c"]));
+    if let Err(reader::Stop::Refused(limit)) = read {
+        return Err(limit.into());
+    }
+    if r.check_depth_stop().is_err() {
+        return Err(depth_refusal(ctx));
+    }
+    Ok(part_walk(r, read.is_ok()))
+}
+
 pub(crate) fn walk_configuration(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -563,18 +628,25 @@ fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
 
 pub(crate) type ConfirmedMap = (crate::archive::ClassIndexMap, bool);
 
+pub(crate) struct ConfigurationMap {
+    pub(crate) map: Result<ConfirmedMap, i64>,
+    /// What the walk of the `Config-N` stream reads, where it holds a part and the walk reads it
+    /// to its end.
+    pub(crate) part: Option<Walk>,
+}
+
 pub(crate) fn configuration_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
     resolved: &[u8],
     ver: Option<u32>,
-) -> Result<Option<Result<ConfirmedMap, i64>>, cadmpeg_core::CodecError> {
+) -> Result<Option<ConfigurationMap>, cadmpeg_core::CodecError> {
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
     let stream = ObjectStream::new(config, resolved, ctx);
-    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
-    Ok(Some(match exact {
+    let (exact, part) = exact_class_index_map(ctx, config, &stream, count, ver)?;
+    let map = match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
@@ -585,7 +657,8 @@ pub(crate) fn configuration_map(
             }
             ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
-    }))
+    };
+    Ok(Some(ConfigurationMap { map, part }))
 }
 
 /// The map counter of a compound-file part's `ResolvedFeatures` stream
@@ -766,7 +839,7 @@ fn exact_class_index_map(
     stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
-) -> Result<ExactMap, cadmpeg_core::CodecError> {
+) -> Result<(ExactMap, Option<Walk>), cadmpeg_core::CodecError> {
     let first = crate::archive::first_map_index(config);
     let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
     let read = r.ptr(Some(&["moPart_c", "moAssembly_c"]));
@@ -777,11 +850,13 @@ fn exact_class_index_map(
         return Err(depth_refusal(ctx));
     }
     let checkpoints = std::mem::take(&mut r.checkpoints);
+    let read = read.is_ok();
+    let part = part_walk(r, read);
     let Some(last) = checkpoints.last() else {
-        return Ok(ExactMap::None);
+        return Ok((ExactMap::None, part));
     };
-    if read.is_ok() && last.at == config.len() && last.counter == count {
-        return Ok(ExactMap::Read(known_map(last)));
+    if read && last.at == config.len() && last.counter == count {
+        return Ok((ExactMap::Read(known_map(last)), part));
     }
     for checkpoint in checkpoints.iter().rev() {
         let seed = crate::archive::Seed {
@@ -790,10 +865,17 @@ fn exact_class_index_map(
             next: checkpoint.counter,
         };
         if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
-            return Ok(ExactMap::Seeded(map));
+            return Ok((ExactMap::Seeded(map), part));
         }
     }
-    Ok(ExactMap::None)
+    Ok((ExactMap::None, part))
+}
+
+/// What `r` read from a `Config-N` stream, where the stream holds a part and `r` read it to its end.
+fn part_walk(r: reader::Reader<'_>, read: bool) -> Option<Walk> {
+    let part = r.trace.first();
+    let part = part.is_some_and(|object| &*object.class == "moPart_c");
+    (read && part && r.p == r.len()).then(|| finish(r, Status::End, &[]).0)
 }
 
 fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {

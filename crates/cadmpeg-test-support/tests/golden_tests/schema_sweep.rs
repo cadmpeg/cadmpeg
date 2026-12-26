@@ -554,6 +554,21 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "corner relief with a round relief about the wall end lines",
+            corner_relief_document(
+                json!({"kind": "round", "value": {"diameter": {"kind": "literal", "value": 8.0}}}),
+                "wall_end_lines",
+            ),
+        ),
+        (
+            "corner relief with a square relief of no stated width",
+            corner_relief_document(json!({"kind": "square", "value": {}}), "bend_centre_lines"),
+        ),
+        (
+            "corner relief with a tear",
+            corner_relief_document(json!({"kind": "tear"}), "wall_end_lines"),
+        ),
+        (
             "pick resolution with alias and unresolved evidence",
             design_document(
                 "features",
@@ -635,6 +650,27 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     if let Some(relief) = relief {
         value["relief"] = relief;
     }
+    corner_document("corner_seam", &value)
+}
+
+/// A design whose one feature is a one-corner relief about `centre`.
+fn corner_relief_document(relief: Value, centre: &str) -> Value {
+    let edge = |key: u32| {
+        json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
+        })
+    };
+    let mut value = json!({
+        "corners": [[edge(1), edge(2)]],
+        "centre": centre,
+    });
+    value["relief"] = relief;
+    corner_document("corner_relief", &value)
+}
+
+/// A design whose one feature is the sheet-metal operation `kind` of `value`.
+fn corner_document(kind: &str, value: &Value) -> Value {
     design_document(
         "features",
         json!({
@@ -642,7 +678,7 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
                 "operation": {
                     "kind": "sheet_metal",
                     "value": {
-                        "kind": {"kind": "corner_seam", "value": value},
+                        "kind": {"kind": kind, "value": value},
                         "native_options": {},
                         "source_settings": {},
                     },

@@ -272,6 +272,14 @@ pub(crate) fn assert_valid_model(ir: &cadmpeg_ir::CadIr) {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+/// `ir` with the geometry of `other`, whose identities differ from its own.
+#[track_caller]
+pub(crate) fn beside(mut ir: cadmpeg_ir::CadIr, other: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
+    ir.geometry.append(other.geometry);
+    ir.finalize();
+    ir
+}
+
 pub(crate) fn decoded_with(bytes: &[u8], expected: &[&str]) -> cadmpeg_ir::CadIr {
     let decoded = decode(bytes.to_vec());
     let losses = &decoded.report().losses;

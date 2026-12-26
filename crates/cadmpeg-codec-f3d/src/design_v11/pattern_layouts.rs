@@ -109,8 +109,9 @@ fn named_seeds<'a>(
 
 /// Role 0x8 selects bodies, or in a Mirror the features whose scopes every
 /// member names, and role 0x10 selects faces where every member is
-/// the operand of a bounded face. Role 0x4 selects the features whose listed
-/// scopes its members name, else faces.
+/// the operand of a bounded face. Role 0x4 selects bodies where every member is
+/// a whole-body operand, the features whose listed scopes its members name, or
+/// else faces.
 fn group_seeds(
     group: Option<&DesignConstructionOperandGroup>,
     source: &mut Source<'_>,
@@ -124,6 +125,16 @@ fn group_seeds(
     };
     let scope = source.scope;
     let members = group.members().iter().map(|member| member.value);
+    let whole_bodies = !group.members().is_empty()
+        && members
+            .clone()
+            .all(|member| source.read.body_recipe(scope, member).is_some());
+    if group.role() == DesignOperandRole::BODIES_A && whole_bodies {
+        return PatternSeeds::Bodies {
+            bodies: source.members(Some(group), SEEDS),
+            join: None,
+        };
+    }
     if group.role() == DesignOperandRole::BODIES_B {
         let face_seeds = !group.members().is_empty()
             && group.members().iter().all(|member| {

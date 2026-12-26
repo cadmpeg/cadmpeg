@@ -27,6 +27,7 @@
 
 pub(super) mod compact;
 pub(super) mod joined;
+pub(super) mod material;
 pub(super) mod new_body;
 pub(super) mod overlap;
 pub(super) mod placed;
@@ -755,6 +756,45 @@ pub(super) fn after_state_selection(
     after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
 }
 
+fn refined_samples<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    regions: &'a [AtomicSketchRegion],
+) -> Option<Vec<Sampled<'a>>> {
+    let tolerance = resolution.linear_tolerance;
+    let refined = resolution.profile_work.refined_region_samples(
+        sketch,
+        resolution.entities,
+        tolerance,
+        || {
+            let mut sampled = sample_regions(regions, tolerance, resolution.profile_work)?;
+            refine_carrier_samples_indexed(
+                &mut sampled,
+                resolution.entities,
+                Some(resolution.profile_work),
+                tolerance,
+            )?;
+            Some(
+                sampled
+                    .into_iter()
+                    .map(|entry| (entry.point, entry.nested))
+                    .collect(),
+            )
+        },
+    )?;
+    Some(
+        regions
+            .iter()
+            .zip(refined.iter())
+            .map(|(region, (point, nested))| Sampled {
+                region,
+                point: *point,
+                nested: nested.clone(),
+            })
+            .collect(),
+    )
+}
+
 struct CapEval {
     chosen: Option<Vec<usize>>,
     carrier_assumed: bool,
@@ -805,37 +845,9 @@ pub(super) fn after_state_selection_with_fallback(
     else {
         return Ok(None);
     };
-    let Some(refined) = resolution.profile_work.refined_region_samples(
-        sketch,
-        resolution.entities,
-        tolerance,
-        || {
-            let mut sampled = sample_regions(&regions, tolerance, resolution.profile_work)?;
-            refine_carrier_samples_indexed(
-                &mut sampled,
-                resolution.entities,
-                Some(resolution.profile_work),
-                tolerance,
-            )?;
-            Some(
-                sampled
-                    .into_iter()
-                    .map(|entry| (entry.point, entry.nested))
-                    .collect(),
-            )
-        },
-    ) else {
+    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let sampled: Vec<Sampled<'_>> = regions
-        .iter()
-        .zip(refined.iter())
-        .map(|(region, (point, nested))| Sampled {
-            region,
-            point: *point,
-            nested: nested.clone(),
-        })
-        .collect();
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {

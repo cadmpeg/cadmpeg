@@ -145,3 +145,13 @@ pub(crate) mod shape_object_item {
     /// Offset of `data_size` (`u32`, little-endian). Spec §6.
     pub(crate) const DATA_SIZE: usize = 36;
 }
+
+/// Byte offsets for the `sweep_ends` record.
+///
+/// Spec §6.2. Record length 24 B.
+pub(crate) mod sweep_ends {
+    /// Offset of `ahead` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const AHEAD: usize = 16;
+    /// Offset of `behind` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const BEHIND: usize = 20;
+}
