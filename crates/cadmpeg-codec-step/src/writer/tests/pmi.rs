@@ -301,6 +301,10 @@ fn unique(text: &str) {
                 assert_ne!(key(&[2]), key(&[3]), "location on one aspect\n{text}");
             }
             "COMPONENT_PATH_SHAPE_ASPECT" => once("component UR1", key(&[4, 5])),
+            // product_definition_usage UR1.
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE" | "MULTI_LEVEL_REFERENCE_DESIGNATOR" => {
+                once("usage UR1", key(&[0, 3, 4]));
+            }
             "PLUS_MINUS_TOLERANCE" => once("plus minus UR1", key(&[1])),
             "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION" => once("characteristic", key(&[0])),
             "DRAUGHTING_MODEL" => once("draughting model UR1", key(&[0, 2])),

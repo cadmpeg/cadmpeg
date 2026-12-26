@@ -124,10 +124,6 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
     .then_some((Box3 { low, high }, sides))
 }
 
-fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
-    CompleteBodyIndex::new(topology).sole_owner_body_faces(body)
-}
-
 fn affected_body(topology: &AsmHistoricalTopology, faces: &[i64]) -> Option<i64> {
     let index = CompleteBodyIndex::new(topology);
     let mut matching = topology.bodies.iter().filter(|body| {
@@ -253,10 +249,10 @@ fn unchanged_faces_agree(
         }
         groups
     }
-    let Some(faces) = body_faces(before, body) else {
+    let Some(faces) = CompleteBodyIndex::new(before).sole_owner_body_faces(body) else {
         return false;
     };
-    let Some(result_faces) = body_faces(after, body) else {
+    let Some(result_faces) = CompleteBodyIndex::new(after).sole_owner_body_faces(body) else {
         return false;
     };
     let set = |slots: &[i64]| slots.iter().copied().collect::<FastSet<_>>();

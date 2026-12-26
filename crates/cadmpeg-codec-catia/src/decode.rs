@@ -562,6 +562,7 @@ fn finish_decode(
         &mut annotations,
         &mut report.losses,
     )?;
+    crate::assemble::insert_unresolved_carrier_loss(&ir, &mut report.losses);
     report
         .losses
         .extend(crate::face_check::losses(ctx, &ir, &face_families)?);

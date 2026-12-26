@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The sheet-metal Hem (`moHem_c`), typed as a `Hem` (§6.6).
+//!
+//! A fold through a half turn to an inner radius of half the gap is a
+//! `FlatOrOpen` hem: `D7` is its length from the outer apex of the fold and
+//! `D8` its gap. Its edge is a native pick within the feature that made the
+//! faces beside the edge, and its side is read from the final B-rep. The
+//! place of the fold against the edge is not read, so the feature states that
+//! it holds operands the document does not state. A hem of another fold stays
+//! native.
+
+use std::collections::HashSet;
+use std::f64::consts::PI;
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    Hem as HemOperation, HemForm, HemLengthBasis, HemSide, SheetMetalKind,
+};
+use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::selection::{
+    Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::edge_flange::length_of;
+use super::parameters::Entries;
+use super::sheet_metal::{native_position, note, one_rule, position, typed, MM_PER_M};
+use super::sketch::selection;
+use super::tree::Timeline;
+use crate::brep::attrib::NativeIdentity;
+use crate::loss::SldprtLossCode;
+use crate::records::FeatureHistory;
+use crate::resolved_features::hems::{Edge, Fold, Hem, MadeFace};
+use crate::resolved_features::template_dimensions::same_length;
+
+/// The hem's parameter that states its length.
+const LENGTH_NAME: &str = "D7";
+/// The hem's parameter that states its gap.
+const GAP_NAME: &str = "D8";
+/// The greatest difference, in radians, of a stored half turn from π.
+const HALF_TURN_TOLERANCE: f64 = 1.0e-9;
+
+/// What the projection reads besides the timeline.
+pub(super) struct Inputs<'a> {
+    pub(super) hems: &'a [Hem],
+    pub(super) histories: &'a [FeatureHistory],
+    pub(super) parameters: &'a [DesignParameter],
+    pub(super) entries: &'a Entries<'a>,
+    /// The stored lists of the faces of the final B-rep.
+    pub(super) identities: &'a [NativeIdentity<FaceId>],
+}
+
+/// The length and gap parameters of `hems`. Both are lengths.
+pub(super) fn lengths(
+    hems: &[Hem],
+    timeline: &Timeline,
+    entries: &Entries<'_>,
+) -> Vec<ParameterId> {
+    hems.iter()
+        .filter_map(|hem| timeline.features_by_record.get(hem.feature.as_str()))
+        .flat_map(|hem| [LENGTH_NAME, GAP_NAME].map(|name| entries.owned(hem, name).cloned()))
+        .flatten()
+        .collect()
+}
+
+/// Type each native hem of `features` whose fold, length and gap state a flat
+/// or an open hem.
+pub(super) fn project(
+    features: &mut [Feature],
+    brep: &TopologyRecords<'_>,
+    inputs: &Inputs<'_>,
+) -> Vec<LossNote> {
+    let mut native = Vec::new();
+    let mut unstated = Vec::new();
+    for hem in inputs.hems {
+        let Some(at) = native_position(features, &hem.feature) else {
+            continue;
+        };
+        let id = features[at].id.clone();
+        match form(&id, hem, inputs) {
+            Ok((fold, form)) => {
+                let edge = hem
+                    .edge
+                    .as_ref()
+                    .and_then(|edge| edge_pick(&features[..at], edge, inputs.histories));
+                let side = hem
+                    .edge
+                    .as_ref()
+                    .and_then(|edge| side(brep, inputs.identities, fold, edge));
+                let missing = match (&edge, &side) {
+                    (Some(_), Some(_)) => "place against the edge",
+                    (Some(_), None) => "side and place against the edge",
+                    (None, _) => "edge and place against it",
+                };
+                unstated.push((id, missing));
+                let kind = SheetMetalKind::Hem(HemOperation {
+                    edges: edge.unwrap_or(OrderedSelection {
+                        at: Anchor::Input,
+                        picks: Picks::Unread,
+                        native: None,
+                    }),
+                    form,
+                    side,
+                    position: None,
+                    rule: one_rule(&features[..at]),
+                });
+                typed(&mut features[at], kind);
+            }
+            Err(why) => native.push((id, why)),
+        }
+    }
+    let code = SldprtLossCode::DesignSheetHemUnread;
+    [
+        note(code, "hems stay native", &native),
+        note(code, "hems do not state all their operands", &unstated),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The fold and the form of `hem`, the feature `id`.
+fn form<'h>(
+    id: &FeatureId,
+    hem: &'h Hem,
+    inputs: &Inputs<'_>,
+) -> Result<(&'h Fold, HemForm), &'static str> {
+    let fold = hem.fold.as_ref().ok_or("its bend is not read")?;
+    let stated = |name: &str| {
+        let parameter = inputs.entries.owned(id, name)?;
+        let value = length_of(inputs.parameters, parameter).filter(|value| *value > 0.0)?;
+        Some((parameter.clone(), value))
+    };
+    let (length, _) = stated(LENGTH_NAME).ok_or("its length is not a stored positive length")?;
+    let (gap, gap_value) = stated(GAP_NAME).ok_or("its gap is not a stored positive length")?;
+    if (fold.angle - PI).abs() > HALF_TURN_TOLERANCE {
+        return Err("its bend is no half turn");
+    }
+    if !same_length(2.0 * fold.radius, gap_value / MM_PER_M) {
+        return Err("the radius of its bend is not half its gap");
+    }
+    Ok((
+        fold,
+        HemForm::FlatOrOpen {
+            length: Some(Dimension::Parameter(length)),
+            length_basis: Some(HemLengthBasis::OuterApex),
+            gap: Some(Dimension::Parameter(gap)),
+        },
+    ))
+}
+
+/// The pick of `edge` within the last of the features `before` the hem that
+/// made one of the two faces beside it.
+fn edge_pick(
+    before: &[Feature],
+    edge: &Edge,
+    histories: &[FeatureHistory],
+) -> Option<OrderedSelection> {
+    let maker = |face: &MadeFace| {
+        let mut records = histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter(|record| record.source_value() == Some(face.producer));
+        let record = records.next()?;
+        records.next().is_none().then_some(())?;
+        position(before, &record.id)
+    };
+    let [first, second] = &edge.faces;
+    let maker = maker(first)?.max(maker(second)?);
+    let mut picked = Picked::new(PickTarget::Native {
+        within: Some(NativeOwner::Feature(before[maker].id.clone())),
+    });
+    picked.native = Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Text(NonBlankString::new(edge.path.clone())?),
+    });
+    selection(vec![picked]).ok()
+}
+
+/// The side of the hem: the face beside the picked edge that shares an edge
+/// with the inner cylinder of the hem's bend is the one the hem folds over,
+/// and the face that shares one with the outer cylinder is the other.
+fn side(
+    brep: &TopologyRecords<'_>,
+    identities: &[NativeIdentity<FaceId>],
+    fold: &Fold,
+    edge: &Edge,
+) -> Option<HemSide> {
+    let beside = edge
+        .faces
+        .iter()
+        .filter_map(|face| face_of(identities, *face))
+        .collect::<Vec<_>>();
+    let mut inner = false;
+    let mut outer = false;
+    let inner_radius = fold.radius * MM_PER_M;
+    for (face, radius) in cylinders(brep, identities, fold.source) {
+        if adjacent(brep, face, &beside) {
+            if same_length(radius / MM_PER_M, inner_radius / MM_PER_M) {
+                inner = true;
+            } else if radius > inner_radius {
+                outer = true;
+            }
+        }
+    }
+    match (inner, outer) {
+        (true, false) => Some(HemSide::SelectedEdgeFace),
+        (false, true) => Some(HemSide::OppositeFace),
+        _ => None,
+    }
+}
+
+/// The one face whose stored list is that of `face`.
+fn face_of(identities: &[NativeIdentity<FaceId>], face: MadeFace) -> Option<&FaceId> {
+    let targets = identities
+        .iter()
+        .filter(|identity| {
+            matches!(identity.values.as_slice(),
+                [_, producer, stamp, 0, local, rest @ ..]
+                    if *producer == face.producer
+                        && *stamp == face.stamp
+                        && *local == face.local
+                        && rest.iter().all(|value| *value == 0))
+        })
+        .map(|identity| &identity.target)
+        .collect::<HashSet<_>>();
+    let mut targets = targets.into_iter();
+    let only = targets.next()?;
+    targets.next().is_none().then_some(only)
+}
+
+/// The cylindrical faces that the feature `source` made, with their radii in
+/// millimetres.
+fn cylinders<'a>(
+    brep: &TopologyRecords<'_>,
+    identities: &'a [NativeIdentity<FaceId>],
+    source: u32,
+) -> Vec<(&'a FaceId, f64)> {
+    identities
+        .iter()
+        .filter(|identity| identity.values.get(1) == Some(&source))
+        .filter_map(|identity| Some((&identity.target, cylinder_radius(brep, &identity.target)?)))
+        .collect()
+}
+
+/// The radius of the cylinder that carries `face`.
+fn cylinder_radius(brep: &TopologyRecords<'_>, face: &FaceId) -> Option<f64> {
+    let face = brep.faces(face.as_str())?;
+    match &brep.surfaces(face.surface.as_str())?.geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+            Some(cylinder.radius().get())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `face` shares an edge with one of `others`.
+fn adjacent(brep: &TopologyRecords<'_>, face: &FaceId, others: &[&FaceId]) -> bool {
+    let edges = |id: &FaceId| {
+        brep.faces(id.as_str())
+            .and_then(|item| item.loops.boundary())
+            .into_iter()
+            .flat_map(cadmpeg_ir::topology::FaceBoundary::iter)
+            .filter_map(|item| brep.loops(item.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
+            .filter_map(|item| brep.coedges(item.as_str()))
+            .map(|item| item.edge.as_str())
+            .collect::<HashSet<_>>()
+    };
+    let own = edges(face);
+    others.iter().any(|other| !own.is_disjoint(&edges(other)))
+}
+
+#[cfg(test)]
+mod tests;

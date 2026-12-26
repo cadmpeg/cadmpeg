@@ -6,7 +6,7 @@ use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
-use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
+use super::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
 
@@ -108,14 +108,14 @@ impl RecordArchive {
         self.append(class, record, &scope, &[]);
     }
 
-    pub(crate) fn finish(mut self, smbh: &[u8], scope: u32) -> Vec<u8> {
+    pub(crate) fn finish(self, smbh: &[u8], scope: u32) -> Vec<u8> {
+        self.finish_items(smbh, &[scope])
+    }
+
+    pub(crate) fn finish_items(mut self, smbh: &[u8], items: &[u32]) -> Vec<u8> {
         let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
-        append_timeline(
-            &mut self.bulk,
-            &mut self.primary,
-            types.len(),
-            u64::from(scope),
-        );
+        let items = items.iter().copied().map(u64::from).collect::<Vec<_>>();
+        append_timeline_of(&mut self.bulk, &mut self.primary, types.len(), &items);
         types.push(TIMELINE_TYPE);
         let mut rows: Vec<(&str, &str, u32, &str, &[u64])> = types;
         for (guid, version, records) in &self.types {

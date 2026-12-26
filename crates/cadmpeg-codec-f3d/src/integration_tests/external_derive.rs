@@ -27,6 +27,11 @@ const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 
 fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
+    design_of(elements, referenced, "Bracket.f3d")
+}
+
+/// [`design`] with the source document at `path`.
+fn design_of(elements: &[(u64, &str)], referenced: &str, path: &str) -> Vec<u8> {
     let mut body = vec![0; 8];
     body.push(1);
     body.extend_from_slice(&1_u32.to_le_bytes());
@@ -53,8 +58,14 @@ fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
     records.append_unpaired((EXTERNAL_DERIVE_TYPE, 4), RECORD, &body);
     with_references(
         &records.finish(&super::synthetic_geometry_smbh(), RECORD),
-        &api_derived_reference_extension(&[(ROLE, "Source", "Bracket.f3d", referenced)]),
+        &api_derived_reference_extension(&[(ROLE, "Source", path, referenced)]),
     )
+}
+
+/// A design that derives one body of the document at `path`, whose reference
+/// names the version 7 of the cloud file `Source`.
+pub(super) fn body_derive(path: &str) -> Vec<u8> {
+    design_of(&[(275, BODY_TYPE)], ASSET, path)
 }
 
 fn with_references(bytes: &[u8], extension: &[u8]) -> Vec<u8> {

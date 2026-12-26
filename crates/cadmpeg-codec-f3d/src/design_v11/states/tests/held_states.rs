@@ -331,7 +331,7 @@ fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
 
 #[test]
 fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history() {
-    for (item, read) in [("unplace", false), ("derive", true)] {
+    for (item, read) in [("unplace", false), ("derive", true), ("source", true)] {
         let (design, losses) = between_two_bodies(item, read);
         assert_eq!(
             [item, "a"].map(|name| removed_bodies(&design, name)),
@@ -348,16 +348,19 @@ fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history
 
 #[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
-    let (design, losses) = between_two_bodies("derive", false);
-    assert_eq!(removed_bodies(&design, "derive"), None);
-    let derive = feature_id("derive");
-    assert!(losses.iter().any(|loss| {
-        loss.code == F3dLossCode::HistoryStateUnread.kind()
-            && loss.message.contains(derive.as_str())
-    }));
-    assert!(losses.iter().all(|loss| {
-        loss.code != F3dLossCode::HistoryStateHeld.kind() || !loss.message.contains(derive.as_str())
-    }));
+    for item in ["derive", "source"] {
+        let (design, losses) = between_two_bodies(item, false);
+        assert_eq!(removed_bodies(&design, item), None);
+        let derive = feature_id(item);
+        assert!(losses.iter().any(|loss| {
+            loss.code == F3dLossCode::HistoryStateUnread.kind()
+                && loss.message.contains(derive.as_str())
+        }));
+        assert!(losses.iter().all(|loss| {
+            loss.code != F3dLossCode::HistoryStateHeld.kind()
+                || !loss.message.contains(derive.as_str())
+        }));
+    }
 }
 
 #[test]

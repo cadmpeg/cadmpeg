@@ -10,6 +10,8 @@ use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};
 
 const LIMIT_TOLERANCE: f64 = 1.0e-6;
 
+const IDENTITY_SCALE_TOLERANCE: f64 = 1.0e-12;
+
 const LEAST_POLE_BYTES: usize = 16;
 
 const LARGEST_DEGREE: u32 = 64;
@@ -42,15 +44,6 @@ impl KnotLane {
             limit(ordinals[1], offsets[1])?,
         ])
         .map(IncreasingParameterInterval::endpoints)
-    }
-
-    /// Whether `limits` equal the first and last knot within rounding.
-    pub(in crate::families) fn spans(&self, limits: [f64; 2]) -> bool {
-        let same = |a: f64, b: f64| (a - b).abs() <= rounding(a, b);
-        matches!(
-            (self.knots.first(), self.knots.last()),
-            (Some(&lo), Some(&hi)) if same(lo, limits[0]) && same(hi, limits[1])
-        )
     }
 
     /// Read the knot lane in the payload of a class-`16`, class-`20`, or
@@ -222,6 +215,32 @@ impl SplineAxis {
     }
 }
 
+/// Whether the patches and local limits of a NURBS surface select whole patches
+/// of its knot domains, and its map to the original parameters is the identity.
+/// The loops of a face then state all that the limits do.
+pub(in crate::families) fn surface_limits_resolve(
+    [u, v]: [&KnotLane; 2],
+    patches: [u32; 4],
+    parameters: &[f64; 8],
+) -> bool {
+    let [u_first, u_last, v_first, v_last] = patches;
+    let &[u_low, u_high, v_low, v_high, u_scale, u_shift, v_scale, v_shift] = parameters;
+    let identity =
+        |scale: f64, shift: f64| (scale - 1.0).abs() <= IDENTITY_SCALE_TOLERANCE && shift == 0.0;
+    let whole = |lane: &KnotLane, patches, limits| {
+        lane.limits(patches, limits).is_some_and(|ends| {
+            ends.iter().all(|end| {
+                let at_end = |knot: &f64| (knot - end).abs() <= LIMIT_TOLERANCE;
+                lane.knots.iter().any(at_end)
+            })
+        })
+    };
+    whole(u, [u_first, u_last], [u_low, u_high])
+        && whole(v, [v_first, v_last], [v_low, v_high])
+        && identity(u_scale, u_shift)
+        && identity(v_scale, v_shift)
+}
+
 /// The two knot ordinals after the limits of a swept surface: two `u32le`
 /// values, or two compact integers. They fill `bytes`.
 pub(in crate::families) fn limit_ordinals(bytes: &[u8]) -> Option<[u32; 2]> {
@@ -231,10 +250,6 @@ pub(in crate::families) fn limit_ordinals(bytes: &[u8]) -> Option<[u32; 2]> {
     let mut at = 0;
     let ordinals = [compact_int(bytes, &mut at)?, compact_int(bytes, &mut at)?];
     (at == bytes.len()).then_some(ordinals)
-}
-
-fn rounding(a: f64, b: f64) -> f64 {
-    64.0 * f64::EPSILON * 1.0_f64.max(a.abs()).max(b.abs())
 }
 
 #[cfg(test)]
@@ -252,8 +267,6 @@ mod tests {
         assert_eq!(lane.limits([2, 1], [0.0, 0.0]), None);
         assert_eq!(lane.limits([1, 5], [0.0, 0.0]), None);
         assert_eq!(lane.limits([1, 4], [0.0, 0.1]), None);
-        assert!(lane.spans([-7.0, 12.0]));
-        assert!(!lane.spans([2.0, 4.0]));
         let clamped = KnotLane {
             first_active: 0,
             ..lane
