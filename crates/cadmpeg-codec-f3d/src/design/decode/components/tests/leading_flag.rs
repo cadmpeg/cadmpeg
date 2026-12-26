@@ -337,7 +337,10 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
     let (occurrences, losses, superseded) = discover(&bytes, &both_unregistered);
     assert_eq!(occurrences.len(), 1);
     assert_eq!(superseded, 0);
-    assert_eq!(codes(&losses), [Refusal::FrameRepeated]);
+    assert_eq!(
+        codes(&losses),
+        [Refusal::TypeUnregistered, Refusal::FrameRepeated]
+    );
 
     let mut first = frame(false);
     header(&mut first, b"256", 253);

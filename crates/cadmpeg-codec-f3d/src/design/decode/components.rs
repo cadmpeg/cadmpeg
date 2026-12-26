@@ -2717,13 +2717,12 @@ mod tests {
         assert_ne!(upper, sourced);
         let (offsets, _) = admitted(&[&upper, &plain], &[]);
         assert_eq!(offsets, [after_sourced]);
-        // Two frames of the other form still refuse each other.
+        // The first of two like frames of the other form stands.
         let (offsets, texts) = admitted(&[&plain, &sourced, &plain], &[]);
-        assert!(offsets.is_empty());
-        assert_eq!(texts.len(), 3);
+        assert_eq!((offsets, texts.len()), (vec![0], 2));
         // Sourced frames follow the key rules among themselves.
         let (offsets, _) = admitted(&[&sourced, &sourced], &[]);
-        assert!(offsets.is_empty());
+        assert_eq!(offsets, [0]);
         let (offsets, _) = admitted(&[&sourced, &sourced], &[21]);
         assert_eq!(offsets, [after_sourced]);
         // Another key leaves both frames, in the order of the stream.

@@ -338,7 +338,7 @@ fn decode_stream(
         };
         let mut view = View::over_retained(record);
         let Some(entry) = view
-            .seek(at)
+            .seek(at + entry::LOCKED)
             .and_then(|()| entries::freedom_entry(&mut view, None))
             .filter(|entry| {
                 FREEDOM_ENTRY_WORDS.contains(&entry.word.word)

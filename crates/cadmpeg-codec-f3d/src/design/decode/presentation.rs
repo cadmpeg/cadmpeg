@@ -120,7 +120,7 @@ fn read_registered<'a, T>(
     primary_frames: &[DesignPrimaryFrame<'a>],
     (type_guid, kind): (&'a str, &str),
     losses: &mut Vec<LossNote>,
-    read: impl Fn(&TypedPrimaryFrame<'a>) -> Result<Option<T>, CodecError>,
+    mut read: impl FnMut(&TypedPrimaryFrame<'a>) -> Result<Option<T>, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     super::record::recover_each(
         registered_frames(meta, primary_frames, type_guid),
@@ -372,13 +372,16 @@ pub(super) fn body_presentations(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<BodyPresentation>, CodecError> {
     let entity_types = entity_types(meta);
-    read_registered(
+    let mut materials = Vec::new();
+    let read = read_registered(
         meta,
         primary_frames,
         (BODY_PRESENTATION_TYPE_GUID, "body-presentation"),
         losses,
-        |frame| body_presentation(bytes, frame, nodes, &entity_types),
-    )
+        |frame| body_presentation(bytes, frame, nodes, &entity_types, &mut materials),
+    );
+    losses.append(&mut materials);
+    read
 }
 
 fn body_presentation(
@@ -386,6 +389,7 @@ fn body_presentation(
     frame: &TypedPrimaryFrame<'_>,
     nodes: &[BrowserNodeRecord],
     entity_types: &HashMap<u64, (&str, u32)>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<BodyPresentation>, CodecError> {
     if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
         return Ok(None);
@@ -396,6 +400,15 @@ fn body_presentation(
         BODY_PRESENTATION_BASE_TYPE_GUID,
     )?;
     let framed_bytes = &bytes[..frame.end];
+    let mut one_material = |read| {
+        super::record::recover_partial(
+            read,
+            losses,
+            crate::loss::F3dLossCode::BodyPresentationUnread,
+            format_args!("the material of body entity {}", frame.entity_id),
+        )
+        .map(Option::flatten)
+    };
     let named_header = match parse_settled_entity_header(framed_bytes, frame.start) {
         Some(header) => Some(header),
         None => parse_genesis_entity_header(framed_bytes, frame.start),
@@ -414,14 +427,14 @@ fn body_presentation(
                     frame.entity_id
                 )));
         }
-        let material = presentation_material(
+        let material = one_material(presentation_material(
             framed_bytes,
             header_end,
             frame.end,
             entity_suffix,
             entity_types,
             nodes,
-        )?;
+        ))?;
         let name = material.as_ref().and_then(|m| m.body_name.clone());
         (
             entity_suffix,
@@ -445,29 +458,28 @@ fn body_presentation(
                 frame.entity_id
             )));
         }
-        let material = match bare_presentation_material(
+        let start = frame.start + 15;
+        let bare = bare_presentation_material(
             framed_bytes,
-            frame.start + 15,
+            start,
             frame.end,
             entity_suffix,
             entity_types,
             nodes,
-        )? {
-            Some(material) => material,
-            None => {
-                let Some(material) = presentation_material(
-                    framed_bytes,
-                    frame.start + 15,
-                    frame.end,
-                    entity_suffix,
-                    entity_types,
-                    nodes,
-                )?
-                else {
-                    return Ok(None);
-                };
-                material
-            }
+        );
+        let material = one_material(bare.and_then(|bare| match bare {
+            Some(material) => Ok(Some(material)),
+            None => presentation_material(
+                framed_bytes,
+                start,
+                frame.end,
+                entity_suffix,
+                entity_types,
+                nodes,
+            ),
+        }))?;
+        let Some(material) = material else {
+            return Ok(None);
         };
         let name = material.body_name.clone();
         (
@@ -1453,10 +1465,11 @@ mod tests {
         }
 
         let meta = presentation_meta(entity, entity + 1);
-        let presentations = read_presentations(&bytes, &meta).0;
+        let (presentations, losses) = read_presentations(&bytes, &meta);
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
     }
 
     #[test]
