@@ -19,7 +19,9 @@ use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
+use cadmpeg_f3d_native::records::feature::thread::{
+    DesignThreadConstruction, DesignThreadEnd, DesignThreadForm,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
@@ -236,11 +238,11 @@ fn measured_end(
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.extended.is_none() {
+    if stored.form != DesignThreadForm::StandardExtended || stored.extended.is_none() {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(
-                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended form (DR-142)",
+                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended standard form (DR-142)",
                 text.as_str()
             ),
         );

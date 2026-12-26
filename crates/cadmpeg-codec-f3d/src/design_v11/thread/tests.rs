@@ -7,7 +7,6 @@ use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -253,9 +252,9 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
     for (form, stored_end, expected, assumed) in [
         (
             DesignThreadForm::CompactExtended(located),
-            Some(DesignThreadEnd::High),
-            Some("high"),
-            false,
+            Some(DesignThreadEnd::Low),
+            Some("low"),
+            true,
         ),
         (
             DesignThreadForm::CompactExtended(located),
@@ -263,7 +262,6 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
             None,
             false,
         ),
-        // The marker byte of a form without the extended prefix.
         (
             DesignThreadForm::Compact(Some(located)),
             None,
@@ -274,7 +272,7 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         let mut stored = construction();
         stored.form = form;
         stored.full_length = None;
-        if assumed {
+        if matches!(form, DesignThreadForm::Compact(_)) {
             stored.extended = None;
         } else {
             stored.extended.as_mut().unwrap().end = stored_end;
