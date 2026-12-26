@@ -40,6 +40,7 @@ mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
+mod wraps;
 
 fn bare(
     class: &str,

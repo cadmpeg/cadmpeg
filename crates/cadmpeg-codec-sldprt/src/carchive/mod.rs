@@ -98,6 +98,8 @@ pub(crate) struct Walk {
     pub(crate) loft_merges: Vec<(String, u32)>,
     /// The split lines read, in stream order.
     pub(crate) split_lines: Vec<reader::WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<reader::WalkedWrap>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -434,6 +436,7 @@ fn read<'b>(
         curve_contacts: r.curve_contacts,
         loft_merges: r.loft_merges,
         split_lines: r.split_lines,
+        wraps: r.wraps,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
