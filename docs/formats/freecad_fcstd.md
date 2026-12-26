@@ -3762,9 +3762,16 @@ tolerances or display overrides; XY-plane sketches with one simple closed loop o
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
-outside these admission limits, topology synthesis writes the bodies and the product
-structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
+these admission limits, the writer takes the first usable state that the document stores at
+or after that feature, provided that the state is one solid body with flat faces and that
+the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds
+the shape of the state. The `BaseFeature` of the `PartDesign::Body` links to it, a
+`PartDesign::FeatureBase` is the first member of the Body, and the later features build on
+that member. `fcstd/writer.history-frozen` names the features that the shape replaces and
+the reason. Without such a state, and where the design history as a whole is outside the
+limits, topology synthesis writes the bodies and the product structure, and
+`fcstd/writer.history-omitted` states that the file holds no history and why.
 An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
 written. In the B-rep text, an empty line follows the record of a face without a
