@@ -89,14 +89,36 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     native_loss_notes(entities, &HashSet::new())
 }
 
-pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
-    let established = super::polygon::classify(inventory);
-    native_loss_notes(&inventory.entities, &established.entities)
+/// The losses of the entity records that no neutral statement covers.
+/// `stated` holds the native identifiers of the records without a curve that
+/// the projection states. It is `None` for a decode that does not project the
+/// design and so cannot tell which of these records are native.
+pub(crate) fn native_losses_of(
+    inventory: &SketchInventory,
+    stated: Option<&HashSet<String>>,
+) -> Vec<LossNote> {
+    let mut established = super::polygon::classify(inventory).entities;
+    established.extend(
+        inventory
+            .entities
+            .iter()
+            .filter(|entity| {
+                is_non_geometric(entity)
+                    && stated.is_none_or(|stated| stated.contains(&entity.id()))
+            })
+            .map(|entity| {
+                (
+                    entity.identity.segment_token.as_str(),
+                    entity.identity.record_ordinal,
+                )
+            }),
+    );
+    native_loss_notes(&inventory.entities, &established)
 }
 
 fn native_loss_notes(
     entities: &[PmDcSketchEntity],
-    established_polygons: &HashSet<(&str, u32)>,
+    established: &HashSet<(&str, u32)>,
 ) -> Vec<LossNote> {
     let sources = if entities.iter().any(|entity| {
         matches!(
@@ -118,7 +140,7 @@ fn native_loss_notes(
     };
     let mut counts = BTreeMap::new();
     for entity in entities {
-        if established_polygons.contains(&(
+        if established.contains(&(
             entity.identity.segment_token.as_str(),
             entity.identity.record_ordinal,
         )) {

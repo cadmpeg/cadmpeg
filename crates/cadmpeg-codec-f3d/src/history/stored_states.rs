@@ -40,10 +40,12 @@ use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, Sl
 use cadmpeg_asm::sab::Record;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
-use self::step::{HeadState, Refusals, WantRead};
+use self::step::{HeadState, Refusals, RequestRole, WantRead};
 
+mod engine;
 pub(crate) mod patch;
 pub(crate) mod reach_witness;
+pub(crate) mod sketch_regions;
 mod step;
 pub(crate) mod subset_spring;
 mod table;
@@ -1011,7 +1013,7 @@ impl StateReader {
         let head_unit_workers = workers.max(1);
         let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_size = segment_size(wanted.len(), wave_width);
+        let seg_size = WaveOverride::from_env().segment_size(wanted.len(), wave_width);
         let use_delta_patch = sink.supports_delta_patch();
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
@@ -1147,13 +1149,11 @@ impl StateReader {
                 }
                 let read = WantRead {
                     want: &item.want,
-                    projection: item.projection,
+                    role: RequestRole::of(item.projection),
                 };
                 let records =
                     serial_decoder.read_state(ctx, sink, &head, &versions, read, released)?;
-                if let Err(reason) = &records {
-                    refusals.note(reason, item.projection);
-                }
+                let records = refusals.settle(step::StepDisposition::of(records, read.role));
                 sink.state(&item.want, records);
             }
             Ok(())
@@ -1465,7 +1465,8 @@ impl StateReader {
                 let mut item_needs_revs = plan.stopped.is_none()
                     && wanted_states.contains(&state_id)
                     && revisions.insert(state_id);
-                for WantRead { want, projection } in head.wants(wanted, state_id) {
+                for WantRead { want, role } in head.wants(wanted, state_id) {
+                    let projection = role.is_projection();
                     if let Some(reason) = plan.next(&ambiguous) {
                         post_stop.push(PostStop {
                             step,
@@ -1477,7 +1478,7 @@ impl StateReader {
                     }
                     let charge = if projection { 0 } else { versions.len() };
                     if charge > planned_work {
-                        plan.note(WORK_BOUND, false);
+                        plan.note(WORK_BOUND, RequestRole::OrdinaryState);
                         post_stop.push(PostStop {
                             step,
                             want: want.clone(),
@@ -1705,7 +1706,7 @@ impl StateReader {
                         }
                     }
                     if item.charge != 0 && !self.work.charge_by(item.charge) {
-                        refusals.note(WORK_BOUND, false);
+                        refusals.note(WORK_BOUND, RequestRole::OrdinaryState);
                         sink.state(&item.want, Err(WORK_BOUND.to_owned()));
                         continue;
                     }
@@ -1729,7 +1730,7 @@ impl StateReader {
                         SegmentItemOutcome::Full(outcome, _) => {
                             let outcome = outcome.map(|records| *records);
                             if let Err(reason) = &outcome {
-                                refusals.note(reason, item.projection);
+                                refusals.note(reason, RequestRole::of(item.projection));
                             }
                             sink.state(&item.want, outcome);
                         }
@@ -1872,7 +1873,7 @@ impl StateReader {
                     if exhaust_work {
                         self.work.exhaust();
                     }
-                    refusals.note(&reason, false);
+                    refusals.note(&reason, RequestRole::OrdinaryState);
                     reason
                 }
             };
@@ -2080,6 +2081,7 @@ impl DecoderFactory<'_> {
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(seq),
             unit_workers: unit_workers.max(1),
+            oracle: std::cell::RefCell::new(engine::shadow_oracle().map(engine::ShadowOracle::new)),
             #[cfg(test)]
             last: std::cell::RefCell::default(),
             #[cfg(test)]
@@ -2465,6 +2467,7 @@ struct StateDecoder<'a> {
     prior: std::cell::RefCell<Option<StateRecords>>,
     sequence: std::cell::Cell<u64>,
     unit_workers: usize,
+    oracle: std::cell::RefCell<Option<engine::ShadowOracle>>,
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
     #[cfg(test)]
@@ -2532,7 +2535,7 @@ impl StateDecoder<'_> {
             .filter_map(|body| graph.get(body).cloned())
             .collect::<Vec<_>>();
         Ok(self
-            .records(ctx, asm, origins.as_ref(), &kept)?
+            .records(ctx, asm, origins.origins(), &kept)?
             .map(|records| {
                 (
                     Head {
@@ -2579,27 +2582,11 @@ impl StateDecoder<'_> {
                 kept.push(body.id.clone());
             }
         }
-        self.records(ctx, asm, origins.as_ref(), &kept)
+        self.records(ctx, asm, origins.origins(), &kept)
     }
 
     fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
-        if self.prefix.is_empty() && self.blob.namespace.is_none() {
-            return Ok(body.clone());
-        }
-        let id = match self.blob.namespace {
-            Some(namespace) => {
-                Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, namespace, body)?
-            }
-            None => body.clone(),
-        };
-        if self.prefix.is_empty() {
-            return Ok(id);
-        }
-        BodyId::mint(
-            id.as_str()
-                .replacen("f3d:", &format!("f3d:{}", self.prefix), 1),
-        )
-        .map_err(CodecError::malformed)
+        engine::GraphBodySelector::for_scope(None, self.blob.namespace, self.prefix).select(body)
     }
 
     fn brep(
@@ -2607,7 +2594,7 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &SlotVersions,
         charge: bool,
-    ) -> Result<Result<(AsmBrep, Option<Origins>), String>, CodecError> {
+    ) -> Result<Result<(AsmBrep, engine::OriginAvailability), String>, CodecError> {
         #[cfg(test)]
         let charged = charge && self.shadow.get().is_none();
         #[cfg(not(test))]
@@ -2653,7 +2640,7 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         table: &[table::TableRecord<'_>],
         delta: TableDelta<'_>,
-    ) -> Result<(AsmBrep, Option<Origins>), CodecError> {
+    ) -> Result<(AsmBrep, engine::OriginAvailability), CodecError> {
         #[cfg(test)]
         if let Some(Decode::Model) = self.shadow.get() {
             return crate::brep::decode_state_as_model(
@@ -2664,10 +2651,22 @@ impl StateDecoder<'_> {
                 &self.carriers,
                 self.blob.stream,
             )
-            .map(|asm| (asm, None));
+            .map(|asm| (asm, engine::OriginAvailability::AllNew));
         }
         let mut patch = self.patch.borrow_mut();
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
+        let mut oracle = self.oracle.borrow_mut();
+        let before = oracle.as_ref().map(|_| ctx.checkpoint());
+        #[cfg(test)]
+        if engine::forced_unit_failure() {
+            return self.by_state(
+                ctx,
+                units,
+                (table, delta),
+                oracle.as_mut().zip(before.as_ref()),
+                engine::UnitFailure::Forced,
+            );
+        }
         let arena = DecodeArena::new();
         let decoded = ctx.try_transaction(&arena, |attempt| {
             units.decode_delta_with_workers(
@@ -2684,57 +2683,91 @@ impl StateDecoder<'_> {
                 self.unit_workers,
             )
         });
-        if let Ok(Decoded { graph, origins }) = decoded {
-            match &origins.attributes {
-                ArenaOrigins::Identity(_) => {}
-                ArenaOrigins::PrefixIdentity {
-                    prefix_len,
-                    segments,
-                    ..
-                } => {
-                    let mut cursor = cadmpeg_core::decode::index_from_u32(*prefix_len);
-                    for seg in segments {
-                        match seg {
-                            TailSegment::Copy { len, .. } => {
-                                cursor += cadmpeg_core::decode::index_from_u32(*len);
-                            }
-                            TailSegment::Rows(tail) => {
-                                let end = cursor + tail.len();
-                                crate::brep::check_links(
-                                    graph.attributes[cursor..end]
-                                        .iter()
-                                        .zip(tail)
-                                        .filter(|(_, origin)| **origin == NEW)
-                                        .map(|(attribute, _)| attribute),
-                                )?;
-                                cursor = end;
-                            }
-                        }
+        let decoded = match decoded {
+            Ok(decoded) => decoded,
+            Err(failure) => {
+                let unit = match failure {
+                    Rollback::Unfit | Rollback::Failed(CodecError::ResourceLimit(_)) => {
+                        engine::UnitFailure::Unfit
                     }
-                }
-                ArenaOrigins::Full(vec) => {
-                    crate::brep::check_links(
-                        graph
-                            .attributes
-                            .iter()
-                            .zip(vec)
-                            .filter(|(_, origin)| **origin == NEW)
-                            .map(|(attribute, _)| attribute),
-                    )?;
-                }
+                    Rollback::Failed(error) => engine::UnitFailure::Failed(error.to_string()),
+                };
+                return self.by_state(
+                    ctx,
+                    units,
+                    (table, delta),
+                    oracle.as_mut().zip(before.as_ref()),
+                    unit,
+                );
             }
-            return Ok((graph, Some(origins)));
+        };
+        let Decoded { graph, origins } = decoded;
+        #[cfg(test)]
+        if let Some(oracle) = oracle.as_mut() {
+            oracle.legacy_usage = Some(ctx.usage());
         }
+        let linked = new_links(&graph, &origins);
+        if let (Some(oracle), Some(before)) = (oracle.as_mut(), &before) {
+            engine::verify(oracle.observe(
+                before,
+                (table, delta),
+                &self.unit_source(),
+                engine::LegacyUnit::Decoded {
+                    graph: &graph,
+                    linked: linked.as_ref().map_err(ToString::to_string).copied(),
+                },
+            ));
+        }
+        linked?;
+        Ok((
+            graph,
+            engine::OriginAvailability::Incremental(Box::new(origins)),
+        ))
+    }
+
+    /// The decode of `table` for its state, after its unit decode failed for
+    /// `unit`.
+    fn by_state(
+        &self,
+        ctx: &DecodeContext<'_>,
+        units: &mut StreamUnits,
+        (table, delta): (&[table::TableRecord<'_>], TableDelta<'_>),
+        oracle: Option<(
+            &mut engine::ShadowOracle,
+            &cadmpeg_core::decode::DecodeCheckpoint,
+        )>,
+        unit: engine::UnitFailure,
+    ) -> Result<(AsmBrep, engine::OriginAvailability), CodecError> {
         *units = StreamUnits::new();
-        crate::brep::decode_state(
+        let state = crate::brep::decode_state(
             ctx,
             table,
             self.blob.bytes,
             self.header,
             &self.carriers,
             self.blob.stream,
-        )
-        .map(|asm| (asm, None))
+        );
+        if let Some((oracle, before)) = oracle {
+            engine::verify(oracle.observe(
+                before,
+                (table, delta),
+                &self.unit_source(),
+                engine::LegacyUnit::StatePurpose {
+                    unit,
+                    state: state.as_ref().map_err(ToString::to_string),
+                },
+            ));
+        }
+        state.map(|asm| (asm, engine::OriginAvailability::AllNew))
+    }
+
+    fn unit_source(&self) -> engine::UnitSource<'_, '_> {
+        engine::UnitSource {
+            bytes: self.blob.bytes,
+            header: self.header,
+            carriers: &self.carriers,
+            stream: self.blob.stream,
+        }
     }
 
     fn records(
@@ -2758,11 +2791,19 @@ impl StateDecoder<'_> {
         let mut patch = self.patch.take().unwrap_or_default();
         let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence) {
             Some(patched) => {
-                let records = patch.commit(asm, patched);
+                #[cfg(test)]
+                engine::note(|observed| observed.transfers.push(patched.transfer()));
+                let records = patch.commit(asm, patched, origins);
                 *self.patch.borrow_mut() = Some(patch);
                 Ok(Ok(records))
             }
-            None => self.fresh(ctx, asm, kept, sequence),
+            None => {
+                #[cfg(test)]
+                engine::note(|observed| {
+                    observed.transfers.push(engine::TransferEligibility::Fresh);
+                });
+                self.fresh(ctx, asm, kept, sequence)
+            }
         };
         #[cfg(test)]
         if let (Ok(Ok(records)), None) = (&records, self.shadow.get()) {
@@ -2858,6 +2899,48 @@ impl StateDecoder<'_> {
     }
 }
 
+/// `check_links` over the attributes of `graph` that `origins` makes new, in
+/// row order.
+fn new_links(graph: &AsmBrep, origins: &Origins) -> Result<(), CodecError> {
+    match &origins.attributes {
+        ArenaOrigins::Identity(_) => Ok(()),
+        ArenaOrigins::PrefixIdentity {
+            prefix_len,
+            segments,
+            ..
+        } => {
+            let mut cursor = cadmpeg_core::decode::index_from_u32(*prefix_len);
+            for seg in segments {
+                match seg {
+                    TailSegment::Copy { len, .. } => {
+                        cursor += cadmpeg_core::decode::index_from_u32(*len);
+                    }
+                    TailSegment::Rows(tail) => {
+                        let end = cursor + tail.len();
+                        crate::brep::check_links(
+                            graph.attributes[cursor..end]
+                                .iter()
+                                .zip(tail)
+                                .filter(|(_, origin)| **origin == NEW)
+                                .map(|(attribute, _)| attribute),
+                        )?;
+                        cursor = end;
+                    }
+                }
+            }
+            Ok(())
+        }
+        ArenaOrigins::Full(vec) => crate::brep::check_links(
+            graph
+                .attributes
+                .iter()
+                .zip(vec)
+                .filter(|(_, origin)| **origin == NEW)
+                .map(|(attribute, _)| attribute),
+        ),
+    }
+}
+
 fn prefixed(prefix: &str, id: &str) -> String {
     id.strip_prefix("f3d:")
         .map_or_else(|| id.to_owned(), |local| format!("f3d:{prefix}{local}"))
@@ -2912,13 +2995,19 @@ impl StateDecoder<'_> {
         };
         let table_backup = self.table.borrow().clone();
         let prior = self.prior.take();
+        let observed = engine::observed();
+        let forced = engine::forced();
         let model = run(Decode::Model);
         *self.table.borrow_mut() = table_backup.clone();
         let patch = self.patch.borrow().clone();
+        let oracle = self.oracle.borrow().clone();
         let state = run(Decode::State);
         *self.table.borrow_mut() = table_backup;
         *self.patch.borrow_mut() = patch;
+        *self.oracle.borrow_mut() = oracle;
         *self.prior.borrow_mut() = prior;
+        engine::restore_observed(observed);
+        engine::force_unit_failures(forced.0, forced.1);
         match (model, state) {
             ((false, Some((model_out, model_usage))), (false, Some((state_out, state_usage)))) => {
                 assert_eq!(
@@ -3019,11 +3108,86 @@ fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
         .is_some_and(|total| total <= FULL_OUTCOME_BUDGET)
 }
 
+/// The environment variable that sets the wave width of the parallel walk
+/// for measurement only.
+const TEST_WAVE_WORKERS_ENV: &str = "CADMPEG_F3D_TEST_WAVE_WORKERS";
+
+/// The environment variable that sets the items of one segment of the
+/// parallel walk for measurement only.
+const TEST_WAVE_LEN_ENV: &str = "CADMPEG_F3D_TEST_WAVE_LEN";
+
+/// A measurement-only override of the parallel walk of a history.
+///
+/// It exists so that a benchmark can measure the peak memory and the work of
+/// the walk at chosen worker counts and segment lengths, including histories
+/// over 150 000 records that the production plan walks with one worker. It is
+/// read once from the environment, ignored when unset, invalid, or zero, and
+/// never read by test builds, so that the production plan holds wherever it is
+/// not set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WaveOverride {
+    workers: Option<usize>,
+    len: Option<usize>,
+}
+
+impl WaveOverride {
+    fn from_env() -> Self {
+        static OVERRIDE: std::sync::OnceLock<WaveOverride> = std::sync::OnceLock::new();
+        if cfg!(test) {
+            return Self::default();
+        }
+        *OVERRIDE.get_or_init(|| {
+            Self::parse(
+                std::env::var_os(TEST_WAVE_WORKERS_ENV).as_deref(),
+                std::env::var_os(TEST_WAVE_LEN_ENV).as_deref(),
+            )
+        })
+    }
+
+    fn parse(workers: Option<&std::ffi::OsStr>, len: Option<&std::ffi::OsStr>) -> Self {
+        let positive = |value: Option<&std::ffi::OsStr>| {
+            value
+                .and_then(std::ffi::OsStr::to_str)
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .filter(|&value| value > 0)
+        };
+        Self {
+            workers: positive(workers),
+            len: positive(len),
+        }
+    }
+
+    /// The items of one segment of a parallel walk of `wants` wants in waves
+    /// of `wave_width` segments.
+    fn segment_size(self, wants: usize, wave_width: usize) -> usize {
+        self.len.unwrap_or_else(|| segment_size(wants, wave_width))
+    }
+}
+
 fn parallel_wave_plan(
     active_count: i64,
     max_workers: usize,
     streaming_compact: bool,
 ) -> (usize, Option<usize>) {
+    wave_plan(
+        active_count,
+        max_workers,
+        streaming_compact,
+        WaveOverride::from_env(),
+    )
+}
+
+fn wave_plan(
+    active_count: i64,
+    max_workers: usize,
+    streaming_compact: bool,
+    measured: WaveOverride,
+) -> (usize, Option<usize>) {
+    if let Some(workers) = measured.workers {
+        let wave_width = workers.min(max_workers.max(1));
+        let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(12));
+        return (wave_width, min_parallel_wants);
+    }
     let active_records = usize::try_from(active_count).ok();
     let (mem_budget, bytes_per_record): (usize, usize) = if streaming_compact {
         (384 << 20, 1024)
@@ -3108,6 +3272,42 @@ mod wave_plan_tests {
         assert!(full_outcomes_fit(10_000, 1));
         assert!(full_outcomes_fit(10_000, 8));
         assert!(!full_outcomes_fit(200_000, 10));
+    }
+
+    #[test]
+    fn measurement_override_lifts_the_large_history_cap_only_when_set() {
+        use super::{wave_plan, WaveOverride};
+        use std::ffi::OsStr;
+
+        // Unset, the production plan keeps one worker over 150 000 records.
+        assert_eq!(WaveOverride::from_env(), WaveOverride::default());
+        assert_eq!(
+            wave_plan(233_831, 16, true, WaveOverride::default()),
+            parallel_wave_plan(233_831, 16, true)
+        );
+        assert_eq!(wave_plan(299_000, 16, true, WaveOverride::default()).0, 1);
+
+        for workers in [1_usize, 2, 4, 8, 16] {
+            let measured = WaveOverride::parse(Some(OsStr::new(&workers.to_string())), None);
+            let (width, min) = wave_plan(299_000, 16, true, measured);
+            assert_eq!(width, workers);
+            assert_eq!(min, Some((workers * 4).max(12)));
+            assert_eq!(
+                measured.segment_size(100, width),
+                super::segment_size(100, width)
+            );
+        }
+        // The override never exceeds the workers the decode has.
+        let measured = WaveOverride::parse(Some(OsStr::new("16")), Some(OsStr::new("1")));
+        assert_eq!(wave_plan(299_000, 4, true, measured).0, 4);
+        assert_eq!(measured.segment_size(100, 4), 1);
+        // Invalid, empty, and zero values are ignored.
+        for ignored in ["", "0", "-2", "x", "1.5"] {
+            assert_eq!(
+                WaveOverride::parse(Some(OsStr::new(ignored)), Some(OsStr::new(ignored))),
+                WaveOverride::default()
+            );
+        }
     }
 
     struct ParityCompactor;
