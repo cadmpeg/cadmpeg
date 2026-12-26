@@ -19,9 +19,7 @@ use super::super::surfaces::intersection_resolve::{
 };
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
-use super::equations::{
-    common_plane_conic_parameters, CarrierEquation, PlaneConicEquation, PlaneEquation,
-};
+use super::equations::{common_plane_conic_parameters, CarrierEquation, PlaneConicEquation};
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
     solve_pcurve_vertex_domains_with_authoritative_points, stated_accuracy, ContradictedVertex,
@@ -29,6 +27,7 @@ use super::pcurves::{
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
 use super::stored_samples::EPS_STORED_SAMPLE;
+use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
@@ -1108,7 +1107,7 @@ mod tests {
                 curve_id,
             )
             .expect("compose the non-visible identity");
-            let scanned = crate::decode::uniqueness::exactly_one(
+            let scanned = crate::uniqueness::exactly_one(
                 ir.geometry
                     .curves
                     .iter()

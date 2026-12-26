@@ -1074,7 +1074,7 @@ Unstated regions:
 Spec §9.1 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/collection.rs`
+- `crates/cadmpeg-codec-solidedge/src/collection.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3901,7 +3901,7 @@ Parsed by:
 Spec §4.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3919,7 +3919,7 @@ Unstated regions:
 Spec §4.2 · layout: byte offsets · size: 104 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

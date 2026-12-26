@@ -5,7 +5,7 @@ use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use crate::clock::Instant;
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
 use cadmpeg_asm::history::{
-    ArchiveLease, ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, ChunkSummary, DeltaStateView,
+    ArchiveLease, ArchiveRecordKey, ArchiveRevisions, ChunkSummary, DeltaStateView,
     ExecutionAuthority, MemoryLedger, RevisionMeta,
 };
 use cadmpeg_asm::sab::{Record, Token};
@@ -98,11 +98,8 @@ impl<'a> BindSource<'a> {
                 StepBatch::Archive(revisions),
             ) => {
                 let bound = lease.bind(revisions)?;
-                let mut records = Vec::with_capacity(bound.len());
-                for pos in 0..bound.len() {
-                    records.push(bound.materialize_at_as(pos, ledger, authority).ok()?);
-                }
-                let refs: Vec<&Record> = records.iter().map(ArchivedRecord::as_record).collect();
+                let materialized = bound.materialize_all_as(ledger, authority).ok()?;
+                let refs: Vec<&Record> = materialized.records().iter().collect();
                 Some(f(&refs))
             }
             (Self::Legacy(archive), StepBatch::Legacy(revisions)) => {
@@ -208,12 +205,20 @@ impl<'a> LiveRec<'a> {
             return None;
         }
         match self {
-            Self::Archive { lease, key, .. } => lease
-                .chunk(key, idx)
-                .ok()
-                .flatten()
-                .and_then(ChunkSummary::as_slot)
-                .map(cadmpeg_asm::history::SlotId::get),
+            Self::Archive { lease, key, meta } => {
+                if idx == 0 {
+                    return meta
+                        .chunk0()
+                        .and_then(cadmpeg_asm::history::ChunkRef::as_slot)
+                        .map(cadmpeg_asm::history::SlotId::get);
+                }
+                lease
+                    .chunk(key, idx)
+                    .ok()
+                    .flatten()
+                    .and_then(ChunkSummary::as_slot)
+                    .map(cadmpeg_asm::history::SlotId::get)
+            }
             Self::Legacy(record) => record.ref_at(idx),
         }
     }
@@ -1347,17 +1352,19 @@ struct Live<'a> {
     revisions: Vec<i64>,
     count: usize,
     kinds: [CompactSet; RECORD_KIND_COUNT],
-    attributes: FastMap<SlotId, SmallList<SlotId>>,
+    attributes: Vec<SmallList<SlotId>>,
     has_attribute: Vec<u64>,
     incoming: Vec<SmallList<SlotId>>,
     containers_and_wires: CompactSet,
-    ref0_owners: FastMap<SlotId, SmallList<SlotId>>,
+    ref0_owners: Vec<SmallList<SlotId>>,
     non_attrib_ref0_targets: CompactSet,
     subtype_references: FastMap<SlotId, std::sync::Arc<[Option<usize>]>>,
     def_users: FastMap<usize, FastSet<SlotId>>,
     none_ref_slots: FastSet<SlotId>,
     max_def_user_idx: usize,
     seen_refs: Vec<SlotId>,
+    seen_refs_marks: Vec<u32>,
+    seen_refs_gen: u32,
 }
 
 impl<'a> Live<'a> {
@@ -1365,25 +1372,31 @@ impl<'a> Live<'a> {
         let mut records = Vec::new();
         records.resize(slot_cap, None);
         let revisions = std::iter::repeat_n(0_i64, slot_cap).collect();
+        let mut attributes = Vec::new();
+        attributes.resize_with(slot_cap, SmallList::default);
         let mut incoming = Vec::new();
         incoming.resize_with(slot_cap, SmallList::default);
+        let mut ref0_owners = Vec::new();
+        ref0_owners.resize_with(slot_cap, SmallList::default);
         let has_attribute = std::iter::repeat_n(0_u64, slot_cap.div_ceil(64)).collect();
         Self {
             records,
             revisions,
             count: 0,
             kinds: std::array::from_fn(|_| CompactSet::default()),
-            attributes: FastMap::default(),
+            attributes,
             has_attribute,
             incoming,
             containers_and_wires: CompactSet::default(),
-            ref0_owners: FastMap::default(),
+            ref0_owners,
             non_attrib_ref0_targets: CompactSet::default(),
             subtype_references: FastMap::default(),
             def_users: FastMap::default(),
             none_ref_slots: FastSet::default(),
             max_def_user_idx: 0,
             seen_refs: Vec::with_capacity(16),
+            seen_refs_marks: Vec::new(),
+            seen_refs_gen: 0,
         }
     }
 
@@ -1392,7 +1405,9 @@ impl<'a> Live<'a> {
         if self.records.len() < slot_cap {
             self.records.resize(slot_cap, None);
             self.revisions.resize(slot_cap, 0_i64);
+            self.attributes.resize_with(slot_cap, SmallList::default);
             self.incoming.resize_with(slot_cap, SmallList::default);
+            self.ref0_owners.resize_with(slot_cap, SmallList::default);
             let words = slot_cap.div_ceil(64);
             if self.has_attribute.len() < words {
                 self.has_attribute.resize(words, 0_u64);
@@ -1454,7 +1469,7 @@ impl<'a> Live<'a> {
             .get(word)
             .is_some_and(|bits| (bits & (1_u64 << (idx & 63))) != 0);
         if has {
-            SmallListIterRef(self.attributes.get(&id).map(SmallList::iter))
+            SmallListIterRef(self.attributes.get(idx).map(SmallList::iter))
         } else {
             SmallListIterRef(None)
         }
@@ -1474,10 +1489,9 @@ impl<'a> Live<'a> {
         self.non_attrib_ref0_targets.remove(id);
         if record.is_attribute() {
             if let Some(owner) = record.attr_owner().and_then(|slot| interner.get(slot)) {
-                if let Some(slots) = self.attributes.get_mut(&owner) {
+                if let Some(slots) = self.attributes.get_mut(owner.idx()) {
                     slots.swap_remove(&id);
                     if slots.is_empty() {
-                        self.attributes.remove(&owner);
                         self.set_has_attribute(owner, false);
                     }
                 }
@@ -1489,10 +1503,9 @@ impl<'a> Live<'a> {
             }
         });
         if let Some(target) = record.ref_at(0).and_then(|slot| interner.get(slot)) {
-            if let Some(owners) = self.ref0_owners.get_mut(&target) {
+            if let Some(owners) = self.ref0_owners.get_mut(target.idx()) {
                 owners.swap_remove(&id);
                 if owners.is_empty() {
-                    self.ref0_owners.remove(&target);
                     self.non_attrib_ref0_targets.remove(target);
                 }
             }
@@ -1528,6 +1541,7 @@ impl<'a> Live<'a> {
         let has_refs = record.has_nonneg_ref();
         self.seen_refs.clear();
         let mut overflow = false;
+        let mut use_marks = false;
         if has_refs {
             record.for_each_ref(|reference| {
                 if overflow {
@@ -1535,7 +1549,33 @@ impl<'a> Live<'a> {
                 }
                 match interner.intern(reference) {
                     Some(target) => {
-                        if !self.seen_refs.contains(&target) {
+                        if !use_marks {
+                            if self.seen_refs.contains(&target) {
+                                return;
+                            }
+                            if self.seen_refs.len() < 8 {
+                                self.seen_refs.push(target);
+                                return;
+                            }
+                            use_marks = true;
+                            cadmpeg_core::collections::next_epoch(
+                                &mut self.seen_refs_gen,
+                                &mut self.seen_refs_marks,
+                            );
+                            let need = interner.len();
+                            if self.seen_refs_marks.len() < need {
+                                self.seen_refs_marks.resize(need, 0);
+                            }
+                            for &prev in &self.seen_refs {
+                                self.seen_refs_marks[prev.idx()] = self.seen_refs_gen;
+                            }
+                        }
+                        let idx = target.idx();
+                        if idx >= self.seen_refs_marks.len() {
+                            self.seen_refs_marks.resize(idx + 1, 0);
+                        }
+                        if self.seen_refs_marks[idx] != self.seen_refs_gen {
+                            self.seen_refs_marks[idx] = self.seen_refs_gen;
                             self.seen_refs.push(target);
                         }
                     }
@@ -1577,21 +1617,18 @@ impl<'a> Live<'a> {
             self.containers_and_wires.insert(id);
         }
         if let Some(owner) = attr_owner {
-            if self.attributes.entry(owner).or_default().insert_unique(id) {
+            if self.attributes[owner.idx()].insert_unique(id) {
                 self.set_has_attribute(owner, true);
             }
         }
         for &target in &self.seen_refs {
             self.incoming[target.idx()].push_unchecked(id);
         }
-        if !is_attr && self.ref0_owners.contains_key(&id) {
+        if !is_attr && !self.ref0_owners[id.idx()].is_empty() {
             self.non_attrib_ref0_targets.insert(id);
         }
         if let Some(target) = ref0_target {
-            self.ref0_owners
-                .entry(target)
-                .or_default()
-                .push_unchecked(id);
+            self.ref0_owners[target.idx()].push_unchecked(id);
             if self.table_get(target).is_some_and(|r| !r.is_attribute()) {
                 self.non_attrib_ref0_targets.insert(target);
             }
@@ -1968,21 +2005,29 @@ fn ring_unit(
         if !matches!(ce.head(), "coedge" | "tcoedge") {
             break;
         }
-        for field in [3, 4, 5, 6, 8] {
-            if let Some(id) = ce.ref_at(field).and_then(|s| interner.get(s)) {
-                unit.insert(id);
-            }
+        let next_ce = ce.ref_at(3).and_then(|s| interner.get(s));
+        if let Some(id) = next_ce {
+            unit.insert(id);
         }
-        coedges = ce.ref_at(3).and_then(|s| interner.get(s));
+        if let Some(id) = ce.ref_at(4).and_then(|s| interner.get(s)) {
+            unit.insert(id);
+        }
+        if let Some(id) = ce.ref_at(5).and_then(|s| interner.get(s)) {
+            unit.insert(id);
+        }
+        let edge_id = ce.ref_at(6).and_then(|s| interner.get(s));
+        if let Some(id) = edge_id {
+            unit.insert(id);
+        }
+        if let Some(id) = ce.ref_at(8).and_then(|s| interner.get(s)) {
+            unit.insert(id);
+        }
+        coedges = next_ce;
         let pcurve_field = if ce.chunk_is_long(9) { 10 } else { 9 };
         if let Some(id) = ce.ref_at(pcurve_field).and_then(|s| interner.get(s)) {
             carriers.push(id);
         }
-        if let Some((ei, edge)) = ce
-            .ref_at(6)
-            .and_then(|s| interner.get(s))
-            .and_then(|id| live.table_get(id).map(|rec| (id, rec)))
-        {
+        if let Some((ei, edge)) = edge_id.and_then(|id| live.table_get(id).map(|rec| (id, rec))) {
             if matches!(edge.head(), "edge" | "tedge") {
                 if walking {
                     reached_edges.insert(ei);
@@ -5632,7 +5677,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             && compact_set_meets_mark_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
                 self.live
                     .ref0_owners
-                    .get(&id)
+                    .get(id.idx())
                     .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
             });
         let p4_free_attr = free_union.is_some_and(|slots| {

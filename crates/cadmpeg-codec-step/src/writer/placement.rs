@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::declared_measures::DeclaredTarget;
 use cadmpeg_ir::document::Topology;
@@ -44,6 +43,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
 use crate::export::validation_properties::not_written;
 use crate::loss::StepLossCode;

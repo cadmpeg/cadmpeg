@@ -356,6 +356,21 @@ pub(crate) fn bind_vertex_recipe_history(
     finish_vertex_recipe_history(plan, batches.into_iter().flatten(), scopes)
 }
 
+/// The state before `scope` in its own history, with its id.
+pub(super) fn input_state(
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<(StateIndex, i64)> {
+    if !scope_histories.contains_key(&scope.id) {
+        return None;
+    }
+    let held = histories_of_scope(&scope.id, scope_histories, histories);
+    let (history, _, previous) = scope_state_pair(scope, held)?;
+    let index = history_state_indexes(histories, history, previous)?;
+    Some((index, previous.state_id))
+}
+
 pub(super) struct VertexHistoryJob<'a> {
     position: usize,
     previous_state_id: i64,
@@ -382,15 +397,8 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
         if matching_scopes.next().is_some() {
             continue;
         }
-        if !scope_histories.contains_key(&scope.id) {
-            continue;
-        }
-        let held = histories_of_scope(&scope.id, scope_histories, histories);
-        let Some((history, _, previous)) = scope_state_pair(scope, held) else {
-            continue;
-        };
-        let Some((history_index, previous_index)) =
-            history_state_indexes(histories, history, previous)
+        let Some(((history_index, previous_index), previous_state_id)) =
+            input_state(scope, histories, scope_histories)
         else {
             continue;
         };
@@ -399,7 +407,7 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
             previous_index,
             VertexHistoryJob {
                 position,
-                previous_state_id: previous.state_id,
+                previous_state_id,
                 operand,
             },
         ));

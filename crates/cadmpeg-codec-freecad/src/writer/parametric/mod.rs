@@ -9,18 +9,17 @@ mod sketch;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions,
-};
+use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::synthesis::{
-    dropped, group, label, note_shortened_texts, omitted_coverage, placement, value,
+    dropped, group, label, note_shortened_texts, numbered, omitted_coverage, origin, value,
 };
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 
@@ -94,69 +93,8 @@ fn expressions(
     Ok(())
 }
 
-fn numbered(prefix: &str, index: usize) -> String {
-    if index == 0 {
-        prefix.to_owned()
-    } else {
-        format!("{prefix}{index:03}")
-    }
-}
-
 fn xy_plane() -> Transform {
     Transform::identity()
-}
-
-fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Result<(), CodecError> {
-    let origin = numbered("Origin", index);
-    builder
-        .add_object(body, "PartDesign::Body")?
-        .add_object(&origin, "App::Origin")?
-        .add_dependency(body, &origin)?
-        .add_property(
-            body,
-            "Origin",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-        )?;
-    let x = [1.0, 0.0, 0.0, 0.0];
-    let y = [0.0, 1.0, 0.0, 0.0];
-    let z = [0.0, 0.0, 1.0, 0.0];
-    let neg_z = [0.0, 0.0, -1.0, 0.0];
-    let mut links = Vec::new();
-    for (role, kind, rows) in [
-        ("X_Axis", "App::Line", [x, y, z]),
-        ("Y_Axis", "App::Line", [z, x, y]),
-        ("Z_Axis", "App::Line", [[0.0, -1.0, 0.0, 0.0], neg_z, x]),
-        ("XY_Plane", "App::Plane", xy_plane().affine_rows()),
-        ("XZ_Plane", "App::Plane", [x, neg_z, y]),
-        ("YZ_Plane", "App::Plane", [z, x, y]),
-    ] {
-        let name = numbered(role, index);
-        builder
-            .add_object(&name, kind)?
-            .add_dependency(&origin, &name)?
-            .add_property(
-                &name,
-                "Role",
-                "App::PropertyString",
-                vec![FcstdPropertyValue::attribute("String", "value", role)],
-            )?;
-        let frame = Transform::affine(rows)
-            .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
-        placement(builder, &name, "Placement", frame)?;
-        links.push(FcstdPropertyValue::attribute("Link", "value", name));
-    }
-    builder.add_property(
-        &origin,
-        "OriginFeatures",
-        "App::PropertyLinkList",
-        vec![value(
-            "LinkList",
-            &[("count", links.len().to_string())],
-            links,
-        )],
-    )?;
-    Ok(())
 }
 
 pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
@@ -178,6 +116,7 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
         let plane = numbered("XY_Plane", step.body);
         let profile = numbered("Sketch", index);
         let name = if step.body == bodies.len() {
+            builder.add_object(&body, "PartDesign::Body")?;
             origin(&mut builder, &body, step.body)?;
             bodies.push(Vec::new());
             numbered("Pad", step.body)

@@ -5,6 +5,7 @@ pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
 mod face_extend;
+mod limit_point;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -746,7 +747,7 @@ fn ends_at_geometry(span: &Span<Length>) -> bool {
     };
     [start, end]
         .iter()
-        .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. } | Limit::ToPoint(_)))
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
@@ -912,6 +913,12 @@ fn to_group(
         }
         return Limit::ToPlane(plane);
     }
+    if let Some(point) = limit_point::read(group, source) {
+        if let Some(offset) = offset {
+            keep_offset(side, offset, native_options, source);
+        }
+        return Limit::ToPoint(point.construction());
+    }
     let mut target = source.members(Some(group), TARGET);
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
@@ -1066,6 +1073,15 @@ fn origin(
                 }
             }
             return Some(ExtrudeOrigin::Plane(plane));
+        }
+        if stored.is_none() {
+            if let Some(point) = limit_point::read(group, source) {
+                losses.push(F3dLossCode::FeatureExtrudeStartPointAssumed.note(format!(
+                    "Extrude {} is assumed to start in the plane through the point that its start group selects, parallel to the profile plane (DR-480).",
+                    source.feature
+                )));
+                return Some(ExtrudeOrigin::Point(point.construction()));
+            }
         }
     }
     let cosine = match faces.start[..] {

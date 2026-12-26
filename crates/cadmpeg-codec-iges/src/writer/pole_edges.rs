@@ -9,7 +9,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::point_uses::uses_stay_at_point;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -22,6 +21,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::point_uses::uses_stay_at_point;
 
 use crate::loss::IgesLossCode;
 

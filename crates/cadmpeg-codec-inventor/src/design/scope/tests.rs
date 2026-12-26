@@ -6,10 +6,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_test_support::bytes::push_fields;
 
 use super::{
-    parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
-    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcParameterTable, MODEL_ROOT_TYPE,
-    PARAMETER_TABLE_TYPE,
+    parse_model_root, parse_parameter_table, resolve_scopes, BrepSegmentName, BrepSegmentRole,
+    ParameterScope, PmDcModelRoot, PmDcParameterTable, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
 };
+use crate::feature::node::project_model_nodes;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordTypeId;
 
