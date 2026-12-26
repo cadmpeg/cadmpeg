@@ -25,6 +25,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -88,6 +89,8 @@ pub(super) struct Plan {
     written_primitives: BTreeSet<ColliderId>,
     unshaped_primitives: Vec<ColliderId>,
     pub(super) unwritten_inertias: Vec<MassPropertiesId>,
+    /// The schemas on a definition that has no prim, by definition.
+    pub(super) unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     pub(super) joints: Vec<Feature>,
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
@@ -108,8 +111,10 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
+/// The rotation of `transform`, which can also scale uniformly. `None` where
+/// it shears, mirrors or scales unequally.
 fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
-    let (rotation, _scale) = transform.scaled_rigid(f64::INFINITY)?;
+    let (rotation, _scale) = transform.scaled_rigid(ROTATION_TOLERANCE)?;
     Some(rotation.quaternion())
 }
 
@@ -174,7 +179,8 @@ impl Plan {
         self.has_placeholders
     }
 
-    pub(super) fn new(ir: &CadIr, length: f64) -> Self {
+    /// `root` is the occurrence that the writer makes for the root definition.
+    pub(super) fn new(ir: &CadIr, length: f64, root: Option<&Occurrence>) -> Self {
         let model = &ir.model;
         let mut occurrences: BTreeMap<OccurrenceId, PrimPhysics> = BTreeMap::new();
         let mut bodies: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
@@ -191,7 +197,7 @@ impl Plan {
             })
             .collect();
         let mut by_definition: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for o in &model.occurrences {
+        for o in model.occurrences.iter().chain(root) {
             by_definition.entry(&o.prototype).or_default().push(&o.id);
         }
         let collider_targets: BTreeMap<_, _> = model
@@ -206,6 +212,7 @@ impl Plan {
             .rev()
             .map(|a| (&a.id, &a.root.entity))
             .collect();
+        let mut unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>> = BTreeMap::new();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
             let collision = matches!(
                 schema,
@@ -222,7 +229,12 @@ impl Plan {
                 }
                 PhysicsTarget::Body { body } => bodies.entry(body.clone()).or_default(),
                 PhysicsTarget::Definition { definition } => {
-                    for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                    let Some(placed) = by_definition.get(definition) else {
+                        let schemas = unplaced.entry(definition.clone()).or_default();
+                        schemas.insert(schema.to_owned());
+                        return;
+                    };
+                    for &occurrence in placed {
                         let entry = occurrences.entry(occurrence.clone()).or_default();
                         entry.0.push(schemas(&[schema]));
                         entry.1.extend(lines.iter().cloned());
@@ -483,6 +495,7 @@ impl Plan {
             written_primitives: BTreeSet::new(),
             unshaped_primitives,
             unwritten_inertias,
+            unplaced,
             joints,
             joint_settings,
             material_settings,

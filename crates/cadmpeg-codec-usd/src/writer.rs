@@ -405,6 +405,26 @@ fn is_part_definition(definition: &ProductDefinition) -> bool {
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
+/// The occurrence whose prim is the root prim: the one of a root definition
+/// that is more than the document.
+fn root_prim(ir: &CadIr) -> Option<Occurrence> {
+    let definition = (ir.model.product_definitions.iter())
+        .find(|definition| definition.is_root())
+        .filter(|definition| {
+            !definition.is_document_root()
+                && (definition.source_name.is_some()
+                    || definition.label.is_some()
+                    || !definition.bodies.is_empty())
+        })?;
+    let id = OccurrenceId::mint(format!("{}:root-prim", definition.id.as_str())).ok()?;
+    let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
+    occurrence.name = definition
+        .label
+        .clone()
+        .or_else(|| definition.source_name.clone());
+    Some(occurrence)
+}
+
 /// What the prim of a shared definition holds.
 struct Prototype<'ir> {
     source_name: Option<&'ir str>,
@@ -629,6 +649,9 @@ struct Writer<'ir, 'spool> {
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     target_paths: BTreeMap<String, String>,
     physics: physics::Plan,
+    /// The occurrence that places the root definition, until the writer
+    /// writes it.
+    root_prim: Option<Occurrence>,
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     index: ModelIndex<'ir>,
@@ -828,6 +851,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 (idx, positions(ir))
             }
         };
+        let root_prim = root_prim(ir);
         Ok(Self {
             ir,
             loose,
@@ -865,7 +889,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             written_bindings: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
-            physics: physics::Plan::new(ir, millimetres_per_unit),
+            physics: physics::Plan::new(ir, millimetres_per_unit, root_prim.as_ref()),
+            root_prim,
             index,
             positions,
             definition_meshes,
@@ -956,26 +981,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .product_definitions
             .iter()
             .find(|definition| definition.is_root());
-        let root_prim = root_definition
-            .filter(|definition| {
-                !definition.is_document_root()
-                    && (definition.source_name.is_some()
-                        || definition.label.is_some()
-                        || !definition.bodies.is_empty())
-            })
-            .and_then(|definition| {
-                let id = cadmpeg_ir::ids::OccurrenceId::mint(format!(
-                    "{}:root-prim",
-                    definition.id.as_str()
-                ))
-                .ok()?;
-                let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
-                occurrence.name = definition
-                    .label
-                    .clone()
-                    .or_else(|| definition.source_name.clone());
-                Some(occurrence)
-            });
+        let root_prim = self.root_prim.take();
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
             (Some(root), _) => vec![root],
             (None, Some(definition)) => self.owned_occurrences(definition),
@@ -3072,6 +3078,13 @@ impl<'ir> Writer<'ir, '_> {
                     .map(cadmpeg_ir::ids::MassPropertiesId::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
+            )));
+        }
+        for (definition, schemas) in &self.physics.unplaced {
+            let schemas: Vec<_> = schemas.iter().map(String::as_str).collect();
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "no prim places the definition '{definition}', and its {} were not written",
+                schemas.join(", ")
             )));
         }
         let primitives = self.physics.unwritten_primitives();
