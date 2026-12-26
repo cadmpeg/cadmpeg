@@ -86,23 +86,16 @@ pub(crate) fn bind(
     sources: &[Vec<SourceExtent>],
     allocation_ends: Option<Vec<usize>>,
 ) -> Option<BodySelection> {
-    let (Some(allocation_ends), Some(geometry)) = (allocation_ends, declared(scan, "CGMGeom"))
-    else {
-        return None;
-    };
-    let mut extents = Vec::new();
-    for extent in &geometry.extents {
-        let held = extent
-            .range(0)
-            .and_then(|range| SourceExtent::within(&scan.data, range.start, range.end));
-        let Some(extent) = held else {
-            return None;
-        };
-        extents.push(extent);
-    }
-    let Some(source) = sources.iter().position(|source| source == &extents) else {
-        return None;
-    };
+    let allocation_ends = allocation_ends?;
+    let extents = declared(scan, "CGMGeom")?
+        .extents
+        .iter()
+        .map(|extent| {
+            let range = extent.range(0)?;
+            SourceExtent::within(&scan.data, range.start, range.end)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let source = sources.iter().position(|source| source == &extents)?;
     Some(BodySelection {
         source,
         allocation_ends,
