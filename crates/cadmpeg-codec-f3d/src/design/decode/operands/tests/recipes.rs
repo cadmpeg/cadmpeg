@@ -22,7 +22,7 @@ fn parse_edge_operand(
             scope,
             (ordinal, header),
             recipes,
-            terminal_group_limit,
+            (terminal_group_limit, terminal_group_limit.is_some()),
         )
         .map(|result| result.expect("recipe allocation admitted"))
     })
