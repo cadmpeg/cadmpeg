@@ -8,7 +8,8 @@ use crate::test_support::history::{
     face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
+    AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
+    AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignMoveOperation, DesignOffsetFacesOperation, DesignShellOperation,
@@ -191,4 +192,65 @@ fn a_member_stays_open_where_the_transitions_state_the_faces_of_its_group() {
         assert_eq!(bind(stated), (vec![], vec![]), "{kind:?}");
         assert_eq!(bind(open), (vec![100], vec![every_name()]), "{kind:?}");
     }
+}
+
+/// `topology` with a cone for each of `cones`, its face and the height of its
+/// apex, and with a cylinder for face 107, all along z.
+fn with_cones(
+    mut topology: AsmHistoricalTopology,
+    base: i64,
+    cones: &[(i64, f64)],
+    cylinder: bool,
+) -> AsmHistoricalTopology {
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let mut bind = |face: i64| {
+        topology.surfaces.push(base + face);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier: base + face,
+        });
+        base + face
+    };
+    for &(face, height) in cones {
+        let surface = bind(face);
+        topology.surface_cones.push(AsmHistoricalCone {
+            surface,
+            apex: Point3::new(3.0, 0.0, height),
+            axis,
+            half_angle: 0.5,
+        });
+    }
+    if cylinder {
+        let surface = bind(107);
+        topology.surface_cylinders.push(AsmHistoricalCylinder {
+            surface,
+            origin: Point3::new(3.0, 0.0, 0.0),
+            axis,
+            radius: 1.5,
+        });
+    }
+    topology
+}
+
+#[test]
+fn a_member_stays_open_where_no_selection_of_its_group_has_its_face() {
+    let [x, z] = [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| Vector3::new(x, 0.0, z));
+    let [scope, _, _] = sized_scopes();
+    let bind = |cones: &[i64], cylinder: bool| {
+        let (operand, topology) = named_twice(|face| vec![face]);
+        let state = |base: i64, lift: f64| {
+            let planes = [(100, x, 0.0), (104, z, lift)];
+            let cones = cones.iter().map(|&face| (face, lift)).collect::<Vec<_>>();
+            with_cones(
+                with_planes(topology.clone(), base, &planes),
+                base,
+                &cones,
+                cylinder,
+            )
+        };
+        let states = (state(300, 0.0), state(400, 2.0));
+        bind_member(&scope, &[21, 22], operand, states, &[100, 104, 106, 107])
+    };
+    assert_eq!(bind(&[106], true), (vec![], vec![]));
+    assert_eq!(bind(&[106, 107], false), (vec![100], vec![every_name()]));
 }

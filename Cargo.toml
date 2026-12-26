@@ -41,6 +41,7 @@ members = [
   "crates/cadmpeg-codec-skp",
   "crates/cadmpeg-codec-prc",
   "crates/cadmpeg-codec-rvt",
+  "crates/cadmpeg-codec-dwg",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
@@ -103,6 +104,7 @@ cadmpeg-codec-skp = { path = "crates/cadmpeg-codec-skp", version = "=0.7.17" }
 cadmpeg-codec-prc = { path = "crates/cadmpeg-codec-prc", version = "=0.7.17" }
 cadmpeg-codec-rvt = { path = "crates/cadmpeg-codec-rvt", version = "=0.7.17" }
 cadmpeg-codec-jt = { path = "crates/cadmpeg-codec-jt", version = "=0.7.17" }
+cadmpeg-codec-dwg = { path = "crates/cadmpeg-codec-dwg", version = "=0.7.17" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
