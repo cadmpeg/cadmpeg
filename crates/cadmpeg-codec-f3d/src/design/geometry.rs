@@ -3115,8 +3115,18 @@ fn sketch_arrangement_faces(
 pub(super) struct AtomicSketchRegion {
     pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
-    pub(super) encloses_island: bool,
+    /// The outline of each separate part of the arrangement inside the region.
+    /// `None` when the parts inside are not all read.
+    pub(super) islands: Option<Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>>,
     pub(super) island_absence_assumed: bool,
+}
+
+impl AtomicSketchRegion {
+    pub(super) fn encloses_island(&self) -> bool {
+        self.islands
+            .as_ref()
+            .is_none_or(|islands| !islands.is_empty())
+    }
 }
 
 pub(super) fn atomic_sketch_regions_cached(
@@ -3186,8 +3196,12 @@ pub(super) fn atomic_sketch_regions_cached(
                 .map(|face| AtomicSketchRegion {
                     boundary: face.ring.boundary,
                     polyline: face.polyline,
-                    encloses_island: face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
-                        || face.excluded_island == ExcludedIsland::Present,
+                    islands: match face.excluded_island {
+                        ExcludedIsland::Present => None,
+                        ExcludedIsland::Absent | ExcludedIsland::Possible => face
+                            .holes
+                            .map(|holes| holes.into_iter().map(|ring| ring.boundary).collect()),
+                    },
                     island_absence_assumed: face.excluded_island == ExcludedIsland::Possible,
                 })
                 .collect(),
@@ -3572,7 +3586,7 @@ pub(super) fn arrangement_regions_holding_named_curves(
     let mut selected = Vec::new();
     for (named, index) in rings.iter().zip(chosen) {
         let face = &faces[index];
-        if face.encloses_island || face.island_absence_assumed || selected.contains(&index) {
+        if face.encloses_island() || face.island_absence_assumed || selected.contains(&index) {
             return Ok(None);
         }
         let mut group = vec![index];
@@ -3604,7 +3618,7 @@ pub(super) fn arrangement_regions_holding_named_curves(
                                 || later.contains(*curve)
                                 || ignored.contains(*curve)
                         })
-                        && !faces[other].encloses_island
+                        && !faces[other].encloses_island()
                         && !faces[other].island_absence_assumed;
                     if !joins {
                         return Ok(None);
@@ -3690,7 +3704,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         if curves.len() > 1 && curves.first() == curves.last() {
             curves.pop();
         }
-        if !region.encloses_island && curves.iter().all(|curve| wanted.contains_key(curve)) {
+        if !region.encloses_island() && curves.iter().all(|curve| wanted.contains_key(curve)) {
             candidates.push(curves);
             candidate_regions.push(region);
         }

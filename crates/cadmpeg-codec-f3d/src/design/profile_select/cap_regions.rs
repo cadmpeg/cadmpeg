@@ -902,7 +902,7 @@ pub(super) fn after_state_selection_with_fallback(
             if selected.is_empty()
                 || selected
                     .iter()
-                    .any(|index| sampled[*index].region.encloses_island)
+                    .any(|index| sampled[*index].region.encloses_island())
             {
                 continue;
             }

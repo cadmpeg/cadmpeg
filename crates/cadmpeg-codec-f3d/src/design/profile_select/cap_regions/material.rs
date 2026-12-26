@@ -15,7 +15,7 @@
 //! in both states. The heights of the other faces alone then bound the change,
 //! also under a face whose heights are not read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -38,7 +38,7 @@ use super::{
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
@@ -759,6 +759,11 @@ struct OtherDirection;
 
 type UseKey<'a> = (&'a SketchEntityId, u64, u64);
 
+fn use_key(use_: &SketchProfileBoundaryUse) -> UseKey<'_> {
+    let [a, b] = use_.parameter_range.endpoints();
+    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits())
+}
+
 /// The boundary of one region with its holes.
 struct Outline<'a> {
     pieces: Vec<(UseKey<'a>, PlanarSegment)>,
@@ -774,9 +779,8 @@ fn outlines<'a>(
         let mut pieces = Vec::new();
         for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
-                let [a, b] = use_.parameter_range.endpoints();
                 pieces.push((
-                    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
+                    use_key(use_),
                     boundary_use_carrier_indexed(use_, entities, work)?,
                 ));
             }
@@ -908,6 +912,50 @@ fn picked(
         .then_some(selected)
 }
 
+/// The pieces that an odd number of `rings` hold: the outline of the area that
+/// the rings bound together.
+fn outline_of<'a>(
+    rings: impl IntoIterator<Item = &'a Vec<SketchProfileBoundaryUse>>,
+) -> HashSet<UseKey<'a>> {
+    let mut outline = HashSet::new();
+    for key in rings.into_iter().flatten().map(use_key) {
+        if !outline.remove(&key) {
+            outline.insert(key);
+        }
+    }
+    outline
+}
+
+/// `regions`, each with one hole ring around each separate part of the Sketch
+/// inside it. Several regions can fill such a part. `None` when a part inside
+/// is not read, or when the regions inside do not fill the parts.
+fn around_islands(
+    sampled: &[Sampled<'_>],
+    selected: &[usize],
+    regions: Vec<SketchProfileRegion>,
+) -> Option<Vec<SketchProfileRegion>> {
+    regions
+        .into_iter()
+        .zip(selected)
+        .map(|(region, index)| {
+            let Sampled {
+                region: own,
+                nested,
+                ..
+            } = &sampled[*index];
+            if !own.encloses_island() {
+                return Some(region);
+            }
+            let islands = own.islands.as_ref()?;
+            let inside = nested.iter().map(|inner| &sampled[*inner].region.boundary);
+            if outline_of(inside) != outline_of(islands) {
+                return None;
+            }
+            SketchProfileRegion::trimmed(own.boundary.clone(), islands.clone()).ok()
+        })
+        .collect()
+}
+
 pub(in crate::design::profile_select) fn changed_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -947,17 +995,15 @@ pub(in crate::design::profile_select) fn changed_regions(
         resolution.entities,
         work,
         tolerance,
-    )
-    .filter(|selected| {
-        !selected
-            .iter()
-            .any(|index| sampled[*index].region.encloses_island)
-    }) else {
+    ) else {
         return Ok(None);
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &selected, tolerance, work)
     else {
+        return Ok(None);
+    };
+    let Some(regions) = around_islands(&sampled, &selected, regions) else {
         return Ok(None);
     };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())

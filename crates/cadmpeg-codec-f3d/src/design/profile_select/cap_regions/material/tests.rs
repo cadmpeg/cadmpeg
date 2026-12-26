@@ -4,7 +4,7 @@ use super::changed_regions;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::test_support::extrusion::{distance, travel};
@@ -19,18 +19,20 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 
+mod islands;
+
 const TOLERANCE: f64 = 1.0e-6;
 const BODY: i64 = 1;
 const REGION: i64 = 2;
 const SHELL: i64 = 3;
 
-/// A block over `x` and over y from zero to `depth`, from height `bottom` to a
-/// top that runs from `tops[0]` to `tops[1]` along x.
+/// A block over `x` and `y`, from height `bottom` to a top that runs from
+/// `tops[0]` to `tops[1]` along x.
 #[derive(Clone, Copy)]
 pub(in crate::design::profile_select) struct Block {
     pub(in crate::design::profile_select) slot: i64,
     pub(in crate::design::profile_select) x: [f64; 2],
-    pub(in crate::design::profile_select) depth: f64,
+    pub(in crate::design::profile_select) y: [f64; 2],
     pub(in crate::design::profile_select) bottom: f64,
     pub(in crate::design::profile_select) tops: [f64; 2],
 }
@@ -39,7 +41,7 @@ fn block(slot: i64, x: [f64; 2], bottom: f64, top: f64) -> Block {
     Block {
         slot,
         x,
-        depth: 1.0,
+        y: [0.0, 1.0],
         bottom,
         tops: [top, top],
     }
@@ -55,16 +57,16 @@ pub(in crate::design::profile_select) fn body(blocks: &[Block]) -> AsmHistorical
     let mut faces = Vec::new();
     for block in blocks {
         let base = block.slot * 1000;
-        let ([low, high], [top, high_top]) = (block.x, block.tops);
+        let ([low, high], [near, far], [top, high_top]) = (block.x, block.y, block.tops);
         let points = [
-            Point3::new(low, 0.0, block.bottom),
-            Point3::new(high, 0.0, block.bottom),
-            Point3::new(high, block.depth, block.bottom),
-            Point3::new(low, block.depth, block.bottom),
-            Point3::new(low, 0.0, top),
-            Point3::new(high, 0.0, high_top),
-            Point3::new(high, block.depth, high_top),
-            Point3::new(low, block.depth, top),
+            Point3::new(low, near, block.bottom),
+            Point3::new(high, near, block.bottom),
+            Point3::new(high, far, block.bottom),
+            Point3::new(low, far, block.bottom),
+            Point3::new(low, near, top),
+            Point3::new(high, near, high_top),
+            Point3::new(high, far, high_top),
+            Point3::new(low, far, top),
         ];
         for (index, position) in points.into_iter().enumerate() {
             let vertex = base + 100 + i64::try_from(index).unwrap();
@@ -157,26 +159,33 @@ fn sketch() -> Sketch {
     empty_sketch(SketchId::mint("synthetic:test:sketch#changed-material").unwrap())
 }
 
+type Segment<'a> = (&'a str, (f64, f64), (f64, f64));
+
+fn lines(segments: &[Segment<'_>]) -> Vec<SketchEntity> {
+    let sketch = sketch();
+    segments
+        .iter()
+        .map(|(name, start, end)| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+                sketch.id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect()
+}
+
 /// Three unit cells side by side.
 fn cells() -> Vec<SketchEntity> {
-    let sketch = sketch();
-    [
+    lines(&[
         ("bottom", (0.0, 0.0), (3.0, 0.0)),
         ("right", (3.0, 0.0), (3.0, 1.0)),
         ("top", (3.0, 1.0), (0.0, 1.0)),
         ("left", (0.0, 1.0), (0.0, 0.0)),
         ("first", (1.0, 0.0), (1.0, 1.0)),
         ("second", (2.0, 0.0), (2.0, 1.0)),
-    ]
-    .iter()
-    .map(|(name, start, end)| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
-            sketch.id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    })
-    .collect()
+    ])
 }
 
 /// The names of the curves around each picked region.
@@ -198,10 +207,39 @@ fn picked_by(
     picked_between(states, travel)
 }
 
+/// The names of the curves of a ring.
+fn names(ring: &[SketchProfileBoundaryUse]) -> BTreeSet<String> {
+    ring.iter()
+        .map(|use_| {
+            let id = use_.entity.as_str();
+            id[id.rfind('#').unwrap() + 1..].to_owned()
+        })
+        .collect()
+}
+
 fn picked_between(
-    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    states: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
     travel: &ExtrudeTravel,
 ) -> Option<Vec<BTreeSet<String>>> {
+    let regions = regions_between(&cells(), states, travel)?;
+    Some(
+        regions
+            .iter()
+            .map(|region| {
+                let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                    panic!("trimmed region");
+                };
+                names(outer_boundary.as_slice())
+            })
+            .collect(),
+    )
+}
+
+fn regions_between(
+    entities: &[SketchEntity],
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<SketchProfileRegion>> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, (topology, versions))| {
@@ -223,13 +261,12 @@ fn picked_between(
         false,
         states,
     );
-    let entities = cells();
     let shown = crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         changed_regions(
             &sketch(),
             ScopedExtrudeProfileResolution {
-                entities: &entities,
+                entities,
                 spatial_entities: &[],
                 histories: std::slice::from_ref(&history),
                 linear_tolerance: TOLERANCE,
@@ -245,24 +282,7 @@ fn picked_between(
     let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
         panic!("sketch regions");
     };
-    Some(
-        regions
-            .as_slice()
-            .iter()
-            .map(|region| {
-                let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
-                    panic!("trimmed region");
-                };
-                outer_boundary
-                    .iter()
-                    .map(|use_| {
-                        let id = use_.entity.as_str();
-                        id[id.rfind('#').unwrap() + 1..].to_owned()
-                    })
-                    .collect()
-            })
-            .collect(),
-    )
+    Some(regions.as_slice().to_vec())
 }
 
 fn middle_cell() -> Vec<BTreeSet<String>> {
@@ -289,7 +309,7 @@ fn a_slanted_face_shows_the_material_that_a_cut_removes() {
     let slanted = |slot, x: [f64; 2]| Block {
         slot,
         x,
-        depth: 1.0,
+        y: [0.0, 1.0],
         bottom: -1.0,
         tops: [1.0 + x[0], 1.0 + x[1]],
     };

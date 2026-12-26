@@ -415,7 +415,7 @@ fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion 
             .map(|(entity, range)| boundary_use(entity, *range))
             .collect(),
         polyline: Vec::new(),
-        encloses_island: false,
+        islands: Some(Vec::new()),
         island_absence_assumed: false,
     }
 }
@@ -1127,7 +1127,7 @@ fn region_sampler_finds_a_band_between_grid_points() {
     let ring = |polyline| AtomicSketchRegion {
         boundary: Vec::new(),
         polyline,
-        encloses_island: false,
+        islands: Some(Vec::new()),
         island_absence_assumed: false,
     };
     let regions = [ring(square(0.0, 100.0)), ring(square(1.0, 99.0))];

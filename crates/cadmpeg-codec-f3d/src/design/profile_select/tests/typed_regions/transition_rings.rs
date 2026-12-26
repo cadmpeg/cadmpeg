@@ -242,7 +242,7 @@ fn bind_with_work(
         let block = |slot, x| Block {
             slot,
             x,
-            depth: 10.0,
+            y: [0.0, 10.0],
             bottom: -1.0,
             tops: [2.0, 2.0],
         };
