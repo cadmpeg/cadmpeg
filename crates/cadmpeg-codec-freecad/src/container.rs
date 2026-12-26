@@ -33,12 +33,7 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
     let evidence = PackageEvidence::read(ctx, prefix, is_document_member, |head| {
         contains(head, b"<Document") && contains(head, b"SchemaVersion")
     })?;
-    Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip => Confidence::Low,
-        PackageEvidence::None => Confidence::No,
-    })
+    Ok(evidence.confidence())
 }
 
 pub(crate) struct Persistence<'a> {

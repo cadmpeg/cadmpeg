@@ -7,7 +7,9 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
-use crate::container::ContainerScan;
+use crate::container::{
+    is_configuration, section_named, section_payload, section_stem, walk_version, ContainerScan,
+};
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
 use cadmpeg_core::collections::insert_consistent;
@@ -153,7 +155,7 @@ pub(crate) fn lanes(
         if if has_explicit_lanes {
             !contains_ascii_case_insensitive(section, "resolvedfeatures")
         } else {
-            !legacy_feature_input_section(section)
+            !is_configuration(section)
         } {
             continue;
         }
@@ -184,13 +186,8 @@ pub(crate) fn lanes(
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
             let mut lengths = super::setbacks::measured_lengths(source.payload());
-            if let Some(config_name) = configuration_name(section) {
-                if let Some(config) = scan.sections().find_map(|other| {
-                    other
-                        .name()
-                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-                        .map(|_| other.payload())
-                }) {
+            if let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
+                if let Some(config) = section_payload(scan, &config_name) {
                     lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
@@ -258,7 +255,7 @@ pub(crate) fn lanes(
                 losses.push(note);
             }
             mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
-            if let Some(name) = configuration_name(section) {
+            if let Some(name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
                 mark_owners.insert(
                     name.to_ascii_lowercase(),
                     crate::rollback::HeldMarks {
@@ -293,6 +290,15 @@ pub(crate) fn lanes(
     ))
 }
 
+/// The version that the archive walk of `lane` reads with.
+pub(crate) fn lane_version(scan: &ContainerScan<'_>, lane: &FeatureInputLane) -> Option<u32> {
+    let config = lane
+        .configuration
+        .as_deref()
+        .and_then(|index| section_payload(scan, &format!("Contents/Config-{index}")));
+    walk_version(scan, config.unwrap_or_default())
+}
+
 fn type_scalars_from_archive(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -302,7 +308,7 @@ fn type_scalars_from_archive(
     exact: &mut super::profiles::ExactProfiles,
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
-    let Some(config_name) = configuration_name(section) else {
+    let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) else {
         return Ok((
             Vec::new(),
             None,
@@ -314,12 +320,7 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let Some(config) = scan.sections().find_map(|other| {
-        other
-            .name()
-            .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-            .map(|_| other)
-    }) else {
+    let Some(config) = section_named(scan, &config_name) else {
         return Ok((
             Vec::new(),
             None,
@@ -333,11 +334,7 @@ fn type_scalars_from_archive(
     };
     let config_lane = config_lane_id(config);
     let config = config.payload();
-    let version = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        config,
-        crate::container::storage_sw_version(scan),
-    );
+    let version = walk_version(scan, config);
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             let read = crate::carchive::configuration_map(ctx, config, resolved, version)?;
@@ -656,11 +653,7 @@ pub(crate) fn walk_config_lanes(
             walk
         } else {
             let config = lane.native_payload.as_slice();
-            let version = crate::carchive::walk_version(
-                crate::container::declared_sw_version(scan),
-                config,
-                crate::container::storage_sw_version(scan),
-            );
+            let version = walk_version(scan, config);
             crate::carchive::walk_part(ctx, config, version)?
         };
         let Some(mut walk) = walk else {
@@ -783,18 +776,6 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     }
 }
 
-fn configuration_name(section: &str) -> Option<String> {
-    let normalized = section.replace('\\', "/");
-    normalized
-        .len()
-        .checked_sub(RESOLVED_FEATURES_SUFFIX.len())
-        .filter(|&length| {
-            normalized.is_char_boundary(length)
-                && normalized[length..].eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX)
-        })
-        .map(|length| normalized[..length].to_owned())
-}
-
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {
     walk.parameters
         .iter()
@@ -824,7 +805,7 @@ pub(crate) fn configuration_object_classes(
 ) -> Result<HashMap<u32, String>, cadmpeg_core::CodecError> {
     let mut classes = HashMap::<u32, Option<String>>::new();
     for source in scan.sections() {
-        if !source.name().is_some_and(legacy_feature_input_section) {
+        if !source.name().is_some_and(is_configuration) {
             continue;
         }
         let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
@@ -848,9 +829,7 @@ pub(crate) fn configuration_parameters(
 ) -> Result<Vec<(String, f64)>, cadmpeg_core::CodecError> {
     let mut parameters = Vec::new();
     for source in scan.sections() {
-        let section = source
-            .name()
-            .filter(|name| legacy_feature_input_section(name));
+        let section = source.name().filter(|name| is_configuration(name));
         let Some(section) = section else {
             continue;
         };
@@ -915,7 +894,7 @@ pub(crate) fn supplemental_config_lanes(
         let Some(section) = source.name() else {
             continue;
         };
-        if legacy_feature_input_section(section) && legacy_sketch_object_stream(source.payload())? {
+        if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
             lanes.push(feature_input_lane(
                 ctx,
                 source,
@@ -1008,19 +987,6 @@ fn feature_input_lane(
         references,
         sketch_entities,
     })
-}
-
-fn legacy_feature_input_section(section: &str) -> bool {
-    let bytes = section.as_bytes();
-    if bytes.len() < "Contents/Config-".len()
-        || !matches!(bytes[8], b'/' | b'\\')
-        || !((bytes[..8] == *b"Contents" && bytes[9..16] == *b"Config-")
-            || (bytes[..8] == *b"contents" && bytes[9..16] == *b"config-"))
-    {
-        return false;
-    }
-    let configuration = &section[16..];
-    !configuration.is_empty() && configuration.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(super) fn contains_ascii_case_insensitive(text: &str, needle: &str) -> bool {

@@ -355,13 +355,7 @@ pub(crate) fn compound_paths_are_sldprt(
             && name
                 .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
-        model_version |= path
-            .split('/')
-            .next()
-            .and_then(|storage| storage.strip_prefix("_MO_VERSION_"))
-            .is_some_and(|version| {
-                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        model_version |= storage_version(path).is_some();
         false
     });
     information || (header && (resolved_features || model_version))
@@ -1980,20 +1974,75 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
+/// Parses a `SolidWorks` version token. Zero states no version.
+pub(crate) fn parse_sw_version(value: &str) -> Option<u32> {
+    value
+        .trim_ascii()
+        .parse()
+        .ok()
+        .filter(|version| *version != 0)
+}
+
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
 /// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
+/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
+/// declaration that is no version does not fall back to the storage names.
 pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
     declared_sw_version(scan)
         .or_else(|| storage_sw_version(scan))
-        .and_then(|version| version.trim().parse().ok())
+        .and_then(parse_sw_version)
 }
 
-const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+/// The version that the archive walk reads the feature stream beside `config`
+/// with.
+pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
+    crate::carchive::walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+}
+
+/// Whether `name` names the `Contents/Config-<N>` stream of a configuration.
+pub(crate) fn is_configuration(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .strip_prefix("contents/config-")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The section name `name` with `/` separators and without `suffix`, which can
+/// have another case.
+pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
+    let name = name.replace('\\', "/");
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
+}
+
+/// The first section named `wanted`, without regard to case, separator or
+/// compression suffix.
+pub(crate) fn section_named<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<Section<'a>> {
+    scan.sections().find(|section| {
+        section.name().is_some_and(|name| {
+            unwrapped_name(name)
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(wanted)
+        })
+    })
+}
+
+/// The payload of the section that [`section_named`] finds.
+pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
+    section_named(scan, wanted).map(Section::payload)
+}
+
+/// The version that the storage name `_MO_VERSION_<n>` of `path` states.
+fn storage_version(path: &str) -> Option<&str> {
+    path.split('/')
+        .next()?
+        .strip_prefix("_MO_VERSION_")
+        .filter(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+}
 
 pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
     scan.sections()
@@ -2004,12 +2053,7 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
                 .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
                 .filter_map(|part| part.name()),
         )
-        .filter_map(|name| {
-            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
-            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
-            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
-                .then_some((name, version))
-        })
+        .filter_map(|name| Some((name, storage_version(name)?)))
         .collect()
 }
 

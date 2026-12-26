@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::Read;
 use crate::carchive::declaration::schema_one_declarations;
 use crate::carchive::PatternSeeds;
-use crate::container::{configuration_index, ContainerScan};
+use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
@@ -29,7 +29,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
-use super::super::units::is_configuration;
 
 const UNTRIM_PERCENTAGES: std::ops::RangeInclusive<f64> = 1.0..=100.0;
 

@@ -221,11 +221,8 @@ pub(crate) fn open<'a>(
             ),
         })?;
         let mut losses = Vec::new();
-        if let Some(reason) = snapshot.recovery_reason() {
-            losses.push(
-                SkpLossCode::ContainerNoncanonical
-                    .note(format!("VFF embedded ZIP directory recovered: {reason}")),
-            );
+        if let Some(note) = snapshot.recovery_note() {
+            losses.push(SkpLossCode::ContainerNoncanonical.note(note));
         }
         return Ok(OpenedSkp {
             preamble,

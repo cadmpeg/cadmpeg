@@ -128,7 +128,7 @@ impl<'a> Package<'a> {
                 "not an eDrawings package: the archive has no eModel member".into(),
             ));
         }
-        let differing_duplicates = differing_duplicate_names(root.window(), archive.entries());
+        let differing_duplicates = differing_duplicate_names(root, archive.entries());
         Ok(Self::Zip {
             root,
             archive,
@@ -238,7 +238,7 @@ impl<'a> Package<'a> {
     }
 }
 
-fn differing_duplicate_names(root: &[u8], entries: &[EntryRecord]) -> Vec<String> {
+fn differing_duplicate_names(root: View<'_>, entries: &[EntryRecord]) -> Vec<String> {
     let mut first: BTreeMap<&str, &EntryRecord> = BTreeMap::new();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut differing: Vec<String> = Vec::new();
@@ -246,48 +246,11 @@ fn differing_duplicate_names(root: &[u8], entries: &[EntryRecord]) -> Vec<String
         let Some(earlier) = first.insert(entry.name.as_str(), entry) else {
             continue;
         };
-        if !entries_match(root, earlier, entry) && seen.insert(entry.name.as_str()) {
+        if !earlier.same_member_as(entry, root) && seen.insert(entry.name.as_str()) {
             differing.push(entry.name.clone());
         }
     }
     differing
-}
-
-fn entry_flags(root: &[u8], entry: &EntryRecord) -> Option<u16> {
-    const LOCAL_HEADER_FLAGS_OFFSET: u64 = 6;
-    const CENTRAL_HEADER_FLAGS_OFFSET: u64 = 8;
-    let delta = if entry.is_recovered() {
-        LOCAL_HEADER_FLAGS_OFFSET
-    } else {
-        CENTRAL_HEADER_FLAGS_OFFSET
-    };
-    let offset = usize::try_from(entry.declaration_range().start.checked_add(delta)?).ok()?;
-    let bytes = root.get(offset..offset.checked_add(2)?)?;
-    View::over_retained(bytes).u16_le()
-}
-
-fn entries_match(root: &[u8], left: &EntryRecord, right: &EntryRecord) -> bool {
-    if left.compression != right.compression
-        || left.encrypted != right.encrypted
-        || entry_flags(root, left) != entry_flags(root, right)
-        || left.crc32 != right.crc32
-        || left.compressed_size != right.compressed_size
-        || left.uncompressed_size != right.uncompressed_size
-    {
-        return false;
-    }
-    let (Ok(left_range), Ok(right_range)) = (left.stored_range(), right.stored_range()) else {
-        return false;
-    };
-    if left_range == right_range {
-        return true;
-    }
-    let stored = |range: cadmpeg_core::decode::ByteRange| -> Option<&[u8]> {
-        let start = usize::try_from(range.start).ok()?;
-        let end = usize::try_from(range.end).ok()?;
-        root.get(start..end)
-    };
-    matches!((stored(left_range), stored(right_range)), (Some(a), Some(b)) if a == b)
 }
 
 #[cfg(test)]

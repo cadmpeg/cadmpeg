@@ -56,9 +56,8 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
         head.starts_with(COMMENT_PREFIX)
     })?;
     Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip | PackageEvidence::None => Confidence::No,
+        PackageEvidence::Zip => Confidence::No,
+        found => found.confidence(),
     })
 }
 
