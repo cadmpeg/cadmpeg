@@ -14,6 +14,7 @@ use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
 mod null_keys;
+mod serial_parity;
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
