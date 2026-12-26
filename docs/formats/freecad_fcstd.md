@@ -1369,6 +1369,12 @@ A finite zero-length axis is valid. FreeCAD substitutes the positive Z axis for 
 angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis is normalized.
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
+A nested scalar link selects the first linked object with its own shape or container content;
+its content chain also supplies each enabled placement and scale, in link order. A link in the
+chain that has its own shape supplies the root location of that shape as its placement, and the
+chain ends there. CADIR decision: a link to an array link or to a link that selects
+subelements, without its own shape, keeps the definition of that link, which states no content, and
+emits `feature.link-content-unresolved`.
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with
