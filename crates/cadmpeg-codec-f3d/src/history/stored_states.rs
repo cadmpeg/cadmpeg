@@ -1050,7 +1050,11 @@ impl StateReader {
             }
         };
 
-        let max_wave_len = wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16));
+        let max_wave_len = if active_count > 50_000 {
+            wave_width.clamp(2, 8)
+        } else {
+            wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
+        };
         let max_dirty_slots_for_wave = usize::try_from(active_count).ok().map(|n| (n / 4).max(64));
         let mut walker_exhausted = false;
         let mut accumulated_delta_slots: Vec<i64> = Vec::new();
@@ -1103,7 +1107,7 @@ impl StateReader {
                     .clone();
                 let tree_overhead = tree.reserved_bytes() / 64;
                 let est_step_bytes = u64_from_index(delta_slots.len())
-                    .checked_mul(512)
+                    .checked_mul(4096)
                     .and_then(|b| b.checked_add(tree_overhead))
                     .map(|b| b.max(64 << 10));
                 let step_oversized = max_dirty_slots_for_wave
