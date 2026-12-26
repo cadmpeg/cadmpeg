@@ -1102,7 +1102,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         || retained.iter().any(|index| !kept_set.contains(index))
         || kept
             .iter()
-            .any(|index| sampled[*index].region.encloses_island)
+            .any(|index| sampled[*index].region.encloses_island())
     {
         return Ok(None);
     }
