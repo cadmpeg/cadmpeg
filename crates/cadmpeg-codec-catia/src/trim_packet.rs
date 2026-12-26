@@ -5,8 +5,13 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::units::FiniteVector;
 
-use crate::families::standard::point_run::parse_count;
-use crate::families::standard::topology::TrimRecord;
+use crate::wire::bytes::parse_count;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TrimRecord {
+    pub(crate) packet: TrimPacket,
+    pub(crate) frame_vector: Option<FiniteVector<3>>,
+}
 
 pub(crate) const TRIM_KINDS: std::ops::RangeInclusive<u8> = 0x40..=0x4f;
 const DISPLAY_BLOCKS: u8 = 0x07;

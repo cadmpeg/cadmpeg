@@ -10,8 +10,7 @@ use cadmpeg_core::graph::follow;
 
 use cadmpeg_core::graph::dependency_order;
 
-use super::classes;
-use crate::decode::ModelingGraphScope;
+use crate::classes;
 use crate::native::display::display_name;
 use crate::native::feature_tree::{
     member_list_field, part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference,
@@ -20,6 +19,7 @@ use crate::native::feature_tree::{
 use crate::native::inline_location;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::operation::Operation;
 
 pub(super) struct Tree<'a> {

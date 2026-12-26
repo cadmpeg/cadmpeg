@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::FaceId;
 
 use super::{closing_order, merges, Kind, Names, MAX_NAME_NODES, WIRES};
-use crate::design_v11::classes;
+use crate::classes;
 use crate::native::named_records::NamedRecord;
 
 #[derive(PartialEq, Eq, Hash)]

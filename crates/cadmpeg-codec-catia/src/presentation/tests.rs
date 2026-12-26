@@ -15,11 +15,11 @@ use super::{
     Lacking, Materials, Part, Place,
 };
 use crate::container::scene_tree::SceneTree;
-use crate::decode::ModelingGraphScope;
 use crate::native::display::BlockDisplay;
 use crate::native::material::{Described, Rendering, StoredDensity, StoredRendering};
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_feature_tree::{
     display_value, displayed_part, DISPLAYED, VP_GLOBAL, VP_LINE, VP_MESH,
 };
