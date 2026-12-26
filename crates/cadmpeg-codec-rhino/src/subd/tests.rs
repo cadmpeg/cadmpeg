@@ -324,7 +324,27 @@ fn level(fixture: Fixture, level: u16) -> Vec<u8> {
     anonymous(&body)
 }
 
+fn symmetry_record(fixture: Fixture) -> Vec<u8> {
+    if fixture.symmetry_type == 0 {
+        let mut symmetry = Vec::new();
+        symmetry.extend_from_slice(&1_i32.to_le_bytes());
+        symmetry.extend_from_slice(&4_i32.to_le_bytes());
+        symmetry.push(0);
+        anonymous(&symmetry)
+    } else {
+        rotate_symmetry_with_coordinate(
+            fixture.symmetry_type,
+            fixture.symmetry_type == 2,
+            fixture.symmetry_coordinate_system,
+        )
+    }
+}
+
 fn payload(fixture: Fixture) -> Vec<u8> {
+    payload_with(fixture, &symmetry_record(fixture))
+}
+
+fn payload_with(fixture: Fixture, symmetry: &[u8]) -> Vec<u8> {
     let mut body = Vec::new();
     let mut children = Vec::new();
     body.extend_from_slice(&1_i32.to_le_bytes());
@@ -360,21 +380,8 @@ fn payload(fixture: Fixture) -> Vec<u8> {
         body.extend(child);
     }
     if fixture.minor >= 2 {
-        let child = if fixture.symmetry_type == 0 {
-            let mut symmetry = Vec::new();
-            symmetry.extend_from_slice(&1_i32.to_le_bytes());
-            symmetry.extend_from_slice(&4_i32.to_le_bytes());
-            symmetry.push(0);
-            anonymous(&symmetry)
-        } else {
-            rotate_symmetry_with_coordinate(
-                fixture.symmetry_type,
-                fixture.symmetry_type == 2,
-                fixture.symmetry_coordinate_system,
-            )
-        };
-        children.push(body.len()..body.len() + child.len());
-        body.extend(child);
+        children.push(body.len()..body.len() + symmetry.len());
+        body.extend(symmetry);
     }
     if fixture.minor >= 3 {
         body.extend_from_slice(&42_u64.to_le_bytes());
@@ -946,4 +953,241 @@ fn an_undecoded_framing_refusal_stays_undecoded() {
         .decoder_bound(),
         SubdError::Undecoded { ref message } if message == "scaled SubD vertex is invalid at byte 7"
     ));
+}
+
+fn symmetry_of(symmetry_type: u8, values: &[f64]) -> Vec<u8> {
+    let mut transform = 1_i32.to_le_bytes().to_vec();
+    transform.extend(3_i32.to_le_bytes());
+    for value in values {
+        transform.extend(value.to_le_bytes());
+    }
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(2_i32.to_le_bytes());
+    body.push(symmetry_type);
+    body.extend(2_u32.to_le_bytes());
+    body.extend(1_u32.to_le_bytes());
+    body.extend([0_u8; 16]);
+    body.extend(anonymous(&transform));
+    body.push(1);
+    anonymous(&body)
+}
+
+fn with_symmetry(symmetry: &[u8], scale: MillimeterScale) -> DecodedSubd {
+    let fixture = Fixture {
+        archive: ArchiveVersion::V7,
+        minor: 2,
+        ..Fixture::default()
+    };
+    let bytes = payload_with(fixture, symmetry);
+    decode(
+        &bytes,
+        0..bytes.len(),
+        fixture.archive,
+        scale,
+        "rhino:test:subd#0".try_into().expect("valid identity"),
+    )
+    .expect("the payload decodes")
+    .expect("a SubDimple")
+}
+
+#[test]
+fn a_reflection_is_the_symmetry_of_the_cage() {
+    let scale = crate::test_support::millimeter_scale(10.0);
+    let decoded = with_symmetry(&symmetry_of(1, &[0.0, 0.0, 2.0, -6.0]), scale);
+    let [symmetry] = decoded.surface.cage.symmetries() else {
+        panic!("one symmetry");
+    };
+    assert_eq!(*symmetry.kind(), subd::SubdSymmetryKind::Correspondence {});
+    let plane = &symmetry.plane;
+    assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 30.0));
+    assert_eq!(
+        plane
+            .first_axis()
+            .as_raw()
+            .cross(*plane.second_axis().as_raw()),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert!(decoded.unmapped.is_empty());
+}
+
+#[test]
+fn a_symmetry_the_cage_cannot_hold_is_named() {
+    let rotation = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    for symmetry in [
+        symmetry_of(1, &[0.0, 0.0, 0.0, 1.0]),
+        symmetry_of(113, &rotation),
+    ] {
+        let decoded = with_symmetry(&symmetry, MillimeterScale::IDENTITY);
+        assert!(decoded.surface.cage.symmetries().is_empty());
+        assert_eq!(
+            decoded.unmapped.into_iter().collect::<Vec<_>>(),
+            [super::UnmappedSubdContent::Symmetry]
+        );
+    }
+}
+
+#[test]
+fn a_placement_moves_a_symmetry_plane_or_drops_it() {
+    use cadmpeg_ir::transform::Transform;
+    let decoded = with_symmetry(
+        &symmetry_of(1, &[1.0, 0.0, 0.0, -2.0]),
+        MillimeterScale::IDENTITY,
+    );
+    let cage = &decoded.surface.cage;
+    let turned = Transform::affine([
+        [0.0, -2.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .expect("a similarity");
+    let placed = super::placed(cage, turned).expect("a cage");
+    let plane = &placed.symmetries()[0].plane;
+    assert_eq!(plane.origin().get(), Point3::new(0.0, 5.0, 0.0));
+    let normal = plane
+        .first_axis()
+        .as_raw()
+        .cross(*plane.second_axis().as_raw());
+    assert_eq!(normal, cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0));
+    let sheared = Transform::affine([
+        [1.0, 0.5, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("a shear");
+    assert!(super::placed(cage, sheared)
+        .expect("a cage")
+        .symmetries()
+        .is_empty());
+}
+
+#[test]
+fn stored_caches_are_not_content_and_refined_levels_are() {
+    let caches = Fixture {
+        archive: ArchiveVersion::V8,
+        minor: 4,
+        render_mesh: true,
+        saved_limit_points: true,
+        ..Fixture::default()
+    };
+    let decoded = decode_fixture(caches, MillimeterScale::IDENTITY)
+        .expect("the payload decodes")
+        .expect("a SubDimple");
+    assert!(decoded.unmapped.is_empty(), "{:?}", decoded.unmapped);
+    let refined = Fixture {
+        level_count: 2,
+        ..caches
+    };
+    let decoded = decode_fixture(refined, MillimeterScale::IDENTITY)
+        .expect("the payload decodes")
+        .expect("a SubDimple");
+    assert_eq!(
+        decoded.unmapped.into_iter().collect::<Vec<_>>(),
+        [super::UnmappedSubdContent::RefinedLevels]
+    );
+}
+
+#[test]
+fn each_authored_addition_of_a_face_is_named() {
+    use super::UnmappedSubdContent as Content;
+    let archive = ArchiveVersion::V7;
+    let doubles = |count: u8| {
+        (0..count)
+            .flat_map(|value| f64::from(value).to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let mut packing = vec![34, 0, 0];
+    packing.extend(doubles(4));
+    let points = [&[4, 0, 0, 0, 0, 96][..], &doubles(12)].concat();
+    let word = vec![4, 1, 0, 0, 0];
+    let additions = [
+        (0, word.clone(), Content::ComponentGroups),
+        (1, packing, Content::FacePacking),
+        (2, word.clone(), Content::FaceMaterialChannels),
+        (3, word.clone(), Content::FaceColors),
+        (4, word, Content::FacePacking),
+        (5, points, Content::TexturePoints),
+    ];
+    for (slot, addition, content) in additions {
+        let mut bytes = Vec::new();
+        bytes.extend(9_u32.to_le_bytes());
+        bytes.extend(109_u32.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.push(0);
+        if slot == 0 {
+            bytes.extend(&addition);
+        } else {
+            bytes.push(0);
+        }
+        bytes.extend([0, 255]);
+        bytes.extend(9_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(4_u16.to_le_bytes());
+        bytes.extend(4_u16.to_le_bytes());
+        for edge in 5..9 {
+            pointer(&mut bytes, edge, 0);
+        }
+        for at in 1..6 {
+            if at == slot {
+                bytes.extend(&addition);
+            } else {
+                bytes.push(0);
+            }
+        }
+        bytes.push(255);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("a range");
+        let mut unmapped = std::collections::BTreeSet::new();
+        super::read_face(&mut reader, archive, 9, 0, &mut unmapped).expect("the face reads");
+        assert_eq!(reader.remaining(), 0);
+        assert_eq!(unmapped.into_iter().collect::<Vec<_>>(), [content]);
+    }
+}
+
+#[test]
+fn each_kind_of_unheld_content_has_its_own_loss() {
+    let archive = ArchiveVersion::V5;
+    let record = |fixture: Fixture| {
+        object_record_with_payload(
+            archive,
+            0x0004_0000,
+            super::ON_SUBD.to_wire(),
+            &payload(fixture),
+        )
+    };
+    let rotated = Fixture {
+        minor: 2,
+        symmetry_type: 2,
+        ..Fixture::default()
+    };
+    let refined = Fixture {
+        level_count: 2,
+        ..rotated
+    };
+    let bytes = minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(
+                archive,
+                0x1000_0013,
+                &[record(rotated), record(refined), record(Fixture::default())],
+            ),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("required invariant");
+    set_test_units(&mut scan, 1.0);
+    let result = crate::decode::decode_for_test(&scan);
+    assert_eq!(result.ir().geometry.subds.len(), 3);
+    assert_eq!(
+        cadmpeg_test_support::losses::charged_kind(
+            &result.report().losses,
+            &crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
+        ),
+        [
+            "SubD with a symmetry other than a reflection in a plane: 2 decode warnings; \
+             first: the neutral cage does not hold it",
+            "SubD with subdivision levels above the control cage: the neutral cage does not \
+             hold it",
+        ]
+    );
 }

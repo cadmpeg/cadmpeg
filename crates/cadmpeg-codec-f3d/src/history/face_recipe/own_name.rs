@@ -216,6 +216,33 @@ fn rank_named_faces(mut faces: Vec<NamedFace>) -> Option<(NamedFace, Vec<NamedFa
     (unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some((best, faces))
 }
 
+/// The resolved faces of the simple recipe of `operand` whose tag groups repeat
+/// every name of its first prefix operand in full.
+pub(in crate::history) fn repeated_names(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<BTreeSet<i64>, BudgetExhausted> {
+    let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+        return Ok(BTreeSet::new());
+    };
+    let references = operand
+        .recipe_references
+        .iter()
+        .zip(ordinals)
+        .filter(|(_, ordinal)| *ordinal == 0)
+        .map(|(reference, _)| reference)
+        .collect::<Vec<_>>();
+    let faces = operand.resolved_face_slots.iter().copied().collect();
+    let names = own_names(&references);
+    let carried = carried_names(&faces, &names, topology, work)?;
+    Ok(carried
+        .into_iter()
+        .filter(|(_, repeated)| repeated.len() == names.len())
+        .map(|(face, _)| face)
+        .collect())
+}
+
 fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {
     own.across
         .iter()
