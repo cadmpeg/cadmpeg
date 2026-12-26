@@ -386,6 +386,16 @@ fn a_deleted_face_that_nothing_replaces_is_a_candidate_too() {
     }
 }
 #[test]
+fn a_moved_cone_beside_more_deleted_faces_than_missing_members_leaves_the_selection_open() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 50].into();
+    let beside_two = changes(&[10, 50], &[30, 60], &[]);
+    for slots in [[10, 30], [10, 50], [10, 60]] {
+        let read = grouped(&slots, &beside_two, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+}
+#[test]
 fn the_members_can_leave_out_a_moved_face_beside_a_moved_cone() {
     let (before, after) = tangent_shaft();
     let cone = changes(&[10, 50, 70], &[], &[]);

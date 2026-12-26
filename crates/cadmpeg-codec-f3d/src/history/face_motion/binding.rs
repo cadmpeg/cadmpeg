@@ -397,7 +397,7 @@ impl GroupFit {
                 && (self.cones.len() != missing || others >= missing)
                 && !self.carried.is_empty()
                 && !self.cones.is_empty()
-                && (unchanged || self.cones.len() == missing && self.vanished.len() == missing)
+                && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
         })
     }
 
