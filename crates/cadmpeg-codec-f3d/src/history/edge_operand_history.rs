@@ -789,7 +789,13 @@ fn bind_edge_operand_transition<'a>(
     if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Pipe)
     {
-        if let Some(edge) = path_clause_edge(operand, topology, topology_queries) {
+        let edge_contexts = topology_queries
+            .edge_contexts
+            .get(topology, EdgeContextIndex::new);
+        let own_edge = super::own_edge::own_edge(operand, topology, edge_contexts);
+        if let Some(edge) =
+            own_edge.or_else(|| path_clause_edge(operand, topology, topology_queries))
+        {
             operand.resolved_edge_slot = Some(edge);
             return Ok(EdgeReading::Plain);
         }
