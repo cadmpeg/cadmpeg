@@ -534,9 +534,12 @@ fn a_chamfer_of_four_edges_states_four_picks() {
     }
 }
 
+/// The start, the direction and the length of a stored straight edge, in metres.
+type StraightEdge = ([f64; 3], [f64; 3], f64);
+
 #[test]
 fn a_chamfer_with_several_edge_sets_states_each_set_with_the_setback() {
-    const SETS: [&[([f64; 3], [f64; 3], f64)]; 3] = [
+    const SETS: [&[StraightEdge]; 3] = [
         &[([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02)],
         &[
             ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.03),
