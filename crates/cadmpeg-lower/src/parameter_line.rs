@@ -3,14 +3,14 @@
 
 use cadmpeg_core::decode::ResourceLimit;
 
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::decode::curve_point;
-use crate::eval::{finite_or_refusal, model_surface_point};
-use crate::geometry::pcurve::{LinePcurve, PcurveNurbs};
-use crate::geometry::{CurveGeometry, SurfaceGeometry};
-use crate::index::ModelIndex;
-use crate::math::Point2;
-use crate::topology::Sense;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::eval::{finite_or_refusal, model_surface_point};
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveNurbs};
+use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::Sense;
 
 const CHECKED_INTERVALS: u32 = 8;
 

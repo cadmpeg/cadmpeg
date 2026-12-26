@@ -3,16 +3,16 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::{new_or_patched, KeptSource};
+use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::{
-    edits::{dropped_edits, DesignEdit},
-    kept_source::{new_or_patched, KeptSource},
-    target::ResolvedWrite,
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
     PatchConsumption, WritePath,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::edits::{dropped_edits, DesignEdit};
 
 use crate::loss::F3dLossCode;
 use crate::writer::KeptArchive;

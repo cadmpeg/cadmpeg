@@ -7,15 +7,15 @@
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::use_intervals::finite_domain;
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::{finite_or_refusal, model_surface_point};
-use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
-use crate::geometry::SurfaceGeometry;
-use crate::ids::PcurveId;
-use crate::index::ModelIndex;
-use crate::math::{interpolate, Point2, Point3};
-use crate::topology::PcurveUse;
-use crate::units::FinitePoint3;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::{finite_or_refusal, model_surface_point};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::{interpolate, Point2, Point3};
+use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::units::FinitePoint3;
 
 /// How a parameter-space curve fails to stay at a point.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,7 +49,7 @@ pub fn departure_from_point(
         .unwrap_or([0.0, 1.0]);
     let ascending = [first.min(second), first.max(second)];
     for parameter in span_samples(ascending, pcurve.breaks()) {
-        let uv = crate::eval::decode::pcurve_uv(admission, pcurve, parameter);
+        let uv = cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter);
         let Some(uv) = finite_or_refusal(uv)? else {
             return Ok(Some(Departure::NoParameters));
         };
@@ -135,9 +135,9 @@ pub fn span_samples(domain: [f64; 2], knots: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::{departure_from_point, Departure};
-    use crate::eval::admission::EvaluationAdmission;
-    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use crate::math::{Point2, Point3};
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::math::{Point2, Point3};
 
     fn on_sphere(uv: Point2) -> Point3 {
         Point3::new(uv.v.cos() * uv.u.cos(), uv.v.cos() * uv.u.sin(), uv.v.sin())

@@ -4,14 +4,14 @@ use cadmpeg_core::json;
 use serde_json::Value;
 
 use super::{dropped_edits, replay_expressions, unwritten_edits, Comparison, DesignEdit, DOCUMENT};
-use crate::design::dimension::{ParameterRef, RefTarget};
-use crate::design::expr::{parse, Expression, Neutral};
-use crate::design::ids::ParameterId;
-use crate::design::parameter::{ParameterDefinition, ParameterValue};
-use crate::design::units::{Quantity, ValueKind};
-use crate::document::CadIr;
-use crate::scalar::FiniteReal;
-use crate::test_support::driven_parameter;
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_test_support::design::driven_parameter;
 
 fn parameter(name: &str) -> ParameterId {
     ParameterId::try_from(format!("test:edits:parameter#{name}")).unwrap()
@@ -36,8 +36,10 @@ fn two_lengths() -> CadIr {
     ] {
         let mut length = driven_parameter(
             parameter(name),
-            crate::ids::ProductDefinitionId::try_from("test:edits:product-definition#1".to_owned())
-                .unwrap(),
+            cadmpeg_ir::ids::ProductDefinitionId::try_from(
+                "test:edits:product-definition#1".to_owned(),
+            )
+            .unwrap(),
         );
         length.kind = Some(ValueKind::Quantity(Quantity::LENGTH));
         length.definition = ParameterDefinition::Expression(definition);
@@ -141,7 +143,7 @@ fn what_a_replay_does_not_hold_is_named_with_its_field() {
     let stored = two_lengths();
     let mut edited = stored.clone();
     edited
-        .edit(&crate::report::strictness::Strictness::default())
+        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_parameter_expression(&parameter("a"), expression("2[mm]", &[]))
         .unwrap();

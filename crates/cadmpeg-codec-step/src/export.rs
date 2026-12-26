@@ -10,11 +10,10 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::approximation;
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
+use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
@@ -41,6 +40,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
 use crate::geometry;
 use crate::loss::StepLossCode;

@@ -13,16 +13,16 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::edit_dropped;
-use crate::compare::numbers_agree;
-use crate::design::edit::EditError;
-use crate::design::expr::Expression;
-use crate::design::ids::ParameterId;
-use crate::diff::ArenaKind;
-use crate::document::{ArenaName, CadIr, Design};
-use crate::report::loss::LossNote;
-use crate::report::strictness::Strictness;
-use crate::schema::{ArenaRecord, EntityKind};
+use cadmpeg_ir::codec::write::edit_dropped;
+use cadmpeg_ir::compare::numbers_agree;
+use cadmpeg_ir::design::edit::EditError;
+use cadmpeg_ir::design::expr::Expression;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::diff::ArenaKind;
+use cadmpeg_ir::document::{ArenaName, CadIr, Design};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::strictness::Strictness;
+use cadmpeg_ir::schema::{ArenaRecord, EntityKind};
 
 /// One edit of a design.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,7 +130,7 @@ pub fn dropped_records(
     stored: &CadIr,
     edited: &CadIr,
 ) -> Vec<LossNote> {
-    crate::diff::diff(stored, edited)
+    cadmpeg_ir::diff::diff(stored, edited)
         .per_arena
         .into_iter()
         .filter_map(|arena| {
@@ -138,7 +138,7 @@ pub fn dropped_records(
                 ArenaKind::Registered(name) => {
                     ArenaName::record_kind(name.home().as_str(), name.key())
                 }
-                ArenaKind::DesignNames | ArenaKind::Native { .. } => None,
+                _ => None,
             };
             edit_dropped(
                 kind.unwrap_or(EntityKind::DesignFeature),

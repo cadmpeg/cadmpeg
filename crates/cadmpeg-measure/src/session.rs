@@ -350,7 +350,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let rows = self.resolve_rows(selection)?;
         let mut sampled = std::collections::BTreeMap::new();
         let mut approximator =
-            cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
+            cadmpeg_ir::eval::approximation::Approximator::new(self.input.ir, ctx);
         for id in self.procedural_carriers(&rows, selection)? {
             let free_before = approximator.free_form_blend_fits().0;
             let analytic_before = approximator.analytic_blend_fits().0;

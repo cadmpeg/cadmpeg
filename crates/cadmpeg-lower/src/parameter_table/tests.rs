@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::dimension::{ParameterRef, RefTarget};
-use crate::design::expr::{Neutral, Node};
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{Neutral, Node};
 
 fn parameter(n: usize, reads: &[usize]) -> (ParameterId, Option<Expression>) {
     let sum = reads
@@ -13,7 +13,7 @@ fn parameter(n: usize, reads: &[usize]) -> (ParameterId, Option<Expression>) {
                 through: None,
             })
         })
-        .reduce(|sum, read| Node::add(sum, crate::design::expr::AddOp::Add, read));
+        .reduce(|sum, read| Node::add(sum, cadmpeg_ir::design::expr::AddOp::Add, read));
     (id(n), sum.map(|sum| Expression::Neutral(Neutral(sum))))
 }
 

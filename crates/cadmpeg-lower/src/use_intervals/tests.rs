@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::pcurve::{CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use crate::ids::PcurveId;
-use crate::math::Point2;
+use cadmpeg_ir::geometry::pcurve::{
+    CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
+};
+use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::math::Point2;
 
 use super::UseIntervals;
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 const EPS_DERIVED_PARAMETER: f64 = 1.0e-9;
 
@@ -28,7 +30,7 @@ fn first_coedge_ends(ir: &CadIr) -> [Point2; 2] {
     let ends = edge.ends.as_ref().expect("the edge vertices");
     [&ends.start, &ends.end].map(|vertex| {
         let (position, _) = model.vertex(vertex).expect("the vertex position");
-        crate::eval::analytic_surface_parameters(&surface.geometry, position)
+        cadmpeg_ir::eval::analytic_surface_parameters(&surface.geometry, position)
             .expect("surface parameters")
             .get()
     })
@@ -50,7 +52,7 @@ fn close(left: [f64; 2], right: [f64; 2]) -> bool {
 
 #[test]
 fn an_unranged_line_pcurve_takes_the_parameters_of_its_edge_vertices() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let [start, end] = first_coedge_ends(&ir);
     let direction = Point2::new(end.u - start.u, end.v - start.v);
     let origin = Point2::new(start.u + 7.0 * direction.u, start.v + 7.0 * direction.v);
@@ -66,7 +68,7 @@ fn an_unranged_line_pcurve_takes_the_parameters_of_its_edge_vertices() {
 
 #[test]
 fn an_unranged_circle_pcurve_on_a_closed_edge_takes_one_turn() {
-    let mut ir = crate::examples::unit_cube().expect("the example cube");
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let [start, _] = first_coedge_ends(&ir);
     let circle = pcurve(PcurveGeometry::Circle(
         CirclePcurve::try_new(
@@ -85,9 +87,9 @@ fn an_unranged_circle_pcurve_on_a_closed_edge_takes_one_turn() {
         .find(|edge| edge.id == edge_id)
         .expect("the coedge edge");
     let start = edge.start().unwrap().clone();
-    edge.ends = Some(crate::topology::EdgeEnds::new(start.clone(), start));
+    edge.ends = Some(cadmpeg_ir::topology::EdgeEnds::new(start.clone(), start));
     if let Some(curve) = edge.curve().cloned() {
-        edge.carrier = crate::topology::EdgeCarrier::Curve(curve);
+        edge.carrier = cadmpeg_ir::topology::EdgeCarrier::Curve(curve);
     }
     let interval = uses(&ir)
         .use_interval(&ir.geometry.coedges[0], &circle)
@@ -100,10 +102,10 @@ fn an_unranged_circle_pcurve_on_a_closed_edge_takes_one_turn() {
 }
 
 fn circle_edge_cube() -> CadIr {
-    use crate::geometry::analytic::CircleCurve;
-    use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 
-    let mut ir = crate::examples::unit_cube().expect("the example cube");
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let surface = uses(&ir)
         .face_surface(&ir.geometry.coedges[0])
         .expect("the face surface");
@@ -117,7 +119,7 @@ fn circle_edge_cube() -> CadIr {
         2.0,
     )
     .expect("a circle");
-    let id = crate::ids::CurveId::mint("test:model:curve#circle").expect("identity grammar");
+    let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#circle").expect("identity grammar");
     ir.geometry.curves.push(Curve {
         id: id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
@@ -132,8 +134,8 @@ fn circle_edge_cube() -> CadIr {
         .find(|edge| edge.id == edge_id)
         .expect("the coedge edge");
     let start = edge.start().expect("the start vertex").clone();
-    edge.ends = Some(crate::topology::EdgeEnds::new(start.clone(), start));
-    edge.carrier = crate::topology::EdgeCarrier::Curve(id);
+    edge.ends = Some(cadmpeg_ir::topology::EdgeEnds::new(start.clone(), start));
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::Curve(id);
     ir
 }
 
@@ -164,14 +166,14 @@ fn a_use_on_a_closed_edge_takes_the_sense_in_which_its_pcurve_turns() {
             .expect("a direction")
             .endpoints();
         let expected = match sense {
-            crate::topology::Sense::Forward => turn,
-            crate::topology::Sense::Reversed => [turn[1], turn[0]],
+            cadmpeg_ir::topology::Sense::Forward => turn,
+            cadmpeg_ir::topology::Sense::Reversed => [turn[1], turn[0]],
         };
         assert!(close(directed, expected), "{directed:?}");
     }
 }
 
-fn move_vertex(ir: &mut CadIr, end: usize, position: crate::math::Point3) {
+fn move_vertex(ir: &mut CadIr, end: usize, position: cadmpeg_ir::math::Point3) {
     let edge_id = ir.geometry.coedges[0].edge.clone();
     let edges = &ir.geometry.edges;
     let edge = edges.iter().find(|edge| edge.id == edge_id);
@@ -182,7 +184,7 @@ fn move_vertex(ir: &mut CadIr, end: usize, position: crate::math::Point3) {
     let point = vertex.expect("the vertex").point.clone();
     let points = &mut ir.geometry.points;
     let point = points.iter_mut().find(|row| row.id == point);
-    let position = crate::units::FinitePoint3::new(position).expect("a finite point");
+    let position = cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite point");
     point.expect("the vertex point").set_position(position);
 }
 
@@ -194,7 +196,7 @@ fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() 
     let edge_id = ir.geometry.coedges[0].edge.clone();
     let edges = &mut ir.geometry.edges;
     let edge = edges.iter_mut().find(|edge| edge.id == edge_id);
-    edge.expect("the coedge edge").ends = Some(crate::topology::EdgeEnds::new(first, second));
+    edge.expect("the coedge edge").ends = Some(cadmpeg_ir::topology::EdgeEnds::new(first, second));
     let turn = [0.0, std::f64::consts::TAU];
     let circle = pcurve(PcurveGeometry::Circle(
         CirclePcurve::try_new(
@@ -229,7 +231,7 @@ fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() 
 
 #[test]
 fn a_use_on_an_open_edge_takes_the_order_of_its_ends() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let coedge = &ir.geometry.coedges[0];
     let [start, end] = first_coedge_ends(&ir);
     let half = Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v));
@@ -245,7 +247,7 @@ fn a_use_on_an_open_edge_takes_the_order_of_its_ends() {
 
 #[test]
 fn a_chain_of_pcurves_takes_one_sense_from_its_two_ends() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let coedge = &ir.geometry.coedges[0];
     let [start, end] = first_coedge_ends(&ir);
     let at = |share: f64| {
@@ -290,7 +292,7 @@ fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
             .expect("a circle pcurve"),
         ));
         part.id = PcurveId::mint(format!("test:model:pcurve#{name}")).expect("identity grammar");
-        chained.push(crate::topology::PcurveUse {
+        chained.push(cadmpeg_ir::topology::PcurveUse {
             pcurve: part.id.clone(),
             isoparametric: None,
             parameter_range: None,
@@ -318,7 +320,7 @@ fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
 }
 
 fn spline(ends: [Point2; 2], [low, high]: [f64; 2]) -> Pcurve {
-    let nurbs = crate::geometry::pcurve::PcurveNurbs::from_lanes(
+    let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         1,
         vec![low, low, high, high],
         ends.to_vec(),
@@ -331,7 +333,7 @@ fn spline(ends: [Point2; 2], [low, high]: [f64; 2]) -> Pcurve {
 
 #[test]
 fn an_unranged_spline_pcurve_takes_its_domain_where_it_reaches_the_vertices() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let coedge = &ir.geometry.coedges[0];
     let [start, end] = first_coedge_ends(&ir);
     let interval = |curve: &Pcurve| {
@@ -347,7 +349,7 @@ fn an_unranged_spline_pcurve_takes_its_domain_where_it_reaches_the_vertices() {
 
 #[test]
 fn a_pcurve_on_another_surface_than_the_face_takes_no_range() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let coedge = &ir.geometry.coedges[0];
     let mut curve = spline(first_coedge_ends(&ir), [0.0, 1.0]);
     let directed = |curve: &Pcurve| {
@@ -363,7 +365,7 @@ fn a_pcurve_on_another_surface_than_the_face_takes_no_range() {
         .iter()
         .find(|surface| surface.id != face.id)
         .expect("another surface");
-    let mut form = crate::geometry::pcurve::PcurveGeneralForm::new(None, None, None);
+    let mut form = cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(None, None, None);
     form.support_surface = Some(other.id.clone());
     curve.metadata = PcurveMetadata::General { form };
     assert!(directed(&curve).is_none());
@@ -371,7 +373,7 @@ fn a_pcurve_on_another_surface_than_the_face_takes_no_range() {
 
 #[test]
 fn a_line_pcurve_reaches_its_vertices_within_the_resolution() {
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let [start, end] = first_coedge_ends(&ir);
     let direction = Point2::new(end.u - start.u, end.v - start.v);
     let length = direction.u.hypot(direction.v);
@@ -396,11 +398,11 @@ fn a_line_pcurve_reaches_its_vertices_within_the_resolution() {
 
 #[test]
 fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
-    use crate::geometry::analytic::PlaneSurface;
-    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use crate::math::{Point3, Vector3};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
 
-    let ir = crate::examples::unit_cube().expect("the example cube");
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -424,15 +426,15 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
     );
 }
 
-fn folded_sheet_line_cube(ends: [f64; 2]) -> crate::document::CadIr {
-    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::SurfaceId;
-    use crate::math::Point3;
-    use crate::topology::{EdgeCarrier, PcurveUse};
-    use crate::units::FinitePoint3;
+fn folded_sheet_line_cube(ends: [f64; 2]) -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
+    use cadmpeg_ir::units::FinitePoint3;
 
-    let mut ir = crate::examples::unit_cube().expect("the example cube");
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let rows = (0..2)
         .map(|u| {
             [0.25, -0.25, 0.25]
@@ -513,7 +515,7 @@ fn a_line_pcurve_on_a_folded_sheet_takes_the_line_parameters_nearest_its_vertice
 
 #[test]
 fn a_line_pcurve_outside_the_knot_rectangle_takes_no_nearest_parameter() {
-    use crate::math::Point3;
+    use cadmpeg_ir::math::Point3;
 
     let ir = folded_sheet_line_cube([0.8, 0.95]);
     let face_surface = ir.geometry.surfaces.last().expect("the folded sheet");
