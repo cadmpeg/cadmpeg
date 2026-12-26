@@ -858,3 +858,77 @@ fn a_separable_sum_replays_where_the_error_of_a_partial_sum_overflows() {
         LaneSum::Replay
     ));
 }
+
+#[test]
+fn dekker_two_prod_err_matches_mul_add_bit_exact() {
+    let values = [
+        0.0_f64,
+        -0.0,
+        1.0,
+        -1.0,
+        1.0 / 3.0,
+        -1.0 / 7.0,
+        std::f64::consts::PI,
+        -std::f64::consts::E,
+        1.0 + f64::EPSILON,
+        1.0 - f64::EPSILON,
+        1.234_567_890_123_456_7e100,
+        -9.876_543_210_987_654e-100,
+        1.0e-150,
+        1.0e150,
+        1.0e-286,
+        1.0e286,
+        1.0e295,
+        -1.0e-295,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+    ];
+    for &a in &values {
+        for &b in &values {
+            let p = a * b;
+            if !p.is_finite() {
+                continue;
+            }
+            let got = super::two_prod_err(a, b, p, p.abs());
+            let want = a.mul_add(b, -p);
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "two_prod_err mismatch for ({a:?}, {b:?}): got={got:?} want={want:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_small_dot_and_add_limbs_match_reference_bit_exact() {
+    // Orthogonal & cancelling triples matching ExactSignedSum bit-for-bit.
+    let triples = [
+        ([1.0, 1.0e-8, 3.0], [-1.0, 1.0e8, 1.0 / 3.0]),
+        (
+            [1.0 + 3.0 * f64::EPSILON, -1.0, 1.0e-15],
+            [1.0 - 5.0 * f64::EPSILON, 1.0, 2.0e-15],
+        ),
+        ([0.0, f64::NAN, 1.0], [1.0, 0.0, 1.0]),
+        ([0.0, f64::INFINITY, 1.0], [1.0, 0.0, 1.0]),
+        ([1.0e-160, -1.0e-160, 1.0e-300], [1.0e-160, 1.0e-160, 1.0]),
+    ];
+    for (a, b) in triples {
+        let products = [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+        if a.iter().chain(&b).any(|v| !v.is_finite()) {
+            assert!(
+                super::exact_small_dot(a, b, products).is_none(),
+                "non-finite input must not settle in exact_small_dot"
+            );
+            continue;
+        }
+        let mut exact = ExactSignedSum::default();
+        for i in 0..3 {
+            exact.add_product(a[i], b[i]);
+        }
+        let want = exact.finite_sum().unwrap();
+        if let Some(got) = super::exact_small_dot(a, b, products) {
+            assert_eq!(got.get().to_bits(), want.get().to_bits());
+        }
+    }
+}

@@ -229,11 +229,13 @@ impl ScaledValue {
         )
         .map_or(self.sign * f64::INFINITY, FiniteReal::get)
     }
+    #[inline]
     pub(crate) fn finite(self) -> Result<FiniteReal, f64> {
         super::scale_power_of_two(self.sign * self.mantissa, self.exponent.0)
             .ok_or(self.sign * f64::INFINITY)
     }
 
+    #[inline]
     pub(crate) fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
         let ratio = self.sign * denominator.sign * (self.mantissa / denominator.mantissa);
         super::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
@@ -287,6 +289,7 @@ impl ScaledValue {
     /// magnitude's significand is `(1 << 52) | fraction`, whose highest bit is
     /// set, so its 53 bits form the mantissa without a search. Every nonzero
     /// finite value has this form, so nothing is checked.
+    #[inline]
     pub(crate) fn of_nonzero(value: NonZeroReal) -> Self {
         // The least subnormal magnitude is `2^-1074`; raised, it is `2^-1010`,
         // above the least normal magnitude `2^-1022`.
@@ -552,6 +555,27 @@ impl ExactSignedSum {
     }
 
     fn add_limbs(&mut self, negative: bool, index: usize, limbs: &[u64]) {
+        if limbs.is_empty() {
+            return;
+        }
+        if matches!(self.storage, Accumulator::Empty) && limbs.len() <= SMALL_SUM_WORDS {
+            let max_base = EXACT_SUM_WORDS - SMALL_SUM_WORDS;
+            let base = (index.max(2) - 2).min(max_base);
+            if index >= base && index + limbs.len() <= base + SMALL_SUM_WORDS {
+                let mut positive = [0_u64; SMALL_SUM_WORDS];
+                let mut neg = [0_u64; SMALL_SUM_WORDS];
+                let offset = index - base;
+                let target = if negative { &mut neg } else { &mut positive };
+                target[offset..offset + limbs.len()].copy_from_slice(limbs);
+                self.storage = Accumulator::Small {
+                    base,
+                    positive,
+                    negative: neg,
+                };
+                self.window.include(index, index + limbs.len());
+                return;
+            }
+        }
         if let Accumulator::Small {
             base,
             positive,
@@ -561,15 +585,15 @@ impl ExactSignedSum {
             let base = *base;
             if index >= base && index + limbs.len() <= base + SMALL_SUM_WORDS {
                 let target = if negative { neg } else { positive };
-                let mut cursor = index - base;
+                let offset = index - base;
                 let mut carry = false;
-                for limb in limbs {
-                    let (sum, first) = target[cursor].overflowing_add(*limb);
+                for (slot, &limb) in target[offset..offset + limbs.len()].iter_mut().zip(limbs) {
+                    let (sum, first) = slot.overflowing_add(limb);
                     let (sum, second) = sum.overflowing_add(u64::from(carry));
-                    target[cursor] = sum;
+                    *slot = sum;
                     carry = first || second;
-                    cursor += 1;
                 }
+                let mut cursor = offset + limbs.len();
                 while carry && cursor < SMALL_SUM_WORDS {
                     let (sum, next) = target[cursor].overflowing_add(1);
                     target[cursor] = sum;
@@ -951,9 +975,31 @@ fn two_sum(x: f64, y: f64) -> (f64, f64) {
     (sum, err)
 }
 
-/// Exact error-free dot product via FMA `two_prod` and Shewchuk expansion for
-/// up to three normal-range products when plain binary64 cancels. Returns
-/// `None` on subnormal/overflow risk or tie-breaking boundaries.
+/// Error term `e = a * b - p` of a rounded binary64 product `p = a * b`.
+/// Uses Dekker's Veltkamp split in the normal non-overflow/non-underflow band
+/// so SSE2 targets without hardware FMA avoid software `libm::fma` calls while
+/// remaining bit-identical to `a.mul_add(b, -p)`.
+#[inline]
+fn two_prod_err(a: f64, b: f64, p: f64, abs_p: f64) -> f64 {
+    const DEKKER_FACTOR_MAX: f64 = 1.0e290;
+    const DEKKER_PROD_MIN: f64 = 1.0e-285;
+    const SPLIT: f64 = 134_217_729.0; // 2^27 + 1
+    if a.abs() <= DEKKER_FACTOR_MAX && b.abs() <= DEKKER_FACTOR_MAX && abs_p >= DEKKER_PROD_MIN {
+        let ca = SPLIT * a;
+        let a_hi = ca - (ca - a);
+        let a_lo = a - a_hi;
+        let cb = SPLIT * b;
+        let b_hi = cb - (cb - b);
+        let b_lo = b - b_hi;
+        ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+    } else {
+        a.mul_add(b, -p)
+    }
+}
+
+/// Exact error-free dot product via `two_prod` and Shewchuk expansion for up
+/// to three normal-range products when plain binary64 cancels. Returns `None`
+/// on subnormal/overflow risk or tie-breaking boundaries.
 ///
 /// Kept out of line so that the plain pass of [`fast_dot`] stays small
 /// enough to inline into its callers.
@@ -1014,7 +1060,7 @@ pub(crate) fn exact_small_dot<const N: usize>(
         if !(SAFE_LOW..=SAFE_HIGH).contains(&abs_p) {
             return None;
         }
-        let e = a.mul_add(b, -p);
+        let e = two_prod_err(a, b, p, abs_p);
         if !push(p) || !push(e) {
             return None;
         }
