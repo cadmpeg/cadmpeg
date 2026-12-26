@@ -599,6 +599,10 @@ impl Writer<'_, '_, '_, '_> {
             PvzLossCode::ExactEdgeUsesMerged,
             self.topology.partners.len(),
         );
+        self.tally.add(
+            PvzLossCode::ExactEdgePartnerAssumed,
+            self.topology.contested_partners,
+        );
         for edge in used {
             let record = &self.exact.edges[*edge];
             let start = self.topology.slot_vertex[2 * edge];

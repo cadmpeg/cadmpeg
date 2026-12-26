@@ -714,7 +714,7 @@ On a periodic surface (cylinder, cone, sphere in u; torus in u and v) containmen
 
 The stream has no vertex records and no shell records. A vertex is the common point of the coedge ends that meet in a loop chain (§8.18), and of both ends of a singular edge (§8.13). The ends of the edge curves give its position. When no edge at a vertex has a curve that evaluates, the pcurve images of the coedge ends give the position. An edge is shared when coedges of two faces reference it.
 
-A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does.
+A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does. When an edge record coincides with more than one other record, the stream does not state which two belong together. The decoder joins the two with the smallest distance and reports the edges in `pvz/exact.edge-partner-assumed`.
 
 A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has exactly two coedge uses, counting both records of a coincident pair as one edge; otherwise it is open.
 

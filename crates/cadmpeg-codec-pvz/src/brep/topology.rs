@@ -101,6 +101,8 @@ pub(crate) struct Topology {
     /// once per use (§8.20): the edge with the smaller index that the class
     /// is written as, and whether both edges run the same way.
     pub(crate) partners: BTreeMap<usize, (usize, bool)>,
+    /// Paired edges that also coincide with another edge.
+    pub(crate) contested_partners: usize,
     /// Each face of a shell that lies inside the material of another shell,
     /// with one face of that shell (§8.20).
     pub(crate) voids: BTreeMap<usize, usize>,
@@ -183,6 +185,7 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
         side_conflicts: 0,
         work_exhausted: regions_exhausted,
         partners: BTreeMap::new(),
+        contested_partners: 0,
         voids: BTreeMap::new(),
     };
     orient(model, &mut faces, &mut topology, &budget);
@@ -456,14 +459,15 @@ fn coincidence_gap(
 /// each lie on the other. Pairs are taken in order
 /// of their largest sample distance, so an edge pairs with the nearest of
 /// several coincident edges. The value is the partner with the smaller index
-/// and whether both edges run the same way. The candidate tests are charged
+/// and whether both edges run the same way. The count is that of the paired
+/// edges that coincide with a further edge. The candidate tests are charged
 /// to `budget`; the search stops when it runs out.
 fn coincident_partners(
     model: &ExactModel,
     uses: &[Vec<(usize, bool)>],
     singular: &BTreeSet<usize>,
     budget: &WorkBudget,
-) -> BTreeMap<usize, (usize, bool)> {
+) -> (BTreeMap<usize, (usize, bool)>, usize) {
     let mut shapes = Vec::new();
     for (edge, list) in uses.iter().enumerate() {
         let geometry = &model.edges[edge].geometry;
@@ -536,6 +540,11 @@ fn coincident_partners(
         }
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let mut rivals = BTreeMap::<usize, usize>::new();
+    for (_, edge, other, _) in &candidates {
+        *rivals.entry(*edge).or_default() += 1;
+        *rivals.entry(*other).or_default() += 1;
+    }
     let mut paired = BTreeSet::new();
     let mut partners = BTreeMap::new();
     for (_, edge, other, same) in candidates {
@@ -546,7 +555,8 @@ fn coincident_partners(
         paired.insert(other);
         partners.insert(other, (edge, same));
     }
-    partners
+    let contested = paired.iter().filter(|edge| rivals[*edge] > 1).count();
+    (partners, contested)
 }
 
 fn orient(
@@ -563,7 +573,7 @@ fn orient(
     });
     let stated: Vec<Option<bool>> = faces.iter().map(|face| Some(face.reversed)).collect();
     let components = disjoint_set::flips(&stated, shared);
-    let partners = coincident_partners(model, &uses, singular, budget);
+    let (partners, contested) = coincident_partners(model, &uses, singular, budget);
     let linked = partners.iter().filter_map(|(edge, (class, same))| {
         let ([(a, along_a)], [(b, along_b)]) = (uses[*class].as_slice(), uses[*edge].as_slice())
         else {
@@ -622,6 +632,7 @@ fn orient(
     }
     topology.side_conflicts = components.conflicts.len();
     topology.partners = partners;
+    topology.contested_partners = contested;
     let nesting = shell_nesting(model, faces, &enclosing, budget);
     for (inner, (group_faces, _)) in enclosing.iter().enumerate() {
         let Some(exterior) = nesting

@@ -152,6 +152,7 @@ fn partners_of(curves: Vec<CurveGeometry<3>>) -> std::collections::BTreeMap<usiz
         &std::collections::BTreeSet::new(),
         &WorkBudget::new(usize::MAX),
     )
+    .0
 }
 
 fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
@@ -200,6 +201,23 @@ fn an_edge_pairs_with_the_nearest_coincident_edge() {
     ]);
     assert_eq!(partners.get(&3), Some(&(0, false)));
     assert_eq!(partners.get(&2), Some(&(1, false)));
+}
+
+#[test]
+fn a_pair_with_a_further_coincident_edge_is_counted_as_contested() {
+    let (start, end) = ([0.0; 3], [0.01, 0.0, 0.0]);
+    let contested = |edges: usize| {
+        let curves = [line(start, end), line(end, start), line(start, end)];
+        let (model, uses) = single_use_edges(curves[..edges].to_vec());
+        coincident_partners(
+            &model,
+            &uses,
+            &std::collections::BTreeSet::new(),
+            &WorkBudget::new(usize::MAX),
+        )
+        .1
+    };
+    assert_eq!([contested(2), contested(3)], [0, 2]);
 }
 
 /// Swaps the domain axes of plane face `face` of a cube model, so that its
