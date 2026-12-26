@@ -19,6 +19,27 @@ use serde_json::Value;
 use super::make;
 use super::sketch;
 
+/// The names of the start face and the end face of an extrude.
+pub(crate) fn extrude_caps(
+    reversed: bool,
+    symmetric: bool,
+    start_offset: bool,
+    two_sided: bool,
+) -> [&'static str; 2] {
+    match (start_offset, reversed) {
+        (true, true) => ["cap:high", "cap:low"],
+        (true, false) => ["cap:low", "cap:high"],
+        (false, _) => {
+            let start = match (symmetric, two_sided, reversed) {
+                (true, _, _) | (_, true, false) => "bottom",
+                (false, true, true) => "top",
+                (false, false, _) => "start",
+            };
+            [start, if reversed { "bottom" } else { "top" }]
+        }
+    }
+}
+
 pub(super) struct ExtrudeFace {
     start: &'static str,
     end: &'static str,
@@ -28,34 +49,7 @@ pub(super) struct ExtrudeFace {
 impl ExtrudeFace {
     fn new(flags: (bool, bool, bool, bool), sketch: u64) -> Self {
         let (reversed, symmetric, start_offset, two_sided) = flags;
-        let start = if start_offset {
-            if reversed {
-                "cap:high"
-            } else {
-                "cap:low"
-            }
-        } else if symmetric {
-            "bottom"
-        } else if two_sided {
-            if reversed {
-                "top"
-            } else {
-                "bottom"
-            }
-        } else {
-            "start"
-        };
-        let end = if start_offset {
-            if reversed {
-                "cap:low"
-            } else {
-                "cap:high"
-            }
-        } else if reversed {
-            "bottom"
-        } else {
-            "top"
-        };
+        let [start, end] = extrude_caps(reversed, symmetric, start_offset, two_sided);
         Self { start, end, sketch }
     }
 
@@ -269,7 +263,9 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
+/// The parent of a split piece and its qualifiers. `None` where `name` has no
+/// qualifier or its brackets do not match.
+pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     let name = trailing_tie(name).0;
     if !name.ends_with(']') {
         return None;
@@ -283,12 +279,14 @@ fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
 
 fn split_items(inner: &str) -> Option<Vec<&str>> {
     let mut items = Vec::new();
-    let (mut depth, mut start) = (0_usize, 0_usize);
+    let (mut depth, mut parens, mut start) = (0_usize, 0_usize, 0_usize);
     for (index, byte) in inner.bytes().enumerate() {
         match byte {
             b'[' => depth = depth.checked_add(1)?,
             b']' => depth = depth.checked_sub(1)?,
-            b',' if depth == 0 => {
+            b'(' => parens = parens.checked_add(1)?,
+            b')' => parens = parens.checked_sub(1)?,
+            b',' if depth == 0 && parens == 0 => {
                 let item = inner.get(start..index).filter(|item| !item.is_empty())?;
                 items.push(item);
                 start = index.checked_add(1)?;
@@ -296,7 +294,7 @@ fn split_items(inner: &str) -> Option<Vec<&str>> {
             _ => {}
         }
     }
-    if depth != 0 {
+    if depth != 0 || parens != 0 {
         return None;
     }
     let item = inner.get(start..).filter(|item| !item.is_empty())?;
