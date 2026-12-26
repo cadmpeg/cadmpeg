@@ -84,12 +84,9 @@ impl Affine2D {
         (vx.is_finite() && vy.is_finite()).then_some([vx, vy])
     }
 
-    pub(super) fn linear_only(self) -> Self {
+    pub(super) fn linear_only(self) -> Option<Self> {
         let [[a, c, _], [b, d, _]] = self.transform.affine_rows();
-        Self {
-            transform: Transform2::affine([[a, c, 0.0], [b, d, 0.0]])
-                .unwrap_or_else(Transform2::identity),
-        }
+        Transform2::affine([[a, c, 0.0], [b, d, 0.0]]).map(|transform| Self { transform })
     }
 
     pub(super) fn translation_mm(self) -> Option<[f64; 2]> {

@@ -549,6 +549,20 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
         .any(|l| l.name == "layer10"));
 }
 
+const PNG: [u8; 12] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+
+fn push_png(s: &mut Vec<u8>) {
+    s.push(b'i');
+    push_pt(s, 0.0, 0.0, 0.0);
+    s.extend_from_slice(&0x82_u32.to_le_bytes());
+    push_pstr(s, "logo");
+    s.extend_from_slice(&1_u32.to_le_bytes());
+    s.extend_from_slice(&1_u32.to_le_bytes());
+    s.push(2);
+    s.extend_from_slice(&u32::try_from(PNG.len()).unwrap().to_le_bytes());
+    s.extend_from_slice(&PNG);
+}
+
 #[test]
 fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     let mut s = Vec::new();
@@ -559,21 +573,10 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     push_close(&mut s);
     push_close(&mut s);
 
-    let png = [
-        0x89_u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4,
-    ];
     push_open(&mut s, "sheet1");
     push_open(&mut s, "view0");
     push_open(&mut s, "2dmodel");
-    s.push(b'i');
-    push_pt(&mut s, 0.0, 0.0, 0.0);
-    s.extend_from_slice(&0x82_u32.to_le_bytes());
-    push_pstr(&mut s, "logo");
-    s.extend_from_slice(&1_u32.to_le_bytes());
-    s.extend_from_slice(&1_u32.to_le_bytes());
-    s.push(2);
-    s.extend_from_slice(&u32::try_from(png.len()).unwrap().to_le_bytes());
-    s.extend_from_slice(&png);
+    push_png(&mut s);
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
@@ -584,7 +587,7 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     assert_eq!(ir.model.assets.len(), 1);
     assert!(matches!(
         &ir.model.assets[0].content,
-        AssetContent::Embedded { data } if data.as_bytes() == png
+        AssetContent::Embedded { data } if data.as_bytes() == PNG
     ));
     let set = ir
         .model
@@ -1244,17 +1247,11 @@ fn sheared_large_scale_nested_transform_rejects_circle_as_non_uniform() {
 }
 
 #[test]
-fn a_curve_below_an_overflowing_2d_matrix_product_is_dropped_and_reported() {
-    let line = |s: &mut Vec<u8>| {
-        s.push(b'l');
-        push_pt(s, 0.0, 0.0, 0.0);
-        push_pt(s, 0.0, 1.0, 0.0);
-    };
+fn an_image_below_an_overflowing_2d_matrix_product_is_kept() {
     let mut s = Vec::new();
     push_open(&mut s, "sheet0");
     push_open(&mut s, "view0");
     push_open(&mut s, "2dmodel");
-    line(&mut s);
     for i in 0..9 {
         push_open(&mut s, &format!("s{i}"));
         push_matrix(
@@ -1264,19 +1261,15 @@ fn a_curve_below_an_overflowing_2d_matrix_product_is_dropped_and_reported() {
             ],
         );
     }
-    line(&mut s);
+    push_png(&mut s);
     for _ in 0..12 {
         push_close(&mut s);
     }
     s.push(b'z');
 
     let (ir, losses, _) = decode_synthetic(&s);
-    let curves = ir.model.drawings.iter().find_map(|d| match &d.definition {
-        DrawingDefinition::View(v) => Some(v.curves.len()),
-        _ => None,
-    });
-    assert_eq!(curves, Some(1));
-    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+    assert_eq!(ir.model.assets.len(), 1);
+    assert!(!has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
 }
 
 #[test]

@@ -740,7 +740,20 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let src = style.curve_source();
         let key = style.curve_style_key();
         let layer = style.layer.clone();
-        if style.transform_overflowed {
+        let placed = matches!(
+            kind,
+            RecordKind::Line { .. }
+                | RecordKind::Polyline(_)
+                | RecordKind::Polygon(_)
+                | RecordKind::PolyPolyline(_)
+                | RecordKind::Circle { .. }
+                | RecordKind::CircularArc { .. }
+                | RecordKind::Ellipse { .. }
+                | RecordKind::EllipticalArc(_)
+                | RecordKind::NurbsCurve(_)
+                | RecordKind::Text(_)
+        );
+        if placed && style.transform_overflowed {
             self.dropped_items += 1;
             return Ok(());
         }
@@ -1141,10 +1154,12 @@ fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (View
                             rotation,
                             position,
                         },
-                        None => ViewPlacement::Baked {
-                            linear: a.linear_only(),
-                            position: a.translation_mm(),
-                        },
+                        None => a.linear_only().map_or(ViewPlacement::Invalid, |linear| {
+                            ViewPlacement::Baked {
+                                linear,
+                                position: a.translation_mm(),
+                            }
+                        }),
                     },
                     None => ViewPlacement::Invalid,
                 });
