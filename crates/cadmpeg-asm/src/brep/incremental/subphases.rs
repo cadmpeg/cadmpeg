@@ -39,7 +39,7 @@ use cadmpeg_ir::units::{binding_allowance, FinitePoint3, FiniteVector, COINCIDEN
 
 use super::graph::{chunk_at, double_at, ref_at, sense_at, LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;
-use super::paged::PagedSet;
+use super::paged::SmallRevSet;
 use super::types::{OrderKey, OrderPass};
 use crate::brep::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_value_with,
@@ -466,7 +466,7 @@ fn compute_raw_pcurve_unit_inner(
         .checkpoint()
         .resume(&cadmpeg_core::decode::DecodeArena::new())
         .take_trace();
-    let Some(sites) = graph.pcurve_use_sites.get(&pc_slot) else {
+    let Some(sites) = graph.pcurve_use_sites.get(pc_slot) else {
         return Ok(RawPcurveUnitResult {
             pcurve_decoded: false,
             raw_pcurve: None,
@@ -781,7 +781,7 @@ fn compute_curve_unit_inner<'s>(
     let mut has_reversed_use = false;
     let mut has_forward_use = false;
 
-    if let Some(edges) = graph.curve_edges_rev.get(&cv_slot) {
+    if let Some(edges) = graph.curve_edges_rev.get(cv_slot) {
         for e_slot in edges.iter() {
             if let Some(e_rec) = graph.record(e_slot) {
                 match sense_at(graph.flag(e_slot), e_rec, 9) {
@@ -792,13 +792,13 @@ fn compute_curve_unit_inner<'s>(
             if !graph.has_reach(e_slot, R_EDGE) {
                 continue;
             }
-            if let Some(uses) = graph.edge_face_uses.get(&e_slot) {
+            if let Some(uses) = graph.edge_face_uses.get(e_slot) {
                 if let Some(first) = uses.first() {
                     face_pool.push(((first.face_slot, first.walk_ordinal), e_slot));
                     continue;
                 }
             }
-            if graph.saved_free_edges.contains(&e_slot) {
+            if graph.saved_free_edges.contains(e_slot) {
                 saved_edges.push(e_slot);
                 continue;
             }
@@ -867,7 +867,7 @@ fn compute_curve_unit_inner<'s>(
                     edge_endpoints_and_tolerance(edge, |idx| graph.record(idx));
                 let mut adjacent_surfaces = Vec::new();
                 let mut coedge_pcurves = Vec::new();
-                if let Some(ce_uses) = graph.edge_face_uses.get(&ei) {
+                if let Some(ce_uses) = graph.edge_face_uses.get(ei) {
                     for u in ce_uses.iter() {
                         if let Some(sr) = u.surface_slot {
                             if !adjacent_surfaces.contains(&sr) {
@@ -1132,8 +1132,8 @@ fn try_decode_edge_curve(
 fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, usize)> {
     graph
         .wire_edge_shells_rev
-        .get(&edge_slot)
-        .and_then(PagedSet::first)
+        .get(edge_slot)
+        .and_then(SmallRevSet::first)
 }
 
 #[derive(Clone, Debug)]
@@ -1148,7 +1148,7 @@ pub(super) fn compute_saved_edge_unit(
     edge_slot: i64,
     minter: &ScopeMinter,
 ) -> Result<SavedEdgeUnitResult, CodecError> {
-    if !graph.saved_free_edges.contains(&edge_slot) {
+    if !graph.saved_free_edges.contains(edge_slot) {
         return Ok(SavedEdgeUnitResult {
             body: None,
             region: None,
@@ -1648,7 +1648,7 @@ pub(super) fn compute_face_unit(
     };
     let shell_index = graph
         .subshell_ancestor_shells
-        .get(&owner)
+        .get(owner)
         .copied()
         .unwrap_or(owner);
 
@@ -1698,21 +1698,21 @@ pub(super) fn compute_shell_unit(
     };
     let faces: Vec<FaceId> = graph
         .shell_faces
-        .get(&shell_slot)
+        .get(shell_slot)
         .into_iter()
         .flat_map(|fs| fs.iter().copied())
         .map(|f| minter.face(f))
         .collect();
     let wire_edges: Vec<EdgeId> = graph
         .shell_wires
-        .get(&shell_slot)
+        .get(shell_slot)
         .into_iter()
         .flat_map(|w| w.wire_edges.iter().copied())
         .map(|e| minter.edge(e))
         .collect();
     let free_vertices: Vec<VertexId> = graph
         .shell_wires
-        .get(&shell_slot)
+        .get(shell_slot)
         .into_iter()
         .flat_map(|w| w.free_vertices.iter().copied())
         .map(|v| minter.vertex(v))
@@ -1759,7 +1759,7 @@ pub(super) fn compute_region_unit(
     };
     let shells: Vec<ShellId> = graph
         .region_shells
-        .get(&region_slot)
+        .get(region_slot)
         .into_iter()
         .flat_map(|s| s.iter().copied())
         .filter(|&s| is_shell_emitted(s))
@@ -1814,7 +1814,7 @@ pub(super) fn compute_body_unit(
 
     let regions: Vec<RegionId> = graph
         .body_regions
-        .get(&body_slot)
+        .get(body_slot)
         .into_iter()
         .flat_map(|rs| rs.iter().copied())
         .map(|reg| minter.region(reg))

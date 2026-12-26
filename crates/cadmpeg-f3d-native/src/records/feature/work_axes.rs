@@ -5,9 +5,18 @@ use serde::{Deserialize, Serialize};
 
 pub type AxisReference = ReferenceFields<String, String>;
 
+cadmpeg_core::named_optional_field!(deserialize_axis_entity, u32, "axis_entity");
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignWorkAxisConstruction {
+    /// Record of the constructed axis entity that the scope references.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_axis_entity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis_entity: Option<u32>,
     pub scope_references: Vec<AxisReference>,
     pub candidates: Vec<DesignWorkAxisCandidate>,
 }

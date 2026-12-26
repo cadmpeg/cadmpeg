@@ -1357,6 +1357,19 @@ pub(super) fn point(
         | Form::ThreePlaneIntersection { .. }
         | Form::Vertex { .. }
         | Form::EdgePlaneIntersection { .. } => Some(Relation::Coincident),
+        Form::Native {
+            reference_type: 1,
+            inputs,
+        } if matches!(
+            inputs.as_slice(),
+            [input] if matches!(
+                input.carrier(),
+                Some(DesignWorkPointInputCarrier::VertexRecipe { .. })
+            )
+        ) =>
+        {
+            Some(Relation::Coincident)
+        }
         Form::Native { reference_type, .. } => {
             source.unstated(format!(
                 "the rule {reference_type} that constructs the point"

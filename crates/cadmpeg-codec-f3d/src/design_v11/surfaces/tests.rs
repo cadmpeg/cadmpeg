@@ -398,7 +398,7 @@ fn an_untrim_names_the_loop_groups_beside_its_choice_of_loops_in_a_loss() {
             noted_with(
                 &stated,
                 F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
-                "the loop groups "
+                "[110]"
             ),
             assumed
         );
@@ -420,7 +420,11 @@ fn an_untrim_by_a_negative_distance_keeps_its_sign_with_a_loss() {
             ..untrimming(DesignSurfaceUntrimLoops::External)
         }));
         assert_eq!(
-            stated.noted(F3dLossCode::SurfaceUntrimNegativeExtensionAssumed),
+            noted_with(
+                &stated,
+                F3dLossCode::SurfaceUntrimNegativeExtensionAssumed,
+                "-5 mm"
+            ),
             assumed
         );
         let FeatureOperation::Extend(extend) = &stated.operation else {

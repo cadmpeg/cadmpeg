@@ -294,6 +294,14 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
         picks(hole(&stated).start.as_ref().unwrap())[0].target,
         datum(&work_plane(73))
     );
+    let mut away = work_plane(75);
+    away.work_plane_frame_mut().unwrap().work_plane_entity = Some(72);
+    let away =
+        plane_point_document(72, None, [work_plane(74), away], [plane_row(META, 72)]).stated();
+    assert_eq!(
+        picks(hole(&away).start.as_ref().unwrap())[0].target,
+        datum(&work_plane(75))
+    );
     let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
     assert!(origin.complete(), "{:?}", origin.losses);
     assert_eq!(
@@ -1234,6 +1242,13 @@ fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
     let unreferenced = build(39, None);
     assert!(unreferenced.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
     assert_eq!(hole(&unreferenced).extent, hole(&to_plane).extent);
+    let away = build(37, Some(37));
+    assert!(!away.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert_eq!(hole(&away).extent, hole(&to_plane).extent);
+    assert!(matches!(
+        hole(&build(39, Some(37))).extent,
+        Some(Limit::ToGeometry { .. })
+    ));
     let Some(Limit::ToPlane(plane)) = &hole(&to_plane).extent else {
         panic!("expected a plane: {:?}", hole(&to_plane).extent)
     };

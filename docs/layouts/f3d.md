@@ -13696,6 +13696,42 @@ Parsed by:
 | 33 | 1 | `external_flag` | `u8` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 | 34 | 4 | `entry_count` | `u32` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 
+## `work_axis_scope_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A `WorkAxis` scope stores the property-block presence byte at offset 20 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+- `11..20` (9 B): The specification states no field in this range.
+
+## `work_axis_scope_body`
+
+Spec §3.1 · layout: byte offsets · size: 13 B
+
+Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 1 | `axis_entity_marker` | `u8` | little | spec | A u32 and a non-null same-segment marked reference follow the property block · value `1` |
+| 5 | 8 | `axis_entity` | `u64` | little | spec | The reference names the constructed axis entity of the scope |
+
+Unstated regions:
+
+- `0..4` (4 B): A u32 with no settled meaning.
+
 ## `constructed_plane_entity_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B
@@ -16150,6 +16186,32 @@ Parsed by:
 | 90 | 24 | `second_line_start` | `f64[3]` | little | spec | the two point positions of the second measured line |
 | 114 | 24 | `arc_point` | `f64[3]` | little | spec | the arc point, and the f64 arc radius |
 | 138 | 8 | `arc_radius` | `f64` | little | spec | the arc point, and the f64 arc radius |
+
+## `sketch_item_dimension_frame_tangent`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 251 B
+
+Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `prefix_count` | `u32` | little | spec | starts with u32 `2` · value `2` |
+| 4 | 8 | `prefix_first` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `0.0` |
+| 12 | 8 | `prefix_second` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `1.0` |
+| 20 | 4 | `prefix_count_2` | `u32` | little | spec | the f64 values `0` and `1`, and u32 `1` · value `1` |
+| 24 | 96 | `curve_payload` | `f64[12]` | little | spec | the 96-byte analytic payload of the measured circular curve |
+| 120 | 1 | `zero` | `u8` | little | spec | a zero byte, and the byte `1` · value `0` |
+| 121 | 1 | `marker` | `u8` | little | spec | a zero byte, and the byte `1` · value `1` |
+| 122 | 24 | `dimension_line_start` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 146 | 24 | `dimension_line_end` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 170 | 24 | `second_anchor` | `f64[3]` | little | spec | the second anchor `A2` |
+| 194 | 24 | `fourth_point` | `f64[3]` | little | spec | a fourth point, the offset flag |
+| 218 | 1 | `offset_flag` | `u8` | little | spec | a fourth point, the offset flag |
+| 219 | 8 | `value` | `f64` | little | spec | the f64 measured value, and the first anchor `A1` |
+| 227 | 24 | `first_anchor` | `f64[3]` | little | spec | the f64 measured value, and the first anchor `A1` |
 
 ## `sketch_item_dimension_frame_text`
 
