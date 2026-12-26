@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stanford PLY, ASCII and binary.
 
-use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_u32, truncate_f64_to_usize};
+use cadmpeg_core::bytes::{assemble_f32_le, assemble_f64_le, assemble_u16_le, assemble_u32_le};
+use cadmpeg_core::convert::{truncate_f64_to_u32, truncate_f64_to_usize};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 
@@ -90,16 +91,14 @@ impl Values<'_> {
                 .ok_or_else(|| malformed("the PLY data holds a value that is no number"));
         }
         Ok(match scalar {
-            Scalar::I8 => f64::from(i8::from_le_bytes(self.array()?)),
-            Scalar::U8 => f64::from(u8::from_le_bytes(self.array()?)),
-            Scalar::I16 => f64::from(i16::from_le_bytes(self.array()?)),
-            Scalar::U16 => f64::from(u16::from_le_bytes(self.array()?)),
-            Scalar::I32 => f64::from(i32::from_le_bytes(self.array()?)),
-            Scalar::U32 => {
-                f64_from_i64(i64::from(u32::from_le_bytes(self.array()?))).unwrap_or(f64::NAN)
-            }
-            Scalar::F32 => f64::from(f32::from_le_bytes(self.array()?)),
-            Scalar::F64 => f64::from_le_bytes(self.array()?),
+            Scalar::I8 => f64::from(self.array::<1>()?[0].cast_signed()),
+            Scalar::U8 => f64::from(self.array::<1>()?[0]),
+            Scalar::I16 => f64::from(assemble_u16_le(self.array()?).cast_signed()),
+            Scalar::U16 => f64::from(assemble_u16_le(self.array()?)),
+            Scalar::I32 => f64::from(assemble_u32_le(self.array()?).cast_signed()),
+            Scalar::U32 => f64::from(assemble_u32_le(self.array()?)),
+            Scalar::F32 => f64::from(assemble_f32_le(self.array()?)),
+            Scalar::F64 => assemble_f64_le(self.array()?),
         })
     }
 }
@@ -188,14 +187,12 @@ pub(super) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
                         let length = truncate_f64_to_usize(values.next(*length)?)
                             .ok_or_else(|| malformed("a PLY list has no valid length"))?;
                         let ring = (0..length)
-                            .map(|_| {
-                                values
-                                    .next(*item)
-                                    .map(|value| truncate_f64_to_u32(value).unwrap_or(u32::MAX))
-                            })
+                            .map(|_| values.next(*item).map(truncate_f64_to_u32))
                             .collect::<Result<Vec<_>, _>>()?;
                         if element.name == "face" && name.starts_with("vert") {
-                            rings.push(ring);
+                            rings.push(ring.into_iter().collect::<Option<_>>().ok_or_else(
+                                || malformed("a PLY face names a vertex by no valid index"),
+                            )?);
                         } else if element.name == "tristrips" {
                             strips(&ring, &mut rings);
                         }
@@ -224,10 +221,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
     Ok(file)
 }
 
-fn strips(stored: &[u32], rings: &mut Vec<Vec<u32>>) {
-    for strip in stored.split(|index| *index == u32::MAX) {
+/// Splits the strips at the entries that name no vertex, which end a strip.
+fn strips(stored: &[Option<u32>], rings: &mut Vec<Vec<u32>>) {
+    for strip in stored.split(Option::is_none) {
         for (at, window) in strip.windows(3).enumerate() {
-            let mut ring = window.to_vec();
+            let mut ring: Vec<u32> = window.iter().copied().flatten().collect();
             if at % 2 == 1 {
                 ring.swap(0, 1);
             }

@@ -114,7 +114,7 @@ pub(super) fn frame_placement(
     super::synthesis::placement_value(transform)
 }
 
-impl<'a> Out<'a> {
+impl Out<'_> {
     /// Add an object with a free name derived from `base`.
     fn object(&mut self, base: &str, type_name: &str, label: &str) -> Result<String, CodecError> {
         let base = object_name(base);

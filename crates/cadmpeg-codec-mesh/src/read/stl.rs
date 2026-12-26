@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STL, binary and ASCII.
 
+use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -16,12 +17,12 @@ const PROBED_FACETS: usize = 16;
 
 fn float(bytes: &[u8], at: usize) -> Option<f64> {
     let bytes: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
-    Some(f64::from(f32::from_le_bytes(bytes)))
+    Some(f64::from(assemble_f32_le(bytes)))
 }
 
 fn facet_count(bytes: &[u8]) -> Option<usize> {
     let count: [u8; 4] = bytes.get(80..HEADER_BYTES)?.try_into().ok()?;
-    Some(index_from_u32(u32::from_le_bytes(count)))
+    Some(index_from_u32(assemble_u32_le(count)))
 }
 
 fn is_ascii(bytes: &[u8]) -> bool {

@@ -148,7 +148,7 @@ impl CodecBackend for BrepCodec {
         let Decoded { mut ir, body, .. } =
             FcstdCodec.decode_impl(ctx, token, writer.finalize()?)?;
         ir.native.own_remove(token);
-        ir.design = Default::default();
+        ir.design = cadmpeg_ir::document::Design::default();
         ir.source = Some(SourceMeta::classified(encoding.layers(), BTreeMap::new()));
         let transferred = !ir.geometry.bodies.is_empty();
         ir.finalize();

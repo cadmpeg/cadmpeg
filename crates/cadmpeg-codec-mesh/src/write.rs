@@ -66,8 +66,7 @@ fn one_line(name: Option<&String>, fallback: usize) -> String {
 
 macro_rules! put {
     ($out:expr, $($text:tt)*) => {
-        // discarded-value: writing to a String cannot fail.
-        let _ = writeln!($out, $($text)*);
+        writeln!($out, $($text)*).unwrap_or_default();
     };
 }
 

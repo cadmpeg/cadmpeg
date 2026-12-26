@@ -89,13 +89,15 @@ impl Mesh {
     fn compact(&mut self) {
         let mut renumbered: Vec<Option<u32>> = vec![None; self.positions.len()];
         let mut positions = Vec::new();
+        let mut next = 0_u32;
         for corners in &mut self.triangles {
             for at in corners {
                 let old = index_from_u32(*at);
                 let new = *renumbered[old].get_or_insert_with(|| {
-                    let next = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+                    let taken = next;
+                    next += 1;
                     positions.push(self.positions[old]);
-                    next
+                    taken
                 });
                 *at = new;
             }
@@ -234,13 +236,13 @@ impl Mesh {
 }
 
 /// The area vector of a triangle, twice its area long.
-pub(crate) fn area_vector([a, b, c]: [Point3; 3]) -> [f64; 3] {
-    let u = [b.x - a.x, b.y - a.y, b.z - a.z];
-    let v = [c.x - a.x, c.y - a.y, c.z - a.z];
+pub(crate) fn area_vector([from, to, third]: [Point3; 3]) -> [f64; 3] {
+    let along = [to.x - from.x, to.y - from.y, to.z - from.z];
+    let across = [third.x - from.x, third.y - from.y, third.z - from.z];
     [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
+        along[1] * across[2] - along[2] * across[1],
+        along[2] * across[0] - along[0] * across[2],
+        along[0] * across[1] - along[1] * across[0],
     ]
 }
 

@@ -1218,7 +1218,7 @@ fn principal_of(
             named(selection)
                 .iter()
                 .find_map(|picked| match &picked.target {
-                    PickTarget::Principal { entity, .. } => Some(entity.clone()),
+                    PickTarget::Principal { entity, .. } => Some(*entity),
                     _ => None,
                 })
         }

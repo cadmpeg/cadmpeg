@@ -19,7 +19,7 @@ fn header(word: &str) -> bool {
 
 pub(super) fn confidence(start: &[u8]) -> Confidence {
     let word = start
-        .split(|byte| byte.is_ascii_whitespace())
+        .split(u8::is_ascii_whitespace)
         .next()
         .and_then(|word| std::str::from_utf8(word).ok());
     if word.is_some_and(header) {

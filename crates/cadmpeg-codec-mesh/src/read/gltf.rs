@@ -2,6 +2,7 @@
 //! glTF 2.0, JSON and binary.
 
 use base64::Engine as _;
+use cadmpeg_core::bytes::{assemble_f32_le, assemble_u16_le, assemble_u32_le};
 use cadmpeg_core::decode::{index_from_u32, CompanionLoad, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -36,7 +37,7 @@ pub(super) fn confidence(bytes: &[u8]) -> Confidence {
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    Some(assemble_u32_le(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), CodecError> {
@@ -157,10 +158,11 @@ impl Scene<'_> {
                 )
             })?,
         )?;
+        let absent = || malformed("a glTF buffer view names an absent buffer");
         let bytes = self
             .buffers
-            .get(index(view, "buffer").unwrap_or(usize::MAX))
-            .ok_or_else(|| malformed("a glTF buffer view names an absent buffer"))?;
+            .get(index(view, "buffer").ok_or_else(absent)?)
+            .ok_or_else(absent)?;
         let stride = index(view, "byteStride").unwrap_or(size * width);
         let start =
             index(view, "byteOffset").unwrap_or(0) + index(accessor, "byteOffset").unwrap_or(0);
@@ -178,15 +180,15 @@ impl Scene<'_> {
                 let at = start + row * stride + column * size;
                 let raw = bytes.get(at..at + size).ok_or_else(short)?;
                 let (value, limit) = match (kind, raw) {
-                    (5120, [a]) => (f64::from(i8::from_le_bytes([*a])), 127.0),
+                    (5120, [a]) => (f64::from(a.cast_signed()), 127.0),
                     (5121, [a]) => (f64::from(*a), 255.0),
-                    (5122, [a, b]) => (f64::from(i16::from_le_bytes([*a, *b])), 32767.0),
-                    (5123, [a, b]) => (f64::from(u16::from_le_bytes([*a, *b])), 65535.0),
+                    (5122, [a, b]) => (f64::from(assemble_u16_le([*a, *b]).cast_signed()), 32767.0),
+                    (5123, [a, b]) => (f64::from(assemble_u16_le([*a, *b])), 65535.0),
                     (5125, [a, b, c, d]) => (
-                        f64::from(u32::from_le_bytes([*a, *b, *c, *d])),
+                        f64::from(assemble_u32_le([*a, *b, *c, *d])),
                         4_294_967_295.0,
                     ),
-                    (_, [a, b, c, d]) => (f64::from(f32::from_le_bytes([*a, *b, *c, *d])), 1.0),
+                    (_, [a, b, c, d]) => (f64::from(assemble_f32_le([*a, *b, *c, *d])), 1.0),
                     _ => return Err(short()),
                 };
                 values.push(if normalized {
@@ -232,9 +234,10 @@ impl Scene<'_> {
                     .accessor(at, 1)?
                     .into_iter()
                     .map(|value| {
-                        cadmpeg_core::convert::truncate_f64_to_u32(value).unwrap_or(u32::MAX)
+                        cadmpeg_core::convert::truncate_f64_to_u32(value)
+                            .ok_or_else(|| malformed("a glTF index is no whole number"))
                     })
-                    .collect(),
+                    .collect::<Result<_, _>>()?,
                 None => (0_u32..).take(part.positions.len()).collect(),
             };
             match (mode, order.as_slice()) {
@@ -308,7 +311,7 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
     } else {
         (GLTF_JSON_2_0, bytes, None)
     };
-    let root: Value = serde_json::from_slice(json).map_err(|error| {
+    let root: Value = cadmpeg_core::serde_erase::json::from_slice(json).map_err(|error| {
         CodecError::WrongFormat(format!("the glTF JSON does not parse: {error}"))
     })?;
     let version = root
