@@ -2020,12 +2020,9 @@ impl<'a> Builder<'a> {
             }
             let hidden = binding.visible == Some(false);
             let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Surface(id) => (
-                    self.surface_refs
-                        .get(id.as_str())
-                        .map(|surface| surface.reference),
-                    StyleKind::Surface,
-                ),
+                AppearanceTarget::Surface(id) => {
+                    (self.written_surface_ref(id.as_str()), StyleKind::Surface)
+                }
                 AppearanceTarget::Curve(id) => {
                     (self.curve_refs.get(id.as_str()).copied(), StyleKind::Curve)
                 }
@@ -2364,9 +2361,7 @@ impl<'a> Builder<'a> {
                         .into_iter()
                         .collect(),
                     PresentationItem::Surface { surface } => self
-                        .surface_refs
-                        .get(surface.as_str())
-                        .map(|surface| surface.reference)
+                        .written_surface_ref(surface.as_str())
                         .into_iter()
                         .collect(),
                     PresentationItem::Product { product } => self
@@ -4067,6 +4062,15 @@ impl<'a> Builder<'a> {
             "EDGE_BASED_WIREFRAME_MODEL",
             &format!("'',{}", refs(&connected_sets)),
         ))
+    }
+
+    /// The entity that states the surface `id`: its own, or the sphere that a
+    /// face states in its place.
+    fn written_surface_ref(&self, id: &str) -> Option<Ref> {
+        self.surface_refs
+            .get(id)
+            .map(|written| written.reference)
+            .or_else(|| self.consumed_surfaces.get(id).copied())
     }
 
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {

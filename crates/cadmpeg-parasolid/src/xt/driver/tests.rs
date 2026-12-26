@@ -445,10 +445,8 @@ fn spun_profile_bounds_are_local_to_the_surface() {
         source_object: None,
     });
     let range = [0.0, std::f64::consts::PI];
-    assert_eq!(
-        super::bound_spun_profile(&mut ir, &profile, bounded.clone(), range).unwrap(),
-        bounded
-    );
+    super::bound_spun_profile(&mut ir, &profile, Some(&bounded), range).unwrap();
+    assert_eq!(ir.geometry.curves[1].id, bounded);
     assert_eq!(ir.geometry.curves[0].parameter_range, None);
     assert_eq!(
         ir.geometry.curves[1].parameter_range.unwrap().endpoints(),
@@ -459,7 +457,13 @@ fn spun_profile_bounds_are_local_to_the_surface() {
         ir.geometry.curves[1].geometry
     );
     let reverse_bounds = CurveId::mint("test:model:curve#reverse-bounds").unwrap();
-    super::bound_spun_profile(&mut ir, &profile, reverse_bounds, [range[1], range[0]]).unwrap();
+    super::bound_spun_profile(
+        &mut ir,
+        &profile,
+        Some(&reverse_bounds),
+        [range[1], range[0]],
+    )
+    .unwrap();
     assert_eq!(
         ir.geometry.curves[2].parameter_range.unwrap().endpoints(),
         range
@@ -467,6 +471,12 @@ fn spun_profile_bounds_are_local_to_the_surface() {
     assert_eq!(
         ir.geometry.curves[0].geometry,
         ir.geometry.curves[2].geometry
+    );
+    super::bound_spun_profile(&mut ir, &profile, None, range).unwrap();
+    assert_eq!(ir.geometry.curves.len(), 3);
+    assert_eq!(
+        ir.geometry.curves[0].parameter_range.unwrap().endpoints(),
+        range
     );
 }
 

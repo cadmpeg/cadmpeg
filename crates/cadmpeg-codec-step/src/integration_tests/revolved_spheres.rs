@@ -219,6 +219,71 @@ fn revolved_sphere_without_edges_keeps_its_volume() {
 }
 
 #[test]
+fn revolved_sphere_keeps_what_names_its_surface() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::ids::PmiId;
+    use cadmpeg_ir::pmi::{
+        PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget,
+        PmiValue,
+    };
+
+    let records = ball_records()
+        + "\
+#80=COLOUR_RGB('red',1.,0.,0.);
+#81=SURFACE_STYLE_RENDERING(#80,$,$,$,$,$);
+#82=PRESENTATION_STYLE_ASSIGNMENT((#81));
+#83=STYLED_ITEM('',(#82),#14);
+#84=PRESENTATION_LAYER_ASSIGNMENT('balls','',(#14));
+";
+    let mut ir = decode_inline(&records).into_parts().0;
+    spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
+    ir.model.pmi = vec![PmiAnnotation {
+        unstated: None,
+        id: PmiId::mint("test:sphere:pmi#size").unwrap(),
+        name: Some("size".into()),
+        visible: None,
+        targets: vec![PmiTarget::Surface {
+            surface: ir.geometry.faces[0].surface.clone(),
+        }
+        .into()],
+        definition: PmiDefinition::Dimension({
+            let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
+            dimension.nominal = Some(Dimension::Literal(
+                PmiValue::new(10.0, PmiQuantity::Length).unwrap(),
+            ));
+            dimension
+        }),
+        native_ref: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }];
+    let (text, _) = written_with_losses(&ir, StepSchema::Ap242Edition3);
+    let sphere = text
+        .lines()
+        .find(|line| line.contains("=SPHERICAL_SURFACE("))
+        .and_then(|line| line.split('=').next())
+        .expect("one sphere");
+    let names_the_sphere = |entity: &str| {
+        text.lines()
+            .filter(|line| line.contains(entity))
+            .any(|line| {
+                line.split(['(', ')', ',', ';'])
+                    .any(|field| field == sphere)
+            })
+    };
+    assert!(names_the_sphere("=STYLED_ITEM("), "{text}");
+    assert!(
+        names_the_sphere("=PRESENTATION_LAYER_ASSIGNMENT("),
+        "{text}"
+    );
+    assert!(
+        names_the_sphere("=GEOMETRIC_ITEM_SPECIFIC_USAGE("),
+        "{text}"
+    );
+}
+
+#[test]
 fn revolved_sphere_hollow_keeps_the_inward_face() {
     let records = ball_records().replace(
         "#21=MANIFOLD_SOLID_BREP('',#20);",
