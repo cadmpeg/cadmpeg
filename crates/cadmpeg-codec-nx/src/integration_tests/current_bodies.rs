@@ -3,6 +3,10 @@
 //! and plain cached-body streams.
 
 use crate::test_support::decode_prt;
+use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_prt::ug_part_prt;
+use crate::test_support::test_streams::partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 use cadmpeg_ir::topology::BodyKind;
 
@@ -140,4 +144,63 @@ fn ctc_03_keeps_the_partition_solid_and_drops_plain_history_images() {
             (high[axis] - CTC_03_VERTEX_BOX_MM[1][axis]).abs() < CTC_03_VERTEX_BOX_TOLERANCE_MM
         );
     }
+}
+
+/// A part whose segment table holds the model section and one partition for each
+/// `(blank, stream)`. The record of each partition states a solid.
+fn part_with_recorded_partitions(partitions: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    const FIRST_PARTITION: u32 = 11;
+    let mut model = Vec::new();
+    let mut segments = Vec::new();
+    for (id, (blank, stream)) in (FIRST_PARTITION..).zip(partitions) {
+        let name = u8::try_from(id + 1).expect("one-byte body name");
+        model.extend_from_slice(&[0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04, *blank, 0x01, 0x02]);
+        model.extend_from_slice(&[name, 0x01, 0x93, 0x8e, 0x02]);
+        let member = zlib_compress(stream);
+        let mut wrapper = 0x8000_0000_u32.to_le_bytes().to_vec();
+        wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&member);
+        segments.push((id, 16_u32, wrapper));
+    }
+    segments.insert(0, (1, 1, model));
+
+    let count = u32::try_from(segments.len()).unwrap();
+    let mut payload = [2, count, 99].map(u32::to_le_bytes).concat();
+    let mut offset = 12 + 20 * segments.len() + 4;
+    for (id, kind, bytes) in &segments {
+        payload.extend_from_slice(&id.to_le_bytes());
+        payload.extend_from_slice(&kind.to_le_bytes());
+        payload.extend_from_slice(&u64::try_from(offset).unwrap().to_le_bytes());
+        payload.extend_from_slice(&[0; 4]);
+        offset += bytes.len();
+    }
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    for (_, _, bytes) in segments {
+        payload.extend(bytes);
+    }
+    ug_part_prt(payload)
+}
+
+#[test]
+fn an_assumed_exclusion_is_reported_when_the_selected_stream_has_no_body() {
+    let decode = |blank| {
+        let result = decode_prt(part_with_recorded_partitions(&[
+            (blank, topology_partition_stream()),
+            (0, partition_stream()),
+        ]));
+        let assumed = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == NxLossCode::BodyRecordStateAssumed.kind());
+        let first_stream_body = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "nx:s0:body#2");
+        (first_stream_body, assumed)
+    };
+    assert_eq!(decode(0), (true, false));
+    assert_eq!(decode(4), (false, true));
 }

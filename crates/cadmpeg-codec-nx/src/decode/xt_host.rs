@@ -297,7 +297,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
                 None,
             );
             let (records, images) = (selection.assumed_records, selection.unnamed_images);
-            if applied && (records != 0 || images != 0) {
+            if records != 0 || images != 0 {
                 self.selection_losses
                     .push(NxLossCode::BodyRecordStateAssumed.note(format!(
                         "The body records select the current bodies on assumed readings: {records} record(s) have a blank, disposition or body_kind value with an assumed meaning, and {images} body image(s) without a record are taken as historical or tool bodies. The streams remain retained source records."
