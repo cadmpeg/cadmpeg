@@ -270,6 +270,16 @@ fn body_role(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
         .find_map(|values| role_number(&values.chars("values")?))
 }
 
+/// The identifier of each body of a partition that states one.
+pub(crate) fn body_identifiers(nodes: &Nodes<'_>) -> Vec<u32> {
+    let roles = role_values(nodes);
+    nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .filter_map(|node| body_identifier(&roles, node.index()))
+        .collect()
+}
+
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
 /// attribute on `body` (`docs/formats/solidedge.md` §12.1).
 fn body_identifier(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
@@ -739,10 +749,10 @@ pub(crate) fn project(
         let name = entry
             .and_then(|entry| entry.name.clone())
             .filter(|name| !name.is_empty());
-        if name.is_some() {
+        if name.is_some() && !entry.is_some_and(|entry| entry.owner_states_name) {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
-                "the body name of node {} is read from its PartsLiteData body entry rather than \
-                 an owner object record",
+                "the body name of node {} is read from its PartsLiteData body entry, and no \
+                 owner object record states the same name",
                 body.index()
             )));
         }

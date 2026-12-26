@@ -1773,6 +1773,23 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
+/// The object cluster of a document whose one object is a `CLSID_JMPartOwner`
+/// with these body records.
+pub(crate) fn owner_streams(records: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)> {
+    let (cluster, map) = cluster_and_map(&[Object {
+        id: 50,
+        form: 0,
+        flags: 0,
+        body: part_owner_bodies(1, records)[8..].to_vec(),
+    }]);
+    vec![
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&["CLSID_JMPartOwner"], &[])),
+    ]
+}
+
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;
