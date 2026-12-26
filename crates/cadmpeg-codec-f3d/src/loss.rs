@@ -228,6 +228,10 @@ pub(crate) enum F3dLossCode {
     AssemblyJointMotionAssumedRigid,
     AssemblyJointAngularLimitsNative,
     AssemblyJointLimitsUnread,
+    /// than the joint record, and which state the range of the joint record.
+    /// Also joint features with a range or a rest whose coordinate depends on
+    /// the angle offset or on another freedom, stated as stored, or whose
+    /// frames have no known sense, stated for aligned frames.
     AssemblyJointLimitsAssumed,
     AssemblyJointOffsetAssumed,
     AssemblyJointDriveNative,

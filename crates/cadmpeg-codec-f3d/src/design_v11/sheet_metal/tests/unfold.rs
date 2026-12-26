@@ -83,7 +83,11 @@ fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
         offset: 0,
     });
     let with = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
-    assert!(with.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
+    assert!(noted_with(
+        &with,
+        F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
+        "rule 160 "
+    ));
     assert!(!with.noted(F3dLossCode::UnfoldMaterialScalarFactorAssumed));
 
     stored.rule_values_assumed = true;
@@ -91,7 +95,7 @@ fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
     assert!(noted_with(
         &scalar,
         F3dLossCode::UnfoldMaterialScalarFactorAssumed,
-        "neutral-axis factor"
+        "rule 160 "
     ));
     assert_eq!(
         sheet(&scalar).native_options[&cadmpeg_ir::codec_name!("f3d:unfold_k_factor")],

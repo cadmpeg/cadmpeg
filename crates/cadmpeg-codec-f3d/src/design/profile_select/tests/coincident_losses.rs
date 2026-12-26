@@ -226,6 +226,14 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
         bridge.code,
         F3dLossCode::FeatureProfileArcBridgeAssumed.kind()
     );
+    assert!(
+        bridge.message.contains(&format!(
+            "{STREAM} record {}:",
+            groups.first().unwrap().members().first().unwrap().value
+        )),
+        "{}",
+        bridge.message
+    );
     assert_eq!(
         direction.code,
         F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind()

@@ -5,6 +5,7 @@ pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
 pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
+pub(crate) mod external_part;
 pub(crate) mod revolved_wedge;
 pub(crate) mod two_cubes;
 pub(crate) mod validated_part;

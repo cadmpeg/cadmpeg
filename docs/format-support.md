@@ -680,11 +680,11 @@ Full-document decode and verified round-trip across AP203, AP214, and AP242 esta
 
 - **Container and packages (Band-wide + extra):** Parses Part 21 headers, `DATA` sections, edition-3 `ANCHOR`/`REFERENCE`/`SIGNATURE` sections, GZIP streams (`.stpZ`), and ZIP packages (`.stpZ`, `.stpA`) whose root is `ISO-10303.p21`, the one file that `stpa.ini` names, or the only Part 21 member (subsidiary graph merging is outside scope). Every source byte is accounted for as structural, typed, or named opaque.
 - **Geometry and topology (Band-wide / admitted set):** Transfers millimeter-normalized points, placements, analytic curves/surfaces, polylines, NURBS, trimmed/composite/surface curves, 2D pcurves, offsets, sweeps, revolutions, curve-bounded surfaces, manifold and faceted B-reps, sheet and wire models, seam/subedge structures, and singular loops.
-- **Tessellation, product, presentation, and PMI (Band-wide):** Transfers AP242 shared tessellation without duplicating exact solids; product definitions, occurrences, mapped items, and external references; layers, styles, colors, transparency, semantic and presentation PMI, validation properties, limits-and-fits, and core drawing structure (sheets, views, cameras, curves).
+- **Tessellation, product, presentation, and PMI (Band-wide):** Transfers AP242 shared tessellation without duplicating exact solids; product definitions, occurrences, mapped items, external references, and parts whose shape is in a linked external file (the linked file is not read); layers, styles, colors, transparency, semantic and presentation PMI, validation properties, limits-and-fits, and core drawing structure (sheets, views, cameras, curves).
 
 ### Write and round trip
 
-- **Native write (Semantic):** Targets AP203 (`e1`/`e2`), AP214, or AP242 (`e1`/`e2`/`e3`) for analytic and NURBS geometry, solid/sheet/wire topology, pcurves, singular loops, rigid placements, product occurrences, AP242 tessellation, layers, colors, transparency, and PMI. Modeled procedural entities emit natively; other procedural definitions emit solved or sampled cubic B-spline carriers with losses. Drawing pages/views are omitted (`--reject-lossy=export` refuses lossy plans).
+- **Native write (Semantic):** Targets AP203 (`e1`/`e2`), AP214, or AP242 (`e1`/`e2`/`e3`) for analytic and NURBS geometry, solid/sheet/wire topology, pcurves, singular loops, rigid placements, product occurrences, links to external part files (except AP203 `e1`), AP242 tessellation, layers, colors, transparency, and PMI. Modeled procedural entities emit natively; other procedural definitions emit solved or sampled cubic B-spline carriers with losses. Drawing pages/views are omitted (`--reject-lossy=export` refuses lossy plans).
 - **Round trip (Complete for generated outputs):** Re-decodes cleanly across all target schemas. Optional environment-driven checks are in [`scripts/verify-step-occt.py`](../scripts/verify-step-occt.py) and [`scripts/verify-step-gmsh.py`](../scripts/verify-step-gmsh.py).
 
 See [`formats/step.md`](formats/step.md) and [`formats/step-open-items.md`](formats/step-open-items.md).
@@ -728,11 +728,11 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 
 <!-- /generated: dialects ironcad -->
 
-Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps; feature history in `Shape Data` blocks L4.
+Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps. Extruded and revolved shapes with their profiles are extras above L3; shapes of `Shape Data` without a typed operation block L4.
 
 ### Read profile
 
-- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. Feature history and additional scene streams remain open.
+- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. States the shapes of a part as an ordered history, with typed extrusions, full revolutions, and profile sketches where the kernel record of the shape confirms them. Edge selections, end treatments, drafts, partial turns, and additional scene streams remain open.
 - **Write:** None.
 
 See [`formats/ironcad.md`](formats/ironcad.md) and [`formats/ironcad-open-items.md`](formats/ironcad-open-items.md).

@@ -139,6 +139,7 @@ fn native_loss_notes(
         HashMap::new()
     };
     let mut counts = BTreeMap::new();
+    let mut fitted = 0usize;
     for entity in entities {
         if established.contains(&(
             entity.identity.segment_token.as_str(),
@@ -161,8 +162,17 @@ fn native_loss_notes(
             *counts
                 .entry((code, entity.identity.type_id.as_str(), reason))
                 .or_insert(0usize) += 1;
+        } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
+            if data.meets_its_ends_by_fit(entity, &sources))
+        {
+            fitted += 1;
         }
     }
+    let fitted = (fitted > 0).then(|| {
+        InventorLossCode::SketchMemberCurveFitted.note(format!(
+            "{fitted} sketch curve(s) are kernel spline curves that meet their stored end points only within their fit tolerance; the sketch states the kernel curve."
+        ))
+    });
     counts
         .into_iter()
         .map(|((code, record_type, reason), count)| {
@@ -170,6 +180,7 @@ fn native_loss_notes(
                 "Retained {count} Inventor sketch entity record(s) of type {record_type}: {reason}."
             ))
         })
+        .chain(fitted)
         .collect()
 }
 

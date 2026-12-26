@@ -121,6 +121,60 @@ fn closed_shell_loops_about_the_face_use_normals_are_read_so() {
     );
 }
 
+/// The tetrahedron solid with the normals of its first `count` supports turned
+/// into the solid. Its face uses keep the sense they had.
+fn tetrahedron_with_turned_supports(count: usize) -> Vec<u8> {
+    [
+        ("123,0,0,-1;", "123,0,0,1;"),
+        ("123,0,-1,0;", "123,0,1,0;"),
+        ("123,-1,0,0;", "123,1,0,0;"),
+    ]
+    .into_iter()
+    .take(count)
+    .fold(explicit_tetrahedron_solid_file(), |bytes, (from, to)| {
+        with_parameters(bytes, from, to)
+    })
+}
+
+fn face_senses(ir: &CadIr) -> Vec<Sense> {
+    ir.geometry.faces.iter().map(|face| face.sense).collect()
+}
+
+#[test]
+fn a_face_sense_that_contradicts_its_loop_in_a_closed_shell_is_reversed() {
+    let stated = decode(explicit_tetrahedron_solid_file());
+    let result = decode(tetrahedron_with_turned_supports(1));
+
+    assert_single_loss(&result, IgesLossCode::FaceSenseAssumed);
+    assert!(mentions(result.report(), "1 face uses of a closed shell"));
+    assert_eq!(
+        face_senses(result.ir()),
+        [
+            Sense::Reversed,
+            Sense::Forward,
+            Sense::Forward,
+            Sense::Forward
+        ]
+    );
+    assert_eq!(
+        result.ir().geometry.coedges,
+        stated.ir().geometry.coedges,
+        "the loops keep their traversal"
+    );
+    assert_outer_loops_counterclockwise_about_oriented_normal(result.ir());
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn face_senses_stay_as_stated_where_the_loops_have_no_majority() {
+    for turned in [2, 3] {
+        let result = decode(tetrahedron_with_turned_supports(turned));
+        assert_lossless(&result);
+        assert_eq!(face_senses(result.ir()), [Sense::Forward; 4], "{turned}");
+        assert_valid_model(result.ir());
+    }
+}
+
 #[test]
 fn a_vertex_tolerance_that_covers_an_edge_is_refused() {
     for (end_x, decoded) in [("1.4", true), ("2.01", false)] {

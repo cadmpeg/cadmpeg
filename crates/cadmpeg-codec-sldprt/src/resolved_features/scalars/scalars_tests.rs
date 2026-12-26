@@ -27,6 +27,13 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
     assert!(indexed.get(Some(1), "F1").is_none());
     assert!(indexed.get(None, "F0").is_none());
     assert_eq!(indexed.get(Some(1001), "F1").unwrap().id, "name#1");
+    // Two objects with one number are told apart by their names.
+    let mut shared = names.clone();
+    shared[2].object_id = shared[1].object_id;
+    let indexed_shared = FeatureObjectNames::new(&shared);
+    assert_eq!(indexed_shared.get(Some(2), "F2").unwrap().id, "name#2");
+    assert_eq!(indexed_shared.get(Some(2), "F1").unwrap().id, "name#1");
+    assert!(indexed_shared.get(Some(2), "F4").is_none());
     for index in 1u32..5 {
         let name = indexed.get(Some(index + 1), "F0").unwrap();
         assert_eq!(name.id, format!("name#{index}"));
@@ -132,4 +139,32 @@ fn indexed_feature_objects_match_the_linear_scans() {
         .intervals()
         .map(|(start, end, feature)| ((start, end), feature.id.as_str()));
     assert!(owned.into_iter().eq(intervals));
+}
+
+/// A parameter that stands outside a feature object ends with a zero byte before the next named
+/// object.
+#[test]
+fn a_parameter_without_a_trailer_is_loose() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+
+    let name = [0x05, 0x80, 0xff, 0xfe, 0xff, 1, b'A', 0];
+    let named = |zero: u8, class: &[u8]| [&[zero][..], class, &name].concat();
+    let declared = [&[0xff, 0xff, 1, 0, 3, 0][..], b"moA"].concat();
+    for (end, expected) in [
+        (named(0, &[0x86, 0xe4]), true),
+        (named(0, &declared), true),
+        (named(1, &[0x86, 0xe4]), false),
+        // The trailer of a dimension of a feature, and that of one with a tolerance.
+        (vec![0, 0, 0, 0xc3, 0, 0, 0, 0, 0], false),
+        (vec![0, 0x86, 0xe4, 1, 0, 0, 0, 0, 0], false),
+    ] {
+        let mut payload = NAME_MARKER.to_vec();
+        payload.push(2);
+        payload.extend("D8".encode_utf16().flat_map(u16::to_le_bytes));
+        payload.extend(SCALAR_HEADER);
+        payload.extend(0.01_f64.to_le_bytes());
+        payload.extend(end);
+        let name = input_name("name", "lane", 0, "D8");
+        assert_eq!(super::is_loose(&payload, &name), expected);
+    }
 }
