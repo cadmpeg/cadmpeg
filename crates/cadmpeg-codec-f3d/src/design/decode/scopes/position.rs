@@ -20,7 +20,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
-const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
+pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 

@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use super::parameter_scope::ItemForm;
 use crate::design::decode::scope_tables::SCOPE_MEMBER_BYTE;
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
@@ -417,17 +418,50 @@ pub(in crate::design::decode) fn occurrence_step(
     of_form(step_frame(ctx, frame, owner, owner_type))
 }
 
+/// The placement-carrier reference of the occurrence relation that `frame`
+/// holds, whichever timeline item its scope reference names.
+pub(in crate::design::decode) fn relation_carrier(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    form: ItemForm,
+) -> Result<Option<DesignDerivedInstanceReference>, CodecError> {
+    let lengths: &[usize] = match form {
+        ItemForm::Marked => &[crate::layout::component_insert_relation_child_393_58::LEN],
+        ItemForm::Slotted => &[crate::layout::component_insert_relation_345_57::LEN],
+        ItemForm::Unslotted => &[
+            crate::layout::component_insert_relation_345_57::LEN,
+            crate::layout::component_insert_typed_relation_177::LEN,
+        ],
+    };
+    if !lengths.contains(&frame.len()) {
+        return Ok(None);
+    }
+    of_form(step_carrier(ctx, frame).and_then(|(carrier, at)| {
+        match step_tail(ctx, frame, at, form == ItemForm::Marked)? {
+            ([false, false], ..) => Ok(carrier),
+            _ => Err(ReadError::Form),
+        }
+    }))
+}
+
+fn step_carrier(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+) -> ReadResult<(DesignDerivedInstanceReference, usize)> {
+    if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
+        return Err(ReadError::Form);
+    }
+    let mut at = prefix_layout::REFERENCE_MARKER;
+    Ok((read_reference(ctx, frame, &mut at)?, at))
+}
+
 fn step_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     owner: u32,
     owner_type: &str,
 ) -> ReadResult<OccurrenceStep> {
-    if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
-        return Err(ReadError::Form);
-    }
-    let mut at = prefix_layout::REFERENCE_MARKER;
-    let carrier_reference = read_reference(ctx, frame, &mut at)?;
+    let (carrier_reference, at) = step_carrier(ctx, frame)?;
     for member_byte in [false, true] {
         match step_tail(ctx, frame, at, member_byte) {
             Ok((flags, middle_reference, scope_reference))

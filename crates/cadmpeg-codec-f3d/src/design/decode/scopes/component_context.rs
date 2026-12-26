@@ -27,6 +27,16 @@ const COLLECTION_VERSION: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
 
 pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
+    Some(paired_owner_reference(bytes, paired, index)?.0)
+}
+
+/// The target of [`paired_owner`], with the type that an inline-typed reference
+/// states.
+pub(in crate::design::decode) fn paired_owner_reference(
+    bytes: &[u8],
+    paired: usize,
+    index: u32,
+) -> Option<(u64, Option<&str>)> {
     (View::u32_le_at(bytes, paired.checked_add(7)?)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
     view.seek(paired.checked_add(indexed_header::LEN)?)?;
@@ -34,10 +44,7 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
         return None;
     }
     let mut cursor = 0;
-    let value = cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?
-        .into_local()?
-        .0;
-    Some(value)
+    cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?.into_local()
 }
 
 pub(super) fn context_owner(

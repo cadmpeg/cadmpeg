@@ -23,7 +23,7 @@ mod contour;
 mod convert;
 mod copy_paste_bodies;
 mod corner_closure;
-mod derived_instance;
+pub(super) mod derived_instance;
 pub(super) use derived_instance::{occurrence_step, OccurrenceStep};
 pub(crate) mod direct_face;
 pub(in crate::design) mod draft;

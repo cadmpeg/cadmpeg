@@ -24,7 +24,7 @@ const TIMELINE_CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub(super) const RESULT_COMPANION_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 /// The base type of the records that a scope owns. Its version 2 adds one
 /// byte to each of them.
-pub(super) const SCOPE_MEMBER_TYPE: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
+pub(crate) const SCOPE_MEMBER_TYPE: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
 pub(super) const SCOPE_MEMBER_BYTE: u8 = 1;
 
 const ZERO_RUN: usize = 10;

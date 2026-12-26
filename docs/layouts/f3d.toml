@@ -33744,6 +33744,181 @@ source = "spec"
 anchor = "The RemoveInstance prefix"
 
 [[record]]
+name = "remove_instance_state_run"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/removed_occurrences.rs"
+kind = "byte"
+section = "3.1"
+anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
+size = 91
+note = "Offsets are relative to the occurrence key. The source-relation reference ends at offset 0 and the code units of the item kind start at 91."
+
+[[record.field]]
+name = "occurrence_key"
+offset = 0
+type = "bytes[76]"
+source = "derived"
+anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
+note = "The run starts with this field."
+
+[[record.field]]
+name = "zero_run_7"
+offset = 76
+type = "bytes[7]"
+source = "derived"
+anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
+note = "Width of the preceding field, a 76-byte LP-UTF16 GUID."
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "history_state"
+offset = 83
+type = "u32"
+source = "derived"
+anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
+note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID and seven zero bytes."
+
+[[record.field]]
+name = "kind_length"
+offset = 87
+type = "u32"
+source = "derived"
+anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
+note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32."
+
+[[record]]
+name = "unslotted_item_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
+kind = "byte"
+section = "3.1"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+size = 76
+note = "Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344)."
+
+[[record.field]]
+name = "ordinal"
+offset = 0
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "zero_word"
+offset = 4
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+value = 0
+
+[[record.field]]
+name = "label_length"
+offset = 8
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+value = 0
+
+[[record.field]]
+name = "associated_count"
+offset = 12
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+value = 0
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "results_reference"
+offset = 19
+type = "bytes[11]"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "previous_history_state_id"
+offset = 30
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "evaluation_epoch"
+offset = 34
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "evaluation_duration"
+offset = 38
+type = "f64"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "second_evaluation_epoch"
+offset = 46
+type = "u32"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "companion_reference"
+offset = 50
+type = "bytes[11]"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 61
+type = "bool8"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 62
+type = "bool8"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "timestamp_reference"
+offset = 63
+type = "bytes[11]"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+
+[[record.field]]
+name = "zero_run_2"
+offset = 74
+type = "bytes[2]"
+source = "derived"
+anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
+note = "The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30."
+value = [0, 0]
+
+[[record]]
 name = "paste_context_owner_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
 kind = "byte"

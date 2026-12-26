@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::Occurrence;
-
 use super::{apply_hidden_occurrences, decode_stream, record_contained};
-use crate::test_support::component_occurrence;
-use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use crate::test_support::occurrence_tree::{
+    carrier, guid, occurrence, parents, xref_reference, STREAM,
+};
 use cadmpeg_f3d_native::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
-
-const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn header(out: &mut Vec<u8>, record_index: u32) {
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -52,46 +48,6 @@ fn earlier_occurrences_of_a_path_are_its_ancestors() {
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].target, 30);
     assert_eq!(decoded[0].ancestors, vec![40]);
-}
-
-fn guid(text: &str) -> cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText {
-    text.to_owned().try_into().expect("GUID")
-}
-
-fn carrier(record_index: u32) -> DesignComponentOccurrence {
-    component_occurrence(
-        STREAM,
-        record_index,
-        159,
-        "e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54",
-    )
-}
-
-fn occurrence_id(name: &str) -> OccurrenceId {
-    OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
-}
-
-fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
-    pairs
-        .iter()
-        .map(|(child, parent)| (occurrence_id(child), occurrence_id(parent)))
-        .collect()
-}
-
-fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
-    Occurrence {
-        id: occurrence_id(name),
-        prototype: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#definition")
-            .unwrap(),
-        transform: Some(cadmpeg_ir::transform::Transform::identity()),
-        suppressed: None,
-        visible: None,
-        excluded_from_bom: None,
-        representation: None,
-        overrides: Vec::new(),
-        name: None,
-        native_ref: cadmpeg_ir::native::native_record_id(carrier.id.clone()),
-    }
 }
 
 fn hidden(target: u32, ancestors: &[u32]) -> DesignHiddenOccurrence {
@@ -149,10 +105,6 @@ fn an_equal_ancestor_index_in_another_stream_keeps_the_path_native() {
         1
     );
     assert_eq!(occurrences[1].visible, None);
-}
-
-fn xref_reference(carrier_record_index: u64) -> cadmpeg_f3d_native::records::xref::XrefReference {
-    crate::test_support::placed_xref_reference(0, STREAM, carrier_record_index)
 }
 
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";

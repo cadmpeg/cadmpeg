@@ -2322,6 +2322,84 @@ pub(super) struct TailStateAt {
     pub(super) flags: usize,
 }
 
+/// The layout of the item tails and the occurrence relations of a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::decode) enum ItemForm {
+    /// Tails of 76 bytes, or of 196 bytes with typed references, and relations
+    /// of 57 bytes, or of 177 bytes with typed references.
+    Unslotted,
+    /// Tails of 77 bytes, relations of 57 bytes.
+    Slotted,
+    /// Tails of 78 bytes, relations of 58 bytes.
+    Marked,
+}
+
+impl ItemForm {
+    pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
+        let version = |guid: &str| {
+            let mut rows = meta.types.iter().filter(|row| {
+                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
+                    && row.type_guid.as_str().eq_ignore_ascii_case(guid)
+            });
+            let version = rows.next()?.version;
+            rows.next().is_none().then_some(version)
+        };
+        match (
+            version(super::position::OPERATION_BASE_TYPE_GUID)?,
+            version(crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE)?,
+        ) {
+            (3, 1) => Some(Self::Unslotted),
+            (4, 1) => Some(Self::Slotted),
+            (4, 2) => Some(Self::Marked),
+            _ => None,
+        }
+    }
+}
+
+/// The timeline state of a feature item tail of the form `form` that starts
+/// at `kind_end` and ends at the paired header `paired_at`.
+pub(in crate::design::decode) fn item_tail_flags(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    form: ItemForm,
+) -> Option<scope::DesignScopeTailFlags> {
+    let tail = bytes.get(kind_end..paired_at)?;
+    let label = tail_label(tail, 0).map_or(0, |(label, _)| label.encode_utf16().count());
+    let plain = |length: usize| {
+        (tail.len() == length + 2 * label)
+            .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
+            .flatten()
+            .map(|tail| tail.state)
+    };
+    let at = match form {
+        ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
+            .or_else(|| unslotted_scope_tail(tail, label)),
+        ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
+        ItemForm::Marked => plain(named_tail::LEN),
+    }?;
+    scope::DesignScopeTailFlags::read(
+        bytes,
+        kind_end.checked_add(at.state)?,
+        kind_end.checked_add(at.flags)?,
+    )
+}
+
+/// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
+/// form without the zero byte of its null reference slot, after a custom label
+/// of `label` code units.
+fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
+    use crate::layout::unslotted_item_tail as unslotted;
+    if tail.len() != unslotted::LEN + 2 * label {
+        return None;
+    }
+    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID + 2 * label);
+    let slotted = [before, &[0], after].concat();
+    let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
+    at.flags -= 1;
+    Some(at)
+}
+
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
 /// or the Assemble form with one more typed reference. A typed reference can
 /// stand in the null reference slot that ends either form.

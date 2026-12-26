@@ -2303,7 +2303,7 @@ impl<'a> F3dDecodeSession<'a> {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
+                SingleBrepSlot::Beside(beside) => *beside,
                 SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
             },
             _ => decode_beside(self.ctx, self.scan, mode)?,
@@ -2684,6 +2684,23 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
+        self.report
+            .losses
+            .extend(crate::design::decode::removed_occurrences::apply_removals(
+                &mut self.ir.model.occurrences,
+                &parents,
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+                crate::design::decode::removed_occurrences::decode_removals(
+                    self.ctx,
+                    self.scan,
+                    &prereqs.design_parameter_scopes,
+                    prereqs.feature_timelines().unwrap_or_default(),
+                )?,
+                &local_components,
+            ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
             self.report.losses.extend(apply_body_opacities(
@@ -5645,8 +5662,8 @@ struct BesidePrereqs {
 }
 
 enum SingleBrepSlot {
-    Stream(ModelStream),
-    Beside(BesidePrereqs),
+    Stream(Box<ModelStream>),
+    Beside(Box<BesidePrereqs>),
 }
 
 enum PendingBeside {
@@ -6054,11 +6071,11 @@ impl SelectedBreps {
                     if is_brep {
                         self.stream(local, scan, breps[0])
                             .ok()
-                            .map(SingleBrepSlot::Stream)
+                            .map(|stream| SingleBrepSlot::Stream(Box::new(stream)))
                     } else {
                         decode_beside(local, scan, self.prereq_mode)
                             .ok()
-                            .map(SingleBrepSlot::Beside)
+                            .map(|beside| SingleBrepSlot::Beside(Box::new(beside)))
                     }
                 },
             );
@@ -6066,7 +6083,7 @@ impl SelectedBreps {
             if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
                 if ctx.commit_fork(&stream_fork) {
                     if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
+                        return (vec![Ok(*stream)], Some(PendingBeside::Single(beside_fork)));
                     }
                 }
             }

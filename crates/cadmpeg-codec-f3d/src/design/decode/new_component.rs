@@ -25,10 +25,10 @@ use super::scope_tables::{stores_member_byte, Fields, RegisteredTypes, REFERENCE
 use super::scopes::{occurrence_step, OccurrenceStep};
 
 const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
-const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
+pub(super) const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
+pub(super) const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 
-fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
+pub(super) fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
     row.type_guid.as_str().eq_ignore_ascii_case(guid)
         && row
             .base_type_guid

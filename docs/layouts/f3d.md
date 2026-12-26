@@ -10301,6 +10301,49 @@ Parsed by:
 | 127 | 4 | `history_state` | `u32` | little | spec | The RemoveInstance prefix |
 | 131 | 4 | `kind_length` | `u32` | little | spec | The RemoveInstance prefix |
 
+## `remove_instance_state_run`
+
+Spec §3.1 · layout: byte offsets · size: 91 B
+
+Offsets are relative to the occurrence key. The source-relation reference ends at offset 0 and the code units of the item kind start at 91.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/removed_occurrences.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 76 | `occurrence_key` | `bytes[76]` | little | derived | The run starts with this field. |
+| 76 | 7 | `zero_run_7` | `bytes[7]` | little | derived | Width of the preceding field, a 76-byte LP-UTF16 GUID. · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 83 | 4 | `history_state` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID and seven zero bytes. |
+| 87 | 4 | `kind_length` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. |
+
+## `unslotted_item_tail`
+
+Spec §3.1 · layout: byte offsets · size: 76 B
+
+Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344).
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `ordinal` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 4 | 4 | `zero_word` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 8 | 4 | `label_length` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 12 | 4 | `associated_count` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 19 | 11 | `results_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 30 | 4 | `previous_history_state_id` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 34 | 4 | `evaluation_epoch` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 38 | 8 | `evaluation_duration` | `f64` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 46 | 4 | `second_evaluation_epoch` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 50 | 11 | `companion_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 61 | 1 | `no_result_flag` | `bool8` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 62 | 1 | `rolled_back_flag` | `bool8` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 63 | 11 | `timestamp_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 74 | 2 | `zero_run_2` | `bytes[2]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `[0, 0]` |
+
 ## `paste_context_owner_tail`
 
 Spec §3.1 · layout: byte offsets · size: 52 B
