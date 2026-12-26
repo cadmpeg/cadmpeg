@@ -6,6 +6,7 @@ use std::io::Write;
 use std::ops::Deref;
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::approximation;
@@ -31,7 +32,7 @@ use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
@@ -2558,12 +2559,15 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        let (external_products, products): (Vec<_>, Vec<_>) = graph
+        let (unwritable, products): (Vec<_>, Vec<_>) = graph
             .definitions
             .iter()
             .map(|product| &**product)
-            .partition(|product| matches!(product.storage, Storage::External(_)));
-        let external_products = external_products
+            .partition(|product| {
+                matches!(&product.storage, Storage::External(document)
+                    if *document == ExternalDocument::default())
+            });
+        let unwritable = unwritable
             .into_iter()
             .map(|product| &product.id)
             .collect::<HashSet<_>>();
@@ -2572,35 +2576,15 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
-        let mut external_unnamed = HashMap::<&ProductDefinitionId, Option<bool>>::new();
-        for product in &graph.definitions {
-            external_unnamed
-                .entry(&product.id)
-                .or_insert_with(|| match &product.storage {
-                    Storage::External(document) => {
-                        Some(*document == cadmpeg_ir::products::ExternalDocument::default())
-                    }
-                    _ => None,
-                });
-        }
-        for (code, empty) in [
-            (StepLossCode::OccurrenceExternalProduct, false),
-            (StepLossCode::OccurrenceNoWritableProduct, true),
-        ] {
-            let count = occurrences
-                .iter()
-                .filter(|occurrence| {
-                    external_unnamed.get(&occurrence.prototype) == Some(&Some(empty))
-                })
-                .count();
-            if count > 0 {
-                let reason = if empty {
-                    "have no writable product definition"
-                } else {
-                    "reference external product definitions and were not represented in STEP"
-                };
-                self.loss(code, format!("{count} occurrence(s) {reason}"));
-            }
+        let unplaceable = occurrences
+            .iter()
+            .filter(|occurrence| unwritable.contains(&occurrence.prototype))
+            .count();
+        if unplaceable > 0 {
+            self.loss(
+                StepLossCode::OccurrenceNoWritableProduct,
+                format!("{unplaceable} occurrence(s) have no writable product definition"),
+            );
         }
         let emitted_product_definitions = products
             .iter()
@@ -2814,13 +2798,24 @@ impl<'a> Builder<'a> {
                 .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
                 .collect::<Vec<_>>();
             self.attach_tessellations(representation, &meshes, context);
+            if let Storage::External(document) = &product.storage {
+                self.emit_external_document(&product.id, document, definition, representation);
+            }
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
             self.shape_representations.insert(shape, representation);
         }
 
         let root_representation = root_product
-            .or_else(|| (occurrences.is_empty() && products.len() == 1).then(|| &products[0].id))
+            .or(match products.as_slice() {
+                [product]
+                    if occurrences.is_empty()
+                        && !matches!(product.storage, Storage::External(_)) =>
+                {
+                    Some(&product.id)
+                }
+                _ => None,
+            })
             .and_then(|product| representations.get(product))
             .copied();
         if root_product.is_none() {
@@ -2896,7 +2891,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let (parent_definition, parent_representation) = parent;
-            if external_products.contains(&occurrence.prototype) {
+            if unwritable.contains(&occurrence.prototype) {
                 continue;
             }
             let Some(child_product) = occurrence_products.get(&occurrence.id) else {
@@ -2972,6 +2967,117 @@ impl<'a> Builder<'a> {
                     .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
             }
         }
+    }
+
+    /// Links the file that holds the shape of a part to its product definition
+    /// and to its shape representation, by the CAx-IF Recommended Practices for
+    /// External References 3.1, section 6.1.
+    fn emit_external_document(
+        &mut self,
+        product: &ProductDefinitionId,
+        document: &ExternalDocument,
+        definition: Ref,
+        representation: Ref,
+    ) {
+        let [path, own_id, version, stamp, object] = [
+            &document.path,
+            &document.document_id,
+            &document.version,
+            &document.stamp,
+            &document.object,
+        ]
+        .map(|field| field.as_ref().map(NonBlankString::as_str));
+        let supported = self.schema.supports_external_files();
+        let Some(file_path) = path.or(own_id).filter(|_| supported) else {
+            let named = path.or(own_id).or(object).unwrap_or_default();
+            let reason = if supported {
+                "the link names no file"
+            } else {
+                "the target schema holds no external file"
+            };
+            self.loss(
+                StepLossCode::OccurrenceExternalProduct,
+                format!(
+                    "external product definition '{product}' was written without its link to \
+                     '{named}': {reason}"
+                ),
+            );
+            return;
+        };
+        let reduced = [
+            (
+                "its document identity is the file name",
+                own_id.filter(|_| path.is_none()),
+            ),
+            ("its stamp is not written", stamp),
+            ("the object it names is not written", object),
+        ]
+        .into_iter()
+        .filter_map(|(what, value)| Some(format!("{what} ('{}')", value?)))
+        .collect::<Vec<_>>();
+        if !reduced.is_empty() {
+            self.loss(
+                StepLossCode::ExternalDocumentReduced,
+                format!(
+                    "the link of external product definition '{product}' to '{file_path}' is reduced: {}",
+                    reduced.join("; ")
+                ),
+            );
+        }
+        let (folder, name) = file_path.split_at(
+            file_path
+                .rfind(['/', '\\'])
+                .map_or(0, |separator| separator + 1),
+        );
+        let kind = self
+            .emitter
+            .emit_interned("DOCUMENT_TYPE", &string("geometry"));
+        let file = self.emitter.emit(
+            "DOCUMENT_FILE",
+            &format!("{},'',$,{kind},'',$", string(own_id.unwrap_or(name))),
+        );
+        self.emitter.emit(
+            "DOCUMENT_REPRESENTATION_TYPE",
+            &format!("{},{file}", string("digital")),
+        );
+        let reference = self.emitter.emit(
+            "APPLIED_DOCUMENT_REFERENCE",
+            &format!("{file},'',({definition})"),
+        );
+        let role = self
+            .emitter
+            .emit_interned("OBJECT_ROLE", &format!("{},$", string("mandatory")));
+        self.emitter
+            .emit("ROLE_ASSOCIATION", &format!("{role},{reference}"));
+        let role = self.emitter.emit_interned(
+            "IDENTIFICATION_ROLE",
+            &format!("{},$", string("external document id and location")),
+        );
+        let source = self.emitter.emit_interned(
+            "EXTERNAL_SOURCE",
+            &format!("IDENTIFIER({})", string(folder)),
+        );
+        self.emitter.emit(
+            "APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT",
+            &format!("{},{role},{source},({file})", string(name)),
+        );
+        if let Some(version) = version {
+            let role = self
+                .emitter
+                .emit_interned("IDENTIFICATION_ROLE", &format!("{},$", string("version")));
+            self.emitter.emit(
+                "APPLIED_IDENTIFICATION_ASSIGNMENT",
+                &format!("{},{role},({file})", string(version)),
+            );
+        }
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("{},$,{file}", string("external definition")),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
     }
 
     fn emit_unclaimed_body_representation(

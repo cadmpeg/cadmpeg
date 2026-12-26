@@ -892,11 +892,7 @@ fn placed_profile(
         selection.sketch_entities,
     )?;
     let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
-    let previous =
-        cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
-            scope, histories,
-        )?;
-    let states = (scope.history_state_id()?, previous);
+    let states = states_of_scope(scope, histories)?;
     let work = resolution.profile_work.with_isolated_flags();
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
@@ -907,6 +903,51 @@ fn placed_profile(
         cap_regions::placed::new_body_regions(sketch, places, scoped, states, travel, &named);
     resolution.profile_work.note_skips_of(&work);
     selected
+}
+
+/// The state of a scope and the one before it.
+fn states_of_scope(
+    scope: &DesignParameterScope,
+    histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
+) -> Option<(i64, i64)> {
+    let previous =
+        cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
+            scope, histories,
+        )?;
+    Some((scope.history_state_id()?, previous))
+}
+
+/// The profile that both end sections of the new body of an Extrude show.
+fn section_profile(
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    if travel.operation != DesignExtrudeOperation::NewBody {
+        return Ok(None);
+    }
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));
+    let (Some(operand), Some(sketch), Some(stream)) = (operand, sketch, native_stream(&scope.id))
+    else {
+        return Ok(None);
+    };
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let named = region_members::exterior_curves(
+        stream,
+        operand,
+        sketch,
+        selection.curve_identities,
+        selection.sketch_entities,
+    );
+    let (Some(named), Some(states)) = (named, states_of_scope(scope, histories)) else {
+        return Ok(None);
+    };
+    let scoped = resolution.scoped(histories);
+    cap_regions::new_body::section_regions(sketch, scoped, states, travel, &named)
 }
 
 fn parallel_to_sketch_plane(
@@ -2157,6 +2198,30 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} takes its profile from the start section of its new body: with the stored placement of the component that holds its Sketch, curves of the Sketch run along each edge of that section.{contradiction}")
+                ));
+            }
+        }
+
+        if !picks_text
+            && !transition_refused
+            && profile_places.is_none()
+            && matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            )
+        {
+            if let Some(selected) =
+                section_profile(scope, planar_source, travel, curve_resolution, &resolution)?
+            {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                    format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                ));
+                losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                    format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
                 ));
             }
         }

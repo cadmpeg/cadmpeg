@@ -42221,6 +42221,25 @@
           ]
         },
         {
+          "description": "A requirement that the source states as text.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "description": "The text as the source states it, lines separated by LF. It is not\nempty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
           "description": "Graphical annotation retained independently of semantic PMI.",
           "type": "object",
           "properties": {

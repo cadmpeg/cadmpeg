@@ -189,6 +189,8 @@ pub(super) fn local_nurbs_surface_foot(
     {
         return Ok(None);
     }
+    let u_periodic = nurbs.u_periodic();
+    let v_periodic = nurbs.v_periodic();
     let project_axis = |periodic: bool, start: f64, end: f64, value: f64| {
         if periodic {
             cadmpeg_ir::math::wrap_parameter(value, start, end).map_or_else(
@@ -201,8 +203,8 @@ pub(super) fn local_nurbs_surface_foot(
     };
     let project_uv = |u: f64, v: f64| {
         (
-            project_axis(nurbs.u_periodic(), u_start, u_end, u),
-            project_axis(nurbs.v_periodic(), v_start, v_end, v),
+            project_axis(u_periodic, u_start, u_end, u),
+            project_axis(v_periodic, v_start, v_end, v),
         )
     };
     let fetch_jet = |uv: (f64, f64), span_hint: &mut Option<[usize; 2]>| {
