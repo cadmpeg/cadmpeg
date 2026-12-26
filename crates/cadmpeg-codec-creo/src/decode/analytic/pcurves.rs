@@ -2219,6 +2219,14 @@ pub(in crate::decode) fn directed_pcurve_points(
     }
 }
 
+/// The effect of a vertex whose own evidence is contradictory on the vertices
+/// that share an edge with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ContradictedVertex {
+    OpensNeighbors,
+    StaysApart,
+}
+
 #[cfg(test)]
 pub(in crate::decode) fn solve_pcurve_vertex_domains(
     constraints: &[PcurveVertexConstraint],
@@ -2232,6 +2240,7 @@ pub(in crate::decode) fn solve_pcurve_vertex_domains(
         analytic_domains,
         incident_curves,
         &BTreeMap::new(),
+        ContradictedVertex::OpensNeighbors,
     )
 }
 
@@ -2241,6 +2250,7 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     analytic_domains: &BTreeMap<u32, Vec<[f64; 3]>>,
     incident_curves: &BTreeMap<u32, Vec<&CurveGeometry>>,
     authoritative_points: &BTreeMap<u32, [f64; 3]>,
+    contradicted_vertex: ContradictedVertex,
 ) -> BTreeMap<u32, [f64; 3]> {
     let agree = |first: [f64; 3], second: [f64; 3]| {
         finite_model_point(first)
@@ -2325,6 +2335,13 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
             });
         }
     }
+    let contradicted: BTreeSet<u32> = domains
+        .iter()
+        .filter(|(_, domain)| {
+            contradicted_vertex == ContradictedVertex::StaysApart && domain.is_empty()
+        })
+        .map(|(vertex, _)| *vertex)
+        .collect();
     let compatible = |first: [f64; 3], second: [f64; 3], points: [[f64; 3]; 2]| {
         (agree(first, points[0]) && agree(second, points[1]))
             || (agree(first, points[1]) && agree(second, points[0]))
@@ -2344,6 +2361,9 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     while let Some(index) = pending.pop_front() {
         queued[index] = false;
         let (vertices, points) = &constraints[index];
+        if vertices.iter().any(|vertex| contradicted.contains(vertex)) {
+            continue;
+        }
         let first = domains.get(&vertices[0]).map_or(&[][..], Vec::as_slice);
         let second = domains.get(&vertices[1]).map_or(&[][..], Vec::as_slice);
         let retained_first: Vec<[f64; 3]> = first
@@ -2717,6 +2737,8 @@ pub(in crate::decode) fn unique_oriented_native_pcurve(
     }
     Ok(selected)
 }
+
+pub(super) mod stated_accuracy;
 
 #[cfg(test)]
 mod carrier_fallback_tests;

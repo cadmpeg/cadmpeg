@@ -958,7 +958,7 @@ fn two_sum(x: f64, y: f64) -> (f64, f64) {
 /// Kept out of line so that the plain pass of [`fast_dot`] stays small
 /// enough to inline into its callers.
 #[inline(never)]
-fn exact_small_dot<const N: usize>(
+pub(crate) fn exact_small_dot<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
     products: [f64; N],
@@ -1003,6 +1003,9 @@ fn exact_small_dot<const N: usize>(
     for index in 0..N {
         let a = coefficients[index];
         let b = components[index];
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
         if a == 0.0 || b == 0.0 {
             continue;
         }
@@ -1049,6 +1052,39 @@ pub(crate) fn fast_dot<const N: usize>(
         return Some(sum);
     }
     exact_small_dot(coefficients, components, products)
+}
+
+/// Slow dot-product fallback after a caller's inline `plain_dot` check has
+/// already rejected the plain sum. Avoids re-evaluating `plain_sum` before
+/// trying [`exact_small_dot`] and falling back to [`ExactSignedSum`].
+#[cold]
+#[inline(never)]
+pub(crate) fn dot_after_plain<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+    products: [f64; N],
+) -> f64 {
+    let plain = || {
+        products
+            .into_iter()
+            .reduce(|sum, product| sum + product)
+            .unwrap_or(0.0)
+    };
+    if coefficients
+        .iter()
+        .chain(&components)
+        .any(|value| !value.is_finite())
+    {
+        return plain();
+    }
+    if let Some(value) = exact_small_dot(coefficients, components, products) {
+        return value.get();
+    }
+    let mut sum = ExactSignedSum::default();
+    for (coefficient, component) in coefficients.into_iter().zip(components) {
+        sum.add_product(coefficient, component);
+    }
+    sum.finite_sum().map_or_else(plain, FiniteReal::get)
 }
 
 #[inline]

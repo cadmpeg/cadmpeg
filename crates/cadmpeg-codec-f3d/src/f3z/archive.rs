@@ -158,7 +158,7 @@ pub(super) struct ArchiveSession {
     pub(super) losses: Vec<LossNote>,
     lineage: std::sync::Arc<LineageMembers>,
     pub(super) given_up: Vec<GivenUpPart>,
-    pub(super) history_pool: std::sync::Arc<crate::history::archive_pool::HistoryArchivePool>,
+    pub(super) history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 #[derive(Default)]

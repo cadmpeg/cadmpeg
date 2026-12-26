@@ -18,6 +18,7 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
 }
 mod deleted_group;
 mod drafted_face;
+mod every_name;
 mod own_name;
 mod prior_feature;
 mod simple_recipe;
