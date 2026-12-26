@@ -483,6 +483,31 @@ impl Read<'_> {
         lanes.find_map(|lane| exact.draft(&lane.id, feature))
     }
 
+    /// The closing words of the object of the surface feature `record`.
+    pub(in crate::design_v11) fn surface_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        self.held(record, |exact, lane, span| {
+            exact.surface_words(&lane.id, span)
+        })
+    }
+
+    /// The boxes of the pieces that the object of `record` holds after its
+    /// lists of references, in stream order.
+    pub(in crate::design_v11) fn kept_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let Some(from) = self.reference_lists(record).last().map(|list| list.at) else {
+            return &[];
+        };
+        self.listed(record, |exact, lane, span| {
+            let after = from.clamp(span.start, span.end)..span.end;
+            exact.piece_boxes(&lane.id, &after)
+        })
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
@@ -511,6 +536,16 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
         Some(read.collect::<Option<Vec<_>>>()?.concat())
+    }
+
+    /// What the components of the object of `record` name, in stream order.
+    pub(in crate::design_v11) fn walked_entities(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn walked_faces(

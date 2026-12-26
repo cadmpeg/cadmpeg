@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::surface_words::CLOSED_CLASSES;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -833,6 +834,15 @@ impl WalkedEntity {
             _ => false,
         }
     }
+
+    /// Whether it names an edge.
+    pub(crate) fn names_edge(&self) -> bool {
+        match self {
+            Self::Edge(_) | Self::Beside(_) => true,
+            Self::Identity(hop) => hop.names_edge(),
+            _ => false,
+        }
+    }
 }
 
 const ENTITY_CLASSES: &[&str] = &[
@@ -1013,6 +1023,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
+    /// position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -2472,7 +2484,10 @@ impl<'b> Reader<'b> {
         self.depth -= 1;
         self.check_depth_stop()?;
         let value = value?;
-        if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
+        if PROFILE_FAMILY.contains(&&*class)
+            || CLOSED_CLASSES.contains(&&*class)
+            || &*class == SPLIT_PROJECTION_CLASS
+        {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
@@ -2966,6 +2981,15 @@ impl<'b> Reader<'b> {
             .iter()
             .map(|(_, hop)| hop.list())
             .collect()
+    }
+
+    /// The lists of the hops read in `span` that name a face and have a list, in stream order.
+    pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        let [first, last] =
+            [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
+        let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
+        let faces = hops.filter(|(_, hop)| !hop.names_edge());
+        faces.filter_map(|(_, hop)| hop.list()).collect()
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {

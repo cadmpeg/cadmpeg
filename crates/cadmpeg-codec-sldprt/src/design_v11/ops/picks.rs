@@ -288,6 +288,23 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The picks of `items`, each by what it names.
+    pub(super) fn listed(&self, items: &[Option<WalkedEntity>]) -> Option<Vec<Picked>> {
+        let picks = items.iter().map(|item| self.entity(item.as_ref()?));
+        picks.collect()
+    }
+
+    /// The selection that the one list of references in the object of the
+    /// record names.
+    pub(super) fn walked_list<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
+        let [list] = self.context.read.reference_lists(self.record) else {
+            return None;
+        };
+        let picks = self.listed(list.items.as_deref()?)?;
+        let picks = named(picks.into_iter().map(Some))?;
+        Some(self.selection(picks))
+    }
+
     pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let bodies = self.context.read.walked_bodies(self.record)?;
         self.body_picks(&bodies)
