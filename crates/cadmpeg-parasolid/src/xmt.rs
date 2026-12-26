@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A stream-local node index greater than one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 pub struct NonNullXmt(u32);
 
