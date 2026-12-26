@@ -116,36 +116,6 @@ pub fn placed_instance_bodies(
     }
 }
 
-/// The bodies and the definitions that a document shows, each with its
-/// placement in the space of the document.
-#[derive(Debug, Clone, Default)]
-pub struct Placements {
-    /// Every shown instance of a body, in the order of the occurrences.
-    pub bodies: Vec<(cadmpeg_ir::ids::BodyId, cadmpeg_ir::transform::Transform)>,
-    /// Every shown instance of a definition, the root definitions first.
-    pub definitions: Vec<(
-        cadmpeg_ir::ids::ProductDefinitionId,
-        cadmpeg_ir::transform::Transform,
-    )>,
-}
-
-/// The placed bodies and definitions of a document. A placement that does not
-/// resolve is refused with the reason.
-pub fn placements(ir: &cadmpeg_ir::CadIr) -> Result<Placements, &'static str> {
-    let mut definitions = Vec::new();
-    let bodies = instances::enumerate_with(ir, &mut |definition, placement| {
-        definitions.push((definition.clone(), placement));
-    })
-    .map_err(|failure| failure.message)?
-    .into_iter()
-    .map(|instance| (instance.body.clone(), instance.placement))
-    .collect();
-    Ok(Placements {
-        bodies,
-        definitions,
-    })
-}
-
 #[cfg(test)]
 mod integration_tests;
 #[cfg(any(test, feature = "test-support"))]

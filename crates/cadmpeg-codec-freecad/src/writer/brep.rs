@@ -27,11 +27,12 @@ pub(crate) fn plan(
             Some((complete, losses)) => (Cow::Owned(complete), losses),
             None => (Cow::Borrowed(ir), Vec::new()),
         };
-    let placed = match cadmpeg_measure::placements(&complete) {
+    let placed = match cadmpeg_ir::products::placed::placements(&complete) {
         Ok(placements) => placements.bodies,
         Err(reason) => {
             losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(
-                "BREP export omits the placements of the occurrences: {reason}"
+                "BREP export omits the placements of the occurrences: {}",
+                reason.message()
             )));
             let own = |body: &cadmpeg_ir::topology::Body| (body.id.clone(), Transform::identity());
             complete.geometry.bodies.iter().map(own).collect()
@@ -41,8 +42,20 @@ pub(crate) fn plan(
         .into_iter()
         .filter(|(id, _)| display.is_shown(id))
         .collect::<Vec<_>>();
-    let written =
-        super::topology::placed_bodies(&super::topology::index(&complete), &complete, &placed)?;
+    let solved = cadmpeg_ir::codec::write::solved_carriers::solved(ctx, &complete);
+    let (closed, assumed) = super::closed_faces::closed(&solved);
+    let (images, refused) = super::images::images(ctx, &closed);
+    losses.extend(refused.into_iter().map(|(face, reason)| {
+        FreecadLossCode::WriterRecordOmitted.note(format!(
+            "BREP export omits the parameter curves of {face}: {reason}"
+        ))
+    }));
+    let written = super::topology::placed_bodies(
+        &super::topology::index(&closed, &assumed),
+        &images,
+        &closed,
+        &placed,
+    )?;
     let bytes = match written {
         Some(written) => {
             for member in &written.omitted {
