@@ -263,21 +263,18 @@ impl Outline {
         for (start, end) in self.outer.edges() {
             let normal = [start[1] - end[1], end[0] - start[0]];
             let offset = dot2(start, normal);
-            let (low, high) = self
+            let heights = self
                 .outer
                 .0
                 .iter()
-                .map(|point| dot2(*point, normal) - offset)
-                .fold((0.0_f64, 0.0_f64), |(l, h), v| (l.min(v), h.max(v)));
+                .map(|point| dot2(*point, normal) - offset);
             let limit = tolerance * normal[0].hypot(normal[1]);
             let [least, most] = extent(normal, offset);
-            if low >= -limit && high > limit {
-                covered &= least >= -limit;
-            } else if high <= limit && low < -limit {
-                covered &= most <= limit;
+            covered &= if Side::of_values(heights, limit).positive()? {
+                least >= -limit
             } else {
-                return None;
-            }
+                most <= limit
+            };
         }
         Some(covered)
     }

@@ -81,6 +81,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -2042,10 +2043,8 @@ fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
         let length = du.hypot(dv);
         ((du * (p.v - a.v) - dv * (p.u - a.u)) / length, length)
     };
-    let opposite = |a: f64, b: f64| {
-        (a > CROSSING_DISTANCE_TOLERANCE && b < -CROSSING_DISTANCE_TOLERANCE)
-            || (b > CROSSING_DISTANCE_TOLERANCE && a < -CROSSING_DISTANCE_TOLERANCE)
-    };
+    let opposite =
+        |a: f64, b: f64| Side::of_values([a, b], CROSSING_DISTANCE_TOLERANCE) == Side::Both;
     if segments.len() < 3
         || !segments.iter().all(|&(a, b)| {
             let (_, length) = side(a, b, a);
