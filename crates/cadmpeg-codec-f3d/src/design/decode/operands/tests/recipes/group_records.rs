@@ -479,3 +479,136 @@ fn a_terminal_member_past_a_position_without_references_reports_the_assumption()
         );
     }
 }
+
+fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, u32, Vec<i32>)> {
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+
+    let members = [100, 100 + step, 100 + 2 * step];
+    let mut bytes = Vec::new();
+    let mut headers = Vec::new();
+    let mut recipes = Vec::new();
+    for (ordinal, member) in members.into_iter().enumerate() {
+        headers.push(DesignRecordHeader {
+            id: format!("{STREAM}:design-record-header#{}", bytes.len()),
+            record_index: member,
+            class_tag: "777".to_owned().try_into().unwrap(),
+            byte_offset: u64::try_from(bytes.len()).unwrap(),
+        });
+        for index in [member, member, member + 1, member + 2, member + 3] {
+            indexed_header(&mut bytes, *b"777", index);
+        }
+        bytes.extend_from_slice(prefix);
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        recipes.push(ConstructionRecipe {
+            id: format!("{STREAM}:construction-recipe#{}", bytes.len()),
+            byte_offset: u64::try_from(bytes.len()).unwrap(),
+            kind: ConstructionRecipeKind::Edge,
+            design: None,
+            recipe_index: 0,
+            record_index: None,
+        });
+        bytes.extend_from_slice(b"edge_recipe_data");
+        for value in edge_member_program(ordinal) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    indexed_header(&mut bytes, *b"777", 900);
+    let mut scope =
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#50"), kind, 50)
+            .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                ReferenceRun::unlocated([&[70, 90][..], &members[..]].concat());
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut selection = group(50, 90);
+    selection.scope_reference_ordinal = 1;
+    selection.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+    selection
+        .try_set_members(
+            members
+                .into_iter()
+                .zip([1026, 1037, 1048])
+                .map(|(value, offset)| Located { value, offset })
+                .collect(),
+        )
+        .unwrap();
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+    crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let mut losses = Vec::new();
+            let mut operands =
+                crate::design::decode::operands::edge_operands::decode_edge_operands(
+                    ctx,
+                    scan,
+                    std::slice::from_ref(&scope),
+                    std::slice::from_ref(&selection),
+                    (&headers, &[]),
+                    &recipes,
+                    &mut losses,
+                )
+                .unwrap();
+            assert!(losses.is_empty(), "{losses:?}");
+            operands.sort_by_key(|operand| operand.record_index());
+            operands
+                .into_iter()
+                .map(|operand| {
+                    (
+                        operand.record_index(),
+                        operand.next_record_index,
+                        operand.recipe_program,
+                    )
+                })
+                .collect()
+        })
+    })
+}
+
+fn edge_member_program(ordinal: usize) -> Vec<i32> {
+    vec![-1, -1, 2, 0, -1, 1, -1, i32::try_from(ordinal).unwrap()]
+}
+
+#[test]
+fn an_edge_recipe_ends_at_the_header_after_its_record_whatever_index_that_has() {
+    const NO_NAME: &[u8] = &[];
+    let three_digit_name = [
+        &3u32.to_le_bytes()[..],
+        b"110",
+        &0u32.to_le_bytes(),
+        &1u32.to_le_bytes(),
+    ]
+    .concat();
+    for kind in [
+        DesignFeatureKind::Sweep,
+        DesignFeatureKind::Pipe,
+        DesignFeatureKind::Loft,
+        DesignFeatureKind::Fillet,
+        DesignFeatureKind::Chamfer,
+    ] {
+        for step in [4, 7] {
+            for prefix in [NO_NAME, &three_digit_name[..]] {
+                assert_eq!(
+                    edge_members(kind.clone(), step, prefix),
+                    [
+                        (100, 100 + step, edge_member_program(0)),
+                        (100 + step, 100 + 2 * step, edge_member_program(1)),
+                        (100 + 2 * step, 900, edge_member_program(2)),
+                    ],
+                    "{kind:?} {step}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edge_member_takes_no_recipe_of_a_later_record() {
+    let mut own_header = Vec::new();
+    indexed_header(&mut own_header, *b"777", 640);
+    let operands = edge_members(DesignFeatureKind::Pipe, 7, &own_header);
+    assert_eq!(operands, [(114, 900, edge_member_program(2))]);
+}
