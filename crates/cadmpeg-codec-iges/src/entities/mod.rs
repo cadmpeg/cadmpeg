@@ -767,6 +767,7 @@ mod offsets;
 pub(crate) mod ownership;
 pub(crate) mod presentation;
 pub(crate) mod properties;
+mod spline_extension;
 mod splines;
 pub(crate) mod structure;
 pub(crate) mod surfaces;

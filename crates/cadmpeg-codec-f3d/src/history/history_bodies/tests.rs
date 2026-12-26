@@ -72,8 +72,7 @@ fn decode_history(
     let (history, key) = super::super::decode_with_budget_from_pool(
         ctx,
         bytes,
-        "",
-        "test",
+        ("", "test"),
         width,
         0,
         pool,
@@ -105,13 +104,20 @@ fn run_wants(
     let kinds = read_kinds(
         &ctx,
         &pool,
-        &[&history, &history],
-        &[
-            ArchiveAvailability::Pooled(key),
-            ArchiveAvailability::Pooled(key),
-        ],
-        |_| Ok(cadmpeg_asm::asm_header::parse(bytes).map(|header| (header.metadata, bytes.len()))),
-        |_| Ok(Arc::from(bytes)),
+        (
+            &[&history, &history],
+            &[
+                ArchiveAvailability::Pooled(key),
+                ArchiveAvailability::Pooled(key),
+            ],
+        ),
+        (
+            |_| {
+                Ok(cadmpeg_asm::asm_header::parse(bytes)
+                    .map(|header| (header.metadata, bytes.len())))
+            },
+            |_| Ok(Arc::from(bytes)),
+        ),
         wants,
         work,
         &mut losses,
@@ -331,13 +337,20 @@ fn t3_derived_base_snapshots_rebuilds_tier2_evicted_pooled_archive_and_skips_una
     let kinds = read_kinds(
         &ctx,
         &pool,
-        &[&history, &history],
-        &[
-            ArchiveAvailability::Unavailable,
-            ArchiveAvailability::Pooled(key),
-        ],
-        |_| Ok(cadmpeg_asm::asm_header::parse(&bytes).map(|header| (header.metadata, bytes.len()))),
-        |_| Ok(Arc::from(bytes.as_slice())),
+        (
+            &[&history, &history],
+            &[
+                ArchiveAvailability::Unavailable,
+                ArchiveAvailability::Pooled(key),
+            ],
+        ),
+        (
+            |_| {
+                Ok(cadmpeg_asm::asm_header::parse(&bytes)
+                    .map(|header| (header.metadata, bytes.len())))
+            },
+            |_| Ok(Arc::from(bytes.as_slice())),
+        ),
         &wants,
         &work,
         &mut losses,
@@ -378,8 +391,7 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
     let (skipped_history, skipped_key) = super::super::decode_with_budget_from_pool(
         &local,
         &bytes,
-        "",
-        "test",
+        ("", "test"),
         RefWidth::Four,
         0,
         &pool,
@@ -440,10 +452,14 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
     let kinds = read_kinds(
         &ctx,
         &pool,
-        &[&fallback_history],
-        &[ArchiveAvailability::Legacy(cached)],
-        |_| Ok(cadmpeg_asm::asm_header::parse(&bytes).map(|header| (header.metadata, bytes.len()))),
-        |_| Ok(Arc::from(bytes.as_slice())),
+        (&[&fallback_history], &[ArchiveAvailability::Legacy(cached)]),
+        (
+            |_| {
+                Ok(cadmpeg_asm::asm_header::parse(&bytes)
+                    .map(|header| (header.metadata, bytes.len())))
+            },
+            |_| Ok(Arc::from(bytes.as_slice())),
+        ),
         &wants,
         &WorkBudget::new(MAX_HISTORY_BODY_WORK),
         &mut losses,
