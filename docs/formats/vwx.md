@@ -146,7 +146,60 @@ Payload offsets below are measured from the start of the record payload (`header
 - **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
 - **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.
 
-## 5. Embedded kernel and image payloads
+## 5. Document preview, sheets, viewports, annotations, and resources
+
+Payload offsets below are measured from the start of the record payload (`header_len`). Drawn records share a 2D plan bounding box `(top, left, bottom, right)` as four `f64` LE values at `+0x18`. Empty containers store sentinel extrema (`±f64::MAX`) and are rejected unless finite with `right > left`, `top > bottom`, and magnitude below `1e100`.
+
+### 5.1 Document preview (`TDMD:dprv`)
+
+A top-level type `76` user-data record with logical key `dprv` stores field `0` as a `u32` LE flag (`1`), a 4-byte reversed format tag (`gepj` for JPEG, ` gnp` for PNG), and the raw image bytes (with optional trailing zero padding after JPEG EOI or PNG `IEND`). The decoder embeds it as `vwx:document:asset#preview`. Earlier pre-TDMD `pd` records use an 8-byte header before the same field payload.
+
+### 5.2 Sheet layers (type `31`) and viewports (type `122`)
+
+Sheet layers (`layer_type == 2`) project to CADIR `DrawingDefinition::Sheet` records carrying name, visibility, and `vwx:sheet_title` / `vwx:sheet_level` / `vwx:bbox_mm` source settings. `Sheet::size` is omitted because child print records (type `112`) store printer paper dimensions rather than sheet bounds.
+
+Viewports (type `122`) project to `DrawingDefinition::View` records placed on their owning sheet layer:
+
+| Field (payload-relative) | `195`, `199`, `203` | `210`–`217` | `220` | `223` | `228`–`232` |
+| --- | --- | --- | --- | --- | --- |
+| Sheet placement matrix (`[f64; 9]`) | `+0x38` | `+0x3c` | `+0x3c` | `+0x3c` | `+0x3c` |
+| Offset `(y, x)` (`[f64; 2]`) | `+0x80` | `+0x84` | `+0x84` | `+0x84` | `+0x84` |
+| Title slot (NUL-terminated UTF-16LE) | `+0xdc` | `+0xe0` | `+0xe0` | `+0xe0` | `+0xe0` |
+| View orientation matrix (`[f64; 9]`) | `+0x1e4` | `+0x1e8` | `+0x1e8` | `+0x1e8` | `+0x1ee` |
+| Background / foreground render (`u8`, `u8`) | `+0x244` / `+0x246` | `+0x248` / `+0x24a` | `+0x248` / `+0x24a` | `+0x248` / `+0x24a` | `+0x24e` / `+0x250` |
+| Scale denominator `S` (`f64` LE; CADIR scale `1/S`) | `+0x278` | `+0x27c` | `+0x27c` | `+0x28e` | `+0x294` |
+| Layer/class visibility counts (`u16`, `u16`) | `+0x2e6` | `+0x2ea` | `+0x2ee` | `+0x300` | `+0x306` |
+
+- The orientation matrix maps model vectors to view vectors, so column `0` (`[m0, m3, m6]`) is `x_direction` and column `2` (`[m2, m5, m8]`) is `direction` (model toward viewer).
+- The visibility tail contains `(layer_count + class_count)` 8-byte entries: `(u32 LE ref_num, i16 LE vis, u8, u8)` where `vis` is `0` visible, `-1` invisible, or `2` greyed.
+- Child groups (type `11`) are identified by grandchild type `76` raw 4-byte reversed tags: `onna` (annotations), `mnna` (annotation markers), `porc` (crop), `hcac` (cached line work), and `hcsc` (section cut).
+
+### 5.3 Font table (type `74`), text (type `10`), dimensions (type `63`), and callouts (type `86`)
+
+- **Font table (type `74`):** `u16` LE entry count at `+0x00`, followed by `count` 518-byte entries (`u16` pad, `u16` font code, 512-byte NUL-terminated UTF-16LE name, 2 tail bytes). Text style runs select fonts by 0-based table index rather than the repeating font code.
+- **Text (type `10`):** payload offsets are:
+
+| Field (payload-relative) | `195`, `199`, `203` | `210` | `214`–`232` |
+| --- | --- | --- | --- |
+| Character count (`u16` LE) | `+0x52` | `+0x56` | `+0x56` |
+| Transform `[y, x, sin, cos, dx, dy]` (`[f64; 6]`) | `+0x54` | `+0x58` | `+0x58` |
+| Vertical / horizontal alignment (`u8`, `u8`) | `+0x94` / `+0x95` | `+0x98` / `+0x99` | `+0x98` / `+0x99` |
+| Line / run / span counts (`[u16; 3]`) | `+0xac` | `+0xb0` | `+0xb0` |
+| Style run size / font-index offset | `26` B / `+4` | `26` B / `+4` | `38` B / `+16` |
+
+Alignment codes map horizontal `1/2/3` to Left/Center/Right and vertical `1/2/3/4/5` to Top/Baseline/Middle/Baseline (approximate)/Bottom. After `line_count` `u16` line lengths come `run_count` style runs, `u32(0)`, `(span_count - 1)` `(u16 char_start, u16 run_idx)` pairs, `g` 10-byte glyph-advance entries, `char_count` `f64` advance widths, and `char_count` UTF-16LE code units (`\r` normalized to `\n`). Records that omit the trailing UTF-16LE code units end immediately after the advance widths and report `vwx:text.unavailable`.
+
+- **Dimensions (type `63`):** `u16` LE kind at `+0x48` (`195`–`203`) or `+0x4c` (`210`–`232`): `0` constrained linear, `1` aligned linear, `3` radius, `4` diameter, `5` angular. Six `f64` LE values `(y1, x1, y2, x2, offset_mm, aux)` immediately follow. Child type `10` text supplies the displayed label.
+- **Callouts (type `86`):** record format definitions (type `47`: `u32` LE field count at `+0x00`, 136-byte descriptors from `+0x10` holding `u16` kind, `u16` offset, and UTF-16LE name from `+0x08`) index child record instances (type `48`: `u32` LE format ref, `u16` LE field count, `field_count` bytes, fixed buffer at `off0 = 6 + field_count`) to extract `Text` and leader coordinates.
+
+### 5.4 Saved views, styles, worksheets, and embedded images
+
+- **Saved views (type `49` wrapping child type `43`):** retained under native arena `vwx.saved_views` with `vwx:saved-views.native`.
+- **Styles:** hatches (type `66`: `u16` level count at `+0x04` in `195`/`199` or `+0x06` in `203`–`232`, `8 + 60 * count` bytes), line types (type `96`: 18-byte stub, dashed `pl[7] == 3` with segments from `+0x12`, or complex `pl[7] == 2`), gradients (type `120`: `u16` stop count at `+0x02`, `4 + 24 * count` bytes), tiles (type `108`: 42 bytes), and text styles (type `109`: `f64` LE size in inches at `+0x08`). Retained under native arena `vwx.styles` with `vwx:styles.native`.
+- **Worksheets (type `18`, `56`, `60`):** `cols`/`rows` (`u16`, `u16`) sit at `+0x6c` (`203`) or `+0x70` (`210`–`232`); `(cols + 1) * (rows + 1)` 8-byte slot entries `(u32 flag, u32 end_rel)` relative to `slot_table - 8` start at `+0x1d6` (`203`) or `+0x1da` (`210`–`232`). Slots with `end_rel == 0` are empty. Compact cell summaries are retained under native arena `vwx.worksheets` with `vwx:worksheets.native`.
+- **Placed bitmaps (type `14`) and image resources (type `119`):** placed bitmaps store a placement matrix at `+0x38` (`195`–`203`) or `+0x3c` (`210`–`232`) and image bytes at `+316` or `+320`, optionally preceded by a 16-byte `dexa` metadata header. Type `119` records carry a reversed 4-byte tag (` gnp`/`gepj`) within `+0x40..+0x68` and image bytes starting inside `+130..+280`; shader bitmaps (parent `93`), named image fills (parent `57`), and named texture images (parent `97`, nonzero `ref_num`) are embedded as assets, while anonymous resource-browser thumbnails are skipped with `vwx:thumbnails.skipped`.
+
+## 6. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 

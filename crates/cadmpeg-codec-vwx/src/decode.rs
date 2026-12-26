@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::up_axis::UpAxis;
@@ -60,7 +61,11 @@ pub(crate) fn root_definition_id() -> ProductDefinitionId {
     )
 }
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
     let mut losses = opened.losses;
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
@@ -319,7 +324,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         layer_child_checks_ok.to_string(),
                     );
                 }
-                losses.extend(doc_tables.losses);
+                losses.extend(doc_tables.losses.clone());
+
+                crate::sheets::project(
+                    ctx,
+                    token,
+                    &tree,
+                    &doc_tables,
+                    opened.header.format_version,
+                    &mut ir,
+                    &mut losses,
+                )?;
 
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(

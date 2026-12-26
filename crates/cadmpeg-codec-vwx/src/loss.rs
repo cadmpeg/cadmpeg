@@ -16,6 +16,17 @@ pub(crate) enum VwxLossCode {
     RecordTreeAnomaly,
     BodiesPending,
     ScenePending,
+    PreviewUnavailable,
+    ViewportCurvesPending,
+    TextUnavailable,
+    TextStylePartial,
+    DimensionPartial,
+    CalloutPartial,
+    SavedViewsNative,
+    StylesNative,
+    WorksheetsNative,
+    ThumbnailsSkipped,
+    RecordDamaged,
 }
 }
 
@@ -41,6 +52,38 @@ impl VwxLossCode {
                 "scene.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::PreviewUnavailable => (
+                "preview.unavailable",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ViewportCurvesPending => (
+                "viewport.curves-pending",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::TextUnavailable => ("text.unavailable", LossTaxonomy::ObjectRecordsUntransferred),
+            Self::TextStylePartial => (
+                "text.style-partial",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DimensionPartial => (
+                "dimension.partial",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::CalloutPartial => ("callout.partial", LossTaxonomy::ObjectRecordsUntransferred),
+            Self::SavedViewsNative => (
+                "saved-views.native",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::StylesNative => ("styles.native", LossTaxonomy::ObjectRecordsUntransferred),
+            Self::WorksheetsNative => (
+                "worksheets.native",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ThumbnailsSkipped => (
+                "thumbnails.skipped",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::RecordDamaged => ("record.damaged", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -73,6 +116,20 @@ mod tests {
             (VwxLossCode::RecordTreeAnomaly, "record.tree-anomaly"),
             (VwxLossCode::BodiesPending, "body.decode-pending"),
             (VwxLossCode::ScenePending, "scene.decode-pending"),
+            (VwxLossCode::PreviewUnavailable, "preview.unavailable"),
+            (
+                VwxLossCode::ViewportCurvesPending,
+                "viewport.curves-pending",
+            ),
+            (VwxLossCode::TextUnavailable, "text.unavailable"),
+            (VwxLossCode::TextStylePartial, "text.style-partial"),
+            (VwxLossCode::DimensionPartial, "dimension.partial"),
+            (VwxLossCode::CalloutPartial, "callout.partial"),
+            (VwxLossCode::SavedViewsNative, "saved-views.native"),
+            (VwxLossCode::StylesNative, "styles.native"),
+            (VwxLossCode::WorksheetsNative, "worksheets.native"),
+            (VwxLossCode::ThumbnailsSkipped, "thumbnails.skipped"),
+            (VwxLossCode::RecordDamaged, "record.damaged"),
         ];
         assert_eq!(VwxLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

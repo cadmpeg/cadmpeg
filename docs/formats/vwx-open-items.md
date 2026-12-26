@@ -17,3 +17,37 @@
 **Known.** Modern documents declare `0x94` at offset `0x08`, body endianness/flags `0x0100` at `0x38`, `VectorWorks\0` at `0x3a`, declared file length at `0x54`, optional `BUILD: <number>` at `0x62`, and body compression flag at `0x90`. Older documents declaring `0x54` at offset `0x08` share offsets `0x00..0x46` and end before `0x54`, `0x62`, and `0x90`. The decoder detects both outer headers and reports `vwx:layout.unsupported` for `0x54` headers, non-`0x0100` body flags, and unverified format versions or document header lengths.
 
 **Need.** Compare a minimal document declaring `hdr_len = 0x54` and an uncompressed document declaring non-`0x0100` body flags against a modern uncompressed little-endian document (`hdr_len = 0x94`, `body_flags = 0x0100`, compression flag `0`) to determine document-header offsets, compression rules, and body byte order.
+
+## Pending slice items
+
+### VW-sheets-1. Viewport crop and cached line-work curve extraction
+
+**Question.** How should viewport crop groups (`porc`), cached hidden-line groups (`hcac`), and section-cut groups (`hcsc`) project exact 2D geometry into `Drawing::curves`?
+
+**Known.** Child groups carry their tags in grandchild type `76` raw 4-byte reversed records, and their geometry child counts are stored in viewport `source_settings`. Curve transfer waits on the shared 2D curve reader.
+
+**Need.** Connect viewport crop, cache, and section-cut groups to the shared 2D curve reader once merged.
+
+### VW-sheets-2. Dimension tolerances, overrides, and associativity
+
+**Question.** Where do type `63` dimensions store tolerance text, leader overrides, and associative geometry references?
+
+**Known.** Kind codes `0`, `1`, `3`, `4`, and `5`, six `f64` measurement coordinates, and child type `10` text labels decode cleanly.
+
+**Need.** Inspect minimal documents with bilateral/limit tolerances, overridden dimension strings, and associative wall/edge dimensions to map the remaining fields.
+
+### VW-sheets-3. Multi-run text styles and bottom-baseline vertical anchor
+
+**Question.** How should multi-run text formatting spans and the bottom-baseline vertical alignment code (`v_align == 4`) be represented without loss?
+
+**Known.** Text style runs and span tables parse cleanly, and CADIR `TextStyle` carries one height and font family per presentation.
+
+**Need.** Decide whether to extend CADIR with styled text runs or retain per-run metadata natively.
+
+### VW-sheets-4. Legacy text coordinate discrepancy and complex line types
+
+**Question.** Why do occasional unrotated type `10` records store transform origins (`t6`) outside their own plan bounding box, and how are complex line types (type `96`, `pl[7] == 2`) encoded?
+
+**Known.** Text records whose `t6` falls outside their bbox are rare and retain no child user-data transform; complex line types store repeated geometry outside the dashed segment array.
+
+**Need.** Compare minimal documents with moved/flipped text blocks and custom complex line types to confirm the exact origin transform and geometry block layout.
