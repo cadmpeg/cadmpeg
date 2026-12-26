@@ -353,6 +353,7 @@ fn foot<const N: usize, E>(
         return Ok(None);
     };
     let mut here = Foot::new(target, parameters, seeded);
+    let mut best_distance = here.distance;
     let mut contracted = f64::INFINITY;
     for _ in 0..search.steps {
         if here.distance <= search.reach {
@@ -370,16 +371,26 @@ fn foot<const N: usize, E>(
             least.max(largest_component(partial.x, partial.y, partial.z))
         });
         let rounding = rounding_at(here.point.get(), least.min(1.0));
+        let distance_rounding = rounding_at(here.point.get(), here.distance.max(least.min(1.0)));
         let next = if way <= rounding {
             None
-        } else if way <= 2.0 * rounding * (here.distance / way) {
-            if way < contracted {
-                contracted = way;
-                trial(&search.axes, target, &here, FiniteReal::ONE, step, &mut jet)?
-                    .filter(|next| next.distance <= here.distance + rounding)
-            } else {
-                None
+        } else if here.distance > 0.0 && (way / here.distance) * way <= 2.0 * distance_rounding {
+            let cap = contracted.min(way);
+            let accepted = damped_contract(
+                &search.axes,
+                target,
+                &here,
+                step,
+                search.trials,
+                best_distance + distance_rounding,
+                cap,
+                &step_of,
+                &mut jet,
+            )?;
+            if accepted.is_some() {
+                contracted = cap;
             }
+            accepted
         } else {
             nearer(&search.axes, target, &here, step, search.trials, &mut jet)?
         };
@@ -387,6 +398,9 @@ fn foot<const N: usize, E>(
             here.settled = true;
             return Ok(Some(here));
         };
+        if next.distance < best_distance {
+            best_distance = next.distance;
+        }
         here = next;
     }
     here.settled = here.distance <= search.reach;
@@ -433,6 +447,41 @@ fn trial<const N: usize, E>(
         return Ok(None);
     }
     Ok(jet(parameters)?.map(|jet| Foot::new(target, parameters, jet)))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn damped_contract<const N: usize, E>(
+    axes: &[FootAxis; N],
+    target: Point3,
+    here: &Foot<N>,
+    step: [FiniteReal; N],
+    trials: usize,
+    distance_limit: f64,
+    way_limit: f64,
+    step_of: &impl Fn([FiniteReal; N], [FiniteVector3; N], Vector3) -> Option<[FiniteReal; N]>,
+    mut jet: impl FnMut([FiniteReal; N]) -> Result<Option<FootJet<N>>, E>,
+) -> Result<Option<Foot<N>>, E> {
+    let mut scale = FiniteReal::ONE;
+    for _ in 0..trials {
+        if let Some(place) = trial(axes, target, here, scale, step, &mut jet)? {
+            if place.distance < here.distance {
+                return Ok(Some(place));
+            }
+            if place.distance <= distance_limit {
+                let next_residual = place.point.get().vector_from(target);
+                let next_way = place.partials.and_then(|partials| {
+                    let next_step = step_of(place.parameters, partials, next_residual)?;
+                    Some(length_of(&partials, &next_step))
+                });
+                if next_way.is_some_and(|next_way| next_way < way_limit) {
+                    return Ok(Some(place));
+                }
+            }
+        }
+        scale = scale.halved();
+    }
+    Ok(None)
 }
 
 #[inline]

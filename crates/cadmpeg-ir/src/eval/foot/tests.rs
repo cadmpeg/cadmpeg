@@ -240,3 +240,32 @@ fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
         }
     }
 }
+
+#[test]
+fn a_curve_foot_damps_overshooting_steps_in_the_distance_rounding_zone() {
+    let foot = foot_on(
+        on_parabola,
+        &search([FootAxis::between([-1.0, 1.0])]),
+        Point3::new(0.0, -5.0, 0.0),
+        0.01,
+    );
+    assert!(foot.settled);
+    assert!(
+        foot.parameters[0].get().abs() < 1.0e-12,
+        "got {}",
+        foot.parameters[0].get()
+    );
+}
+
+#[test]
+fn a_curve_foot_settles_when_target_offset_dominates_distance_rounding() {
+    let domain = 1.0e200;
+    let foot = foot_on(
+        |t| jet([t / domain, 0.0, 0.0], [1.0 / domain, 0.0, 0.0]),
+        &search([FootAxis::between([0.0, domain])]),
+        Point3::new(0.5, 1.0e200, 0.0),
+        0.0,
+    );
+    assert!(foot.settled);
+    assert!((foot.parameters[0].get() / domain - 0.5).abs() < 16.0 * f64::EPSILON);
+}
