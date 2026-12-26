@@ -9,19 +9,9 @@ use cadmpeg_core::CodecError;
 /// Sentinel index for an absent parent, child, or sibling link.
 const NO_RECORD: u32 = u32::MAX;
 
-/// Minimum byte length of the `u64` LE total record length prefix.
+/// Minimum byte length of the `u64` LE total record length prefix in versions 182+.
 pub(crate) const RECORD_LEN_PREFIX_BYTES: u64 = 8;
-
-/// Common byte offsets present in every verified record header layout (`0x00..0x48`).
-const OFF_FIELD_08: usize = 0x08;
-const OFF_FIELD_10: usize = 0x10;
-const OFF_TYPE: usize = 0x19;
-const OFF_REF_NUM: usize = 0x1a;
-const OFF_FLAGS: usize = 0x1f;
-const OFF_CLASS_NUM: usize = 0x20;
-const OFF_CLASS_ATTR_FLAGS: usize = 0x24;
-const OFF_PARENT_ADDR: usize = 0x26;
-const OFF_KIND_2E: usize = 0x2e;
+const RECORD_LEN_PREFIX_U32_BYTES: u64 = 4;
 const OFF_UUID: usize = 0x38;
 const UUID_LEN: usize = 16;
 
@@ -138,6 +128,10 @@ pub(crate) mod kind {
 /// Verified record header length variant keyed by document `format_version`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordHeaderLayout {
+    /// 40-byte (`0x28`) header with `u32` LE length and 32-bit addresses (versions 146..=176).
+    V146,
+    /// 56-byte (`0x38`) header with `u64` LE length and no UUID (versions 182 and 186).
+    V182,
     /// 72-byte (`0x48`) header used by format versions 195 and 199 (omits trailing 8 zero bytes).
     V195,
     /// 80-byte (`0x50`) header used by format versions 200 through 232.
@@ -148,6 +142,8 @@ impl RecordHeaderLayout {
     /// Resolves the verified record header layout for `format_version`.
     pub(crate) const fn for_format_version(format_version: u32) -> Option<Self> {
         match format_version {
+            146 | 153 | 162 | 176 => Some(Self::V146),
+            182 | 186 => Some(Self::V182),
             195 | 199 => Some(Self::V195),
             200..=232 => Some(Self::V200),
             _ => None,
@@ -156,8 +152,98 @@ impl RecordHeaderLayout {
 
     pub(crate) const fn header_len(self) -> usize {
         match self {
+            Self::V146 => 0x28,
+            Self::V182 => 0x38,
             Self::V195 => 0x48,
             Self::V200 => 0x50,
+        }
+    }
+
+    pub(crate) const fn is_u32_framed(self) -> bool {
+        matches!(self, Self::V146)
+    }
+
+    pub(crate) const fn len_prefix_bytes(self) -> u64 {
+        if self.is_u32_framed() {
+            RECORD_LEN_PREFIX_U32_BYTES
+        } else {
+            RECORD_LEN_PREFIX_BYTES
+        }
+    }
+
+    pub(crate) const fn has_uuid(self) -> bool {
+        matches!(self, Self::V195 | Self::V200)
+    }
+
+    const fn off_field_08(self) -> usize {
+        if self.is_u32_framed() {
+            0x04
+        } else {
+            0x08
+        }
+    }
+
+    const fn off_field_10(self) -> usize {
+        if self.is_u32_framed() {
+            0x08
+        } else {
+            0x10
+        }
+    }
+
+    const fn off_type(self) -> usize {
+        if self.is_u32_framed() {
+            0x0d
+        } else {
+            0x19
+        }
+    }
+
+    const fn off_ref_num(self) -> usize {
+        if self.is_u32_framed() {
+            0x0e
+        } else {
+            0x1a
+        }
+    }
+
+    const fn off_flags(self) -> usize {
+        if self.is_u32_framed() {
+            0x13
+        } else {
+            0x1f
+        }
+    }
+
+    const fn off_class_num(self) -> usize {
+        if self.is_u32_framed() {
+            0x14
+        } else {
+            0x20
+        }
+    }
+
+    const fn off_class_attr_flags(self) -> usize {
+        if self.is_u32_framed() {
+            0x18
+        } else {
+            0x24
+        }
+    }
+
+    const fn off_parent_addr(self) -> usize {
+        if self.is_u32_framed() {
+            0x1a
+        } else {
+            0x26
+        }
+    }
+
+    const fn off_kind_2e(self) -> usize {
+        if self.is_u32_framed() {
+            0x1e
+        } else {
+            0x2e
         }
     }
 }
@@ -292,45 +378,65 @@ impl<'a> Record<'a> {
     }
 
     pub(crate) fn rec_type(self) -> u8 {
-        self.bytes.get(OFF_TYPE).copied().unwrap_or(0)
+        self.bytes.get(self.layout.off_type()).copied().unwrap_or(0)
     }
 
     pub(crate) fn ref_num(self) -> u32 {
-        View::u32_le_at(self.bytes, OFF_REF_NUM).unwrap_or(0)
+        View::u32_le_at(self.bytes, self.layout.off_ref_num()).unwrap_or(0)
     }
 
     pub(crate) fn flags(self) -> u8 {
-        self.bytes.get(OFF_FLAGS).copied().unwrap_or(0)
+        self.bytes
+            .get(self.layout.off_flags())
+            .copied()
+            .unwrap_or(0)
     }
 
     pub(crate) fn class_num(self) -> u32 {
-        View::u32_le_at(self.bytes, OFF_CLASS_NUM).unwrap_or(0)
+        View::u32_le_at(self.bytes, self.layout.off_class_num()).unwrap_or(0)
     }
 
     pub(crate) fn class_attr_flags(self) -> u16 {
-        View::u16_le_at(self.bytes, OFF_CLASS_ATTR_FLAGS).unwrap_or(0)
+        View::u16_le_at(self.bytes, self.layout.off_class_attr_flags()).unwrap_or(0)
     }
 
     pub(crate) fn parent_addr(self) -> u64 {
-        View::u64_le_at(self.bytes, OFF_PARENT_ADDR).unwrap_or(0)
+        let offset = self.layout.off_parent_addr();
+        if self.layout.is_u32_framed() {
+            u64::from(View::u32_le_at(self.bytes, offset).unwrap_or(0))
+        } else {
+            View::u64_le_at(self.bytes, offset).unwrap_or(0)
+        }
     }
 
     pub(crate) fn kind_2e(self) -> u16 {
-        View::u16_le_at(self.bytes, OFF_KIND_2E).unwrap_or(0)
+        View::u16_le_at(self.bytes, self.layout.off_kind_2e()).unwrap_or(0)
     }
 
     pub(crate) fn field_08(self) -> u64 {
-        View::u64_le_at(self.bytes, OFF_FIELD_08).unwrap_or(0)
+        let offset = self.layout.off_field_08();
+        if self.layout.is_u32_framed() {
+            u64::from(View::u32_le_at(self.bytes, offset).unwrap_or(0))
+        } else {
+            View::u64_le_at(self.bytes, offset).unwrap_or(0)
+        }
     }
 
     pub(crate) fn field_10(self) -> u64 {
-        View::u64_le_at(self.bytes, OFF_FIELD_10).unwrap_or(0)
+        let offset = self.layout.off_field_10();
+        if self.layout.is_u32_framed() {
+            u64::from(View::u32_le_at(self.bytes, offset).unwrap_or(0))
+        } else {
+            View::u64_le_at(self.bytes, offset).unwrap_or(0)
+        }
     }
 
     pub(crate) fn uuid(self) -> [u8; UUID_LEN] {
         let mut out = [0_u8; UUID_LEN];
-        if let Some(slice) = self.bytes.get(OFF_UUID..OFF_UUID + UUID_LEN) {
-            out.copy_from_slice(slice);
+        if self.layout.has_uuid() {
+            if let Some(slice) = self.bytes.get(OFF_UUID..OFF_UUID + UUID_LEN) {
+                out.copy_from_slice(slice);
+            }
         }
         out
     }
@@ -373,7 +479,12 @@ impl<'a> Iterator for RecordIter<'a> {
             self.finished = true;
             return None;
         };
-        let Some(declared_len) = View::u64_le_at(tail, 0) else {
+        let declared_len_opt = if self.layout.is_u32_framed() {
+            View::u32_le_at(tail, 0).map(u64::from)
+        } else {
+            View::u64_le_at(tail, 0)
+        };
+        let Some(declared_len) = declared_len_opt else {
             self.finished = true;
             return Some(Err(RecordWalkError::TruncatedLengthPrefix {
                 offset: self.offset,
@@ -387,7 +498,7 @@ impl<'a> Iterator for RecordIter<'a> {
             }));
         }
         let index = self.next_index;
-        if declared_len < RECORD_LEN_PREFIX_BYTES {
+        if declared_len < self.layout.len_prefix_bytes() {
             self.finished = true;
             return Some(Err(RecordWalkError::LengthTooSmall {
                 index,
@@ -805,7 +916,12 @@ mod tests {
 
     #[test]
     fn builds_nested_tree_and_ref_lookup_for_v200_and_v195() {
-        for layout in [RecordHeaderLayout::V195, RecordHeaderLayout::V200] {
+        for layout in [
+            RecordHeaderLayout::V146,
+            RecordHeaderLayout::V182,
+            RecordHeaderLayout::V195,
+            RecordHeaderLayout::V200,
+        ] {
             let mut body = Vec::new();
             body.extend_from_slice(&build_record(
                 layout,

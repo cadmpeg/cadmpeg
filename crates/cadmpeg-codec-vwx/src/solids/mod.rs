@@ -147,6 +147,31 @@ pub(crate) fn decode_solids<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<SolidsOutcome, CodecError> {
     let Some(layout) = BodyVersionLayout::for_format_version(format_version) else {
+        let count_3d = tree
+            .iter()
+            .filter(|rec| {
+                matches!(
+                    rec.rec_type(),
+                    kind::BODY
+                        | kind::CSG_SOLID
+                        | kind::EXTRUDE
+                        | kind::SWEEP
+                        | kind::MULTIPLE_EXTRUDE
+                        | kind::SOLID
+                        | kind::POLY_MESH
+                        | kind::MESH
+                        | kind::POLYGON_3D
+                        | kind::LOCUS_3D
+                        | kind::NURBS_SURFACE
+                        | kind::NURBS_CURVE
+                )
+            })
+            .count();
+        if count_3d > 0 {
+            losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+                "3D solid and geometry record offsets for format version {format_version} are not verified ({count_3d} record(s) skipped)"
+            )));
+        }
         return Ok(SolidsOutcome::default());
     };
 
