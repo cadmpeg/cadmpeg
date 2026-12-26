@@ -143,6 +143,8 @@ pub(crate) struct ExactProfiles {
     lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
     combine_words: HashMap<String, Vec<(usize, u32)>>,
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
+    pub(crate) loose_parameters: Vec<(String, f64)>,
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The features of each lane that stand in place in the object of another
@@ -374,6 +376,14 @@ impl ExactProfiles {
 
     pub(crate) fn insert_displayed(&mut self, lane: &str, displayed: Vec<(usize, Option<f64>)>) {
         self.displayed.insert(lane.to_owned(), displayed);
+    }
+
+    /// The lengths, in metres, of the parameters named `name` that stand
+    /// outside a feature object.
+    pub(crate) fn loose_lengths(&self, name: &str) -> Vec<f64> {
+        let named = self.loose_parameters.iter();
+        let named = named.filter(|(loose, _)| loose == name);
+        named.map(|(_, length)| *length).collect()
     }
 
     pub(crate) fn displayed_lengths(
