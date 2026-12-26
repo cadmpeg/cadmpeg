@@ -2827,10 +2827,14 @@ body placement. A mapped item directly owned by a drawing graph, or contained
 in its geometric or tessellated item sets, is presentation geometry and does
 not infer a product body placement.
 
-A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
-the attribute name, whose definition is a product definition or its
-`PRODUCT_DEFINITION_SHAPE`, and that `GENERAL_PROPERTY_ASSOCIATION`s relate
-to `GENERAL_PROPERTY`s of the same name. A
+A user-defined attribute is a `PROPERTY_DEFINITION` whose name is the
+attribute name, whose definition is the owner, and that
+`GENERAL_PROPERTY_ASSOCIATION`s relate to `GENERAL_PROPERTY`s of the same
+name. The owner of a part attribute is a product definition or its
+`PRODUCT_DEFINITION_SHAPE`. The owner of an occurrence attribute is a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` or its `PRODUCT_DEFINITION_SHAPE`. The owner
+of a face, edge or body attribute is a `SHAPE_ASPECT` that identifies the
+item. A
 `PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
 item, which holds the value. A `DESCRIPTIVE_REPRESENTATION_ITEM` states text
 in its description, and a `VALUE_REPRESENTATION_ITEM` a typed value, in their
@@ -2838,27 +2842,48 @@ own attribute after the inherited name. An `INTEGER_REPRESENTATION_ITEM`, a
 `REAL_REPRESENTATION_ITEM` and a `BOOLEAN_REPRESENTATION_ITEM` state an
 integer, a real and a boolean: after the name in a simple instance, and in a
 complex one in the item's own partial or in its `INT_LITERAL`,
-`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A property named `semantic text` is PMI semantic
-text. An `attribute validation property` of the product definition states,
+`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A
+`MEASURE_REPRESENTATION_ITEM` states a number and its unit after the name, or
+in its `MEASURE_WITH_UNIT` partial. A property named `semantic text` is a PMI note
+(see the notes below). An `attribute validation property` of the product definition states,
 in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
 `part user attributes`, the number of the part's user-defined attributes.
 
-The decoder reads each such attribute of a product definition that the
-product structure reads, other than semantic text, as a source attribute of
-that product definition, with the property name and its one value. A
+The decoder reads each such attribute with a name that is not blank, other
+than a note, as a source attribute with the property name and its one
+value. Its target is the product definition or the occurrence, or each entity
+that the aspect identifies: one source attribute for each, in the order of the
+aspect's items (see the shape aspects below). A
 `COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
 `NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
-real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
-attribute that it does not read with `user-attribute.unread`: a name that is
-not valid text, a general property of another name, no single linked representation, a representation
-without a single item, a `MEASURE_REPRESENTATION_ITEM` or another typed value
-with a unit, which an attribute value does not carry, an item of another
-type, or an item without a value of its type. It compares the part count of
-the attribute validation property with the attributes it finds on the part,
-read or reported, and reports a difference with
+real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text.
+
+CADIR decision: the unit of a measure gives its quantity, and the measure type
+does not, because a density or an inertia has a `POSITIVE_RATIO_MEASURE` or a
+`NUMERIC_MEASURE` with a `DERIVED_UNIT`. The value is in the canonical unit of
+that quantity, and the source unit is not kept. A measure whose quantity has no
+dimension is a real. The decoder reads an `SI_UNIT` metre, gram, radian,
+second, hertz, newton, pascal, joule or watt with any prefix, a
+`CONVERSION_BASED_UNIT` of a unit that it reads, a `DERIVED_UNIT` of such units
+with integer exponents, and a `RATIO_UNIT`. A unit whose `LENGTH_UNIT`,
+`MASS_UNIT`, `PLANE_ANGLE_UNIT`, `TIME_UNIT`, `AREA_UNIT`, `VOLUME_UNIT` or
+`RATIO_UNIT` partial disagrees with its quantity is not read. A
+`VALUE_REPRESENTATION_ITEM` with another measure type has the one unit of that
+kind that the context of its representation assigns.
+
+The decoder reports an attribute that it does not read, whatever its owner,
+with `user-attribute.unread` and the attribute name: a name that is
+not valid text, a general property of another name, no single linked
+representation, a representation without a single item, a measure without a
+unit, a unit that it does not read, which the loss names, an item of another
+type, an item without a value of its type, or an owner that is not a decoded
+part, occurrence or shape aspect. Where some items of an aspect do not decode,
+the attribute is on the others and the loss names those items. It compares the
+part count of the attribute validation property with the attributes it finds
+on the part, read or reported, and reports a difference with
 `user-attribute.count-differs`; the counts of each value kind are not
-compared, and a count that does not read, or part
-counts that differ between properties, with `user-attribute.count-unread`.
+compared, and a count that does not read, or part counts that differ between
+properties, with `user-attribute.count-unread`.
 
 The ISO 10303-41 management resources assign categories, contexts, security
 classifications, approvals, dates, and persons to products. The decoder reads
@@ -2904,6 +2929,73 @@ does not decode, or when a date or time component is outside its range. An item
 that belongs to a composite layup does not count: the record is read for its
 other items, and stays opaque when it has no other item. The records that only
 it references stay opaque with it.
+
+The [CAx-IF Recommended Practices for External References
+3.1](https://www.mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_ext_ref_v31.pdf)
+state a document with these records:
+
+| Record | Fact |
+| --- | --- |
+| `DOCUMENT_FILE` | identifier, name, and description of a file |
+| `DOCUMENT` | identifier, name, and description of a document that is no file |
+| `DOCUMENT_TYPE` | type, such as `geometry` |
+| `DOCUMENT_REPRESENTATION_TYPE` | `digital` or `physical` |
+| `APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT` with the role `external document id and location` | file name, and an `EXTERNAL_SOURCE` with the folder |
+| `APPLIED_IDENTIFICATION_ASSIGNMENT` with the role `version` | version |
+
+Three routes link a document to a product definition:
+
+1. A `PROPERTY_DEFINITION` with the name `external definition` has the file as
+   its definition, and a `PROPERTY_DEFINITION_REPRESENTATION` relates it to the
+   shape representation of the part.
+2. An `APPLIED_DOCUMENT_REFERENCE` has the document first and the product
+   definition in its items. A `ROLE_ASSOCIATION` gives it the `OBJECT_ROLE`
+   `mandatory` or `informative`.
+3. An `APPLIED_DOCUMENT_REFERENCE` has a `DOCUMENT` that a
+   `DOCUMENT_PRODUCT_EQUIVALENCE` relates to a document product. A
+   `PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS` of that product lists the
+   files, and its `PRODUCT_DEFINITION_FORMATION` identifies the version.
+
+CADIR decision: a part whose shape is in another file has the storage
+`External`. The first route in the list above that applies gives the file, and
+the lowest record number decides between links of one route. Routes 2 and 3 apply
+only where the reference lists the `PRODUCT_DEFINITION` itself, the role is not
+`informative`, the document is a `DOCUMENT_FILE` that is not `physical`, and its
+type names no drawing and no specification. The path is the folder and the file
+name. A blank file name leaves the source as the path, and a file with neither
+has its identifier as the path. A folder that already ends in the file name is
+the whole path, and an absolute file name does not take the folder. `/NULL`
+states no value. The identifier is the document identifier only where it is not
+the path or the file name. The decoder does not open the file.
+
+A definition with a body, a mesh, or a design keeps the storage `Embedded`. A
+definition with components keeps them, and `product.external-link-beside-components`
+names the file. A part that is the only definition of the exchange becomes a
+component of a root definition for the document, with one occurrence at the
+identity.
+
+Each link that the storage does not state in full is a source attribute
+`document_reference` of the product definition. This applies to a second file, a
+drawing, an informative document, and a link with a name, a description, a
+source, or a role, type, or representation other than `mandatory`, `geometry`,
+and `digital`. The values are, in order: identifier, name, description, type,
+representation, location, version, source of the reference, and role.
+
+A reference to an item that is no decoded product definition, and an
+`EXTERNALLY_DEFINED_ITEM`, is reported with `document.link-not-represented`. A
+document record whose facts no storage and no attribute states stays an opaque
+record.
+
+The writer writes an `External` definition as a product with a shape
+representation that has only the placement, its occurrences with their
+transforms, and the link by routes 1 and 2. It writes the folder with its last
+separator as the `EXTERNAL_SOURCE`. A document that has only an identifier has it
+as its file name. `product.external-document-reduced` names that change, and a
+stamp or an object name, which these records do not state. AP203 edition 1 has no
+record for an external file: the writer keeps the product and its occurrences and
+reports the link with `occurrence.external-product`, as it does for a link that
+names no file. The occurrences of an `External` definition that identifies no
+document are not written and report `occurrence.no-writable-product`.
 
 A `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` collects styled
 items. It is read when its name is blank and its context and each of its items
@@ -3283,7 +3375,9 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 
 CADIR decision: the targets of an annotation are the items of the aspect that
 its attribute names, in the order of the usage records, each once in each
-component that the aspects name. The items of
+component that the aspects name. An item that is a `GEOMETRIC_SET` or a
+`GEOMETRIC_CURVE_SET` stands for its members, and it does not decode when a
+member does not. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
@@ -3298,6 +3392,32 @@ An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
 decode as topology, a carrier or a mesh reports the same code, and its usage remains
 a named opaque record.
+
+A note is a `PROPERTY_DEFINITION` named `semantic text` (CAx-IF AP242 PMI
+Recommended Practices 4.1 §7.4). Its definition is what the note applies to: a
+`SHAPE_ASPECT`, or a `PRODUCT_DEFINITION_SHAPE` for a note on the part. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation whose
+`DESCRIPTIVE_REPRESENTATION_ITEM`s each state a line, or several lines with line
+feeds, and a `GENERAL_PROPERTY_ASSOCIATION` relates it to a `GENERAL_PROPERTY`
+of the same name. An older form has no property name, and its definition is a
+`SHAPE_ASPECT` with the description `NOTE`. A source also writes the parts of a
+dimension in this form, with the name of the dimension, such as
+`Oriented Linear Dimension.1`, as the name of each item.
+
+CADIR decision: a note is a `Note` annotation. Its text is the items in the order
+of the file with a line feed between them, and symbols such as `#{diameter}` and
+private-use characters stay as they are stated. `REPRESENTATION.items` is a set,
+so `pmi.note-line-order-assumed` reports the order of a note with several items
+(open item AP-20).
+The name of the annotation is the one name that all the items have. Items with
+different names give no name and remain named opaque records. The targets are
+those of the aspect, or the product definition, or the occurrence whose
+`PRODUCT_DEFINITION_SHAPE` the property names. A definition that is none of these
+is one unresolved target and reports `pmi.aspect-unresolved`. Items named as a
+dimension are not a note: the records remain named opaque records, and
+`pmi.dimension-text-unread` reports the dimension. A property with no single
+representation, with an item of another type, or with no text reports
+`pmi.note-unread`.
 
 ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
 explicit `identification` attribute. A simple `DATUM` instance lists the
@@ -3524,10 +3644,8 @@ material names compare exactly.
 
 The decoder reads a material property of a product definition whose shape the
 product structure reads, or of such a shape. It reads a density whose unit is
-a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
-unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
-a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
-any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+a mass over the cube of a length, by the rules for the unit of a user-defined
+attribute. The material name becomes a
 physical material, and the mass properties of the product definition carry
 the density and refer to the material. Properties of one quantity on one
 product definition read once when they state the same name, or densities of
@@ -3745,6 +3863,13 @@ element. An annotation with targets is not written where none of them has an
 item, or a side of a dimension or its path has none. An annotation that states
 no target is on an aspect of its own.
 
+A note is written in the form that the reader reads, with one item for each line
+and the name of the annotation as the name of each item. A note whose targets are
+only a product definition is on the shape of that definition. A note that states
+no target is on the part, and a name that is that of a dimension is not written.
+`pmi.annotation-reduced` reports both. A schema other than an AP242 edition has
+no semantic text, and `pmi.annotation-not-written` reports each note.
+
 The records satisfy these rules of the long form. The entities of angularity,
 circular and total runout, coaxiality, concentricity, parallelism,
 perpendicularity and symmetry require a datum system, and a tolerance of those
@@ -3953,8 +4078,8 @@ same definition, draughting model, and callout links plus its annotation
 placeholder occurrence. Complex association instances read these attributes
 from their inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial.
 `DRAUGHTING_CALLOUT` carries a set of callout contents. CADIR decision: an
-association with a dimension, a tolerance, a datum, a datum target or a datum
-system is a semantic link of the presentation of each identified item, one with
+association with a dimension, a tolerance, a datum, a datum target, a datum
+system or the property of a note is a semantic link of the presentation of each identified item, one with
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and

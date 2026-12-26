@@ -928,14 +928,38 @@ select a spreadsheet carrier.
 An attached sketch or datum has one construction input for each fact that its map mode gives. The
 resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
 with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
-steps of the construction. For the two modes below the decoder states a role only where the attached
-frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+steps of the construction. For the modes below the decoder states a role only where the attached
+frame agrees with the stored geometry of the references, within the document tolerances. Edge, face,
 and vertex are placed by the `Placement` of the object that stores the shape.
 
-| Mode | References | Roles of the whole plane |
+| Mode | References | Roles, of the whole plane unless another subject is named |
 |---|---|---|
+| `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | of a whole datum line, or of the Z axis of another attached frame: `Coincident` with the line, or one `Coincident` input for each vertex |
 | `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+
+FreeCAD's public user documentation for Part EditAttachment defines `TwoPointLine` as a line
+through two vertices or along one straight edge. A stored link to a whole origin axis has an empty
+subelement.
+
+For `TwoPointLine`, the attached frame's Z axis must lie on the reference line within the document's
+linear and angular tolerances. For two vertices, the vertices must define a line within the linear
+tolerance, and the inputs keep their stored order. A whole datum line supplies the Z axis of its
+stored `Placement`. A whole origin axis supplies its principal axis in its owner's frame. The
+comparison places each reference and the attached frame through its owning Body's `Placement`.
+The line is normal to the XY plane of an attached sketch or primitive, so the role names its Z axis
+and not the whole. A datum plane has no such subject and states no role in this mode.
+An unreadable owner placement, a curved edge, another reference count or kind, a missing reference,
+or a frame that does not agree gives one input with no role and the loss described below. Other
+attachment modes of datum lines and points keep their existing role limits.
+
+A datum whose sole input would be `Coincident` on a principal axis, plane, or origin point, with no
+post-step, keeps that input without a role. The loss names the zero-offset principal restatement.
+The subject of the input makes no difference, so the rule applies to the Z axis of a
+`PartDesign::CoordinateSystem` in `TwoPointLine` as it does to a datum line there, to a datum plane in
+`FlatFace`, and to a datum in `Translate`. It prevents the datum from restating
+the principal entity while a sketch still picks that principal entity. A sketch or a primitive can
+state the role; a datum with attachment post-steps can also state it.
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
@@ -1373,6 +1397,12 @@ A finite zero-length axis is valid. FreeCAD substitutes the positive Z axis for 
 angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis is normalized.
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
+A nested scalar link selects the first linked object with its own shape or container content;
+its content chain also supplies each enabled placement and scale, in link order. A link in the
+chain that has its own shape supplies the root location of that shape as its placement, and the
+chain ends there. CADIR decision: a link to an array link or to a link that selects
+subelements, without its own shape, keeps the definition of that link, which states no content, and
+emits `feature.link-content-unresolved`.
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with

@@ -82,6 +82,23 @@ impl FixedLayout for FixtureLayout {
 }
 
 #[test]
+fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
+    assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
+    assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
+    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    for unusable in [
+        [0.5, 0.5],
+        [0.0, -0.0],
+        [0.5, missing],
+        [missing, missing],
+        [0.5, f64::MAX],
+        [f64::NAN, 0.5],
+    ] {
+        assert_eq!(super::spun_profile_range(unusable), None, "{unusable:?}");
+    }
+}
+
+#[test]
 fn unique_candidate_identity_includes_the_record_kind() {
     let point = NodeCandidate {
         kind: NodeKind::Point,
@@ -292,6 +309,40 @@ fn topology_resolves_kernel_node_identity_only_within_one_unique_family() {
         Some(node_id)
     );
     assert_eq!(graph.unique_xmt_by_node_id(NodeKind::Face, node_id), None);
+}
+
+#[test]
+fn topology_reads_node_id_for_face_edge_vertex_and_point_with_escape() {
+    let mut stream = topology_partition_stream();
+    let initial = Graph::parse(&stream, &FixtureLayout);
+    let targets = [
+        (NodeKind::Face, 4u32, 0x0123_4567u32),
+        (NodeKind::Edge, 8u32, 0x0089_abcd_u32),
+        (NodeKind::Vertex, 10u32, 0x000f_1234_u32),
+        (NodeKind::Point, 11u32, 0x0005_6789_u32),
+    ];
+    let mut updates: Vec<(usize, usize, u32)> = targets
+        .into_iter()
+        .map(|(kind, xmt, node_id)| {
+            let node = initial.get(kind, xmt).expect("fixture node");
+            (node.pos(), node.shift(), node_id)
+        })
+        .collect();
+    updates.sort_by_key(|&(pos, _, _)| std::cmp::Reverse(pos));
+    for (pos, shift, node_id) in updates {
+        let offset = pos + 4 + shift;
+        stream[offset..offset + 4].copy_from_slice(&node_id.to_be_bytes());
+        stream.insert(pos + 2, 0xff);
+    }
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    for (kind, xmt, expected) in targets {
+        assert_eq!(
+            graph.get(kind, xmt).and_then(Node::node_id),
+            Some(expected),
+            "{kind:?} #{xmt}"
+        );
+    }
 }
 
 #[test]

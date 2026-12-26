@@ -526,12 +526,6 @@ fn places(
             by_object.entry(object).or_default().push(occurrence);
         }
     }
-    let objects_of = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
-        .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes.records.iter().filter(|link| match link.node {
         ProductNode::Occurrence(_) => true,
@@ -554,14 +548,17 @@ fn places(
         let operation = match placed.as_slice() {
             [] => continue,
             [occurrence] => {
-                let own = objects_of.get(&occurrence.prototype).is_some_and(|object| {
-                    by_object.get(object).is_some_and(|occurrences| {
-                        let own = crate::native::model_id("occurrence", object, "container");
-                        occurrences
-                            .iter()
-                            .any(|occurrence| occurrence.id.as_str() == own)
-                    })
-                });
+                let own = link
+                    .prototype()
+                    .filter(|_| link.external_document().is_none())
+                    .is_some_and(|object| {
+                        by_object.get(object).is_some_and(|occurrences| {
+                            let own = crate::native::model_id("occurrence", object, "container");
+                            occurrences
+                                .iter()
+                                .any(|occurrence| occurrence.id.as_str() == own)
+                        })
+                    });
                 FeatureOperation::Place(Box::new(place(link, occurrence, own, losses)))
             }
             several => FeatureOperation::PlaceSet(Box::new(PlaceSet {

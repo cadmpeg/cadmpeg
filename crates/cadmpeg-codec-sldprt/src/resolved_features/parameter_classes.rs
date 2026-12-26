@@ -11,7 +11,7 @@ use std::iter;
 use cadmpeg_core::decode::View;
 
 use super::{
-    is_class_token, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
+    is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, NAME_MARKER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
@@ -140,10 +140,7 @@ pub(crate) fn stated_parameters<'l>(
             else {
                 continue;
             };
-            let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
-                continue;
-            };
-            if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
+            if scalar_header_end(payload, header).is_some() {
                 break 'header false;
             }
             let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {

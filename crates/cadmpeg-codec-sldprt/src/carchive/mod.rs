@@ -78,7 +78,12 @@ pub(crate) struct Walk {
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The motions of the moves and copies of bodies.
+    pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
     pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
@@ -93,6 +98,10 @@ pub(crate) struct Walk {
     pub(crate) loft_merges: Vec<(String, u32)>,
     /// The split lines read, in stream order.
     pub(crate) split_lines: Vec<reader::WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<reader::WalkedWrap>,
+    /// The drafts read, in stream order.
+    pub(crate) drafts: Vec<reader::WalkedDraft>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -415,7 +424,9 @@ fn read<'b>(
         thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        body_moves: r.body_moves,
         turn_ends: r.turn_ends,
+        turn_faces: r.turn_faces,
         surface_turns: r.surface_turns,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
@@ -427,6 +438,8 @@ fn read<'b>(
         curve_contacts: r.curve_contacts,
         loft_merges: r.loft_merges,
         split_lines: r.split_lines,
+        wraps: r.wraps,
+        drafts: r.drafts,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

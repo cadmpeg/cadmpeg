@@ -2972,6 +2972,40 @@
           "additionalProperties": false
         },
         {
+          "description": "A number with a dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "quantity"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "description": "The number, in the canonical unit of `quantity`.",
+                  "type": "number",
+                  "format": "double"
+                },
+                "quantity": {
+                  "description": "The exponents of the number's dimension.",
+                  "$ref": "#/$defs/Quantity"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "quantity"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A text value.",
           "type": "object",
           "properties": {
@@ -42184,6 +42218,25 @@
             "kind",
             "dimension",
             "modifiers"
+          ]
+        },
+        {
+          "description": "A requirement that the source states as text.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "description": "The text as the source states it, lines separated by LF. It is not\nempty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
           ]
         },
         {

@@ -34,7 +34,9 @@ type ScanConstructor = fn(
     feature = "alibre",
     feature = "onshape",
     feature = "solidcraft",
-    feature = "shapr3d"
+    feature = "shapr3d",
+    feature = "vwx",
+    feature = "3dxml"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -102,7 +104,9 @@ pub(crate) enum FormatKind {
         feature = "usd",
         feature = "onshape",
         feature = "solidcraft",
-        feature = "shapr3d"
+        feature = "shapr3d",
+        feature = "vwx",
+        feature = "3dxml"
     ))]
     Native(NativeDescriptor),
 }
@@ -177,7 +181,9 @@ impl FormatDescriptor {
                 feature = "usd",
                 feature = "onshape",
                 feature = "solidcraft",
-                feature = "shapr3d"
+                feature = "shapr3d",
+                feature = "vwx",
+                feature = "3dxml"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -209,7 +215,9 @@ impl FormatDescriptor {
                 feature = "usd",
                 feature = "onshape",
                 feature = "solidcraft",
-                feature = "shapr3d"
+                feature = "shapr3d",
+                feature = "vwx",
+                feature = "3dxml"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -239,7 +247,9 @@ impl FormatDescriptor {
                 feature = "usd",
                 feature = "onshape",
                 feature = "solidcraft",
-                feature = "shapr3d"
+                feature = "shapr3d",
+                feature = "vwx",
+                feature = "3dxml"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -258,7 +268,9 @@ impl FormatDescriptor {
     feature = "edrawings",
     feature = "alibre",
     feature = "onshape",
-    feature = "shapr3d"
+    feature = "shapr3d",
+    feature = "vwx",
+    feature = "3dxml"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -355,6 +367,17 @@ reader!(
     cadmpeg_ir::format_id!("shapr3d"),
     &["shapr"],
     || { Box::new(cadmpeg_codec_shapr3d::Shapr3dCodec) }
+);
+#[cfg(feature = "vwx")]
+reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || {
+    Box::new(cadmpeg_codec_vwx::VwxCodec)
+});
+#[cfg(feature = "3dxml")]
+reader!(
+    THREE_DXML,
+    cadmpeg_ir::format_id!("3dxml"),
+    &["3dxml"],
+    || { Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec) }
 );
 #[cfg(feature = "inventor")]
 reader!(
@@ -606,8 +629,12 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &SOLIDCRAFT,
     #[cfg(feature = "shapr3d")]
     &SHAPR3D,
+    #[cfg(feature = "vwx")]
+    &VWX,
     #[cfg(feature = "xt")]
     &XT,
+    #[cfg(feature = "3dxml")]
+    &THREE_DXML,
     &CADIR,
 ];
 

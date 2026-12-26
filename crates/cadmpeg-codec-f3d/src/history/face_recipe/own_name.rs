@@ -231,28 +231,35 @@ impl FaceRecipeIndex {
         Ok(ranked.map(|(own, _)| own.slot))
     }
 
+    /// The named face, and whether it is a deleted one that the first prefix
+    /// operand names alone and that repeats each of its names in full.
     pub(in crate::history) fn resolve_deleted_own_name(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
         deleted: &HashSet<i64>,
         work: &WorkBudget,
-    ) -> Result<Option<i64>, BudgetExhausted> {
+    ) -> Result<Option<(i64, bool)>, BudgetExhausted> {
         let Some((own, others)) = self.rank_named_faces(operand, topology, work)? else {
             return Ok(None);
         };
         if own.names.is_empty() || deleted.contains(&own.slot) {
-            return Ok(Some(own.slot));
+            let sole = others.is_empty()
+                && deleted.contains(&own.slot)
+                && OwnOperand::read(operand)
+                    .is_some_and(|read| own_names(&read.references).len() == own.names.len());
+            return Ok(Some((own.slot, sole)));
         }
         let mut rivals = others
             .iter()
             .filter(|face| face.names == own.names && deleted.contains(&face.slot))
             .map(|face| face.slot);
-        Ok(match (rivals.next(), rivals.next()) {
+        let face = match (rivals.next(), rivals.next()) {
             (None, _) => Some(own.slot),
             (rival, None) => rival,
             _ => None,
-        })
+        };
+        Ok(face.map(|face| (face, false)))
     }
 
     fn rank_named_faces(
@@ -335,7 +342,7 @@ impl FaceRecipeIndex {
         }
         let mut around = BTreeSet::new();
         for edge in edges {
-            if let Some([left, right]) = self.edge_faces.get(edge).map(Vec::as_slice) {
+            if let Some([left, right]) = self.edge_faces.slice(*edge) {
                 around.insert(if *left == face { *right } else { *left });
             }
         }

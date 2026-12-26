@@ -10,7 +10,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::minter::ScopeMinter;
-use super::paged::{PagedMap, PagedSet};
+use super::paged::{SlotPagedMap, SlotPagedSet};
 use super::types::{AdditiveTraceTotals, AsmSlotChange, OrderKey, OrderPass};
 use crate::brep::dense::{RecordKind, FLAG_EMPTY_HEAD, FLAG_HAS_SUBTYPE_OPEN};
 use crate::brep::emit::{edge_tolerance, invalid_vertex_tolerance};
@@ -51,7 +51,7 @@ pub enum SlotAdmissionError {
 
 #[derive(Clone, Debug)]
 struct SlotAdmissionEntry {
-    record_index: usize,
+    record_index: Option<usize>,
     nonneg_refs: Arc<[i64]>,
     has_subtype_open: bool,
     subtype_depth_peak: u64,
@@ -70,11 +70,11 @@ struct SlotAdmissionEntry {
 /// - duplicate bulletin `Ambiguous` tracking.
 #[derive(Clone, Debug, Default)]
 pub struct SlotAdmissionTracker {
-    slots: PagedMap<i64, Arc<SlotAdmissionEntry>>,
-    ref_counts: PagedMap<i64, usize>,
-    unread_slots: PagedSet<i64>,
-    index_mismatch_slots: PagedSet<i64>,
-    ambiguous_slots: PagedSet<i64>,
+    slots: SlotPagedMap<Arc<SlotAdmissionEntry>>,
+    ref_counts: SlotPagedMap<usize>,
+    unread_slots: SlotPagedSet,
+    index_mismatch_slots: SlotPagedSet,
+    ambiguous_slots: SlotPagedSet,
     dangling_refs: usize,
     subtype_trace_totals: AdditiveTraceTotals,
 }
@@ -145,7 +145,7 @@ impl SlotAdmissionTracker {
 
     /// Clear accumulated duplicate-bulletin ambiguity markers.
     pub fn clear_ambiguous(&mut self) {
-        self.ambiguous_slots = PagedSet::new();
+        self.ambiguous_slots = SlotPagedSet::new();
     }
 
     /// Mark `slot` as ambiguous (e.g., duplicate bulletin update within one state).
@@ -210,6 +210,69 @@ impl SlotAdmissionTracker {
         if changes.is_empty() {
             return;
         }
+        // Fast path for empty-tracker initial seeding with strictly ascending `Upsert`s.
+        if self.slots.is_empty() && self.unread_slots.is_empty() {
+            let mut prev: Option<i64> = None;
+            let mut all_sorted_upserts = true;
+            for change in changes {
+                match change {
+                    AsmSlotChange::Upsert { slot, .. } => {
+                        if prev.is_some_and(|p| *slot <= p) {
+                            all_sorted_upserts = false;
+                            break;
+                        }
+                        prev = Some(*slot);
+                    }
+                    AsmSlotChange::Remove { .. } | AsmSlotChange::Unresolved { .. } => {
+                        all_sorted_upserts = false;
+                        break;
+                    }
+                }
+            }
+            if all_sorted_upserts {
+                let mut entries: Vec<(i64, Arc<SlotAdmissionEntry>)> =
+                    Vec::with_capacity(changes.len());
+                for change in changes {
+                    if let AsmSlotChange::Upsert { slot, record } = change {
+                        let rec = record.as_record();
+                        let has_subtype_open = (rec.tokens.flags() & FLAG_HAS_SUBTYPE_OPEN) != 0;
+                        let mut peak = 0_u64;
+                        if has_subtype_open {
+                            for idx in geometry_subtype_refs_in_tokens(&rec.tokens) {
+                                let d = u64_from_index(reach.of(subtype_table, idx));
+                                peak = peak.max(d);
+                            }
+                        }
+                        if usize::try_from(*slot).ok() != Some(rec.index) {
+                            self.index_mismatch_slots.insert(*slot);
+                        }
+                        if has_subtype_open {
+                            self.subtype_trace_totals.add_depth_peak(peak);
+                        }
+                        let nonneg_refs = collect_record_nonneg_refs(rec);
+                        let entry = Arc::new(SlotAdmissionEntry {
+                            record_index: Some(rec.index),
+                            nonneg_refs,
+                            has_subtype_open,
+                            subtype_depth_peak: peak,
+                        });
+                        entries.push((*slot, entry));
+                    }
+                }
+                self.slots = SlotPagedMap::from_sorted_iter(
+                    entries.iter().map(|(s, e)| (*s, Arc::clone(e))),
+                );
+                for (_, entry) in &entries {
+                    for &target in entry.nonneg_refs.iter() {
+                        self.inc_ref_count(target);
+                        if !self.is_slot_present(target) {
+                            self.dangling_refs += 1;
+                        }
+                    }
+                }
+                return;
+            }
+        }
         // Coalesce multiple entries for the same slot (last change wins) while
         // preserving deterministic order.
         let mut coalesced = std::collections::BTreeMap::<i64, Option<SlotAdmissionEntry>>::new();
@@ -230,7 +293,7 @@ impl SlotAdmissionTracker {
                     coalesced.insert(
                         *slot,
                         Some(SlotAdmissionEntry {
-                            record_index: rec.index,
+                            record_index: Some(rec.index),
                             nonneg_refs,
                             has_subtype_open,
                             subtype_depth_peak: peak,
@@ -293,7 +356,7 @@ impl SlotAdmissionTracker {
                         .map(|s| s.get())
                         .collect::<Vec<_>>()
                         .into();
-                    let record_index = meta.resolved_slot().index().unwrap_or(usize::MAX);
+                    let record_index = meta.resolved_slot().index();
                     coalesced.insert(
                         slot,
                         Some(SlotAdmissionEntry {
@@ -329,8 +392,8 @@ impl SlotAdmissionTracker {
         let mut old_entries =
             std::collections::BTreeMap::<i64, Option<Arc<SlotAdmissionEntry>>>::new();
         for &slot in coalesced.keys() {
-            let old = self.slots.get(&slot).cloned();
-            let live_before = old.is_some() || self.unread_slots.contains(&slot);
+            let old = self.slots.get(slot).cloned();
+            let live_before = old.is_some() || self.unread_slots.contains(slot);
             was_live.insert(slot, live_before);
             old_entries.insert(slot, old);
         }
@@ -355,7 +418,7 @@ impl SlotAdmissionTracker {
                     self.dangling_refs -= 1;
                 }
             }
-            self.index_mismatch_slots.remove(&slot);
+            self.index_mismatch_slots.remove(slot);
         }
 
         // Step 2: Account for incoming refs (from slots OUTSIDE `coalesced`) whose
@@ -377,11 +440,11 @@ impl SlotAdmissionTracker {
             if now_unresolved {
                 self.unread_slots.insert(slot);
             } else {
-                self.unread_slots.remove(&slot);
+                self.unread_slots.remove(slot);
             }
             match new_opt {
                 Some(entry) => {
-                    if usize::try_from(slot).ok() != Some(entry.record_index) {
+                    if usize::try_from(slot).ok() != entry.record_index {
                         self.index_mismatch_slots.insert(slot);
                     }
                     if entry.has_subtype_open {
@@ -391,17 +454,16 @@ impl SlotAdmissionTracker {
                     self.slots.insert(slot, Arc::new(entry.clone()));
                 }
                 None => {
-                    self.slots.remove(&slot);
+                    self.slots.remove(slot);
                 }
             }
         }
 
         // Step 4: Link outgoing nonnegative refs of new records in `coalesced`.
-        for (&slot, new_opt) in coalesced {
+        for new_opt in coalesced.values() {
             let Some(new_entry) = new_opt else {
                 continue;
             };
-            let _ = slot;
             for &target in new_entry.nonneg_refs.iter() {
                 self.inc_ref_count(target);
                 if !self.is_slot_present(target) {
@@ -413,15 +475,19 @@ impl SlotAdmissionTracker {
 
     #[inline]
     fn is_slot_present(&self, slot: i64) -> bool {
-        self.slots.contains_key(&slot) || self.unread_slots.contains(&slot)
+        self.slots.contains_key(slot) || self.unread_slots.contains(slot)
     }
 
     #[inline]
     fn ref_count(&self, slot: i64) -> usize {
-        self.ref_counts.get(&slot).copied().unwrap_or(0)
+        self.ref_counts.get(slot).copied().unwrap_or(0)
     }
 
     fn inc_ref_count(&mut self, slot: i64) {
+        if let Some(entry) = self.ref_counts.get_mut_dense(slot) {
+            *entry += 1;
+            return;
+        }
         let next = self.ref_count(slot) + 1;
         self.ref_counts.insert(slot, next);
     }
@@ -429,7 +495,9 @@ impl SlotAdmissionTracker {
     fn dec_ref_count(&mut self, slot: i64) {
         let cur = self.ref_count(slot);
         if cur <= 1 {
-            self.ref_counts.remove(&slot);
+            self.ref_counts.remove(slot);
+        } else if let Some(entry) = self.ref_counts.get_mut_dense(slot) {
+            *entry -= 1;
         } else {
             self.ref_counts.insert(slot, cur - 1);
         }
@@ -472,9 +540,9 @@ impl SlotAdmissionTracker {
         if max_depth == 0 {
             return Ok(());
         }
-        let depth_usize = usize::try_from(max_depth).unwrap_or(usize::MAX);
-        let mut guards = Vec::with_capacity(depth_usize.min(256));
-        for _ in 0..depth_usize {
+        let cap = usize::try_from(max_depth.min(256)).unwrap_or(256);
+        let mut guards = Vec::with_capacity(cap);
+        for _ in 0..max_depth {
             guards.push(ctx.enter_nested("follow ASM subtype reference")?);
         }
         Ok(())
@@ -599,14 +667,14 @@ impl TrackedUnknownEntry {
 pub struct PassthroughUnknownTracker {
     /// Static per-slot triggers derived directly from live records:
     /// `INVALID_TVERTEX_TOL | INVALID_TEDGE_TOL | EMPTY_HEAD`.
-    static_triggers: PagedMap<i64, u8>,
+    static_triggers: SlotPagedMap<u8>,
     /// Dynamic reach/carrier triggers:
     /// `UNDECODED_CARRIER | CACHED_UNKNOWN_PROC_SURFACE`.
-    dynamic_triggers: PagedMap<i64, u8>,
+    dynamic_triggers: SlotPagedMap<u8>,
     /// Retained `Pass::Unknowns` entries keyed by `slot`.
-    passthrough_entries: PagedMap<i64, Arc<TrackedUnknownEntry>>,
+    passthrough_entries: SlotPagedMap<Arc<TrackedUnknownEntry>>,
     /// Retained `Pass::Shells` entries keyed by `shell_slot`.
-    shell_entries: PagedMap<i64, Arc<TrackedUnknownEntry>>,
+    shell_entries: SlotPagedMap<Arc<TrackedUnknownEntry>>,
     /// Cumulative retained-byte trace totals across BOTH passes.
     trace_totals: AdditiveTraceTotals,
 }
@@ -644,7 +712,7 @@ impl PassthroughUnknownTracker {
     /// Update static triggers for `slot` (None if removed from live table).
     pub(crate) fn set_static_triggers(&mut self, slot: i64, mask: u8) {
         if mask == 0 {
-            self.static_triggers.remove(&slot);
+            self.static_triggers.remove(slot);
         } else {
             self.static_triggers.insert(slot, mask);
         }
@@ -653,7 +721,7 @@ impl PassthroughUnknownTracker {
     /// Update dynamic triggers (`UNDECODED_CARRIER | CACHED_UNKNOWN_PROC_SURFACE`) for `slot`.
     pub(crate) fn set_dynamic_triggers(&mut self, slot: i64, mask: u8) {
         if mask == 0 {
-            self.dynamic_triggers.remove(&slot);
+            self.dynamic_triggers.remove(slot);
         } else {
             self.dynamic_triggers.insert(slot, mask);
         }
@@ -662,8 +730,8 @@ impl PassthroughUnknownTracker {
     /// Combined 5-trigger bitmask for `slot`.
     #[must_use]
     pub fn triggers_of(&self, slot: i64) -> PassthroughTriggerMask {
-        let s = self.static_triggers.get(&slot).copied().unwrap_or(0);
-        let d = self.dynamic_triggers.get(&slot).copied().unwrap_or(0);
+        let s = self.static_triggers.get(slot).copied().unwrap_or(0);
+        let d = self.dynamic_triggers.get(slot).copied().unwrap_or(0);
         PassthroughTriggerMask(s | d)
     }
 
@@ -678,9 +746,9 @@ impl PassthroughUnknownTracker {
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
         let triggers = self.triggers_of(slot);
-        let old = self.passthrough_entries.get(&slot).cloned();
+        let old = self.passthrough_entries.get(slot).cloned();
         let Some(rec) = record.filter(|_| triggers.any()) else {
-            if let Some(prev) = self.passthrough_entries.remove(&slot) {
+            if let Some(prev) = self.passthrough_entries.remove(slot) {
                 self.trace_totals.remove_retained_bytes(prev.retained_bytes);
                 return Ok((Some(prev.order_key), None));
             }
@@ -720,9 +788,9 @@ impl PassthroughUnknownTracker {
         bytes: &[u8],
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
-        let old = self.shell_entries.get(&shell_slot).cloned();
+        let old = self.shell_entries.get(shell_slot).cloned();
         let Some(rec) = retain_record else {
-            if let Some(prev) = self.shell_entries.remove(&shell_slot) {
+            if let Some(prev) = self.shell_entries.remove(shell_slot) {
                 self.trace_totals.remove_retained_bytes(prev.retained_bytes);
                 return Ok((Some(prev.order_key), None));
             }
@@ -756,13 +824,13 @@ impl PassthroughUnknownTracker {
     /// Retained `Pass::Unknowns` entry for `slot`, if any.
     #[must_use]
     pub fn passthrough_entry(&self, slot: i64) -> Option<&Arc<TrackedUnknownEntry>> {
-        self.passthrough_entries.get(&slot)
+        self.passthrough_entries.get(slot)
     }
 
     /// Retained `Pass::Shells` entry for `shell_slot`, if any.
     #[must_use]
     pub fn shell_entry(&self, shell_slot: i64) -> Option<&Arc<TrackedUnknownEntry>> {
-        self.shell_entries.get(&shell_slot)
+        self.shell_entries.get(shell_slot)
     }
 
     /// Number of retained `Pass::Unknowns` entries.

@@ -237,19 +237,20 @@ pub(crate) struct Feature {
 
 #[derive(Debug)]
 pub(crate) struct DimensionAnnotation {
+    pub(crate) feature: usize,
     pub(crate) parameter: usize,
     pub(crate) plane: Frame,
     pub(crate) points: [Vec2; 3],
     pub(crate) direction: Option<Vec2>,
     pub(crate) length: Option<f64>,
-    pub(crate) deviations: Vec<String>,
+    pub(crate) font: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
     pub(crate) display_units: DisplayUnits,
     pub(crate) parameters: Vec<Parameter>,
-    pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
+    pub(crate) dimension_annotations: BTreeMap<u32, DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
     pub(crate) indexed: BTreeMap<u32, usize>,
@@ -1493,7 +1494,8 @@ impl<'a> Reader<'a> {
                     .arg(2)
                     .and_then(Value::as_logical)
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
-                self.dimension_annotations(operation, &name);
+                let end = End::Blind(self.parameter(depth)?);
+                self.dimension_annotations(operation, &name, Some(sketch));
                 Operation::Extrude {
                     cut: match operation.arg(1) {
                         Some(Value::Int(0)) => Some(false),
@@ -1501,7 +1503,7 @@ impl<'a> Reader<'a> {
                         _ => None,
                     },
                     sketch,
-                    end: End::Blind(self.parameter(depth)?),
+                    end,
                     reversed,
                 }
             }
@@ -1525,7 +1527,7 @@ impl<'a> Reader<'a> {
                 )?;
                 let angle =
                     self.parameter(reference(condition, 1, "an end condition has no angle")?)?;
-                self.dimension_annotations(operation, &name);
+                self.dimension_annotations(operation, &name, None);
                 Operation::Revolve {
                     sketch,
                     axis_origin,
@@ -1721,7 +1723,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn dimension_annotation(&mut self, record: u32) -> Result<DimensionAnnotation, CodecError> {
+    fn dimension_annotation(
+        &mut self,
+        record: u32,
+        profile: Option<usize>,
+    ) -> Result<(DimensionAnnotation, Vec<String>), CodecError> {
         let dimension = self.get(record, "DESIGNDIMENSION", "not a DESIGNDIMENSION")?;
         let parameter = reference(dimension, 3, "a dimension has no parameter")?;
         let linear = self.get(
@@ -1752,14 +1758,24 @@ impl<'a> Reader<'a> {
             .get(parameter)
             .filter(|parameter| parameter.kind == ParameterKind::Length)
             .map(|parameter| parameter.value);
-        Ok(DimensionAnnotation {
+        let annotation = DimensionAnnotation {
+            feature: self.history.features.len(),
             parameter,
             plane,
             points,
             direction: self.dimension_direction(linear),
             length,
-            deviations: dimension_check::measurement_deviations(self.part, linear, length),
-        })
+            font: dimension_check::font(self.part, linear).map(str::to_owned),
+        };
+        let profile = profile.and_then(|at| match &self.history.features[at].operation {
+            Operation::Sketch(sketch) => Some(&**sketch),
+            _ => None,
+        });
+        let mut deviations = dimension_check::placement_deviations(&annotation, profile);
+        deviations.extend(dimension_check::measurement_deviations(
+            self.part, linear, length,
+        ));
+        Ok((annotation, deviations))
     }
 
     fn dimension_direction(&self, linear: &Instance) -> Option<Vec2> {
@@ -1768,7 +1784,7 @@ impl<'a> Reader<'a> {
         direction2(self.part, placement.arg(2)?.as_ref()?).ok()
     }
 
-    fn dimension_annotations(&mut self, operation: &Instance, state: &str) {
+    fn dimension_annotations(&mut self, operation: &Instance, state: &str, profile: Option<usize>) {
         let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
             return;
         };
@@ -1776,20 +1792,20 @@ impl<'a> Reader<'a> {
             let result = dimension
                 .as_ref()
                 .ok_or_else(|| bad("a dimension is not a reference"))
-                .and_then(|record| self.dimension_annotation(record));
+                .and_then(|record| Ok((record, self.dimension_annotation(record, profile)?)));
             let detail = match result {
-                Ok(annotation) => {
-                    let mut relations = dimension_check::describe(
-                        &annotation.points,
-                        annotation.direction,
-                        annotation.length,
-                    );
-                    for deviation in &annotation.deviations {
-                        relations.push_str("; ");
-                        relations.push_str(deviation);
+                Ok((record, (annotation, deviations))) => {
+                    self.history
+                        .dimension_annotations
+                        .entry(record)
+                        .or_insert(annotation);
+                    if deviations.is_empty() {
+                        continue;
                     }
-                    self.history.dimension_annotations.push(annotation);
-                    format!("parameter and placement retained; {relations}; text place, annotation style, and measurement format remain unmapped")
+                    format!(
+                        "dimension #{record} is stated as stored, and {}",
+                        deviations.join("; ")
+                    )
                 }
                 Err(reason) => format!("dimension record unread: {reason}"),
             };

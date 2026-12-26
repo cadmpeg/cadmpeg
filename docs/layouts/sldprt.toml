@@ -10167,6 +10167,96 @@ anchor = "u32 `1` of its own"
 value = 1
 
 [[record]]
+name = "body_move_transform"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/body_move.rs", "crates/cadmpeg-codec-sldprt/src/resolved_features/direct_edits.rs"]
+kind = "byte"
+section = "2"
+anchor = "The transform block follows the bodies"
+size = 204
+endianness = "little"
+note = "Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres."
+
+[[record.field]]
+name = "rotation"
+offset = 0
+type = "f64[9]"
+source = "spec"
+anchor = "nine little-endian f64 of a 3 by 3 rotation"
+
+[[record.field]]
+name = "words"
+offset = 72
+type = "u32[2]"
+source = "spec"
+anchor = "two little-endian u32, the first `1` for the identity"
+
+[[record.field]]
+name = "shift"
+offset = 80
+type = "f64[3]"
+source = "spec"
+anchor = "the whole translation at +80"
+
+[[record.field]]
+name = "unit"
+offset = 104
+type = "f64"
+source = "spec"
+anchor = "f64 `1.0` at +104"
+value = 1.0
+
+[[record.field]]
+name = "zeros"
+offset = 112
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at +112"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "center"
+offset = 120
+type = "f64[3]"
+source = "spec"
+anchor = "the center of the bodies at +120"
+
+[[record.field]]
+name = "zero"
+offset = 144
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes at +144"
+value = [0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "angles"
+offset = 148
+type = "f64[3]"
+source = "spec"
+anchor = "three angles in radians at +148"
+
+[[record.field]]
+name = "delta"
+offset = 172
+type = "f64[3]"
+source = "spec"
+anchor = "the stated translation at +172"
+
+[[record.field]]
+name = "copy"
+offset = 196
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 at +196"
+
+[[record.field]]
+name = "copies"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 count of the copies at +200"
+
+[[record]]
 name = "revolution_turn_block"
 parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs", "crates/cadmpeg-codec-sldprt/src/resolved_features/turn_sense.rs"]
 kind = "byte"
@@ -16887,6 +16977,37 @@ anchor = "the form word, a little-endian u32 at +8"
 
 
 [[record]]
+name = "wrap_values"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/wrap.rs"
+kind = "byte"
+section = "2.3"
+anchor = "The values of a wrap have 13 bytes"
+size = 13
+endianness = "little"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+value = 1
+source = "spec"
+anchor = "a marker, a little-endian u32 `1` at +0"
+
+[[record.field]]
+name = "depth"
+offset = 4
+type = "f64"
+source = "spec"
+anchor = "its depth as a little-endian f64 in metres at +4"
+
+[[record.field]]
+name = "kind"
+offset = 12
+type = "u8"
+source = "spec"
+anchor = "a byte for its kind at +12"
+
+[[record]]
 name = "sweep_wire_contact"
 kind = "byte"
 section = "2"
@@ -22037,3 +22158,152 @@ offset = 9
 type = "bytes[6]"
 source = "spec"
 anchor = "a flag byte, two i32 `-1` and six zero bytes"
+
+[[record]]
+name = "held_line"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+size = 100
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[12]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "minus_one"
+offset = 32
+type = "bytes[4]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "tail_zeros"
+offset = 36
+type = "bytes[8]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "line"
+offset = 44
+type = "f64[7]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record]]
+name = "held_line_short"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+size = 96
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[20]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "line"
+offset = 40
+type = "f64[7]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record]]
+name = "held_line_old"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+size = 88
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "zeros"
+offset = 16
+type = "bytes[16]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "line"
+offset = 32
+type = "f64[7]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"

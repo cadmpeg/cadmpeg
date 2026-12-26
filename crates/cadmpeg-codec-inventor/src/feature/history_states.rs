@@ -49,8 +49,10 @@ pub(crate) fn creates_body(kind: &str) -> bool {
 }
 pub(crate) const LOFT_TAG: &str = "loft";
 
-const SCHEMA_44_FAMILIES: [&str; 6] = [
+const SCHEMA_44_FAMILIES: [&str; 8] = [
     "INV_NMX_GEN_TAG",
+    "INV_NMX_BASE_TAG",
+    "INV_NMX_IMPORT_TAG",
     "INV_NMX_SWEEPGENERATED_TAG",
     "INV_NMX_FLANGE_TAG",
     "INV_NMX_BEND_TAG",
@@ -1005,7 +1007,6 @@ pub(crate) fn project(
         "join Inventor features to history states",
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
-    let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
     let part_keys = super::step_effects::part_solid_keys(inputs.kernel_links, carrier);
     let step_effects = super::step_effects::classify(
         ctx,
@@ -1013,6 +1014,14 @@ pub(crate) fn project(
         &records,
         &part_keys,
         super::step_effects::MAX_STEP_EFFECT_WORK,
+    )?;
+    let bodies = super::history_bodies::build(
+        ctx,
+        carrier,
+        closed,
+        &records,
+        &step_effects,
+        inputs.nodes.nodes,
     )?;
     Ok(Projection {
         records,
@@ -1098,11 +1107,11 @@ fn body_given_up(
         ),
         Unbuilt::NotClosed(Open::Kind) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body is not a solid body",
+            "the body is not a solid or sheet body with a face",
         ),
         Unbuilt::NotClosed(Open::Edge) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body has an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point",
+            "the body has an edge whose coedges do not close a solid or a sheet",
         ),
         Unbuilt::Unlinked => (
             InventorLossCode::FeatureHistoryBodyUnlinked,
@@ -1147,7 +1156,7 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     if outcome.not_closed() > 0 {
         let [reference, kind, edge] = outcome.open;
         notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point); those bodies have no history body.",
+            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet); those bodies have no history body.",
             outcome.not_closed()
         )));
     }

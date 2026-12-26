@@ -1943,3 +1943,62 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Shapr3D workspace archive identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-shapr3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Vectorworks (.vwx)
+# --------------------------------------------------------------------------
+# A Vectorworks binary document opens with a 148-byte big-endian outer header
+# carrying the `VectorWorks\0` marker at offset 0x3a, followed by a
+# length-prefixed document header record and either an uncompressed or
+# Snappy-framed body stream of 64-bit length-prefixed records.
+[format.vwx]
+complete = false
+aliases = ["vectorworks"]
+
+[[dialect]]
+id = "vwx:document"
+title = "Vectorworks binary document"
+discriminants = { header = "0x94-byte big-endian outer header with VectorWorks marker", compression = "uncompressed (0) or Snappy-framed blocks (1)" }
+witness = "spec:docs/formats/vwx.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `vwx:document`.
+id = "vwx:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Vectorworks binary document identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Dassault Systemes 3DXML (.3dxml)
+# --------------------------------------------------------------------------
+# A 3DXML file is either a ZIP package carrying `Manifest.xml` (whose
+# `<Manifest>/<Root>` element names the root `Model_3dxml` member) paired with
+# `.3DRep` representation members, or a standalone UTF-8 XML document whose
+# root element is `<Model_3dxml>`.
+[format.3dxml]
+complete = false
+
+[[dialect]]
+id = "3dxml:archive"
+title = "Dassault Systemes 3DXML ZIP archive"
+discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:xml"
+title = "Dassault Systemes 3DXML standalone XML document"
+discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `3dxml:archive` and `3dxml:xml`.
+id = "3dxml:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the 3DXML archive and standalone XML identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
