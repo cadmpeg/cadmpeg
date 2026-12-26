@@ -30,12 +30,14 @@ fn entity(key: &str, kind: SketchEntityKind) -> SketchEntityRecord {
 }
 
 fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
+    let entities_unprojected = entities.is_empty();
     let record = SketchRecord {
         id: SketchId::mint(SKETCH).unwrap(),
         name: None,
         plane: None,
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
         entities,
+        entities_unprojected,
     };
     operation("a", "SKETCH", Definition::Sketch(record))
 }
@@ -199,6 +201,7 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
         name: Some("SKETCH_000".to_owned()),
         plane: Some(plane.clone()),
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
+        entities_unprojected: false,
         entities: vec![
             solved_entity(
                 "l1",
@@ -254,4 +257,100 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
         charged_kind(&losses, &NxLossCode::SketchNativeSemantics.kind()),
         Vec::<&str>::new()
     );
+}
+
+#[test]
+fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    let plane = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+
+    let genuinely_empty = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: Some("SKETCH_EMPTY".to_owned()),
+        plane: Some(plane.clone()),
+        native_ref: "nx:feature-history:operation-label#empty".to_owned(),
+        entities: Vec::new(),
+        entities_unprojected: false,
+    };
+    let (ir_empty, losses_empty) = projected(operation(
+        "empty",
+        "SKETCH",
+        Definition::Sketch(genuinely_empty),
+    ));
+    assert_eq!(ir_empty.design.sketches.len(), 1);
+    assert!(ir_empty.design.sketch_entities.is_empty());
+    assert_eq!(unprojected(&losses_empty), Vec::<&str>::new());
+
+    let unread_sketch = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: Some("SKETCH_UNREAD".to_owned()),
+        plane: Some(plane),
+        native_ref: "nx:feature-history:operation-label#unread".to_owned(),
+        entities: Vec::new(),
+        entities_unprojected: true,
+    };
+    let (_ir_unread, losses_unread) = projected(operation(
+        "unread",
+        "SKETCH",
+        Definition::Sketch(unread_sketch),
+    ));
+    assert_eq!(
+        unprojected(&losses_unread),
+        vec!["The decoder reads no entity of the sketch of NX feature nx:feature-history:feature#unread."]
+    );
+}
+
+#[test]
+fn ellipse_entity_projects_and_validates_in_neutral_ir() {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+
+    let plane = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let record = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: Some("SKETCH_ELLIPSE".to_owned()),
+        plane: Some(plane),
+        native_ref: "nx:feature-history:operation-label#el".to_owned(),
+        entities_unprojected: false,
+        entities: vec![SketchEntityRecord {
+            id: SketchEntityId::mint("nx:feature-history:sketch-entity#e1").unwrap(),
+            content: SketchEntityContent::Solved(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2 { u: 1.0, v: 2.0 }).unwrap(),
+                major: UnitVector2::new([1.0, 0.0]).unwrap(),
+                radii: [
+                    PositiveLength::new(6.0).unwrap(),
+                    PositiveLength::new(3.0).unwrap(),
+                ],
+                range: None,
+            }),
+            native_ref: None,
+            source_offset: 100,
+        }],
+    };
+    let (ir, losses) = projected(operation("el", "SKETCH", Definition::Sketch(record)));
+    assert_eq!(ir.design.sketch_entities.len(), 1);
+    assert_eq!(unprojected(&losses), Vec::<&str>::new());
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|f| f.check == cadmpeg_ir::report::check::Check::Design)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "unexpected findings: {findings:?}");
 }

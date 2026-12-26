@@ -285,6 +285,13 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     derived_intersection_curves.extend(topology_carriers);
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
+    crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
+        ctx,
+        scan,
+        ir,
+        transfer_losses,
+        source_carriers,
+    )?;
     let NativeBrepTransferSummary {
         topological_point_count,
         native_topological_edge_count,
@@ -462,6 +469,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         );
         for kind in crate::decode::coverage::SURFACE_KINDS {
             let (rows, transferred) = surface_coverage.family(kind);
+            let unknown = surface_coverage.unknown_family(kind);
+            if kind == crate::surface::SurfaceKind::Revolution
+                && rows == 0
+                && transferred == 0
+                && unknown == 0
+            {
+                continue;
+            }
             let keys = crate::coverage::surface_family_keys(kind);
             coverage.record(keys.visible, rows);
             coverage.record(keys.transferred, transferred);
@@ -471,7 +486,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
                     CodecError::malformed("transferred geometry count exceeds source count")
                 })?,
             );
-            coverage.record(keys.retained_unknown, surface_coverage.unknown_family(kind));
+            coverage.record(keys.retained_unknown, unknown);
         }
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_CURVE_ROW_COUNT,

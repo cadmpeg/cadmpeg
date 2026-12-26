@@ -8090,7 +8090,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "19 text objects were not transferred (10 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 9 unlinked texts)",
+        "message": "10 text objects were not transferred (10 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 0 unlinked texts)",
         "severity": "warning"
       }
     ],

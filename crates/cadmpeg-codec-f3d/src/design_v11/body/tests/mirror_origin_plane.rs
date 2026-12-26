@@ -96,6 +96,7 @@ fn mirror_document(owner: Option<DesignScopeOwner>, identity: u64) -> Document {
             FinitePoint3::ZERO,
             cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
         ),
+        plane_frame: None,
         construction_plane_scope: None,
         assumed_plane_scope: None,
         combine: None,

@@ -105,6 +105,10 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
+### Extrude of a face and a sketch region
+
+Built through the Fusion API in Fusion `2706.1.17` (`extrude_face_and_region.f3d`). `Extrude1` makes a `40 × 30 × 10 mm` box. Sketch `U` on the top face of the box holds a circle of radius `5 mm` at `(60, 15) mm`. `Extrude2` is a New Body Extrude by `5 mm` whose profile is the top face and the circle. Fusion reports three bodies: the box of `12000 mm³`, `6000 mm³` over the face, and `392.6991 mm³` over the circle.
+
 ### Timeline state
 
 Built through the Fusion API in Fusion `2706.1.17` with the root component active. `Sketch1` and `Extrude1` create box `T` at `x, y = −20..20 mm`, `z = 0..10 mm`. `Sketch2` and `Extrude2` create box `B` at `x, y = −10..10 mm`, `z = 0..20 mm`. `Combine1` joins tool `B` to target `T`. `Fillet1` rounds the four outer top edges of `T` by `2 mm`, and `Fillet2` rounds the four top edges of `B`. The API recorded `isSuppressed`, `isRolledBack`, and the saved marker position.
