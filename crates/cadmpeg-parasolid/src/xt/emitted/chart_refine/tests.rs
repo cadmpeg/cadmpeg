@@ -524,10 +524,16 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let (missed, _, _) =
-        evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
-            .unwrap()
-            .unwrap();
+    let (missed, _, _) = evaluate::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        points[0],
+        None,
+        &mut None,
+        evaluate::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .unwrap();
     assert!(missed.distance(points[0]) > 1.0, "{missed:?}");
 
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points.clone())));
@@ -563,4 +569,67 @@ fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
     )
     .unwrap();
     assert!(refined.is_none());
+}
+
+#[test]
+fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    // A quarter of a pointed dome about the z axis, r = 4v and z = 6v - 2v².
+    // Its edge v = 0 collapses to the apex, where the normal differs from one
+    // meridian to the next.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let meridian = |x: f64, y: f64| {
+        [(0.0, 0.0), (2.0, 3.0), (4.0, 4.0)]
+            .map(|(r, z)| Point3::new(r * x, r * y, z))
+            .to_vec()
+    };
+    let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
+    let dome = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(
+                vec![meridian(1.0, 0.0), meridian(1.0, 1.0), meridian(0.0, 1.0)],
+                Some(vec![vec![1.0; 3], vec![half; 3], vec![1.0; 3]]),
+            ),
+            false,
+        )
+        .unwrap(),
+    ));
+    // The plane x = y holds the axis and cuts the dome along one meridian.
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(half, -half, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .unwrap(),
+    ));
+    let points = (0..=8)
+        .map(|k| {
+            let v = 1.0 - f64::from(k) / 8.0;
+            Point3::new(4.0 * v * half, 4.0 * v * half, 6.0 * v - 2.0 * v * v)
+        })
+        .collect();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points)));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&plane), Support::Analytic(&dome)];
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=64 {
+        let at = f64::from(sample) / 8.0;
+        let p = evaluate::curve_point(&ctx, &solved, at)
+            .unwrap()
+            .unwrap()
+            .get();
+        let v = p.x.hypot(p.y) / 4.0;
+        assert!((p.x - p.y).abs() < 2.0e-5, "{at}: {p:?}");
+        assert!(
+            (p.z - (6.0 * v - 2.0 * v * v)).abs() < 5.0e-5,
+            "{at}: {p:?}"
+        );
+    }
 }

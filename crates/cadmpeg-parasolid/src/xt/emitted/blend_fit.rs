@@ -1300,6 +1300,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 seed,
                 &mut span_hint,
                 true,
+                super::evaluate::CollapsedNormal::Shared,
             ))?;
         let mut seeds = self.nurbs_seeds.borrow_mut();
         if let Some((_, slot, hint_slot)) =

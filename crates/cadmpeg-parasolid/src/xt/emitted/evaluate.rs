@@ -150,6 +150,18 @@ const COLLAPSED_STEP_FRACTION: f64 = 1.0e-6;
 /// have the same limit there.
 const LIMIT_NORMAL_TOLERANCE: f64 = 1.0e-4;
 
+/// Which normal a foot at a collapsed point of a B-spline surface has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollapsedNormal {
+    /// The limit that every value of the collapsed parameter shares, and none
+    /// without one.
+    Shared,
+    /// The limit along the parameter line through the foot. A curve on the
+    /// surface can end at a point without a shared limit, as at the apex of a
+    /// cone. Only for a curve that is measured against the surface afterwards.
+    AlongFoot,
+}
+
 /// The distinct knot spans of a B-spline parameter's domain, in order.
 fn domain_spans(degree: u32, knots: &[f64], count: usize) -> Option<Vec<[f64; 2]>> {
     let domain = knots.get(usize::try_from(degree).ok()?..=count)?;
@@ -167,10 +179,10 @@ fn domain_spans(degree: u32, knots: &[f64], count: usize) -> Option<Vec<[f64; 2]
 /// Where one parameter has collapsed, `du × dv` has the direction of rounding
 /// noise. At an end of the other parameter's domain the normal is then the
 /// surface's own normal a short way inward along that parameter, its limit at
-/// the collapsed point. The surface has no normal there where that limit
-/// changes along the collapsed parameter, as at the apex of a cone. It has
-/// none between the ends or where the other parameter is periodic either: the
-/// two sides of the point can have different limits.
+/// the collapsed point. Where that limit changes along the collapsed parameter,
+/// as at the apex of a cone, `collapse` says whether the point has the one at
+/// `uv` or none. It has none between the ends or where the other parameter is
+/// periodic either: the two sides of the point can have different limits.
 ///
 /// # Errors
 ///
@@ -181,6 +193,7 @@ fn nurbs_surface_normal(
     uv: (f64, f64),
     du: cadmpeg_ir::math::Vector3,
     dv: cadmpeg_ir::math::Vector3,
+    collapse: CollapsedNormal,
 ) -> Result<Option<cadmpeg_ir::math::Vector3>, CodecError> {
     let unit = |normal: cadmpeg_ir::math::Vector3| {
         let length = normal.norm();
@@ -256,6 +269,9 @@ fn nurbs_surface_normal(
     let Some(normal) = normal_at(at)? else {
         return Ok(None);
     };
+    if collapse == CollapsedNormal::AlongFoot {
+        return Ok(Some(normal));
+    }
     for [start, end] in spans {
         for step in 0..=degree {
             let along = start + (end - start) * f64::from(step) / f64::from(degree.max(1));
@@ -285,6 +301,7 @@ pub(super) fn local_nurbs_surface_foot(
     seed: cadmpeg_ir::math::Point2,
     span_hint: &mut Option<[usize; 2]>,
     start_with_hessian: bool,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -510,9 +527,8 @@ pub(super) fn local_nurbs_surface_foot(
         let next = project_uv(uv.0 + step_u, uv.1 + step_v);
         if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
             let uv_point = cadmpeg_ir::math::Point2::new(uv.0, uv.1);
-            return Ok(
-                nurbs_surface_normal(ctx, nurbs, uv, du, dv)?.map(|normal| (p, normal, uv_point))
-            );
+            return Ok(nurbs_surface_normal(ctx, nurbs, uv, du, dv, collapse)?
+                .map(|normal| (p, normal, uv_point)));
         }
         prev_move_norm = move_norm;
         prev_uv = Some(uv);
@@ -528,6 +544,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
     span_hint: &mut Option<[usize; 2]>,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -536,7 +553,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
     )>,
     CodecError,
 > {
-    nurbs_surface_foot_seeded_hinted_mode(ctx, surface, point, seed, span_hint, false)
+    nurbs_surface_foot_seeded_hinted_mode(ctx, surface, point, seed, span_hint, false, collapse)
 }
 
 /// [`nurbs_surface_foot_seeded_hinted`] selecting whether to start with
@@ -548,6 +565,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
     seed: Option<cadmpeg_ir::math::Point2>,
     span_hint: &mut Option<[usize; 2]>,
     start_with_hessian: bool,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -579,13 +597,20 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
             (uv.u, uv.v),
             partials.du.get(),
             partials.dv.get(),
+            collapse,
         )?;
         Ok(normal.map(|normal| (partials.point.get(), normal, uv)))
     };
     if let Some(seed) = seed {
-        if let Some(found) =
-            local_nurbs_surface_foot(ctx, nurbs, point, seed, span_hint, start_with_hessian)?
-        {
+        if let Some(found) = local_nurbs_surface_foot(
+            ctx,
+            nurbs,
+            point,
+            seed,
+            span_hint,
+            start_with_hessian,
+            collapse,
+        )? {
             return Ok(Some(found));
         }
         if let Some(uv) =

@@ -183,9 +183,16 @@ fn foot_on_rows(
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let point = Point3::new(-0.2, -0.7, 0.4);
-    super::nurbs_surface_foot_seeded_hinted(&ctx, &surface, point, None, &mut None)
-        .unwrap()
-        .map(|(foot, normal, _)| (foot, normal))
+    super::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        point,
+        None,
+        &mut None,
+        super::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .map(|(foot, normal, _)| (foot, normal))
 }
 
 #[test]
@@ -235,6 +242,7 @@ fn normal_at(
     rows: Vec<Vec<Point3>>,
     weights: Option<Vec<Vec<f64>>>,
     uv: (f64, f64),
+    collapse: super::CollapsedNormal,
 ) -> Option<cadmpeg_ir::math::Vector3> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceLanes};
     let lanes = NurbsSurfaceLanes::new(rows, weights);
@@ -246,16 +254,17 @@ fn normal_at(
         .unwrap()
         .unwrap();
     let (du, dv) = (partials.du.get(), partials.dv.get());
-    super::nurbs_surface_normal(&ctx, &surface, uv, du, dv).unwrap()
+    super::nurbs_surface_normal(&ctx, &surface, uv, du, dv, collapse).unwrap()
 }
 
 #[test]
-fn the_apex_of_a_cone_has_no_normal() {
+fn the_apex_of_a_cone_has_a_normal_only_along_one_ruling() {
+    use super::CollapsedNormal;
     use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
     // A quarter of the cone z = r, whose edge v = 0 collapses to its apex.
     let apex = Point3::new(0.0, 0.0, 0.0);
     let half = std::f64::consts::FRAC_1_SQRT_2;
-    let cone = |uv| {
+    let cone = |uv, collapse| {
         normal_at(
             [
                 NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
@@ -268,11 +277,15 @@ fn the_apex_of_a_cone_has_no_normal() {
             ],
             Some(vec![vec![1.0; 2], vec![half; 2], vec![1.0; 2]]),
             uv,
+            collapse,
         )
     };
     for u in [0.0, 0.3, 0.5, 1.0] {
-        assert_eq!(cone((u, 0.0)), None, "{u}");
-        assert!(cone((u, 0.5)).is_some(), "{u}");
+        assert_eq!(cone((u, 0.0), CollapsedNormal::Shared), None, "{u}");
+        // Each ruling has one normal along its whole length.
+        let along = cone((u, 0.0), CollapsedNormal::AlongFoot).expect("the ruling's normal");
+        let on = cone((u, 0.5), CollapsedNormal::Shared).expect("a regular point");
+        assert!((along - on).norm() < 1e-9, "{u}: {along:?} {on:?}");
     }
 }
 
@@ -295,6 +308,7 @@ fn the_limit_normal_is_read_in_the_knot_span_at_the_collapsed_end() {
             ],
             None,
             (0.5, v),
+            super::CollapsedNormal::Shared,
         )
     };
     let normal = sheet(false, 0.0).expect("the limit in the first span");
