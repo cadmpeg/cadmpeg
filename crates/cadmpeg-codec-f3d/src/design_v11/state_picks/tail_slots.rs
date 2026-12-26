@@ -396,12 +396,15 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) | (_, Some(None)) => {
-            let candidates = match previous_idx {
-                Some(prev_idx) => history.states[prev_idx].bodies.as_deref()?,
-                None if named == Some(None) => history.states[state_idx].bodies.as_deref()?,
-                None => return None,
-            };
+        (_, Some(None)) => {
+            let candidates = history.states[previous_idx.unwrap_or(state_idx)]
+                .bodies
+                .as_deref()?;
+            let named = match_body(candidates)??;
+            (named, false)
+        }
+        ([], None) => {
+            let candidates = history.states[previous_idx?].bodies.as_deref()?;
             let named = match_body(candidates)??;
             (named, false)
         }

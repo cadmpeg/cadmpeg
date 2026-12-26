@@ -212,3 +212,23 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         .iter()
         .any(|loss| loss.code == F3dLossCode::DesignSketchDerivationSourceNative.kind()));
 }
+
+#[test]
+fn a_second_derivation_of_one_entity_with_other_content_is_charged() {
+    let mut second = derivation(false, 0, &[10]);
+    second.id = format!("{STREAM}:sketch-derivation#200");
+    second.record_index = 200;
+    let (out, losses) = derived(&[derivation(true, 1, &[10]), second.clone()]);
+    let line = derivation_of(&out, "line").expect("the line is derived");
+    assert_eq!(line.mode, DerivationMode::Project);
+    assert!(names(
+        &losses,
+        F3dLossCode::SketchDerivationConflict,
+        "first record 200"
+    ));
+
+    let (_, losses) = derived(&[second.clone(), second]);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::SketchDerivationConflict.kind()));
+}

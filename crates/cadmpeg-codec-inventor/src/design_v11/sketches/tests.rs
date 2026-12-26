@@ -9,6 +9,8 @@ use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::ids::mint;
 
+mod blocks;
+
 #[derive(Clone, Copy)]
 enum Geometry {
     Point {
@@ -149,7 +151,7 @@ fn project_reads(
         entities: ir.entities.clone(),
         open_entities: Vec::new(),
         constraints,
-        projected_edges: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     change(&mut sketches);
     let nodes = [ir.node.clone()];

@@ -277,11 +277,12 @@ fn semantic_decode_admits_ir_entities_at_stage_boundaries() {
         let (ctx, _) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(source, &arena, &policy)
                 .expect("root fits the test policy");
-        let error = crate::reader::decode(
-            source,
+        let root = cadmpeg_core::decode::View::over_retained(source);
+        let error = cadmpeg_ir::codec::CodecBackend::decode_impl(
+            &crate::StepCodec::default(),
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::StepCodec::default()),
-            Packaging::Bare,
+            root,
         )
         .expect_err("a model entity must be admitted before the next semantic stage");
         let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
