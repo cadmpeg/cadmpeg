@@ -141,6 +141,14 @@ fn primitive_defect(shape: &ColliderShape) -> Option<&'static str> {
 
 pub(super) fn check_physics(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
+    if model.mass_properties.is_empty()
+        && model.rigid_bodies.is_empty()
+        && model.colliders.is_empty()
+        && model.articulations.is_empty()
+        && model.solver_settings.is_empty()
+    {
+        return;
+    }
     let arenas = Arenas::new(ir);
     let material = |id: Option<&crate::ids::PhysicalMaterialId>| {
         id.filter(|id| !arenas.materials.contains(id.as_str()))

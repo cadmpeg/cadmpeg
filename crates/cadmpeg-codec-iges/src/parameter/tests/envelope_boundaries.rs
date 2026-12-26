@@ -90,7 +90,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
         sequence,
         vec![
             322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
+            TokenValue::string(b"ATTR".to_vec()),
             1_i64.into(),
             1_i64.into(),
             10_i64.into(),
@@ -275,20 +275,17 @@ fn trailing_pointer_boundary_search_stays_linear_for_ambiguous_suffixes() {
 
 #[test]
 fn field_defaults_do_not_cross_the_selected_parameter_boundary() {
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [106, 1, 2, 1, 9, 0]
+    let record = ParameterRecord::from_test_tokens(
+        1,
+        1..2,
+        Vec::new(),
+        4,
+        [106, 1, 2, 1, 9, 0]
             .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
+            .map(|value| Token::from_test(TokenValue::Integer(value), 0..0))
             .collect(),
-        parameter_end: 4,
-        comment: Vec::new(),
-    };
+        Vec::new(),
+    );
 
     assert_eq!(record.integer_or(3, 7), Some(1));
     assert_eq!(record.integer_or(4, 7), None);
