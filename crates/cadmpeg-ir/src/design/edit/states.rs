@@ -19,7 +19,7 @@ use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
+use crate::index::identities::{FastBuildHasher, FlatStrMap};
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
@@ -278,7 +278,7 @@ struct Indexed<'t> {
 }
 
 struct ReachGraph<'t> {
-    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    slots: FlatStrMap<'t, u32>,
     indexed: Vec<Indexed<'t>>,
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
@@ -318,7 +318,7 @@ impl<'t> ExtentIndex<'t> {
     /// Returns [`EditError`] where the references of a reached record cannot
     /// be read.
     pub fn records(&self, bodies: &[BodyId]) -> Result<Topology, EditError> {
-        if bodies.is_empty() || self.graph.slots.is_empty() {
+        if bodies.is_empty() || self.graph.slots.len() == 0 {
             return Ok(Topology::default());
         }
         let walked = self.graph.walk(bodies)?;
@@ -408,8 +408,7 @@ impl<'t> ReachGraph<'t> {
             return Err(malformed("topology exceeds dense index capacity"));
         }
         let mut hashed = 0_usize;
-        let mut slots: HashMap<&'t str, u32, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
+        let mut slots: FlatStrMap<'t, u32> = FlatStrMap::with_capacity(count);
         let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
         let mut ids: Vec<&'t str> = Vec::with_capacity(count);
         let mut record_slots: Vec<u32> = Vec::with_capacity(count);
@@ -420,26 +419,24 @@ impl<'t> ReachGraph<'t> {
                 record,
                 parent: record.parent(),
             };
-            let slot = match slots.entry(id) {
-                std::collections::hash_map::Entry::Occupied(existing) => {
-                    let slot = *existing.get();
-                    let idx =
-                        usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-                    let old = std::mem::replace(&mut indexed[idx], entry);
-                    if let Some(old_parent) = old.parent {
-                        replaced_raw.push((slot, old_parent));
-                    }
-                    slot
+            let next_slot = u32::try_from(indexed.len())
+                .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+            let mut inserted = false;
+            let slot = *slots.entry_or_insert_with(id, || {
+                inserted = true;
+                next_slot
+            });
+            if inserted {
+                ids.push(id);
+                indexed.push(entry);
+            } else {
+                let idx =
+                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                let old = std::mem::replace(&mut indexed[idx], entry);
+                if let Some(old_parent) = old.parent {
+                    replaced_raw.push((slot, old_parent));
                 }
-                std::collections::hash_map::Entry::Vacant(vacant) => {
-                    let slot = u32::try_from(indexed.len())
-                        .map_err(|_| malformed("topology exceeds dense index capacity"))?;
-                    vacant.insert(slot);
-                    ids.push(id);
-                    indexed.push(entry);
-                    slot
-                }
-            };
+            }
             record_slots.push(slot);
             Ok(())
         };
@@ -1042,7 +1039,7 @@ fn slot_visited(visited: &[u64], slot: u32) -> bool {
 }
 
 struct Reach<'t> {
-    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    slots: FlatStrMap<'t, u32>,
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
     visited: Vec<u64>,
@@ -1053,7 +1050,7 @@ struct Reach<'t> {
 impl<'t> Reach<'t> {
     fn empty(whole: bool) -> Self {
         Self {
-            slots: HashMap::default(),
+            slots: FlatStrMap::new(),
             ids: Vec::new(),
             record_slots: Vec::new(),
             visited: Vec::new(),
@@ -1067,11 +1064,11 @@ impl<'t> Reach<'t> {
     }
 
     fn contains(&self, id: &str) -> bool {
-        if self.slots.is_empty() {
+        if self.slots.len() == 0 {
             return false;
         }
         if self.whole {
-            return self.slots.contains_key(id);
+            return self.slots.get(id).is_some();
         }
         self.slots
             .get(id)
@@ -1082,7 +1079,7 @@ impl<'t> Reach<'t> {
         &self,
         topology: &Topology,
     ) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
-        if self.slots.is_empty() {
+        if self.slots.len() == 0 {
             return (Topology::default(), empty_local_to_global());
         }
         if self.whole {
@@ -1095,7 +1092,7 @@ impl<'t> Reach<'t> {
     }
 
     fn held_ids(&self) -> Vec<&'t str> {
-        if self.slots.is_empty() {
+        if self.slots.len() == 0 {
             return Vec::new();
         }
         if self.whole {
@@ -1237,7 +1234,7 @@ impl CadIr {
     ) -> Result<BTreeSet<String>, cadmpeg_core::CodecError> {
         use crate::schema::rewrite::typed::RewriteIdentities;
 
-        let mut held = BTreeSet::new();
+        let mut held: HashSet<&str, FastBuildHasher> = HashSet::default();
         let mut topology = BTreeSet::new();
         let deltas = self
             .design
@@ -1261,18 +1258,19 @@ impl CadIr {
             topology_arenas!(delta_ids);
         }
         let index = crate::index::ModelIndex::build(self);
-        let mut open = BTreeSet::new();
+        let mut seen_open: HashSet<String, FastBuildHasher> = HashSet::default();
         macro_rules! scan {
             ($($field:ident $arm:ident),*) => {$(
                 for record in &state.$field {
                     record.visit_identity_references(ctx, &mut |target| {
                         let inside = held.contains(target);
-                        if (!inside && own.contains(target))
+                        if ((!inside && own.contains(target))
                             || crate::validate::design::resolved::leaves_state(
                                 inside, target, &topology, &index,
-                            )
+                            ))
+                            && !seen_open.contains(target)
                         {
-                            open.insert(target.to_owned());
+                            seen_open.insert(target.to_owned());
                         }
                         Ok(())
                     })?;
@@ -1280,7 +1278,7 @@ impl CadIr {
             )*};
         }
         topology_arenas!(scan);
-        Ok(open)
+        Ok(seen_open.into_iter().collect())
     }
 
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {

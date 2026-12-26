@@ -185,3 +185,40 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
     thread.output_bodies.clear();
     assert_eq!(state(&[hole.clone(), thread], ["one", "one"]), Some(2));
 }
+
+#[test]
+fn the_thread_of_a_hole_charges_an_unread_length() {
+    let mut stored = construction();
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
+    stored.full_length = None;
+    // A second face reference that no group of the thread holds keeps the
+    // length open.
+    let open = |stored: &DesignThreadConstruction| {
+        let thread = referring(
+            scope_at(DesignScopePayload::Thread(Some(stored.clone())), 40),
+            &[100, 101],
+        );
+        Document::new([scope(DesignFeatureKind::Hole), thread]).stated()
+    };
+    let stated = open(&stored);
+    assert!(stated.lost("the length of the thread"));
+    let FeatureOperation::Hole(hole) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    assert_eq!(hole.thread.as_ref().unwrap().length, None);
+
+    stored.full_length = Some(true);
+    let stated = open(&stored);
+    assert!(!stated.lost("the length of the thread"));
+    let FeatureOperation::Hole(hole) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    assert_eq!(
+        hole.thread.as_ref().unwrap().length,
+        Some(ThreadLength::Full)
+    );
+}
