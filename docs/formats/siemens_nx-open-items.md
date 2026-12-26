@@ -961,7 +961,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Does a JT 9 topologically compressed representation declare a count or maximum for its high-degree face-attribute-mask lanes, and which field defines it if present?
 
-**Known.** `siemens_nx.md` §2.3 "The JT 9 topologically compressed representation begins with Int32 Compressed Data Packet Mk. 2" defines the fixed prefix packets, the split packets, the vertex-record header agreement test, and the rule that exactly one lane count must satisfy it. It states that one or more high-degree lanes occur. It gives no count field and no maximum.
+**Known.** `jt.md` §5 "The JT 9 topologically compressed representation begins with Int32 Compressed Data Packet Mk. 2" defines the fixed prefix packets, the split packets, the vertex-record header agreement test, and the rule that exactly one lane count must satisfy it. It states that one or more high-degree lanes occur. It gives no count field and no maximum.
 
 **Need.** We must know the serialized count rule to frame the packet sequence directly. A unique vertex-header agreement does not establish whether the format has a count field or maximum.
 
@@ -969,7 +969,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which JT major versions decode to tessellations, and which reject or yield nothing?
 
-**Known.** `siemens_nx.md` §2.3 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
+**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
 
 **Need.** We must record the version envelope to distinguish an unsupported JT generation from a malformed document.
 
@@ -977,7 +977,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
 
-**Known.** `siemens_nx.md` §2.3 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
 
 **Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
 

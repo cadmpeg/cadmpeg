@@ -439,7 +439,7 @@ fn attach_records(
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
             "An arithmetic-coded Display-JT lane needed more than {} decoder table lookups; \
              the lanes above that bound were left undecoded.",
-            crate::jt::MAX_ARITHMETIC_WORK
+            cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
