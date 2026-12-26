@@ -10,7 +10,7 @@ use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::owners::BodyOwners;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
 pub(crate) enum IndexRef<'a, 'ir> {
@@ -45,7 +45,7 @@ impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
 }
 #[derive(Default)]
 pub(crate) struct OwnerIndex<'ir> {
-    body_owners: BodyOwners<'ir>,
+    pub(crate) body_owners: BodyOwners<'ir>,
     pub(crate) surface_faces: crate::FastMap<&'ir str, Vec<&'ir Face>>,
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     body_edges: BTreeMap<&'ir str, Vec<&'ir str>>,
@@ -176,10 +176,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn body(&self, id: &str) -> Option<&'ir Body> {
         self.index.bodies(id, StandardIndex)
-    }
-
-    pub(crate) fn region(&self, id: &str) -> Option<&'ir Region> {
-        self.index.regions(id, StandardIndex)
     }
 
     pub(crate) fn shell(&self, id: &str) -> Option<&'ir Shell> {

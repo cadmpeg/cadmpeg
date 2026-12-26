@@ -3860,21 +3860,22 @@ fn validate_trimmed_sheet_topology<'a>(
         .iter()
         .map(|body| body.id.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let supported_region_ids = ir
+    let supported_region_count = ir
         .geometry
         .regions
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
-        .map(|region| region.id.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+        .count();
+    let owners = ir.geometry.body_owners();
     let supported_shell_count = ir
         .geometry
         .shells
         .iter()
-        .filter(|shell| supported_region_ids.contains(&shell.region))
+        .filter_map(|shell| owners.of_shell(&shell.id))
+        .filter(|body| supported_body_ids.contains(*body))
         .count();
     if supported_bodies.len() != ir.geometry.faces.len()
-        || supported_region_ids.len() != ir.geometry.faces.len()
+        || supported_region_count != ir.geometry.faces.len()
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
@@ -3897,9 +3898,9 @@ fn validate_trimmed_sheet_topology<'a>(
                     .faces
                     .iter()
                     .filter(|face| {
-                        !geometry.shells.iter().any(|shell| {
-                            shell.id == face.shell && supported_region_ids.contains(&shell.region)
-                        })
+                        !owners
+                            .of_face(face)
+                            .is_some_and(|body| supported_body_ids.contains(body))
                     })
                     .map(|face| face.id.as_str()),
             )
