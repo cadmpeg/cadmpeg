@@ -97,6 +97,7 @@ pub(crate) enum SldprtLossCode {
     SketchSecondReading,
     SketchMarkerReadingUnbound,
     SketchMarkerReadingDropped,
+    SketchMarkerReadingUntested,
     SketchTextDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
@@ -643,6 +644,7 @@ impl SldprtLossCode {
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
             Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
+            Self::SketchMarkerReadingUntested => "sketch.marker-reading-untested",
             Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
@@ -1132,6 +1134,7 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingUntested
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
@@ -1765,6 +1768,7 @@ impl SldprtLossCode {
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingUntested
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
@@ -1991,6 +1995,7 @@ mod tests {
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
                 "sketch.marker-reading-dropped",
+                "sketch.marker-reading-untested",
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",

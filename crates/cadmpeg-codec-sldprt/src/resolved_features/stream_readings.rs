@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
 };
 use crate::design_read::DesignRead;
 use cadmpeg_core::decode::WorkBudget;
@@ -41,6 +42,8 @@ impl<'a> EntityIndex<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum MarkerReading {
     Binds(SketchPlacement),
+    /// As `Binds`, but the comparison with the solid is too long to finish.
+    Untested(SketchPlacement),
     Unbound(UnboundReason),
     Stays,
 }
@@ -105,7 +108,12 @@ pub(super) fn addition<'a>(
         marks.extend(curve_marks(ctx, &curve.geometry)?);
     }
     let addition = Addition {
-        loops: !marker.profiles.is_empty() && !same_loop_geometry(marker, stream, entities),
+        loops: !marker.profiles.is_empty()
+            && !same_loops(
+                (marker, &marker.placement),
+                (stream, &stream.placement),
+                entities,
+            ),
         open_curves: curves.iter().any(|curve| !in_loops.contains(curve.id())),
         free_points: drawn.iter().any(|entity| {
             let SketchGeometryDefinition::Point { position } = *entity.geometry.definition() else {
@@ -186,17 +194,23 @@ pub(super) fn marker_reading(
     revolve_profile: bool,
     solid: &SolidEdges,
 ) -> MarkerReading {
-    if !planar || !is_one_circle(stream, entities) || same_loops(marker, stream, entities) {
+    let on_stream = stream_plane_placement(marker, stream);
+    let compared = on_stream.as_ref().unwrap_or(&marker.placement);
+    if !planar
+        || !is_one_circle(stream, entities)
+        || repeats_loops(marker, compared, stream, entities)
+    {
         return MarkerReading::Stays;
     }
     if revolve_profile {
         return MarkerReading::Binds(marker.placement);
     }
-    match stream_plane_placement(marker, stream) {
-        Ok(placement) if solid.prefers_stream(marker, &placement, stream, entities) => {
-            MarkerReading::Unbound(UnboundReason::OffSolid)
-        }
-        Ok(placement) => MarkerReading::Binds(placement),
+    match on_stream {
+        Ok(placement) => match solid.prefers_stream(marker, &placement, stream, entities) {
+            Some(true) => MarkerReading::Unbound(UnboundReason::OffSolid),
+            Some(false) => MarkerReading::Binds(placement),
+            None => MarkerReading::Untested(placement),
+        },
         Err(reason) => MarkerReading::Unbound(reason),
     }
 }
@@ -286,16 +300,19 @@ impl SolidEdges {
         solid
     }
 
+    /// Whether the solid carries the loops of the stream sketch and not those
+    /// of the marker sketch. `None` where the test is too long to finish.
     fn prefers_stream(
         &self,
         marker: &Sketch,
         placement: &SketchPlacement,
         stream: &Sketch,
         entities: &EntityIndex<'_>,
-    ) -> bool {
+    ) -> Option<bool> {
         let work = WorkBudget::new(MAX_WITNESS_WORK);
-        self.carries(stream, &stream.placement, entities, &work) == Some(true)
-            && self.carries(marker, placement, entities, &work) == Some(false)
+        let prefers = self.carries(stream, &stream.placement, entities, &work) == Some(true)
+            && self.carries(marker, placement, entities, &work) == Some(false);
+        (!work.exhausted()).then_some(prefers)
     }
 
     fn carries(
@@ -472,7 +489,9 @@ pub(crate) fn note_stream_readings(
             continue;
         }
         let mut repeated = read.iter().filter(|sketch| {
-            sketch.native_ref == stream.native_ref && same_loops(sketch, stream, &entities)
+            sketch.native_ref == stream.native_ref
+                && sketch.profiles.len() == stream.profiles.len()
+                && repeats_loops(sketch, &sketch.placement, stream, &entities)
         });
         let (Some(sketch), None) = (repeated.next(), repeated.next()) else {
             continue;
@@ -536,8 +555,31 @@ impl Trace {
     }
 }
 
-fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> bool {
-    let frames = match (marker.resolved_placement(), stream.resolved_placement()) {
+/// [`same_loops`] with `marker` at `placement`, in sketch coordinates where
+/// one of the two sketches has no resolved placement.
+fn repeats_loops(
+    marker: &Sketch,
+    placement: &SketchPlacement,
+    stream: &Sketch,
+    entities: &EntityIndex<'_>,
+) -> bool {
+    let placed = placement.resolved().and(stream.placement.resolved());
+    let [left, right] = if placed.is_some() {
+        [placement, &stream.placement]
+    } else {
+        [&SketchPlacement::Unresolved {}; 2]
+    };
+    same_loops((marker, left), (stream, right), entities)
+}
+
+/// Whether each loop of `marker` is a loop of `stream`, each sketch at the
+/// placement given with it.
+fn same_loops(
+    (marker, marker_placement): (&Sketch, &SketchPlacement),
+    (stream, stream_placement): (&Sketch, &SketchPlacement),
+    entities: &EntityIndex<'_>,
+) -> bool {
+    let frames = match (marker_placement.resolved(), stream_placement.resolved()) {
         (Some(left), Some(right)) => {
             let one_plane = parallel_plane_offset(
                 (right.0.get(), right.1.get()),
@@ -602,6 +644,10 @@ fn loop_traces(
         .as_slice()
         .iter()
         .map(|profile| {
+            if let Some((center, radius)) = split_circle(profile, entities) {
+                let center = lift(center);
+                return Some(vec![Trace::Circle { center, radius }]);
+            }
             profile
                 .iter()
                 .map(|entity_use| {
@@ -637,6 +683,33 @@ fn loop_traces(
         .collect()
 }
 
+/// The circle that the arcs of a loop divide.
+fn split_circle(profile: &[SketchEntityUse], entities: &EntityIndex<'_>) -> Option<(Point2, f64)> {
+    let mut circle = None;
+    let mut turned = 0.0;
+    for entity_use in profile {
+        let SketchGeometryDefinition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = *entities.0.get(&entity_use.entity)?.geometry.definition()
+        else {
+            return None;
+        };
+        let (center, radius) = (center.get(), radius.get());
+        turned += radius * counterclockwise_sweep(start_angle.get(), end_angle.get());
+        let (first, size) = *circle.get_or_insert((center, radius));
+        if (first.u - center.u).hypot(first.v - center.v) > LINEAR_RESOLUTION_MM
+            || (size - radius).abs() > LINEAR_RESOLUTION_MM
+        {
+            return None;
+        }
+    }
+    let whole = std::f64::consts::TAU * circle?.1;
+    ((turned - whole).abs() <= LINEAR_RESOLUTION_MM).then_some(circle?)
+}
+
 fn is_one_circle(sketch: &Sketch, entities: &EntityIndex<'_>) -> bool {
     let [profile] = sketch.profiles.as_slice() else {
         return false;
@@ -650,56 +723,6 @@ fn is_one_circle(sketch: &Sketch, entities: &EntityIndex<'_>) -> bool {
             SketchGeometryDefinition::Circle { .. }
         )
     })
-}
-
-fn same_loops(left: &Sketch, right: &Sketch, entities: &EntityIndex<'_>) -> bool {
-    let (Some(left), Some(right)) = (loop_lengths(left, entities), loop_lengths(right, entities))
-    else {
-        return false;
-    };
-    !left.is_empty()
-        && left.len() == right.len()
-        && left
-            .iter()
-            .zip(&right)
-            .all(|((left, left_tolerance), (right, right_tolerance))| {
-                (left - right).abs() <= left_tolerance + right_tolerance
-            })
-}
-
-fn loop_lengths(sketch: &Sketch, entities: &EntityIndex<'_>) -> Option<Vec<(f64, f64)>> {
-    let mut loops = Vec::new();
-    for profile in sketch.profiles.as_slice() {
-        let mut length = 0.0;
-        let mut tolerance = 0.0;
-        for entity_use in profile {
-            let entity = entities.0.get(&entity_use.entity)?;
-            length += match *entity.geometry.definition() {
-                SketchGeometryDefinition::Line { start, end } => {
-                    let (start, end) = (start.get(), end.get());
-                    (end.u - start.u).hypot(end.v - start.v)
-                }
-                SketchGeometryDefinition::Circle { radius, .. } => {
-                    std::f64::consts::TAU * radius.get()
-                }
-                SketchGeometryDefinition::Arc {
-                    radius,
-                    start_angle,
-                    end_angle,
-                    ..
-                } => {
-                    let sweep =
-                        (end_angle.get() - start_angle.get()).rem_euclid(std::f64::consts::TAU);
-                    radius.get() * sweep
-                }
-                _ => return None,
-            };
-            tolerance += LINEAR_RESOLUTION_MM;
-        }
-        loops.push((length, tolerance));
-    }
-    loops.sort_by(|left, right| left.0.total_cmp(&right.0));
-    Some(loops)
 }
 
 #[cfg(test)]

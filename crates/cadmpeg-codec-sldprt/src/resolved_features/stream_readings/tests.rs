@@ -117,7 +117,7 @@ fn reading(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> Mark
 
 #[test]
 fn a_marker_reading_binds_in_place_of_a_lone_circle_it_does_not_repeat() {
-    let whole = circle("whole", [5.0, 5.0], 10.0);
+    let whole = circle("whole", [0.0, 0.0], 10.0);
     let upper = half("upper", 10.0, 0.0);
     let lower = half("lower", 10.0, std::f64::consts::PI);
     let sides = square("side", 3.0);
@@ -607,4 +607,59 @@ fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
     let nurbs = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap();
     let marks = super::curve_marks(&ctx, &nurbs).unwrap();
     assert_eq!(marks, ends);
+}
+
+#[test]
+fn a_marker_loop_as_long_as_the_stream_circle_but_not_on_it_binds() {
+    let whole = circle("whole", [0.0, 0.0], 10.0);
+    let apart = circle("apart", [40.0, 0.0], 10.0);
+    let sides = square("side", 10.0 * std::f64::consts::FRAC_PI_2);
+    let entities = EntityIndex::new(sides.iter().chain([&whole, &apart]));
+    let stream = sketch("stream", &[&[&whole]]);
+    for marker in [
+        sketch("apart", &[&[&apart]]),
+        sketch("box", &[&sides.iter().collect::<Vec<_>>()]),
+    ] {
+        assert_eq!(
+            reading(&marker, &stream, &entities),
+            MarkerReading::Binds(marker.placement)
+        );
+    }
+}
+
+#[test]
+fn a_marker_reading_too_long_to_test_against_the_solid_says_so() {
+    const SIDES: usize = 1_500;
+    let corner = |index: usize| {
+        let turn = std::f64::consts::TAU * (index % SIDES) as f64 / SIDES as f64;
+        [100.0 * turn.cos(), 100.0 * turn.sin()]
+    };
+    let sides = (0..SIDES)
+        .map(|index| {
+            let [start, end] = [corner(index), corner(index + 1)];
+            entity(
+                &format!("side-{index}"),
+                SketchGeometryDefinition::Line {
+                    start: Point2::new(start[0], start[1]),
+                    end: Point2::new(end[0], end[1]),
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let whole = circle("whole", [0.0, 0.0], 10.0);
+    let entities = EntityIndex::new(sides.iter().chain([&whole]));
+    let stream = sketch("stream", &[&[&whole]]);
+    let marker = sketch("marker", &[&sides.iter().collect::<Vec<_>>()]);
+    let corners = (0..SIDES)
+        .map(|index| {
+            let [u, v] = corner(index);
+            [u, v, 0.0]
+        })
+        .collect::<Vec<_>>();
+    let edges = solid(
+        &polygon_edges(&corners),
+        &[([0.0; 3], [0.0, 0.0, 1.0], 10.0)],
+    );
+    let read = marker_reading(&marker, &stream, &entities, true, false, &edges);
+    assert_eq!(read, MarkerReading::Untested(marker.placement));
 }

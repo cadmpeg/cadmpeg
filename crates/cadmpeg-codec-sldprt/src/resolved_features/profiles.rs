@@ -2933,7 +2933,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         is_revolve_profile(nodes, &nodes[feature_index], &stream.id);
                     if !matches!(
                         marker_reading(read, stream, &entities, planar, revolve_profile, solid),
-                        MarkerReading::Binds(_)
+                        MarkerReading::Binds(_) | MarkerReading::Untested(_)
                     ) {
                         continue;
                     }
@@ -4157,6 +4157,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     match reading {
                         MarkerReading::Binds(placement) => {
                             sketch.placement = placement;
+                            None
+                        }
+                        MarkerReading::Untested(placement) => {
+                            sketch.placement = placement;
+                            losses.push(crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
+                                "sketch {sketch_id}: feature {feature} takes this sketch from its marker records in place of profile-stream sketch {stream}; the edges of the solid are too many to compare the two with them"
+                            )));
                             None
                         }
                         MarkerReading::Unbound(reason) => Some(reason),
