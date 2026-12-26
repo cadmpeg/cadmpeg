@@ -1640,7 +1640,10 @@ fn dynamic_point_matches<'a>(
             else {
                 continue;
             };
-            if within(span.measure(first_coordinates, second_coordinates), target) {
+            // The span between two points has no direction, so both orders are one match.
+            if within(span.measure(first_coordinates, second_coordinates), target)
+                && !matches.contains(&(second.id(), first.id()))
+            {
                 matches.push((first.id(), second.id()));
             }
         }
@@ -1713,8 +1716,6 @@ fn bind_dynamic_point_relation(
         };
         matches = dynamic_point_matches(first_relaxed, second_relaxed, target, span, within);
     }
-    matches.sort_unstable_by(Ord::cmp);
-    matches.dedup();
     if let [(first, second)] = matches.as_slice() {
         relation.operands[0].entity_ref = Some((*first).to_owned());
         relation.operands[1].entity_ref = Some((*second).to_owned());
