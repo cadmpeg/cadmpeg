@@ -280,12 +280,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             let [body] = definition.bodies.as_slice() else {
                 return None;
             };
-            let name = definition
-                .label
-                .as_ref()
-                .or(definition.source_name.as_ref())
-                .filter(|name| !name.trim().is_empty())?;
-            Some((body.as_str().to_owned(), name.clone()))
+            Some((body.as_str().to_owned(), definition.name()?.to_owned()))
         })
         .collect();
     for body in &mut model.ir.geometry.bodies {

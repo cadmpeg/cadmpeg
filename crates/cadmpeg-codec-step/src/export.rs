@@ -2617,9 +2617,7 @@ impl<'a> Builder<'a> {
                 .iter()
                 .map(|product| {
                     let name = product
-                        .label
-                        .as_deref()
-                        .or(product.source_name.as_deref())
+                        .name()
                         .or(product.part_number.as_deref())
                         .or_else(|| (root_product == Some(&product.id)).then_some(self.model_name));
                     (product.id.as_str(), name)
