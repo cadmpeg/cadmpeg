@@ -92,7 +92,7 @@ pub(super) use helpers::{
     LeftOut, Repeated,
 };
 use points::curve_points;
-use records::{first, only, Records};
+use records::{first, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::design_read::nodes::{Node, Profile, Role};
@@ -416,7 +416,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 .enumerate()
                 .map(|(position, entity)| (entity.id.as_str(), position)),
         ),
-        points: only(
+        points: cadmpeg_core::decode::unique_entries(
             out.entities
                 .iter()
                 .filter(|entity| point_of(entity).is_some())
@@ -942,7 +942,7 @@ fn restate(
                 .zip(&forms)
                 .filter_map(|(entity, form)| Some((entity.id(), form.as_ref()?))),
         ),
-        records: only(
+        records: cadmpeg_core::decode::unique_entries(
             entities
                 .iter()
                 .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),

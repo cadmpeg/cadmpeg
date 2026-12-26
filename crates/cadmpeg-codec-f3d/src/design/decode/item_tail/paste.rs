@@ -2,9 +2,7 @@
 //! The `Base Feature` scope that the tail of a paste object links
 //! (f3d.md §3.1, "A paste or body-to-component timeline object").
 
-use std::collections::HashSet;
-
-use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::decode::{bounded_len, unique_keys, View};
 
 use super::{
     ItemTails, ResultsForm, COMPANION_TYPE_GUID, KIND_UNITS, LOCAL_REFERENCE_LEN, OWNER_GUID,
@@ -33,14 +31,11 @@ impl ItemTails<'_> {
                 })
             })
             .collect::<Vec<_>>();
-        let mut linked = HashSet::new();
-        let mut shared = pastes
-            .iter()
-            .map(|paste| paste.scope_record_index)
-            .filter(|scope| !linked.insert(*scope))
-            .collect::<HashSet<_>>();
-        shared.extend(items.iter().map(|item| item.value));
-        pastes.retain(|paste| !shared.contains(&paste.scope_record_index));
+        let mut unshared = unique_keys(pastes.iter().map(|paste| paste.scope_record_index));
+        for item in items {
+            unshared.remove(&item.value);
+        }
+        pastes.retain(|paste| unshared.contains(&paste.scope_record_index));
         pastes
     }
 

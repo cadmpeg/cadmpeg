@@ -498,32 +498,21 @@ fn hole_sections(
     anchors: &HashMap<u32, u32>,
     is_sketch: &impl Fn(u32) -> bool,
 ) -> HashMap<u32, u32> {
-    let mut candidates = HashMap::<u32, Option<u32>>::new();
-    for &entity_id in listed {
-        let Some(record) = named.record(graph, entity_id) else {
-            continue;
-        };
-        if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
-            continue;
-        }
-        let [profile] = *record.fields().entities("Profile") else {
-            continue;
-        };
-        if anchors.contains_key(&profile) || !is_sketch(profile) {
-            continue;
-        }
-        let Some(sketch) = named.record(graph, profile) else {
-            continue;
-        };
-        if !classes::is_sketch(sketch.class()) {
-            continue;
-        }
-        cadmpeg_core::decode::insert_unique(&mut candidates, profile, entity_id);
-    }
-    let mut sections = candidates
-        .into_iter()
-        .filter_map(|(sketch, hole)| Some((sketch, hole?)))
-        .collect::<HashMap<_, _>>();
+    let mut sections: HashMap<_, _> =
+        cadmpeg_core::decode::unique_entries(listed.iter().filter_map(|&entity_id| {
+            let record = named.record(graph, entity_id)?;
+            if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
+                return None;
+            }
+            let [profile] = *record.fields().entities("Profile") else {
+                return None;
+            };
+            if anchors.contains_key(&profile) || !is_sketch(profile) {
+                return None;
+            }
+            classes::is_sketch(named.record(graph, profile)?.class())
+                .then_some((profile, entity_id))
+        }));
     if sections.is_empty() {
         return sections;
     }

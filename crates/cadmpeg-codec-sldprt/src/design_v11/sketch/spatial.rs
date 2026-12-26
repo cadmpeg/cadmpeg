@@ -27,7 +27,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::records::{self, only, Records};
+use super::records::{self, Records};
 use super::relations::{native_name, operand_options};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
@@ -75,7 +75,7 @@ pub(super) fn restate(
 ) {
     let unread = records::Spatial::default();
     let stated = context.records.spatial(&read.id).unwrap_or(&unread);
-    let carried = only(
+    let carried = cadmpeg_core::decode::unique_entries(
         stated
             .entities
             .iter()

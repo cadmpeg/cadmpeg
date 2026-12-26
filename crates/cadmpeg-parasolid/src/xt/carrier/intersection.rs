@@ -14,10 +14,10 @@
 //! [`XtKind`], and the host's chart point layout as data. The chart preamble
 //! length comes from [`FixedLayout::chart`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
-use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::decode::{unique_entries, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
@@ -824,10 +824,8 @@ fn construction_has_endpoint_terms(
 }
 
 fn sole_records<T>(records: impl IntoIterator<Item = (u32, T)>) -> BTreeMap<u32, T> {
-    unique_index(records)
-        .into_iter()
-        .filter_map(|(xmt, record)| Some((xmt, record?)))
-        .collect()
+    let sole: HashMap<_, _> = unique_entries(records);
+    sole.into_iter().collect()
 }
 
 fn blend_bound_records(stream: &[u8], starts: RecordStarts<'_>) -> BTreeMap<u32, u32> {

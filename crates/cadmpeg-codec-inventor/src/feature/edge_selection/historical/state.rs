@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use cadmpeg_asm::sab::{Record, Token};
-use cadmpeg_core::decode::{u64_from_index, unique_index, work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, unique_entries, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use super::{SelectedEdge, StoredSelector};
@@ -238,10 +238,8 @@ pub(super) fn selected(
     selectors: &[StoredSelector],
     wanted: &[(u32, Vec<u32>)],
 ) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
-    let selectors = unique_index(selectors.iter().map(|selector| (selector.source, selector)))
-        .into_iter()
-        .filter_map(|(source, selector)| Some((source, selector?)))
-        .collect::<HashMap<_, _>>();
+    let selectors: HashMap<_, _> =
+        unique_entries(selectors.iter().map(|selector| (selector.source, selector)));
     if wanted.is_empty() || selectors.is_empty() {
         return Ok(HashMap::new());
     }
