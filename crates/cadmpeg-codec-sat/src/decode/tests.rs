@@ -1154,6 +1154,35 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
     }
 }
 
+#[test]
+fn kernel_stats_report_all_asm_losses_without_silent_drops() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph.stats.partial_procedural_supports = 2;
+    for (kind, count) in [
+        ("tcoedge-extension-unsettled", 3),
+        ("tcoedge-extension-tail-unread", 4),
+        ("mesh_data", 5),
+    ] {
+        graph.stats.other_record_kinds.insert(kind.into(), count);
+    }
+    let losses = sphere_losses_with(graph);
+    for needle in [
+        "2 rolling-ball blend definition(s) ",
+        "3 tolerant coedge record(s) ",
+        "4 tolerant coedge record(s) ",
+        "5 record(s) ",
+    ] {
+        assert!(
+            losses.iter().any(|loss| loss.message.starts_with(needle)),
+            "missing loss starting with {needle:?}: {:?}",
+            losses
+                .iter()
+                .map(|loss| (&loss.code, &loss.message))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 fn sphere_losses_with(
     graph: cadmpeg_asm::brep::AsmBrep,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {

@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{AsmLoss, KindCounts, RetainedKind};
+use cadmpeg_asm::brep::loss::{settle_losses, KindCounts, SettledLoss};
 use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -6501,27 +6501,24 @@ fn build_geometry_ir(
     Ok((ir, source_attributes, native, remainder))
 }
 
-const MIN_ANALYTIC_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
+pub(crate) const MIN_ANALYTIC_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
 
 fn admit_kernel_tolerances(
-    resabs: Option<f64>,
-    resnor: Option<f64>,
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
 ) -> Result<Tolerances, CodecError> {
     let mut tolerances = Tolerances::default();
-    if let Some(linear) =
-        resabs.and_then(|value| cadmpeg_ir::scalar::PositiveLength::new(value * 10.0))
+    let diagnostics = header.apply_to(&mut tolerances);
+    if !diagnostics
+        .invalid_tolerances
+        .iter()
+        .any(|(name, _)| *name == "linear")
+        && tolerances.linear.get() < MIN_ANALYTIC_LINEAR_TOLERANCE_MM
     {
-        if linear.get() < MIN_ANALYTIC_LINEAR_TOLERANCE_MM {
-            return Err(CodecError::NotImplemented(format!(
-                "kernel header resabs {} mm is below the analytic linear \
-                 tolerance floor {MIN_ANALYTIC_LINEAR_TOLERANCE_MM} mm",
-                linear.get()
-            )));
-        }
-        tolerances.linear = linear;
-    }
-    if let Some(angular) = resnor.and_then(cadmpeg_ir::scalar::PositiveAngle::new) {
-        tolerances.angular = angular;
+        return Err(CodecError::NotImplemented(format!(
+            "kernel header resabs {} mm is below the analytic linear \
+             tolerance floor {MIN_ANALYTIC_LINEAR_TOLERANCE_MM} mm",
+            tolerances.linear.get()
+        )));
     }
     Ok(tolerances)
 }
@@ -6566,26 +6563,33 @@ fn source_attributes_and_tolerances(
                     attributes.insert("save_date".to_owned(), copy);
                 }
             }
-            tolerances = admit_kernel_tolerances(h.linear, h.angular)?;
+            tolerances = admit_kernel_tolerances(h)?;
         }
     }
 
     Ok((attributes, tolerances))
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn kernel_loss(loss: SettledLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
     let (code, message) = match loss {
-        AsmLoss::RecordRetained(
-            RetainedKind::Vertex | RetainedKind::Shell | RetainedKind::Unnamed,
-        ) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
-        AsmLoss::FaceBoundaryUnstated(_) => (
+        SettledLoss::VertexToleranceUnresolved
+        | SettledLoss::EdgeToleranceUnresolved
+        | SettledLoss::ShellUnprojected
+        | SettledLoss::RecordNameUnresolved
+        | SettledLoss::SurfaceCacheUntyped { .. }
+        | SettledLoss::SurfaceFieldsUnprojected { .. }
+        | SettledLoss::UseCurveIntervalInvalid { .. }
+        | SettledLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | SettledLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | SettledLoss::RecordsUnread { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        SettledLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
         ),
-        AsmLoss::FacesWithoutSurface { .. } => {
+        SettledLoss::FacesWithoutSurface { .. } => {
             (F3dLossCode::TopologyFacesNotEmitted, format!("{loss}."))
         }
-        AsmLoss::SurfaceUndecoded { faces } => (
+        SettledLoss::SurfaceUndecoded { faces } => (
             F3dLossCode::SurfaceShapeNotDecoded,
             format!(
                 "{} face(s) rest on spline/procedural surfaces whose shape was not decoded into a \
@@ -6597,16 +6601,16 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
                 KindCounts(faces)
             ),
         ),
-        AsmLoss::SurfaceDelegatedToMesh { .. } => {
+        SettledLoss::SurfaceDelegatedToMesh { .. } => {
             (F3dLossCode::MeshSurfaceSentinel, format!("{loss}."))
         }
-        AsmLoss::CurveUndecoded { .. } => {
+        SettledLoss::CurveUndecoded { .. } => {
             (F3dLossCode::ProceduralCurveUndecoded, format!("{loss}."))
         }
-        AsmLoss::CurveApproximated(_) => {
+        SettledLoss::CurveApproximated(_) => {
             (F3dLossCode::ProceduralCurveApproximated, format!("{loss}."))
         }
-        AsmLoss::PcurveUndecoded { coedges } => (
+        SettledLoss::PcurveUndecoded { coedges } => (
             F3dLossCode::PcurveUndecoded,
             format!(
                 "{} coedge(s) carry an explicit UV pcurve reference with no decodable 2D \
@@ -6616,24 +6620,21 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
                 KindCounts(coedges)
             ),
         ),
-        AsmLoss::BlendSupportPartial { .. } => {
+        SettledLoss::BlendSupportPartial { .. } => {
             (F3dLossCode::BlendSupportPartial, format!("{loss}."))
         }
-        AsmLoss::HelixAxisAssumed { curves } => (
+        SettledLoss::HelixAxisAssumed { curves } => (
             F3dLossCode::HelixAxisAssumed,
             format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        AsmLoss::RecordRetained(RetainedKind::Edge | RetainedKind::Carrier)
-        | AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::UseCurveIntervalInvalid { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        SettledLoss::UnmappedSupportChart { .. } => (
+            F3dLossCode::ProceduralSupportChartUnresolved,
+            loss.to_string(),
+        ),
     };
-    Some(code.note(message))
+    code.note(message)
 }
 
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
@@ -6705,18 +6706,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
-    losses.extend(decoded.asm.losses().iter().filter_map(kernel_loss));
-    if s.other_records() > 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::SolvedRecordUntyped,
-            format_args!(
-                "{} solved-record application/refinement record(s) were not transferred: {}.",
-                s.other_records(),
-                KindCounts(&s.other_record_kinds)
-            ),
-        );
-    }
+    losses.extend(settle_losses(decoded.asm.losses(), &[], kernel_loss));
     push_loss_vec(
         &mut losses,
         F3dLossCode::MaterialNotTransferred,

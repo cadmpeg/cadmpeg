@@ -678,15 +678,14 @@ fn an_undecoded_kernel_carrier_is_given_up_as_untyped_model_content() {
 fn codes(
     stats: &cadmpeg_asm::brep::stats::Stats,
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
-    cadmpeg_asm::brep::AsmBrep {
+    let brep = cadmpeg_asm::brep::AsmBrep {
         stats: stats.clone(),
         ..Default::default()
-    }
-    .losses()
-    .iter()
-    .filter_map(super::kernel_loss)
-    .map(|loss| (loss.code, loss.message))
-    .collect()
+    };
+    cadmpeg_asm::brep::loss::settle_losses(brep.losses(), &[], super::kernel_loss)
+        .into_iter()
+        .map(|loss| (loss.code, loss.message))
+        .collect()
 }
 
 #[test]
@@ -723,4 +722,22 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
         assert_eq!(*code, expected.kind());
         assert!(message.starts_with(start), "{message}");
     }
+}
+
+#[test]
+fn unmapped_support_chart_charges_support_chart_loss() {
+    let ir = cadmpeg_test_support::intersection::unbound_support(false, true);
+    let losses = cadmpeg_asm::brep::loss::settle_losses(
+        std::iter::empty(),
+        &ir.geometry.procedural_curves,
+        super::kernel_loss,
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::GeometrySupportChartUnresolved.kind()
+    );
+    assert!(losses[0]
+        .message
+        .starts_with("Curve test:model:construction#0 support side 0 "));
 }

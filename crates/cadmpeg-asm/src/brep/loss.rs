@@ -13,21 +13,28 @@ use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::ProceduralCurve;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Format the diagnostic message for a procedural curve support side that
+/// retains its native parameter curve without a neutral surface chart.
+#[must_use]
+pub fn unmapped_support_chart_message(curve_id: &str, side: usize) -> String {
+    format!(
+        "Curve {curve_id} support side {side} retains its native pcurve without a neutral surface chart"
+    )
+}
+
 /// The message of each support side of `curves` that keeps a native parameter
 /// curve without a neutral surface.
 pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item = String> + '_ {
     curves.iter().flat_map(|curve| {
-        curve.unmapped_support_sides().map(|side| {
-            format!(
-                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
-                curve.id
-            )
-        })
+        curve
+            .unmapped_support_sides()
+            .map(|side| unmapped_support_chart_message(curve.id.as_str(), side))
     })
 }
 
@@ -150,6 +157,210 @@ pub enum AsmLoss<'a> {
         /// The number of records.
         records: usize,
     },
+}
+
+/// Every reportable post-decode kernel loss: every [`AsmLoss`] except
+/// [`RetainedKind::Carrier`] (which is accounted for by the retained unknown
+/// record or its carrier loss) plus every unmapped procedural-curve support
+/// chart from [`unmapped_support_charts`].
+#[derive(Debug, Clone, Copy)]
+pub enum SettledLoss<'a> {
+    /// A tolerant vertex whose tolerance is not positive and finite.
+    VertexToleranceUnresolved,
+    /// A tolerant edge whose tolerance is not positive and finite.
+    EdgeToleranceUnresolved,
+    /// A shell without admissible members or owner.
+    ShellUnprojected,
+    /// A record whose name has no leading component.
+    RecordNameUnresolved,
+    /// A face record states no loop on a surface that no face covers whole.
+    FaceBoundaryUnstated(&'a UnboundedFace),
+    /// Face records state no surface record, so the document holds no face for
+    /// them.
+    FacesWithoutSurface {
+        /// The faces, by the form of the surface reference.
+        faces: &'a Kinds,
+    },
+    /// Faces rest on surface records without a decoded carrier.
+    SurfaceUndecoded {
+        /// The faces, by native construction kind.
+        faces: &'a Kinds,
+    },
+    /// Faces rest on `mesh_surface` records, which state no exact surface.
+    SurfaceDelegatedToMesh {
+        /// The number of faces.
+        faces: usize,
+    },
+    /// Surface constructions are not typed; their solved caches are read.
+    SurfaceCacheUntyped {
+        /// The number of constructions.
+        surfaces: usize,
+    },
+    /// Blend constructions are read without their native fields.
+    SurfaceFieldsUnprojected {
+        /// The number of constructions.
+        surfaces: usize,
+    },
+    /// Edges rest on curve records without a decoded carrier.
+    CurveUndecoded {
+        /// The curve references, by native record name.
+        kinds: &'a Kinds,
+        /// The edges.
+        edges: &'a [UndecodedProceduralCurveEdge],
+    },
+    /// Edges carry a curve fitted to the intersection of their surfaces.
+    CurveApproximated(&'a [ApproximatedProceduralCurveEdge]),
+    /// Coedges name parameter curve records without a decoded carrier.
+    PcurveUndecoded {
+        /// The coedges, by native record name.
+        coedges: &'a Kinds,
+    },
+    /// Tolerant coedges state a use curve whose interval decreases.
+    UseCurveIntervalInvalid {
+        /// The number of coedges.
+        coedges: usize,
+    },
+    /// Rolling-ball blends resolve one of two supports.
+    BlendSupportPartial {
+        /// The number of blends.
+        blends: usize,
+    },
+    /// Helix records store the zero vector as the axis.
+    HelixAxisAssumed {
+        /// The number of curves.
+        curves: usize,
+    },
+    /// Tolerant coedges of a save format whose extension layout is unsettled.
+    TolerantCoedgeExtensionUnsettled {
+        /// The number of coedges.
+        coedges: usize,
+    },
+    /// Tolerant coedges whose extension fields fit no settled layout.
+    TolerantCoedgeExtensionTailUnread {
+        /// The number of coedges.
+        coedges: usize,
+    },
+    /// Records of kinds that the decode does not read are not in the document.
+    RecordsUnread {
+        /// The number of records.
+        records: usize,
+    },
+    /// A procedural curve support side retaining its native pcurve without a
+    /// neutral surface chart.
+    UnmappedSupportChart {
+        /// The procedural curve identity.
+        curve: &'a str,
+        /// The zero-based support side index.
+        side: usize,
+    },
+}
+
+impl<'a> SettledLoss<'a> {
+    fn from_asm(loss: AsmLoss<'a>) -> Option<Self> {
+        Some(match loss {
+            AsmLoss::RecordRetained(RetainedKind::Vertex) => Self::VertexToleranceUnresolved,
+            AsmLoss::RecordRetained(RetainedKind::Edge) => Self::EdgeToleranceUnresolved,
+            AsmLoss::RecordRetained(RetainedKind::Shell) => Self::ShellUnprojected,
+            AsmLoss::RecordRetained(RetainedKind::Unnamed) => Self::RecordNameUnresolved,
+            AsmLoss::RecordRetained(RetainedKind::Carrier) => return None,
+            AsmLoss::FaceBoundaryUnstated(face) => Self::FaceBoundaryUnstated(face),
+            AsmLoss::FacesWithoutSurface { faces } => Self::FacesWithoutSurface { faces },
+            AsmLoss::SurfaceUndecoded { faces } => Self::SurfaceUndecoded { faces },
+            AsmLoss::SurfaceDelegatedToMesh { faces } => Self::SurfaceDelegatedToMesh { faces },
+            AsmLoss::SurfaceCacheUntyped { surfaces } => Self::SurfaceCacheUntyped { surfaces },
+            AsmLoss::SurfaceFieldsUnprojected { surfaces } => {
+                Self::SurfaceFieldsUnprojected { surfaces }
+            }
+            AsmLoss::CurveUndecoded { kinds, edges } => Self::CurveUndecoded { kinds, edges },
+            AsmLoss::CurveApproximated(edges) => Self::CurveApproximated(edges),
+            AsmLoss::PcurveUndecoded { coedges } => Self::PcurveUndecoded { coedges },
+            AsmLoss::UseCurveIntervalInvalid { coedges } => {
+                Self::UseCurveIntervalInvalid { coedges }
+            }
+            AsmLoss::BlendSupportPartial { blends } => Self::BlendSupportPartial { blends },
+            AsmLoss::HelixAxisAssumed { curves } => Self::HelixAxisAssumed { curves },
+            AsmLoss::TolerantCoedgeExtensionUnsettled { coedges } => {
+                Self::TolerantCoedgeExtensionUnsettled { coedges }
+            }
+            AsmLoss::TolerantCoedgeExtensionTailUnread { coedges } => {
+                Self::TolerantCoedgeExtensionTailUnread { coedges }
+            }
+            AsmLoss::RecordsUnread { records } => Self::RecordsUnread { records },
+        })
+    }
+
+    fn as_asm(&self) -> Option<AsmLoss<'a>> {
+        Some(match *self {
+            Self::VertexToleranceUnresolved => AsmLoss::RecordRetained(RetainedKind::Vertex),
+            Self::EdgeToleranceUnresolved => AsmLoss::RecordRetained(RetainedKind::Edge),
+            Self::ShellUnprojected => AsmLoss::RecordRetained(RetainedKind::Shell),
+            Self::RecordNameUnresolved => AsmLoss::RecordRetained(RetainedKind::Unnamed),
+            Self::FaceBoundaryUnstated(face) => AsmLoss::FaceBoundaryUnstated(face),
+            Self::FacesWithoutSurface { faces } => AsmLoss::FacesWithoutSurface { faces },
+            Self::SurfaceUndecoded { faces } => AsmLoss::SurfaceUndecoded { faces },
+            Self::SurfaceDelegatedToMesh { faces } => AsmLoss::SurfaceDelegatedToMesh { faces },
+            Self::SurfaceCacheUntyped { surfaces } => AsmLoss::SurfaceCacheUntyped { surfaces },
+            Self::SurfaceFieldsUnprojected { surfaces } => {
+                AsmLoss::SurfaceFieldsUnprojected { surfaces }
+            }
+            Self::CurveUndecoded { kinds, edges } => AsmLoss::CurveUndecoded { kinds, edges },
+            Self::CurveApproximated(edges) => AsmLoss::CurveApproximated(edges),
+            Self::PcurveUndecoded { coedges } => AsmLoss::PcurveUndecoded { coedges },
+            Self::UseCurveIntervalInvalid { coedges } => {
+                AsmLoss::UseCurveIntervalInvalid { coedges }
+            }
+            Self::BlendSupportPartial { blends } => AsmLoss::BlendSupportPartial { blends },
+            Self::HelixAxisAssumed { curves } => AsmLoss::HelixAxisAssumed { curves },
+            Self::TolerantCoedgeExtensionUnsettled { coedges } => {
+                AsmLoss::TolerantCoedgeExtensionUnsettled { coedges }
+            }
+            Self::TolerantCoedgeExtensionTailUnread { coedges } => {
+                AsmLoss::TolerantCoedgeExtensionTailUnread { coedges }
+            }
+            Self::RecordsUnread { records } => AsmLoss::RecordsUnread { records },
+            Self::UnmappedSupportChart { .. } => return None,
+        })
+    }
+}
+
+impl fmt::Display for SettledLoss<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(loss) = self.as_asm() {
+            return loss.fmt(formatter);
+        }
+        if let Self::UnmappedSupportChart { curve, side } = *self {
+            return formatter.write_str(&unmapped_support_chart_message(curve, side));
+        }
+        Ok(())
+    }
+}
+
+/// Settle every reportable [`AsmLoss`] and every unmapped support chart on
+/// `procedural_curves` into typed host [`LossNote`]s.
+///
+/// [`RetainedKind::Carrier`] records are excluded because their carrier loss or
+/// retained unknown record accounts for them; every other variant must be
+/// mapped by `map` so hosts cannot silently drop kernel losses.
+pub fn settle_losses<'a>(
+    asm_losses: impl IntoIterator<Item = AsmLoss<'a>>,
+    procedural_curves: &'a [ProceduralCurve],
+    mut map: impl FnMut(SettledLoss<'a>) -> LossNote,
+) -> Vec<LossNote> {
+    let mut notes = Vec::new();
+    for loss in asm_losses {
+        if let Some(settled) = SettledLoss::from_asm(loss) {
+            notes.push(map(settled));
+        }
+    }
+    for curve in procedural_curves {
+        for side in curve.unmapped_support_sides() {
+            notes.push(map(SettledLoss::UnmappedSupportChart {
+                curve: curve.id.as_str(),
+                side,
+            }));
+        }
+    }
+    notes
 }
 
 /// Counts by kind, as `kind=count` separated by commas.

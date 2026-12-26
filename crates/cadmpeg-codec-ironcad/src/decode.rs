@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, SettledLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
@@ -312,6 +313,7 @@ struct Scene<'a> {
 #[derive(Default)]
 struct Bodies<'a> {
     brep: Option<AsmBrep>,
+    acis_headers: Vec<(KernelHeader, bool)>,
     parasolid: Vec<TransmitGeometry>,
     retained: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
@@ -330,40 +332,54 @@ impl Bodies<'_> {
 }
 
 enum PendingBody {
-    Acis { brep: Box<AsmBrep>, retained: bool },
+    Acis {
+        brep: Box<AsmBrep>,
+        headers: Vec<(KernelHeader, bool)>,
+        retained: bool,
+    },
     Parasolid(Box<TransmitGeometry>),
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
     let code = match loss {
-        AsmLoss::FaceBoundaryUnstated(face) => {
-            return Some(IronCadLossCode::FaceBoundaryUnstated.note(format!(
+        SettledLoss::VertexToleranceUnresolved => IronCadLossCode::VertexToleranceUnresolved,
+        SettledLoss::EdgeToleranceUnresolved => IronCadLossCode::EdgeToleranceUnresolved,
+        SettledLoss::ShellUnprojected => IronCadLossCode::TopologyShellUnprojected,
+        SettledLoss::RecordNameUnresolved => IronCadLossCode::SourceRecordNameUnresolved,
+        SettledLoss::FaceBoundaryUnstated(face) => {
+            return IronCadLossCode::FaceBoundaryUnstated.note(format!(
                 "face {} on a {} states no loop: the face is stated partial",
                 face.face.as_str(),
                 face.surface_kind
-            )))
+            ))
         }
-        AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(IronCadLossCode::SurfaceUntyped.note(format!(
+        SettledLoss::SurfaceUndecoded { faces } => {
+            return IronCadLossCode::SurfaceUntyped.note(format!(
                 "{} face(s) rest on surface constructions without a decoded carrier",
                 faces.values().sum::<usize>()
-            )))
+            ))
         }
-        AsmLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
-        AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
-        AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
-        AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
-        AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
-        AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
-        AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
-        AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
-        AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        SettledLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
+        SettledLoss::SurfaceDelegatedToMesh { .. } | SettledLoss::SurfaceCacheUntyped { .. } => {
+            IronCadLossCode::SurfaceUntyped
+        }
+        SettledLoss::SurfaceFieldsUnprojected { .. } => IronCadLossCode::SurfaceFieldsUnprojected,
+        SettledLoss::BlendSupportPartial { .. } => IronCadLossCode::BlendSupportPartial,
+        SettledLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
+        SettledLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
+        SettledLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
+        SettledLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
+        SettledLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
+        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
+            IronCadLossCode::TolerantCoedgeExtensionUnsettled
+        }
+        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            IronCadLossCode::TolerantCoedgeExtensionTailUnread
+        }
+        SettledLoss::RecordsUnread { .. } => IronCadLossCode::KernelRecordsUnread,
+        SettledLoss::UnmappedSupportChart { .. } => IronCadLossCode::GeometrySupportChartUnresolved,
     };
-    Some(code.note(loss.to_string()))
+    code.note(loss.to_string())
 }
 
 fn transfer(
@@ -377,6 +393,7 @@ fn transfer(
 ) -> Result<Decoded, CodecError> {
     let Bodies {
         brep,
+        acis_headers,
         parasolid,
         retained,
         given_up,
@@ -384,11 +401,61 @@ fn transfer(
         pending: _,
         features,
     } = bodies;
+    let mut merged_linear: Option<cadmpeg_ir::scalar::PositiveLength> = None;
+    let mut merged_angular: Option<cadmpeg_ir::scalar::PositiveAngle> = None;
+    for (header, is_binary) in acis_headers {
+        let mut body_tol = cadmpeg_ir::units::Tolerances::default();
+        let diagnostics = header.apply_to(&mut body_tol);
+        if is_binary {
+            for field in diagnostics.unreadable_fields {
+                losses.push(IronCadLossCode::HeaderMetadataUnresolved.note(format!(
+                    "ACIS header {field} is unreadable; independent records retained"
+                )));
+            }
+        }
+        for (name, value) in &diagnostics.invalid_tolerances {
+            losses.push(IronCadLossCode::HeaderToleranceUnresolved.note(format!(
+                "ACIS header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
+            )));
+        }
+        if header.linear.is_some()
+            && !diagnostics
+                .invalid_tolerances
+                .iter()
+                .any(|(name, _)| *name == "linear")
+        {
+            merged_linear = Some(match merged_linear {
+                Some(current) if current.get() >= body_tol.linear.get() => current,
+                _ => body_tol.linear,
+            });
+        }
+        if header.angular.is_some()
+            && !diagnostics
+                .invalid_tolerances
+                .iter()
+                .any(|(name, _)| *name == "angular")
+        {
+            merged_angular = Some(match merged_angular {
+                Some(current) if current.get() >= body_tol.angular.get() => current,
+                _ => body_tol.angular,
+            });
+        }
+    }
+    if let Some(linear) = merged_linear {
+        ir.tolerances.linear = linear;
+    }
+    if let Some(angular) = merged_angular {
+        ir.tolerances.angular = angular;
+    }
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
     if let Some(brep) = brep {
         let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
-        losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+        losses.extend(settle_losses(
+            remainder.losses(),
+            &ir.geometry.procedural_curves,
+            kernel_loss,
+        ));
         if !remainder.unknowns.is_empty() {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
                 "{} ACIS record(s) have no typed projection; source records retained",
@@ -706,6 +773,7 @@ fn acis_body<'a>(
         ordinal,
         PendingBody::Acis {
             brep: Box::new(brep),
+            headers: vec![(header.metadata.clone(), true)],
             retained,
         },
     ));
@@ -779,23 +847,37 @@ fn settle(
             Cause::Undecoded,
             &mut bodies.given_up,
             || match body {
-                PendingBody::Acis { brep, retained } => match namespace {
+                PendingBody::Acis {
+                    brep,
+                    headers,
+                    retained,
+                } => match namespace {
                     Some(namespace) => {
                         let brep =
                             Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, *brep)?;
                         Ok(PendingBody::Acis {
                             brep: Box::new(brep),
+                            headers,
                             retained,
                         })
                     }
-                    None => Ok(PendingBody::Acis { brep, retained }),
+                    None => Ok(PendingBody::Acis {
+                        brep,
+                        headers,
+                        retained,
+                    }),
                 },
                 PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
                     .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
             },
         )?;
         match settled {
-            Some(PendingBody::Acis { mut brep, retained }) => {
+            Some(PendingBody::Acis {
+                mut brep,
+                headers,
+                retained,
+            }) => {
+                bodies.acis_headers.extend(headers);
                 let stream = cadmpeg_ir::stream_name!("ironcad:")
                     .with_suffix(format!("{BREP_DATA}/record-{ordinal}"));
                 for withheld in std::mem::take(&mut brep.withheld) {
@@ -957,6 +1039,7 @@ fn decode_legacy<'a>(
     for (ordinal, sats) in parts.into_iter().enumerate() {
         let multi_sat = sats.len() > 1;
         let mut merged: Option<AsmBrep> = None;
+        let mut headers = Vec::new();
         let mut retained_any = false;
         let mut first_view = None;
         for (sat_idx, sat_view) in sats.into_iter().enumerate() {
@@ -1007,6 +1090,7 @@ fn decode_legacy<'a>(
             } else {
                 decoded.brep
             };
+            headers.push((decoded.header, false));
             match &mut merged {
                 Some(existing) => existing.append(brep),
                 None => merged = Some(brep),
@@ -1019,6 +1103,7 @@ fn decode_legacy<'a>(
                     ordinal,
                     PendingBody::Acis {
                         brep: Box::new(brep),
+                        headers,
                         retained: retained_any,
                     },
                 ));

@@ -10,7 +10,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, SettledLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -898,11 +898,11 @@ fn decode_container<'a>(
         .filter_map(|record| record.asm_face_key.map(|key| (record.face.clone(), key)))
         .collect::<HashMap<_, _>>();
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
-    let kernel_losses = remainder
-        .losses()
-        .iter()
-        .filter_map(kernel_loss)
-        .collect::<Vec<_>>();
+    let kernel_losses = settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    );
     let AsmTransferRemainder {
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
@@ -1282,6 +1282,7 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
+        let curves_before = ir.geometry.procedural_curves.len();
         if let Some(remainder) = crate::assembly::changed_solids::emit(
             ctx,
             token,
@@ -1291,7 +1292,11 @@ fn decode_container<'a>(
             &mut given_up,
         )? {
             geometry_transferred = true;
-            losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+            losses.extend(settle_losses(
+                remainder.losses(),
+                &ir.geometry.procedural_curves[curves_before..],
+                kernel_loss,
+            ));
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
@@ -3487,14 +3492,15 @@ fn apply_kernel_header(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    for field in header.unreadable_product_fields() {
+    let diagnostics = header.apply_to(&mut ir.tolerances);
+    for field in diagnostics.unreadable_fields {
         losses.push(
             InventorLossCode::KernelHeaderMetadataUnresolved.note(format!(
                 "kernel header {field} is unreadable; independent geometry retained"
             )),
         );
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    for (name, value) in diagnostics.invalid_tolerances {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
         )));
@@ -4005,49 +4011,55 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
     let code = match loss {
-        AsmLoss::FaceBoundaryUnstated(_) => {
-            return Some(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}.")))
+        SettledLoss::VertexToleranceUnresolved => InventorLossCode::VertexToleranceUnresolved,
+        SettledLoss::EdgeToleranceUnresolved => InventorLossCode::EdgeToleranceUnresolved,
+        SettledLoss::ShellUnprojected => InventorLossCode::TopologyShellUnprojected,
+        SettledLoss::RecordNameUnresolved => InventorLossCode::SourceRecordNameUnresolved,
+        SettledLoss::FaceBoundaryUnstated(_) => {
+            return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
         }
-        AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    faces.values().sum::<usize>()
-                )),
-            )
+        SettledLoss::SurfaceUndecoded { faces } => {
+            return InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                faces.values().sum::<usize>()
+            ))
         }
-        AsmLoss::HelixAxisAssumed { curves } => {
-            return Some(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+        SettledLoss::HelixAxisAssumed { curves } => {
+            return InventorLossCode::GeometryHelixAxisAssumed.note(format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
-            )))
+            ))
         }
-        AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
-        AsmLoss::SurfaceDelegatedToMesh { .. } => {
+        SettledLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
+        SettledLoss::SurfaceDelegatedToMesh { .. } => {
             InventorLossCode::GeometryProceduralSurfaceNotTransferred
         }
-        AsmLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
-        AsmLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
-        AsmLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
-        AsmLoss::UseCurveIntervalInvalid { .. } => {
+        SettledLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
+        SettledLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
+        SettledLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
+        SettledLoss::UseCurveIntervalInvalid { .. } => {
             InventorLossCode::GeometryUseCurveIntervalInvalid
         }
-        AsmLoss::TolerantCoedgeExtensionUnsettled { .. } => {
+        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled
         }
-        AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        AsmLoss::RecordRetained(_) => return None,
-        AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
-        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+        SettledLoss::SurfaceCacheUntyped { .. } => {
+            InventorLossCode::GeometryProceduralSurfaceUntyped
+        }
+        SettledLoss::SurfaceFieldsUnprojected { .. } => {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
-        AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        SettledLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
+        SettledLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        SettledLoss::UnmappedSupportChart { .. } => {
+            return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
+        }
     };
-    Some(code.note(format!("{loss}.")))
+    code.note(format!("{loss}."))
 }
 
 #[cfg(test)]

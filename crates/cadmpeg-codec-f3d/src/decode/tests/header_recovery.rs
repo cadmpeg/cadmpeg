@@ -177,6 +177,28 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
 }
 
 #[test]
+fn binary_kernel_tolerance_below_floor_is_reported_by_inspect() {
+    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+    use crate::test_support::smbh_header_fixture::smbh_header_prefix;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
+
+    let mut modified = synthetic_geometry_smbh();
+    let header_end = smbh_header_prefix().len();
+    let resabs_offset = header_end - 17;
+    modified[resabs_offset..resabs_offset + 8].copy_from_slice(&1.0e-9_f64.to_le_bytes());
+    let archive = f3d_with_smbh(&modified);
+    let summary = F3dCodec
+        .inspect(
+            &mut Cursor::new(&archive),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .unwrap();
+    assert!(summary.losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved.kind()
+    }));
+}
+
+#[test]
 fn manifest_metadata_recovery_preserves_geometry_and_exact_archive() {
     use std::io::{Read, Write};
     let original = crate::test_support::zip_fixture::f3d_with_smbh(

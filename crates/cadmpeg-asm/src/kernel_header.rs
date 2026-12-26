@@ -156,6 +156,17 @@ pub struct KernelHeader {
     pub angular: Option<f64>,
 }
 
+/// Diagnostics produced by validating a [`KernelHeader`]'s product metadata
+/// and tolerance fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeaderDiagnostics {
+    /// Product metadata fields whose framed bytes could not be decoded as UTF-8.
+    pub unreadable_fields: Vec<&'static str>,
+    /// Tolerance fields (`"linear"` or `"angular"`) whose raw values do not
+    /// yield a positive finite IR tolerance.
+    pub invalid_tolerances: Vec<(&'static str, f64)>,
+}
+
 /// Flag bit selecting the optional construction-history partition.
 pub const HISTORY_PARTITION_FLAG: u64 = 1;
 
@@ -196,6 +207,26 @@ impl KernelHeader {
             }
         }
         refused
+    }
+
+    /// Applies the header tolerances to `tolerances` (converting linear
+    /// centimetres to millimetres) and returns all unreadable product metadata
+    /// fields and invalid tolerance values.
+    pub fn apply_to(&self, tolerances: &mut Tolerances) -> HeaderDiagnostics {
+        let invalid_tolerances = self.state_tolerances(tolerances);
+        let unreadable_fields = self.unreadable_product_fields().collect();
+        HeaderDiagnostics {
+            unreadable_fields,
+            invalid_tolerances,
+        }
+    }
+
+    /// Validates the header's product metadata and tolerances without mutating
+    /// an IR tolerance record, for inspection and report passes.
+    #[must_use]
+    pub fn diagnostics(&self) -> HeaderDiagnostics {
+        let mut tolerances = Tolerances::default();
+        self.apply_to(&mut tolerances)
     }
 
     /// Major component of the encoded ACIS save-format version.
@@ -413,5 +444,33 @@ mod tests {
         }
         let (start, key_at) = stream(21_800, b"\x0b");
         assert_eq!(start, Some(key_at));
+    }
+
+    #[test]
+    fn apply_to_and_diagnostics_report_unreadable_fields_and_invalid_tolerances() {
+        let header = super::KernelHeader {
+            save_format_version: Some(3200),
+            entity_count: Some(1),
+            flags: Some(0),
+            product_family: None,
+            product_version: Some("v1".to_owned()),
+            save_date: None,
+            scale: Some(10.0),
+            linear: Some(2.0e-5),
+            angular: Some(-1.0),
+        };
+        let mut tolerances = cadmpeg_ir::units::Tolerances::default();
+        let applied = header.apply_to(&mut tolerances);
+        assert_eq!(tolerances.linear.get(), 2.0e-4);
+        assert_eq!(
+            tolerances.angular,
+            cadmpeg_ir::units::Tolerances::default().angular
+        );
+        assert_eq!(
+            applied.unreadable_fields,
+            vec!["product family", "save date"]
+        );
+        assert_eq!(applied.invalid_tolerances, vec![("angular", -1.0)]);
+        assert_eq!(header.diagnostics(), applied);
     }
 }

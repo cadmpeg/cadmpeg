@@ -16,6 +16,13 @@ pub(crate) enum IronCadLossCode {
     KernelUnrecognized,
     KernelPrologueUnreadable,
     KernelDialectUnverified,
+    KernelRecordsUnread,
+    HeaderMetadataUnresolved,
+    HeaderToleranceUnresolved,
+    VertexToleranceUnresolved,
+    EdgeToleranceUnresolved,
+    TopologyShellUnprojected,
+    SourceRecordNameUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
     ParasolidAttributeUnresolved,
@@ -26,11 +33,16 @@ pub(crate) enum IronCadLossCode {
     FaceBoundaryUnstated,
     FacesNotEmitted,
     SurfaceUntyped,
+    SurfaceFieldsUnprojected,
+    BlendSupportPartial,
     CurveUndecoded,
     CurveApproximated,
     PcurveUndecoded,
     UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    TolerantCoedgeExtensionUnsettled,
+    TolerantCoedgeExtensionTailUnread,
+    GeometrySupportChartUnresolved,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -70,6 +82,33 @@ impl IronCadLossCode {
                 "source.kernel-dialect-unverified",
                 LossTaxonomy::SourceDialectUnverified,
             ),
+            Self::KernelRecordsUnread => {
+                ("source.kernel-records-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::HeaderMetadataUnresolved => (
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderToleranceUnresolved => (
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::VertexToleranceUnresolved => (
+                "vertex.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::EdgeToleranceUnresolved => (
+                "edge.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::TopologyShellUnprojected => (
+                "topology.shell-unprojected",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::SourceRecordNameUnresolved => (
+                "source.record-name-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,
@@ -104,6 +143,14 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::SurfaceFieldsUnprojected => (
+                "geometry.procedural-surface-fields-unprojected",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::BlendSupportPartial => (
+                "geometry.blend-support-partial",
+                LossTaxonomy::ProceduralReduced,
+            ),
             Self::CurveUndecoded => (
                 "geometry.procedural-curve-undecoded",
                 LossTaxonomy::ProceduralReduced,
@@ -123,6 +170,18 @@ impl IronCadLossCode {
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::TolerantCoedgeExtensionUnsettled => (
+                "geometry.tolerant-coedge-extension-unsettled",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::TolerantCoedgeExtensionTailUnread => (
+                "geometry.tolerant-coedge-extension-tail-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => (
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)

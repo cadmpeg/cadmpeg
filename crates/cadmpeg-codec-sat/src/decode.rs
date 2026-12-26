@@ -2,7 +2,7 @@
 //! Text and binary decode paths for bare ASM streams.
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, unmapped_support_charts, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, RetainedKind, SettledLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
@@ -383,10 +383,11 @@ fn build_result(
         cadmpeg_core::text::named_entries("the acis header", attributes)?,
     ));
     let mut losses = Vec::new();
+    let diagnostics = header.apply_to(&mut ir.tolerances);
     if text_dialect.is_none() {
-        crate::loss::binary_header_losses(header, &mut losses);
+        crate::loss::binary_header_field_losses(&diagnostics.unreadable_fields, &mut losses);
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    for (name, value) in diagnostics.invalid_tolerances {
         losses.push(SatLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
@@ -459,11 +460,11 @@ fn build_result(
              version or branch is outside the ASM decoders' coverage.{branch}"
         )));
     }
-    losses.extend(remainder.losses().iter().filter_map(kernel_loss));
-    losses.extend(
-        unmapped_support_charts(&ir.geometry.procedural_curves)
-            .map(|message| SatLossCode::GeometrySupportChartUnresolved.note(message)),
-    );
+    losses.extend(settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    ));
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
     coverage.record(
@@ -513,31 +514,36 @@ fn build_result(
     })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
     let code = match loss {
-        AsmLoss::RecordRetained(RetainedKind::Vertex) => SatLossCode::VertexToleranceUnresolved,
-        AsmLoss::RecordRetained(RetainedKind::Edge) => SatLossCode::EdgeToleranceUnresolved,
-        AsmLoss::RecordRetained(RetainedKind::Unnamed) => SatLossCode::SourceRecordNameUnresolved,
-        AsmLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
-        AsmLoss::FacesWithoutSurface { .. } => SatLossCode::TopologyFacesNotEmitted,
-        AsmLoss::SurfaceUndecoded { .. }
-        | AsmLoss::SurfaceDelegatedToMesh { .. }
-        | AsmLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
-        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+        SettledLoss::VertexToleranceUnresolved => SatLossCode::VertexToleranceUnresolved,
+        SettledLoss::EdgeToleranceUnresolved => SatLossCode::EdgeToleranceUnresolved,
+        SettledLoss::ShellUnprojected => SatLossCode::TopologyShellUnprojected,
+        SettledLoss::RecordNameUnresolved => SatLossCode::SourceRecordNameUnresolved,
+        SettledLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
+        SettledLoss::FacesWithoutSurface { .. } => SatLossCode::TopologyFacesNotEmitted,
+        SettledLoss::SurfaceUndecoded { .. }
+        | SettledLoss::SurfaceDelegatedToMesh { .. }
+        | SettledLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
+        SettledLoss::SurfaceFieldsUnprojected { .. } => {
             SatLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
-        AsmLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
-        AsmLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
-        AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
-        AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
-        AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
-        AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Carrier) => return None,
-        AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        SettledLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
+        SettledLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
+        SettledLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
+        SettledLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
+        SettledLoss::BlendSupportPartial { .. } => SatLossCode::GeometryBlendSupportPartial,
+        SettledLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
+        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
+            SatLossCode::GeometryTolerantCoedgeExtensionUnsettled
+        }
+        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            SatLossCode::GeometryTolerantCoedgeExtensionTailUnread
+        }
+        SettledLoss::RecordsUnread { .. } => SatLossCode::FramingRecordsUnread,
+        SettledLoss::UnmappedSupportChart { .. } => SatLossCode::GeometrySupportChartUnresolved,
     };
-    Some(code.note(loss.to_string()))
+    code.note(loss.to_string())
 }
 
 fn give_up_record(
