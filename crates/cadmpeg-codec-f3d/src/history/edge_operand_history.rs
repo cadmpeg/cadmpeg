@@ -387,6 +387,7 @@ impl EdgeOperandPlan<'_> {
                 EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
                 EdgeReading::DifferingNames => differing_names_note(&operand, state, edge),
                 EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+                EdgeReading::UnnamedEnd => unnamed_end_note(&operand, state, edge),
                 EdgeReading::FirstNamed => first_named_edge_note(&operand, state, edge),
                 EdgeReading::TwoClauseTail => two_clause_tail_note(&operand, state, edge, false),
                 EdgeReading::TwoClauseTailOfOneHistory => {
@@ -1085,6 +1086,42 @@ fn path_clause_edge<'a>(
     clause_edge(operand, topology, topology_queries)
 }
 
+fn unnamed_end_edge<'a>(
+    operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    if !operand.recipe_program.starts_with(&[-1, -1, 2]) {
+        return None;
+    }
+    let sides = operand.recipe_structure.as_ref()?.two_sides()?;
+    let faces = topology.faces.iter().copied().collect::<BTreeSet<_>>();
+    let mut lanes = named_faces(operand);
+    let named = |ordinal: i32| {
+        usize::try_from(ordinal)
+            .ok()
+            .and_then(|ordinal| lanes.get(ordinal))
+            .is_some_and(|lane| !lane.is_empty())
+    };
+    let complete = sides.iter().filter(|side| side.values().all(named)).count();
+    if complete != 1 {
+        return None;
+    }
+    for lane in lanes.iter_mut().filter(|lane| lane.is_empty()) {
+        lane.clone_from(&faces);
+    }
+    sole(
+        clause_edge_slots(
+            operand,
+            &lanes,
+            &topology.edges.to_vec(),
+            topology,
+            topology_queries,
+        )
+        .into_iter(),
+    )
+}
+
 fn clause_edge_slots<'a>(
     operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
     lanes: &[BTreeSet<i64>],
@@ -1178,6 +1215,12 @@ pub(crate) fn one_side_zero_based_note(
     ))
 }
 
+fn unnamed_end_note(operand: &str, state: i64, edge: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionInferred.note(format!(
+        "edge operand {operand} reads edge slot {edge} of history state {state} from the two faces of the edge and the faces at one of its ends; the endpoint clause of the other end names a face that no face of the state has the name of, and the reading assumes that any face can take its place."
+    ))
+}
+
 fn first_named_edge_note(
     operand: &str,
     state: i64,
@@ -1212,6 +1255,7 @@ pub(super) enum EdgeReading {
     FirstNamed,
     OneSideZeroBased,
     DifferingNames,
+    UnnamedEnd,
     TwoClauseTail,
     TwoClauseTailOfOneHistory,
 }
@@ -1540,6 +1584,12 @@ fn resolve_swept_edge_in_topology<'a>(
         operand.resolved_edge_slot = named_wire_edge(&operand.recipe_references, topology);
         if operand.resolved_edge_slot.is_some() {
             return Ok(EdgeReading::WireReference);
+        }
+    }
+    if crate::design::edge_resolve::resolved_edge_operand(operand).is_none() {
+        operand.resolved_edge_slot = unnamed_end_edge(operand, topology, topology_queries);
+        if operand.resolved_edge_slot.is_some() {
+            return Ok(EdgeReading::UnnamedEnd);
         }
     }
     Ok(EdgeReading::Plain)
