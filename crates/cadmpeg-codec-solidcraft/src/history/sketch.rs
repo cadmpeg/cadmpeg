@@ -26,6 +26,7 @@ use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
+use super::POINT_ROLE_AGREEMENT_MM;
 
 pub(super) type V3 = [f64; 3];
 
@@ -327,6 +328,9 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
             let radius = PositiveLength::new(distance(centre, start))?;
+            if (distance(centre, end) - radius.get()).abs() > POINT_ROLE_AGREEMENT_MM {
+                return None;
+            }
             let center = make::point2(centre)?;
             let [start, end] = ccw_range(
                 center.get(),
@@ -472,7 +476,6 @@ fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::POINT_ROLE_AGREEMENT_MM;
 
     fn sketch_points(positions: &[[f64; 2]]) -> Vec<Option<SketchPoint>> {
         positions

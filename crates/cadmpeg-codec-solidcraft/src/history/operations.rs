@@ -5,11 +5,13 @@
 //! sweep, loft, coil, hole, split, draft, thread, face offset, and face
 //! deletion carry their operation semantics. A construction plane is a datum
 //! plane. A pick is a model point that snaps to the nearest edge or face. A
-//! split face whose name parses is that face; every other edge or face operand
-//! keeps its picks and their persistent names as its native selection, and a
-//! body operand keeps the body names.
+//! picked face or edge whose name parses is that face, or the edge between the
+//! two faces of its name. An operand with a name that does not parse keeps its
+//! picks and their names as its native selection, and a body operand keeps the
+//! body names.
 
 use cadmpeg_ir::math::array::cross;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
@@ -26,9 +28,9 @@ use cadmpeg_ir::design::ops::body::{
 };
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, Fillet,
-    FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
-    Offset, OffsetResult, OffsetSet, ShellFeature, StandardSize, Thread, ThreadSpec,
+    BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Cone, Draft, DraftAngle, DraftSet,
+    Fillet, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions,
+    HoleShape, Offset, OffsetResult, OffsetSet, ShellFeature, StandardSize, Thread, ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Law, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout,
@@ -44,12 +46,13 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection, Unordered,
+    Anchor, MemberOrder, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection,
+    Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
-    FiniteReal, InteriorAngle, NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
+    FiniteReal, InteriorAngle, Length, NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
 };
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
@@ -73,19 +76,29 @@ pub(super) struct Inputs<'i> {
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
     /// The names of the bodies that the features so far make.
     pub(super) bodies: &'i super::bind::BodyNames,
+    /// The count of the selections that are only native text.
+    pub(super) unread: Cell<usize>,
 }
 
-fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
-    record: &Value,
-    picks: &str,
-    names: &str,
-) -> Option<Selection<O>> {
-    let points = record.get(picks)?;
-    if points.as_array().is_none_or(Vec::is_empty) {
-        return None;
-    }
-    let source = json!({"picks": points, "names": record.get(names).unwrap_or(&Value::Null)});
-    make::unread(source.to_string())
+/// Whether each field of `record` that has a value is a field of every feature
+/// record or one of `own`.
+fn states_only(record: &Value, own: &[&str]) -> bool {
+    const SHARED: &[&str] = &[
+        "id",
+        "name",
+        "type",
+        "suppressed",
+        "component",
+        "param_names",
+        "body_names",
+        "participants",
+        "targets",
+    ];
+    record.as_object().is_some_and(|fields| {
+        fields.iter().all(|(key, value)| {
+            value.is_null() || SHARED.contains(&key.as_str()) || own.contains(&key.as_str())
+        })
+    })
 }
 
 fn length(scope: &Scope, value: Option<&Value>) -> Option<f64> {
@@ -100,19 +113,45 @@ fn unit(vector: V3) -> Option<V3> {
 }
 
 impl Inputs<'_> {
+    fn unread<O: MemberOrder>(&self, source: &Value) -> Option<Selection<O>> {
+        self.unread.set(self.unread.get() + 1);
+        make::unread(source.to_string())
+    }
+
+    /// The picks of `record`, each by its stored name.
+    fn picked<O: MemberOrder>(
+        &self,
+        record: &Value,
+        [picks, names]: [&str; 2],
+        parse: names::Parse,
+    ) -> Option<Selection<O>> {
+        let points = record.get(picks)?;
+        if points.as_array().is_none_or(Vec::is_empty) {
+            return None;
+        }
+        let names = record.get(names).unwrap_or(&Value::Null);
+        names::picks(names, points, self.faces, parse)
+            .or_else(|| self.unread(&json!({"picks": points, "names": names})))
+    }
+
+    fn faces<O: MemberOrder>(&self, record: &Value) -> Option<Selection<O>> {
+        self.picked(record, ["faces", "face_names"], names::parse_face)
+    }
+
+    fn edges(&self, record: &Value) -> Option<Selection<Ordered>> {
+        self.picked(record, ["edges", "edge_names"], names::parse_edge)
+    }
+
     /// The selection of named bodies, by the features that make them where the
     /// names say which.
-    fn bodies<O: cadmpeg_ir::design::selection::MemberOrder>(
-        &self,
-        names: &Value,
-    ) -> Option<Selection<O>> {
+    fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
         let names = match names {
             Value::String(_) => std::slice::from_ref(names),
             Value::Array(names) if !names.is_empty() => names,
             _ => return None,
         };
         make::named_bodies(names, self.bodies)
-            .or_else(|| make::unread(Value::Array(names.to_vec()).to_string()))
+            .or_else(|| self.unread(&Value::Array(names.to_vec())))
     }
 
     fn positive(&self, value: Option<&Value>) -> Option<Dimension<PositiveLength>> {
@@ -158,15 +197,9 @@ impl Inputs<'_> {
             "coil" => self.coil(record),
             "hole" => self.hole(record),
             "split_body" => self.split(self.bodies(record.get("body")?)?, record),
-            "split_face" => self.split(
-                record
-                    .get("face_names")
-                    .and_then(|names| names::face_picks(names, record.get("faces")?, self.faces))
-                    .or_else(|| picked(record, "faces", "face_names"))?,
-                record,
-            ),
+            "split_face" => self.split(self.faces(record)?, record),
             "delete_face" => Some(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: picked(record, "faces", "face_names")?,
+                faces: self.faces(record)?,
                 heal: Some(
                     if record.get("heal").and_then(Value::as_bool) == Some(false) {
                         Heal::Open
@@ -180,7 +213,7 @@ impl Inputs<'_> {
             "offset_face" => self.offset_face(record),
             "loft" => self.loft(record),
             "draft" => self.draft(record),
-            "thread" => Self::thread(record),
+            "thread" => self.thread(record),
             "construction_plane" => Some(FeatureOperation::Datum(Box::new(Datum {
                 element: DatumElement::Plane(self.built_plane(record.get("plane")?)?),
                 link: None,
@@ -197,7 +230,7 @@ impl Inputs<'_> {
         let distance = bind::signed_length(self.scope, record.get("distance")?)?;
         Some(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
-                faces: picked(record, "faces", "face_names")?,
+                faces: self.faces(record)?,
                 distance: Some(distance),
             }],
             result: OffsetResult::Move {},
@@ -209,27 +242,54 @@ impl Inputs<'_> {
     }
 
     fn hole(&self, record: &Value) -> Option<FeatureOperation> {
+        const OWN: &[&str] = &[
+            "position",
+            "direction",
+            "diameter",
+            "depth",
+            "hole",
+            "face_names",
+            "body",
+        ];
+        if !states_only(record, OWN) {
+            return None;
+        }
         let position = sketch::point(record.get("position"), self.scope)?;
         let direction = sketch::numbers3(record.get("direction"))?;
         let diameter = self.positive(record.get("diameter"))?;
         let treatment = record.get("hole")?;
-        let (head, bottom) = match treatment.get("type")?.as_str()? {
-            "simple" => (None, None),
-            "drilled" => (
-                None,
-                Some(HoleBottom::DrillPoint {
-                    angle: Some(self.interior_angle(treatment.get("tip_angle")?)?),
-                    depth_to: None,
-                }),
-            ),
-            "counterbore" => (
-                Some(HoleHead::Counterbore {
-                    diameter: Some(self.positive(treatment.get("cb_diameter"))?),
-                    depth: Some(self.positive(treatment.get("cb_depth"))?),
-                }),
-                None,
-            ),
+        let tip = treatment.get("tip_angle").filter(|angle| !angle.is_null());
+        let head = match treatment.get("type")?.as_str()? {
+            "simple" => None,
+            "drilled" => {
+                tip?;
+                None
+            }
+            "counterbore" => Some(HoleHead::Counterbore {
+                diameter: Some(self.positive(treatment.get("cb_diameter"))?),
+                depth: Some(self.positive(treatment.get("cb_depth"))?),
+            }),
+            "countersink" => Some(HoleHead::Countersink(Cone {
+                diameter: Some(self.positive(treatment.get("cs_diameter"))?),
+                angle: Some(self.interior_angle(treatment.get("cs_angle")?)?),
+                depth: None,
+            })),
             _ => return None,
+        };
+        let bottom = match tip {
+            None => None,
+            Some(angle) => Some(HoleBottom::DrillPoint {
+                angle: Some(self.interior_angle(angle)?),
+                depth_to: None,
+            }),
+        };
+        let start = record
+            .get("face_names")
+            .filter(|names| !names.is_null() && *names != &json!([]))
+            .and_then(|names| self.faces(&json!({"faces": [position], "face_names": names})));
+        let targets = match record.get("body").filter(|body| !body.is_null()) {
+            None => make::body_targets(record, self.bodies),
+            Some(body) => Targets::Selected(self.bodies(body)?),
         };
         let extent = match record.get("depth") {
             None | Some(Value::Null) => Limit::ThroughAll,
@@ -240,7 +300,7 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::Hole(Box::new(Hole {
             positions: HolePositions::Placed(vec![make::point(position)?]),
-            start: None,
+            start,
             direction: Some(make::direction(direction)?),
             shape: HoleShape::Bore(Bore {
                 diameter: Some(diameter),
@@ -254,7 +314,7 @@ impl Inputs<'_> {
             extent: Some(extent),
             standard: None,
             thread: None,
-            targets: Some(Targets::unread(Anchor::Input)),
+            targets: Some(targets),
             series: Vec::new(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -296,27 +356,8 @@ impl Inputs<'_> {
     }
 
     fn sheet_contour(&self, record: &Value) -> Option<FeatureOperation> {
-        const KNOWN: &[&str] = &[
-            "id",
-            "name",
-            "type",
-            "suppressed",
-            "component",
-            "param_names",
-            "body_names",
-            "participants",
-            "targets",
-            "sketch",
-            "curves",
-            "distance",
-            "thickness",
-            "bend_radius",
-        ];
-        if record
-            .as_object()?
-            .iter()
-            .any(|(key, value)| !value.is_null() && !KNOWN.contains(&key.as_str()))
-        {
+        const OWN: &[&str] = &["sketch", "curves", "distance", "thickness", "bend_radius"];
+        if !states_only(record, OWN) {
             return None;
         }
         let sketch = record.get("sketch")?.as_u64()?;
@@ -423,7 +464,7 @@ impl Inputs<'_> {
     }
 
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
-        let faces = picked(record, "faces", "face_names")?;
+        let faces = self.faces(record)?;
         let name = record.get("neutral")?.as_str()?.to_ascii_uppercase();
         if !matches!(name.as_str(), "XY" | "XZ" | "YZ") {
             return None;
@@ -466,12 +507,11 @@ impl Inputs<'_> {
         })))
     }
 
-    fn thread(record: &Value) -> Option<FeatureOperation> {
-        let selection = json!({
-            "face": [record.get("face")?],
+    fn thread(&self, record: &Value) -> Option<FeatureOperation> {
+        let face = self.faces(&json!({
+            "faces": [record.get("face")?],
             "face_names": record.get("face_names"),
-        });
-        let face = picked(&selection, "face", "face_names")?;
+        }))?;
         let mut native_options = NativeOptions::new();
         let standard = match record.get("designation").and_then(Value::as_str) {
             Some(designation) if designation.starts_with('M') => Some(StandardSize {
@@ -522,7 +562,7 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::Fillet(Box::new(Fillet {
             sets: vec![FilletSet::Edges {
-                edges: picked::<Ordered>(record, "edges", "edge_names")?,
+                edges: self.edges(record)?,
                 section: FilletSection {
                     size: Some(size),
                     profile: None,
@@ -554,7 +594,7 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
-                edges: picked(record, "edges", "edge_names")?,
+                edges: self.edges(record)?,
                 size: Some(size),
                 reference: None,
                 flip: Some(Dimension::Literal(
@@ -574,7 +614,7 @@ impl Inputs<'_> {
             Some("outside") => Some(WallSide::Outside),
             Some(_) => None,
         };
-        let removed = match picked(record, "faces", "face_names") {
+        let removed = match self.faces(record) {
             Some(removed) => removed,
             None => make::selection(Vec::new())?,
         };
@@ -743,7 +783,12 @@ impl Inputs<'_> {
     ) -> Option<LinearRun> {
         let mut direction = unit(sketch::numbers3(pattern.get(format!("dir{suffix}")))?)?;
         let count_expr = pattern.get(format!("count{suffix}"))?;
-        let spacing_expr = pattern.get(format!("spacing{suffix}"))?;
+        let spans = pattern
+            .get(format!("distance{suffix}"))
+            .and_then(Value::as_str)
+            == Some("count_extent");
+        let measure = if spans { "extent" } else { "spacing" };
+        let spacing_expr = pattern.get(format!("{measure}{suffix}"))?;
         let spacing = self.scope.eval_json(spacing_expr, Kind::Length)?;
         let alignment = pattern
             .get(alignment)
@@ -755,23 +800,21 @@ impl Inputs<'_> {
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
-        let pitch = if spacing >= 0.0 {
+        let distance = Some(if spacing >= 0.0 {
             bind::length_link(self.scope, spacing_expr, spacing)
                 .or_else(|| make::length(spacing))?
         } else {
             make::length(signed.abs())?
-        };
+        });
+        let count = Some(bind::count_dimension(
+            self.scope,
+            count_expr,
+            self.integers,
+        )?);
         Some(LinearRun {
             direction: make::direction(direction)?,
             run: PatternRun::new(
-                Spacing::Pitch {
-                    count: Some(bind::count_dimension(
-                        self.scope,
-                        count_expr,
-                        self.integers,
-                    )?),
-                    pitch: Some(pitch),
-                },
+                spaced(spans, count, distance),
                 Some(if alignment == "center" {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::PerSide),
@@ -877,17 +920,8 @@ impl Inputs<'_> {
             count_expr,
             self.integers,
         )?);
-        let spacing = if pattern.get("extent").and_then(Value::as_bool) == Some(true) {
-            Spacing::Span {
-                count,
-                span: Some(distance),
-            }
-        } else {
-            Spacing::Pitch {
-                count,
-                pitch: Some(distance),
-            }
-        };
+        let spans = pattern.get("extent").and_then(Value::as_bool) == Some(true);
+        let spacing = spaced(spans, count, Some(distance));
         Some(PatternLayout::Path {
             path: self.path_curves(pattern)?,
             run: PatternRun::new(spacing, Some(RunSides::One)),
@@ -1132,6 +1166,26 @@ impl Inputs<'_> {
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })))
+    }
+}
+
+/// The spacing of a run whose `distance` is its whole extent where it `spans`,
+/// and the step between two instances where it does not.
+fn spaced(
+    spans: bool,
+    count: Option<Dimension<u32>>,
+    distance: Option<Dimension<Length>>,
+) -> Spacing<Length> {
+    if spans {
+        Spacing::Span {
+            count,
+            span: distance,
+        }
+    } else {
+        Spacing::Pitch {
+            count,
+            pitch: distance,
+        }
     }
 }
 

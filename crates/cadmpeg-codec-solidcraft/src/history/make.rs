@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Pic
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
@@ -86,6 +87,22 @@ pub(super) fn non_negative(value: f64) -> Option<Dimension<NonNegativeLength>> {
 
 pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
+}
+
+const AFFINE_EPSILON: f64 = 1.0e-9;
+
+/// The rows of a stored 4 by 4 matrix, or its columns.
+pub(crate) fn matrix(value: &Value) -> Option<[[f64; 4]; 4]> {
+    cadmpeg_core::serde_erase::json::from_value(value.clone()).ok()
+}
+
+/// The affine map of the rows of a matrix. `None` where the last row is not
+/// that of an affine map.
+pub(crate) fn affine([x, y, z, last]: [[f64; 4]; 4]) -> Option<Transform> {
+    last.iter()
+        .zip([0.0, 0.0, 0.0, 1.0])
+        .all(|(value, affine)| (value - affine).abs() <= AFFINE_EPSILON)
+        .then(|| Transform::affine([x, y, z]))?
 }
 
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
@@ -190,7 +207,7 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
     }
 }
 
-fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
+pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))

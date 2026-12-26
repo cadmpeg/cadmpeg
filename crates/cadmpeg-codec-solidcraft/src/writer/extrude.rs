@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower sketch extrusions.
 
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::codec::write::{feature_lowered, value_unwritable};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -22,7 +23,7 @@ use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::lower::Lineage;
+use super::lower::{Lineage, LoweredFeature};
 
 const ORIGIN_PLANE_PARALLEL_TOLERANCE: f64 = 1e-6;
 const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
@@ -34,12 +35,12 @@ fn refuse(message: &str) -> CodecError {
 pub(super) fn record(
     ir: &CadIr,
     lineage: &Lineage,
-    feature: &cadmpeg_ir::design::feature::Feature,
+    item: &LoweredFeature,
     configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
     extrude: &Extrude,
-    id: u64,
-    suppressed: bool,
+    limits: &ResourceLimits,
 ) -> Result<Value, CodecError> {
+    let (feature, id, suppressed) = (&item.feature, item.id, item.suppressed);
     let name = feature.name.as_deref().unwrap_or("Extrude");
     if extrude
         .options()
@@ -106,11 +107,7 @@ pub(super) fn record(
             limit: None,
         }) if !reversed => {
             let resolved = (*measure).or_else(|| {
-                ir.resolve_symmetric_extrude_measure(
-                    &feature.id,
-                    configuration,
-                    &cadmpeg_core::decode::ResourceLimits::desktop(),
-                )
+                ir.resolve_symmetric_extrude_measure(&feature.id, configuration, limits)
             });
             let Some(measure) = resolved else {
                 return Err(refuse("has an unsupported span"));

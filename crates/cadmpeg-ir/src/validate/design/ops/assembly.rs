@@ -124,7 +124,7 @@ pub(super) fn check_place(
         let picks_into = constraint
             .connectors
             .iter()
-            .any(|connector| super::wire_strings(connector).contains(occurrence));
+            .any(|connector| crate::string_values::strings_in(connector).contains(occurrence));
         if !picks_into {
             error(
                 findings,

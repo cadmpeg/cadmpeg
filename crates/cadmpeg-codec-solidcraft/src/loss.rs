@@ -76,7 +76,7 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedComponentOmitted,
     WriterSuppressedOccurrenceFeatureOmitted,
     WriterJointOptionOmitted,
-    WriterFaceLookOmitted,
+    WriterLookOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -142,7 +142,7 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
         Self::WriterJointOptionOmitted,
-        Self::WriterFaceLookOmitted,
+        Self::WriterLookOmitted,
     ];
 
     #[must_use]
@@ -210,7 +210,7 @@ impl SolidcraftLossCode {
                 "writer.suppressed-occurrence-feature-omitted"
             }
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
-            Self::WriterFaceLookOmitted => "writer.face-look-omitted",
+            Self::WriterLookOmitted => "writer.look-omitted",
         }
     }
 
@@ -275,7 +275,7 @@ impl SolidcraftLossCode {
             | Self::LookUnplaced
             | Self::LookParameterUnread
             | Self::WriterJointOptionOmitted
-            | Self::WriterFaceLookOmitted
+            | Self::WriterLookOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -342,7 +342,7 @@ impl SolidcraftLossCode {
             | Self::LookUnplaced
             | Self::LookParameterUnread
             | Self::WriterJointOptionOmitted
-            | Self::WriterFaceLookOmitted
+            | Self::WriterLookOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
@@ -433,7 +433,7 @@ mod tests {
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
                 "writer.joint-option-omitted",
-                "writer.face-look-omitted",
+                "writer.look-omitted",
             ]
         );
     }

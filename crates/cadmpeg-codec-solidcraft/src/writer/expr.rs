@@ -2,6 +2,7 @@
 //! Translation of neutral expressions to `SolidCraft` expressions.
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -175,9 +176,32 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
 }
 
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+// Degrees. SolidCraft rejects zero angular spans up to this limit.
+const MIN_SPAN_DEG: f64 = 1.0e-9;
+// Degrees. SolidCraft divides a full turn by the count instead of count minus one.
+const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
+// SolidCraft rejects a pattern step from this length on.
+const MAX_STEP_MM: f64 = 1.0e9;
 
 pub(super) fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_ROUNDING
+    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// The degrees of `angle`, in radians, over which a circular pattern spreads
+/// its copies: 360 or -360 for a full turn. `None` for no turn and for more
+/// than one.
+pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
+    let degrees = angle.to_degrees();
+    if (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG {
+        return Some(360.0_f64.copysign(degrees));
+    }
+    (degrees.abs() > MIN_SPAN_DEG && degrees.abs() < 360.0).then_some(degrees)
+}
+
+/// Whether a linear pattern of `count` copies `step` millimetres apart, or
+/// over `step`, puts its copies on places of their own.
+pub(super) fn parts_copies(count: Option<u32>, step: f64) -> bool {
+    (step != 0.0 || count == Some(1)) && step.abs() < MAX_STEP_MM
 }
 
 /// The total angle, in radians, that the record of a circular pattern states
@@ -239,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_pitch_becomes_the_total_that_the_record_divides() {
-        use std::f64::consts::{FRAC_PI_2, TAU};
+        use std::f64::consts::FRAC_PI_2;
         // Three steps to the last of four copies, of which a fourth would
         // close the circle.
         assert_eq!(pitch_total((4, None), (FRAC_PI_2, None)), Some((TAU, None)));

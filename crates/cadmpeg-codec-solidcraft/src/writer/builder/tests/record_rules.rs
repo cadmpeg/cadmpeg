@@ -294,7 +294,7 @@ fn a_full_sphere_is_written_in_every_orientation() {
     else {
         panic!("a primitive")
     };
-    let mut frame = design::frame(UnitVector3::X_AXIS);
+    let mut frame = design::frame(UnitVector3::Y_AXIS);
     frame.origin = point3(1.0, 2.0, 3.0);
     ball.placement = Some(construction(Vec::new(), Some(frame)));
     let records = write(&ir).unwrap().0;
@@ -560,7 +560,7 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
             panic!("declared arenas")
         };
         assert_eq!(coverage.appearances, coverage.appearance_bindings);
-        let omitted = codes(&body.losses, SolidcraftLossCode::WriterFaceLookOmitted);
+        let omitted = codes(&body.losses, SolidcraftLossCode::WriterLookOmitted);
         (
             document["appearances"].clone(),
             coverage.appearances,

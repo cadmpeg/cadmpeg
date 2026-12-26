@@ -53,7 +53,6 @@ use crate::document::list;
 use crate::loss::SolidcraftLossCode;
 
 const AXIS_EPSILON: f64 = 1.0e-12;
-const AFFINE_EPSILON: f64 = 1.0e-9;
 
 #[derive(Default)]
 pub(super) struct ResolvedAxes {
@@ -109,22 +108,8 @@ pub(super) struct Outcome {
 /// The transform of a column-major 4×4 matrix. It is absent where the shape, a
 /// value or the last row of the matrix is not that of an affine map.
 fn matrix_transform(matrix: &Value) -> Option<Transform> {
-    let columns: Vec<Vec<f64>> = matrix
-        .as_array()?
-        .iter()
-        .map(|column| column.as_array()?.iter().map(Value::as_f64).collect())
-        .collect::<Option<_>>()?;
-    let [x, y, z, t] = columns.as_slice() else {
-        return None;
-    };
-    if [x, y, z, t].iter().any(|column| column.len() != 4)
-        || [x[3], y[3], z[3], t[3] - 1.0]
-            .iter()
-            .any(|v| v.abs() > AFFINE_EPSILON)
-    {
-        return None;
-    }
-    Transform::affine([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
+    let columns = make::matrix(matrix)?;
+    make::affine([0, 1, 2, 3].map(|row| columns.map(|column| column[row])))
 }
 
 fn unit(v: Vector3) -> Option<UnitVector3> {

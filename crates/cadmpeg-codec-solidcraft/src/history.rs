@@ -18,11 +18,12 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
-mod make;
+pub(crate) mod make;
 pub(crate) mod names;
 mod operations;
 mod sketch;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -84,6 +85,7 @@ struct Tally {
     native: BTreeMap<String, usize>,
     unresolved: usize,
     curves: usize,
+    selections: usize,
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
@@ -302,9 +304,16 @@ impl Tally {
         }
         if self.curves > 0 {
             losses.push(SolidcraftLossCode::SketchCurveUntyped.note(format!(
-                "{} sketch curves (periodic splines, splines with tangent handles) have no \
-                 neutral entity and stay in the retained document",
+                "{} sketch curves (periodic splines, splines with tangent handles, arcs that do \
+                 not end on their circle) have no neutral entity and stay in the retained document",
                 self.curves
+            )));
+        }
+        if self.selections > 0 {
+            losses.push(SolidcraftLossCode::SelectionUnread.note(format!(
+                "{} selections hold a name that does not state one face, edge, or body, or no \
+                 name, and are native text",
+                self.selections
             )));
         }
         if self.native_constraints + self.dropped_constraints > 0 {
@@ -427,19 +436,26 @@ impl Walk<'_, '_> {
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope, &self.bodies)
             }
-            _ => operations::Inputs {
-                scope: &self.scope,
-                planes: &self.planes,
-                sketches: &self.sketches,
-                faces: names::FaceCatalog {
-                    faces: &self.faces,
-                    order: &self.order,
-                },
-                integers: &self.integers,
-                replays: &self.replays,
-                bodies: &self.bodies,
+            _ => {
+                let inputs = operations::Inputs {
+                    scope: &self.scope,
+                    planes: &self.planes,
+                    sketches: &self.sketches,
+                    faces: names::FaceCatalog {
+                        faces: &self.faces,
+                        order: &self.order,
+                    },
+                    integers: &self.integers,
+                    replays: &self.replays,
+                    bodies: &self.bodies,
+                    unread: Cell::new(0),
+                };
+                let operation = inputs.operation(kind, record);
+                if operation.is_some() {
+                    self.tally.selections += inputs.unread.get();
+                }
+                operation
             }
-            .operation(kind, record),
         };
         let operation = match operation {
             Some(operation) => operation,

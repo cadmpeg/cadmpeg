@@ -434,10 +434,10 @@ fn names_sketch<'a>(
     let strings = cached_strings
         .entry(feature.id.as_str())
         .or_insert_with(|| {
-            let mut found = super::wire_strings(&feature.definition);
+            let mut found = crate::string_values::strings_in(&feature.definition);
             if let Some(defs) = override_defs.get(feature.id.as_str()) {
                 for definition in defs {
-                    found.extend(super::wire_strings(*definition));
+                    found.extend(crate::string_values::strings_in(*definition));
                 }
             }
             found

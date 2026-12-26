@@ -260,3 +260,6 @@ pub mod reference_walk;
 /// Reproducible document fragments and stable finding signatures.
 #[doc(hidden)]
 pub mod repro;
+/// The strings that a serialized value holds.
+#[doc(hidden)]
+pub mod string_values;

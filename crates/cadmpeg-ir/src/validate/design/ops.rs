@@ -258,25 +258,3 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_driven_by(index, feature, findings);
     assembly::check_driven_definition(index, feature, findings);
 }
-
-fn strings(value: &Value) -> BTreeSet<&str> {
-    let mut found = BTreeSet::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::String(text) => {
-                found.insert(text.as_str());
-            }
-            Value::Object(map) => pending.extend(map.values()),
-            Value::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    found
-}
-
-fn wire_strings<T: serde::Serialize>(value: &T) -> BTreeSet<String> {
-    cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| value.serialize(adapter))
-        .map(|value| strings(&value).into_iter().map(str::to_owned).collect())
-        .unwrap_or_default()
-}

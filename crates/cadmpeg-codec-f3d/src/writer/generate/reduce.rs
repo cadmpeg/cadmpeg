@@ -46,6 +46,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::string_values::{string_values, strings_in};
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
@@ -935,22 +936,12 @@ impl<'a> Reduction<'a> {
     }
 
     fn named_edge_uses(&self) -> std::collections::HashSet<String> {
-        fn collect(value: &Value, names: &mut std::collections::HashSet<String>) {
-            match value {
-                Value::String(text) => {
-                    names.insert(text.clone());
-                }
-                Value::Array(items) => items.iter().for_each(|item| collect(item, names)),
-                Value::Object(fields) => fields.values().for_each(|item| collect(item, names)),
-                _ => {}
-            }
-        }
         let mut names = std::collections::HashSet::new();
         if let Some(namespace) = self.ir.native.own(self.token) {
             for record in namespace.arenas().values().flatten() {
                 if let Ok(fields) = record.fields() {
                     for value in fields.values() {
-                        collect(value, &mut names);
+                        names.extend(strings_in(value));
                     }
                 }
             }
@@ -2334,12 +2325,9 @@ fn allocated_guid(id: &str) -> String {
 }
 
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {
-    match value {
-        Value::String(text) => removed.contains(text),
-        Value::Array(items) => items.iter().any(|item| mentions(item, removed)),
-        Value::Object(fields) => fields.values().any(|item| mentions(item, removed)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
+    let mut found = false;
+    let read = string_values(value, &mut |text| found |= removed.contains(text));
+    found || read.is_err()
 }
 
 pub(super) fn named_loss<I: IntoIterator<Item = String>>(

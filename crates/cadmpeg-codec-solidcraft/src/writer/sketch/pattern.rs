@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::{is_full_turn, pitch_total};
+use super::super::expr::{is_full_turn, parts_copies, pitch_total, turn_degrees};
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
     welded, Construct, EntityIndices, SketchEntityMap,
@@ -21,10 +21,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const POINT_AGREEMENT_MM: f64 = 1.0e-7;
 const RADIUS_AGREEMENT_MM: f64 = 1.0e-8;
-// Degrees. SolidCraft rejects zero angular spans up to this limit.
-const MIN_SPAN_DEG: f64 = 1.0e-9;
-// Degrees. SolidCraft divides a full turn by the count instead of count minus one.
-const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 
 fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<String>), CodecError> {
     let bad = || refuse("pattern needs an integer count in 1 to 500");
@@ -159,14 +155,8 @@ fn layout(
             if expression.is_none() && is_full_turn(total) {
                 total = std::f64::consts::TAU.copysign(total);
             }
-            let mut degrees = total.to_degrees();
-            let full = (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG;
-            if full {
-                degrees = 360.0_f64.copysign(degrees);
-            }
-            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 {
-                return Err(unspoken());
-            }
+            let degrees = turn_degrees(total).ok_or_else(unspoken)?;
+            let full = degrees.abs() >= 360.0;
             if let Some(name) = binding {
                 record["count_expression"] = json!(name);
             }
@@ -239,7 +229,7 @@ fn layout(
                     expressions[format!("count{suffix}")] = json!(name);
                 }
                 let (mut step, parameter) = dimension(ctx, length, Length::get, " mm")?;
-                if step.abs() >= 1.0e9 || (n > 1 && step == 0.0) || (span && step <= 0.0) {
+                if !parts_copies(Some(n), step) || (span && step <= 0.0) {
                     return Err(refuse("invalid pattern distance"));
                 }
                 if span {

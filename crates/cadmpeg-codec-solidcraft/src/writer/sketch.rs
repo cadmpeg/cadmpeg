@@ -24,6 +24,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1414,30 +1415,21 @@ struct TextReferences {
     targets: BTreeSet<String>,
 }
 impl TextReferences {
-    fn collect(&mut self, value: &Value, role_owner: Option<&str>) {
+    /// Collects the ids that `value` holds outside its source settings, and
+    /// the targets of its picks.
+    fn collect(&mut self, value: &Value) {
         match value {
             Value::String(id) => {
-                if let Some(owner) = role_owner {
-                    self.roles
-                        .entry(id.clone())
-                        .or_default()
-                        .insert(owner.to_owned());
-                } else {
-                    self.ids.insert(id.clone());
-                }
+                self.ids.insert(id.clone());
             }
-            Value::Array(items) => {
-                for item in items {
-                    self.collect(item, role_owner);
-                }
-            }
+            Value::Array(items) => items.iter().for_each(|item| self.collect(item)),
             Value::Object(fields) => {
                 if let Some(target) = fields.get("target") {
                     self.targets.insert(target.to_string());
                 }
                 for (key, item) in fields {
                     if key != "source_settings" {
-                        self.collect(item, role_owner);
+                        self.collect(item);
                     }
                 }
             }
@@ -1447,7 +1439,7 @@ impl TextReferences {
     fn inspect(&mut self, value: impl serde::Serialize) -> Result<(), CodecError> {
         let record = cadmpeg_core::serde_erase::json::to_value(value)
             .map_err(|_| refuse("cannot check sketch text references"))?;
-        self.collect(&record, None);
+        self.collect(&record);
         Ok(())
     }
 }
@@ -1506,9 +1498,10 @@ fn check_text_references<'a>(
 fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     let mut text = TextReferences::default();
     for entity in &ir.design.sketch_entities {
-        let roles = cadmpeg_core::serde_erase::json::to_value(&entity.roles)
-            .map_err(|_| refuse("cannot check sketch text references"))?;
-        text.collect(&roles, Some(entity.id.as_str()));
+        string_values(&entity.roles, &mut |id| {
+            let owners = text.roles.entry(id.to_owned()).or_default();
+            owners.insert(entity.id.as_str().to_owned());
+        })?;
         text.inspect(&entity.native_options)?;
         if let EntityDefinition::Defined { form, .. } = &entity.definition {
             match form.as_ref() {

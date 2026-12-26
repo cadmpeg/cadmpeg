@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::strings::string_values;
 use super::{ids, reach_in_blocks, reached, select, ExtentIndex};
 use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
+use crate::string_values::string_values;
 
 fn json_strings(value: &impl Serialize) -> Vec<String> {
     let json = crate::hash::finite_json::to_json_value(value).unwrap();

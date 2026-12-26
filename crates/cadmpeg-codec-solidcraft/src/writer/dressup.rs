@@ -519,19 +519,20 @@ pub(super) fn hole(
         || value.thread.is_some()
         || !value.series.is_empty()
         || !value.native_options.is_empty()
-        || !matches!(
-            &value.targets,
-            None | Some(Targets::Selected(
-                cadmpeg_ir::design::selection::Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None
-                }
-            ))
-        )
     {
         return Err(refuse("hole options are unsupported"));
     }
+    let target = match &value.targets {
+        None => None,
+        Some(targets) if *targets == Targets::unread(Anchor::Input) => None,
+        Some(Targets::Selected(selection)) => {
+            match super::body_ops::bodies(lineage, selection)?.as_slice() {
+                [body] => Some(body.clone()),
+                _ => return Err(refuse("hole requires one target body")),
+            }
+        }
+        Some(Targets::All) => return Err(refuse("hole targets every body")),
+    };
     let HolePositions::Placed(positions) = &value.positions else {
         return Err(refuse("hole positions are unsupported"));
     };
@@ -604,8 +605,13 @@ pub(super) fn hole(
         let [face] = selected.as_slice() else {
             return Err(refuse("hole requires one start face"));
         };
+        if target.is_some_and(|body| body != face.body) {
+            return Err(refuse("hole starts on a face of another body"));
+        }
         record["face_names"] = json!([face.name]);
         record["body"] = json!(face.body);
+    } else if let Some(body) = target {
+        record["body"] = json!(body);
     } else {
         lineage.refuse_untargeted()?;
         match lineage.sole_active_body()? {

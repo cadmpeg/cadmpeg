@@ -6,7 +6,7 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -103,6 +103,20 @@ pub(super) struct FaceCatalog<'a> {
     pub(super) order: &'a BTreeMap<u64, usize>,
 }
 
+/// How a stored name of one kind of element reads.
+pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
+
+/// The edge between the two faces that `name` lists.
+pub(super) fn parse_edge(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
+    let (first, second) = name.split_once('|')?;
+    let faces = BTreeSet::from([parse_face(first, catalog)?, parse_face(second, catalog)?]);
+    (faces.len() == 2).then_some(TopoName::Bounded {
+        faces,
+        ends: BTreeSet::new(),
+        index: None,
+    })
+}
+
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let body = trailing_tie(name).0;
     if let Some((stem, items)) = peel_qualifiers(body) {
@@ -152,10 +166,13 @@ pub(super) fn face_selection(
     make::selection(vec![pick])
 }
 
-pub(super) fn face_picks<O: MemberOrder>(
+/// The picks at `points`, each of the element that its name in `names` states.
+/// Each pick keeps its name, whose trailing tie the parsed name does not hold.
+pub(super) fn picks<O: MemberOrder>(
     names: &Value,
     points: &Value,
     catalog: FaceCatalog<'_>,
+    parse: Parse,
 ) -> Option<Selection<O>> {
     let names = names.as_array()?;
     let points = points.as_array()?;
@@ -164,9 +181,11 @@ pub(super) fn face_picks<O: MemberOrder>(
     }
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
-        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(
-            parse_face(name.as_str()?, catalog)?,
-        ));
+        let name = name.as_str()?;
+        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(parse(
+            name, catalog,
+        )?));
+        pick.native = make::native_name(name);
         let at = sketch::numbers3(Some(point))?;
         pick.witness = Some(Witness {
             point: Some(make::point3(at)?),

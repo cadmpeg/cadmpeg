@@ -28,6 +28,7 @@ use serde_json::{Map, Value};
 use crate::dialect::FORMAT;
 use crate::document::{is_list, list, Header};
 use crate::inspect::JSON_DOCUMENT_ENTRY;
+use crate::look::Looks;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{BlobKind, Marker, MemberRole, Package, DOCUMENT_MEMBER};
 use crate::source::Source;
@@ -94,6 +95,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
     let mut cached_history = None;
+    let mut looks = None;
     let mut unread = Unread::nothing_read();
     if let (Some(package), Some(_)) = (&source.package, source.header()) {
         if !ctx.container_only() && has_cache(package) {
@@ -107,6 +109,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             outputs = outcome.outputs;
             owners = outcome.components;
             cached_history = outcome.history;
+            looks = outcome.looks;
         }
     }
     if let Some(document) = &source.document {
@@ -121,6 +124,11 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 &mut losses,
             )?;
             annotations.append(history.annotations.build())?;
+            let looks = looks.unwrap_or_else(|| Looks::without_bodies(&document.object));
+            if !looks.is_empty() {
+                unread.sections.insert("appearances", ArenaClass::Model);
+            }
+            losses.extend(looks);
             unread.document = history.unread;
             if let Some(cached) = cached_history.take() {
                 crate::cache::decode_evaluations(

@@ -327,10 +327,13 @@ pub struct NamedOutside(HashSet<String, FastBuildHasher>);
 impl NamedOutside {
     fn of(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Self, CodecError> {
         let mut named = HashSet::default();
-        let mut add = |name: &str| -> Result<(), CodecError> {
+        let mut insert = |name: &str| {
             if !named.contains(name) {
                 named.insert(name.to_owned());
             }
+        };
+        let mut add = |name: &str| -> Result<(), CodecError> {
+            insert(name);
             Ok(())
         };
         macro_rules! model {
@@ -349,7 +352,7 @@ impl NamedOutside {
             to_json(&ir.process)?,
             to_json(&ir.native)?,
         ] {
-            visit_strings(&home, &mut add)?;
+            crate::string_values::string_values(&home, &mut |name| insert(name))?;
         }
         Ok(Self(named))
     }
@@ -450,19 +453,6 @@ fn drop_unreferenced(
 
 fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
     cadmpeg_core::serde_erase::to_json_value(record).map_err(CodecError::malformed)
-}
-
-/// Visits every string a JSON value holds.
-fn visit_strings(
-    value: &Json,
-    visit: &mut impl FnMut(&str) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    match value {
-        Json::String(text) => visit(text),
-        Json::Array(items) => items.iter().try_for_each(|item| visit_strings(item, visit)),
-        Json::Object(fields) => (fields.values()).try_for_each(|item| visit_strings(item, visit)),
-        Json::Null | Json::Bool(_) | Json::Number(_) => Ok(()),
-    }
 }
 
 #[cfg(test)]
