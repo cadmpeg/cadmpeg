@@ -11,8 +11,10 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::names::{CodecName, InstanceIndex, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::body::{
+    InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
     Spacing,
@@ -26,7 +28,9 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::carchive::reader::{PatternBodyCarrier, TablePatternData, WalkedEntity};
+use crate::carchive::reader::{
+    PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity,
+};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -731,14 +735,18 @@ impl Reader<'_> {
         matching.next().is_none().then_some(csys)
     }
 
-    fn read_table_pattern(&mut self, native_options: &mut NativeOptions) {
+    fn read_table_pattern(
+        &mut self,
+        native_options: &mut NativeOptions,
+        instances: &mut Vec<InstanceOverride>,
+    ) {
         let table = self
             .context
             .read
             .seeds(self.record)
             .and_then(|(_, list)| list.table_pattern.clone());
         if let Some(table) = table {
-            self.table_pattern_options(&table, native_options);
+            self.table_pattern_options(&table, native_options, instances);
         } else {
             self.table_pattern_unread("the coordinates of a table-driven pattern");
             self.table_pattern_unread("the coordinate system of a table-driven pattern");
@@ -750,6 +758,7 @@ impl Reader<'_> {
         &mut self,
         table: &TablePatternData,
         native_options: &mut NativeOptions,
+        instances: &mut Vec<InstanceOverride>,
     ) {
         let option_name = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name);
         let points = table
@@ -761,12 +770,17 @@ impl Reader<'_> {
             })
             .collect::<Option<Vec<_>>>()
             .filter(|rows| !rows.is_empty());
-        match points.and_then(|rows| Some((option_name("table_pattern_points")?, rows))) {
-            Some((key, rows)) => {
-                native_options.insert(key, NativeOption::List(rows));
-            }
-            None => self.table_pattern_unread("the coordinates of a table-driven pattern"),
-        }
+        let points_emitted =
+            match points.and_then(|rows| Some((option_name("table_pattern_points")?, rows))) {
+                Some((key, rows)) => {
+                    native_options.insert(key, NativeOption::List(rows));
+                    true
+                }
+                None => {
+                    self.table_pattern_unread("the coordinates of a table-driven pattern");
+                    false
+                }
+            };
 
         let csys_bound = table
             .coordinate_system
@@ -825,10 +839,54 @@ impl Reader<'_> {
             native_options.insert(key, NativeOption::text("centroid"));
         }
 
-        if table.has_skipped_instances {
-            self.table_pattern_unread("the skipped instances of a table-driven pattern");
+        match &table.skipped_instances {
+            TablePatternSkipped::Rows(rows) => {
+                match skipped_table_overrides(rows, table.points.len(), points_emitted) {
+                    Some(overrides) => *instances = overrides,
+                    None => {
+                        self.table_pattern_unread(
+                            "the skipped instances of a table-driven pattern",
+                        );
+                    }
+                }
+            }
+            TablePatternSkipped::Unread => {
+                self.table_pattern_unread("the skipped instances of a table-driven pattern");
+            }
         }
     }
+}
+
+fn skipped_table_overrides(
+    rows: &[u32],
+    row_count: usize,
+    points_emitted: bool,
+) -> Option<Vec<InstanceOverride>> {
+    if rows.is_empty() {
+        return Some(Vec::new());
+    }
+    if !points_emitted {
+        return None;
+    }
+    let max_row = u32::try_from(row_count).ok()?;
+    let mut normalized = rows.to_vec();
+    normalized.sort_unstable();
+    if normalized.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    normalized
+        .into_iter()
+        .map(|row| {
+            if !(1..=max_row).contains(&row) {
+                return None;
+            }
+            let coord = i32::try_from(row).ok()?;
+            Some(InstanceOverride {
+                index: InstanceIndex(vec![coord]),
+                change: InstanceChange::Skipped,
+            })
+        })
+        .collect()
 }
 
 fn stored_axis(axis: &AxisValue) -> impl Iterator<Item = (CodecName, NativeOption)> {
@@ -894,6 +952,7 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
 pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
     let none = PatternOperands::default();
     let mut native_options = NativeOptions::new();
+    let mut instances = Vec::new();
     let record = reader.record;
     let operands = reader.context.read.objects.patterns.get(&record.id);
     let operands = operands.unwrap_or(&none);
@@ -908,7 +967,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
             } else {
                 reader.unread("the layout of a pattern");
                 if record.input_class.as_deref() == Some("moTablePattern_c") {
-                    reader.read_table_pattern(&mut native_options);
+                    reader.read_table_pattern(&mut native_options, &mut instances);
                 }
                 PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
             }
@@ -953,7 +1012,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
+        instances: PatternInstances::Implicit(instances),
         native_options,
         source_settings: NativeOptions::new(),
     }))

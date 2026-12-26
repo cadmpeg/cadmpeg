@@ -382,6 +382,7 @@ struct DesignProjectionGaps {
     unprojected_sketch_points: NamedRecords,
     unprojected_sketch_curves: NamedRecords,
     unprojected_sketch_surfaces: NamedRecords,
+    ownerless_sketch_geometry: [usize; 3],
     unprojected_sketch_texts: NamedRecords,
     unprojected_sketch_text_styles: NamedRecords,
     unprojected_sketch_relations: NamedRecords,
@@ -720,30 +721,41 @@ fn design_projection_gaps(
         unprojected_sketch_points: native
             .sketch_points
             .iter()
-            .filter(|point| {
-                point.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(point.id.as_str())
-            })
+            .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
             .map(|point| point.id.as_str())
             .collect(),
         unprojected_sketch_curves: native
             .sketch_curve_identities
             .iter()
-            .filter(|curve| {
-                curve.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(curve.id.as_str())
-            })
+            .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
             .map(|curve| curve.id.as_str())
             .collect(),
         unprojected_sketch_surfaces: native
             .sketch_surfaces
             .iter()
-            .filter(|surface| {
-                surface.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(surface.id.as_str())
-            })
+            .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
             .map(|surface| surface.id.as_str())
             .collect(),
+        ownerless_sketch_geometry: [
+            native
+                .sketch_points
+                .iter()
+                .filter(|point| point.owner_reference.is_none())
+                .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
+                .count(),
+            native
+                .sketch_curve_identities
+                .iter()
+                .filter(|curve| curve.owner_reference.is_none())
+                .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
+                .count(),
+            native
+                .sketch_surfaces
+                .iter()
+                .filter(|surface| surface.owner_reference.is_none())
+                .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
+                .count(),
+        ],
         unprojected_sketch_texts: native
             .sketch_texts
             .iter()
@@ -1341,6 +1353,26 @@ fn report_design_projection_gaps(
             ),
         );
     }
+    let with_ownerless = |finding: &str, count: usize| {
+        if count == 0 {
+            finding.to_owned()
+        } else {
+            format!("{finding} {count} of them name(s) no owning sketch.")
+        }
+    };
+    let [ownerless_points, ownerless_curves, ownerless_surfaces] = gaps.ownerless_sketch_geometry;
+    let points = with_ownerless(
+        "decoded sketch point(s) have no neutral sketch entity.",
+        ownerless_points,
+    );
+    let curves = with_ownerless(
+        "decoded sketch curve(s) have no neutral sketch entity.",
+        ownerless_curves,
+    );
+    let surfaces = with_ownerless(
+        "decoded sketch surface(s) have no neutral spatial sketch entity.",
+        ownerless_surfaces,
+    );
     for (code, records, finding) in [
         (
             F3dLossCode::ParameterOwnerUnrecognized,
@@ -1390,17 +1422,17 @@ fn report_design_projection_gaps(
         (
             F3dLossCode::SketchPointUnprojected,
             &gaps.unprojected_sketch_points,
-            "decoded sketch point(s) have no neutral sketch entity.",
+            points.as_str(),
         ),
         (
             F3dLossCode::SketchCurveUnprojected,
             &gaps.unprojected_sketch_curves,
-            "decoded sketch curve(s) have no neutral sketch entity.",
+            curves.as_str(),
         ),
         (
             F3dLossCode::SketchSurfaceUnprojected,
             &gaps.unprojected_sketch_surfaces,
-            "decoded sketch surface(s) have no neutral spatial sketch entity.",
+            surfaces.as_str(),
         ),
         (
             F3dLossCode::SketchTextUnprojected,
@@ -2270,10 +2302,6 @@ impl<'a> F3dDecodeSession<'a> {
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
-            Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
-                SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
-            },
             _ => decode_beside(self.ctx, self.scan, mode)?,
         };
         prereqs.history_retained_allowance = allowance;
@@ -2548,6 +2576,7 @@ impl<'a> F3dDecodeSession<'a> {
                 &mut table.references,
                 &local_sources,
                 &local.occurrences,
+                &mut self.report.losses,
             );
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
@@ -3333,6 +3362,7 @@ fn project_document(
         },
     )?
     .unwrap_or_default();
+    projected.stated_outputs.note(&mut decoded.body.losses);
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
@@ -3360,6 +3390,7 @@ fn project_document(
         &decoded.ir,
         &mut decoded.source_fidelity.annotations,
         projected.marks,
+        &projected.chosen_names,
     )?;
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
@@ -5609,15 +5640,9 @@ struct BesidePrereqs {
     material_assets: materials::DecodedMaterialAssets,
 }
 
-enum SingleBrepSlot {
-    Stream(ModelStream),
-    Beside(BesidePrereqs),
-}
-
 enum PendingBeside {
     Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
     Trace(BesidePrereqs, cadmpeg_core::decode::DecodeTrace),
-    Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
 }
 
 fn decode_beside<'a>(
@@ -5887,12 +5912,6 @@ impl SelectedBreps {
         } else {
             (256 << 20, 128 << 20)
         };
-        if breps.len() == 1 && workers >= 2 {
-            let (streams, pending) = self.decode(ctx, scan, breps, workers);
-            merge(breps, streams)?;
-            self.solved.remove(&breps[0].name);
-            return Ok(pending);
-        }
         let mut wave_ranges = Vec::new();
         let mut pos = 0;
         while pos < breps.len() {
@@ -5997,73 +6016,6 @@ impl SelectedBreps {
         } else {
             None
         })
-    }
-
-    fn decode<'a>(
-        &'a self,
-        ctx: &'a DecodeContext<'a>,
-        scan: &'a ContainerScan<'a>,
-        breps: &'a [&'a BrepFacts],
-        workers: usize,
-    ) -> (Vec<Result<ModelStream, CodecError>>, Option<PendingBeside>) {
-        if breps.len() == 1 && workers >= 2 {
-            let slots = [true, false];
-            let forks = ctx.fork_each_with(
-                cadmpeg_core::decode::ForkOptions {
-                    workers,
-                    max_inflight_weight: None,
-                },
-                &slots,
-                |&is_brep| if is_brep { 2 } else { 1 },
-                |local, &is_brep| {
-                    if is_brep {
-                        self.stream(local, scan, breps[0])
-                            .ok()
-                            .map(SingleBrepSlot::Stream)
-                    } else {
-                        decode_beside(local, scan, self.prereq_mode)
-                            .ok()
-                            .map(SingleBrepSlot::Beside)
-                    }
-                },
-            );
-            let mut iter = forks.into_iter();
-            if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
-                if ctx.commit_fork(&stream_fork) {
-                    if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
-                    }
-                }
-            }
-            return (vec![self.stream(ctx, scan, breps[0])], None);
-        }
-        let (forks, pending) = ctx.fork_each_with_beside(
-            cadmpeg_core::decode::ForkOptions {
-                workers,
-                max_inflight_weight: None,
-            },
-            breps,
-            |candidate| candidate.uncompressed_len,
-            |local, candidate| self.stream(local, scan, candidate).ok(),
-            Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
-        );
-        let mut streams = forks
-            .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-            .collect::<Vec<_>>();
-        let done = streams.len();
-        let remaining = &breps[done..];
-        for candidate in remaining {
-            streams.push(self.stream(ctx, scan, candidate));
-        }
-        (
-            streams,
-            if remaining.is_empty() {
-                pending.map(PendingBeside::Direct)
-            } else {
-                None
-            },
-        )
     }
 
     fn stream(

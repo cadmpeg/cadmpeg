@@ -280,6 +280,7 @@ fn consumed_of(
             digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut Vec::new(),
             head_consumed: &mut BTreeMap::new(),
+            inferred: &mut BTreeSet::new(),
         };
         reader.consumed(
             &[history_blob],

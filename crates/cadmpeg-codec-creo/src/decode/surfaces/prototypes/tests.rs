@@ -3,6 +3,7 @@ use cadmpeg_test_support::wire;
 
 mod association;
 mod local_frame;
+mod spline_rows;
 
 use crate::test_support::visible_surface;
 use std::io::Cursor;

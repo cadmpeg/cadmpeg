@@ -17,6 +17,7 @@ pub(crate) fn assign(
     scene_classes: &HashMap<u32, String>,
     losses: &mut Vec<LossNote>,
     active: Option<usize>,
+    referenced: impl Fn(&FeatureInputLane) -> HashMap<u32, (u64, u64)>,
 ) {
     let rosters = lanes
         .iter()
@@ -56,6 +57,7 @@ pub(crate) fn assign(
                     .map(|name| (name.offset, name.object_id, &name.value)))
         })
     });
+    let referenced = lane.map(referenced).unwrap_or_default();
     let names = lane.map(|lane| FeatureObjectNames::new(&lane.names));
     let mut classified = histories.to_vec();
     crate::history::enrich_scene_classes(&mut classified, scene_classes);
@@ -86,7 +88,10 @@ pub(crate) fn assign(
         let matches = history
             .features
             .iter()
-            .map(|feature| names.of(feature).map(|name| name.offset))
+            .map(|feature| {
+                let own = names.of(feature).map(|name| (name.offset, 0));
+                own.or_else(|| referenced.get(&feature.source_value()?).copied())
+            })
             .collect::<Vec<_>>();
         let mut claims = HashMap::new();
         for offset in matches.iter().flatten() {
@@ -115,7 +120,8 @@ pub(crate) fn assign(
                 )),
             );
         }
-        let mut siblings = std::collections::HashMap::<Option<String>, Vec<(usize, u64)>>::new();
+        let mut siblings =
+            std::collections::HashMap::<Option<String>, Vec<(usize, (u64, u64))>>::new();
         for (index, offset) in positions {
             siblings
                 .entry(
@@ -216,6 +222,7 @@ mod tests {
             classes,
             &mut losses,
             active,
+            |_| HashMap::new(),
         );
         losses
     }
@@ -409,5 +416,31 @@ mod tests {
         assert!(losses[0]
             .message
             .contains("1 unmatched or ambiguous features"));
+    }
+
+    /// The lane names `Mirror` and `Boss`. A reference between them stands for `Sketch`, whose
+    /// object another stream holds, and `unmatched` stands in the object of `Sketch`.
+    #[test]
+    fn a_feature_of_another_stream_stands_at_the_reference_to_it() {
+        let mut history = history();
+        let mut lane = lane(&["Boss", "Other", "Mirror"]);
+        for (name, offset) in lane.names.iter_mut().zip([10, 15, 30]) {
+            name.offset = offset;
+        }
+        let referenced = HashMap::from([(34, (20, 0)), (99, (20, 700))]);
+        let mut losses = Vec::new();
+        assign(
+            std::slice::from_mut(&mut history),
+            &[lane],
+            &HashMap::new(),
+            &mut losses,
+            Some(0),
+            |_| referenced.clone(),
+        );
+        assert_eq!(
+            feature_names(&history),
+            ["Boss", "Sketch", "unmatched", "Mirror"]
+        );
+        assert!(losses.is_empty());
     }
 }
