@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 /// Decoded token and owned-string bytes above which only
 /// [`ExecutionAuthority::GlobalCoordinator`] materializes one record, and
 /// only as a mandatory reservation.
+// resource-cap: MAX_MATERIALIZED_RECORD_BYTES = N
 pub const MAX_MATERIALIZED_RECORD_BYTES: u64 = 256 << 20;
 
 /// Why a record did not materialize.
@@ -489,7 +490,9 @@ impl Iterator for TokenCursor<'_> {
                     Token::SubtypeOpen
                 }
                 Lexed::Value(Token::SubtypeClose) => {
-                    self.depth = self.depth.saturating_sub(1);
+                    if let Some(next) = self.depth.checked_sub(1) {
+                        self.depth = next;
+                    }
                     Token::SubtypeClose
                 }
                 Lexed::Value(Token::Ref(reference)) if reference >= 0 => {

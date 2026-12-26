@@ -3,23 +3,28 @@
 
 use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
     coil_compact_persistent_selection_prefix as coil_persist_sel,
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
+    sketch_item_placement_transform as plane_frame,
     typed_persistent_selection_prefix as typed_persist_sel,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
-use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
+};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::mirror::{DesignMirrorPlaneFrame, PLANE_FRAME_TYPE};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignWorkPlaneInputSelection,
 };
@@ -31,6 +36,8 @@ use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, SelectionSerializationForm,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) fn tracking_path_record_indices(
     identities: &[DesignConstructionOperandIdentity],
@@ -284,6 +291,52 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
         serialization_form,
         after_context_id,
     })
+}
+
+/// The frame that the plane selection of `header` stores: the one reference
+/// after its prefix names a record of type [`PLANE_FRAME_TYPE`].
+pub(in crate::design::decode) fn selection_plane_frame(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    header: &DesignRecordHeader,
+    stream_types: &StreamTypes<'_>,
+) -> Option<DesignMirrorPlaneFrame> {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let prefix = parse_entity_selection_prefix(bytes, start, header.record_index)?;
+    let count_at = prefix.after_context_id.checked_add(8)?;
+    if View::u32_le_at(bytes, count_at)? != 1 {
+        return None;
+    }
+    let mut cursor = count_at.checked_add(4)?;
+    let (target, _) =
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+    if stream_types.get(target) != Some(PLANE_FRAME_TYPE) {
+        return None;
+    }
+    let record_index = u32::try_from(target).ok()?;
+    let frame_at = *records.offsets(record_index).first()?;
+    let frame = bytes.get(frame_at..frame_at.checked_add(plane_frame::LEN)?)?;
+    if frame.get(plane_frame::ZERO_RUN..plane_frame::ORIGIN)? != [0; 11]
+        || frame.get(plane_frame::MARKER) != Some(&1)
+    {
+        return None;
+    }
+    let vector = |at: usize| {
+        Some(Vector3::new(
+            View::f64_le_at(frame, at)?,
+            View::f64_le_at(frame, at + 8)?,
+            View::f64_le_at(frame, at + 16)?,
+        ))
+    };
+    let origin = vector(plane_frame::ORIGIN)?;
+    let stored = DesignMirrorPlaneFrame {
+        record_index,
+        origin_offset: u64::try_from(frame_at.checked_add(plane_frame::ORIGIN)?).ok()?,
+        origin: FinitePoint3::new(Point3::new(origin.x, origin.y, origin.z))?,
+        u_axis: UnitVector3::new(vector(plane_frame::FIRST_AXIS)?)?,
+        v_axis: UnitVector3::new(vector(plane_frame::SECOND_AXIS)?)?,
+    };
+    stored.normal().is_some().then_some(stored)
 }
 
 /// The byte after the selection's inline-typed nested reference, where the
