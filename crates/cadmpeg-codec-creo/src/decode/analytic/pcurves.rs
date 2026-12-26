@@ -2146,7 +2146,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             geometry.clone(),
             CarrierRecord {
                 section: "VisibGeom",
-                offset: offset,
+                offset,
                 tag: "analytic_pcurve_carrier",
                 object: format_args!("VisibGeom:{curve_id}"),
             },

@@ -626,7 +626,7 @@ struct Isoline {
 impl Isoline {
     fn point(&self, ctx: &DecodeContext<'_>, at: f64) -> Result<Option<Point3>, CodecError> {
         let point = finite_or_refusal(decode::curve_point(ctx, &self.curve, at))?;
-        Ok(point.map(|point| point.get()))
+        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
     /// The one isoline of `surfaces[side]` that `samples` follow in the chart
@@ -748,11 +748,11 @@ impl Isoline {
 }
 
 /// `surfaces` of `faces` in the order of `stored`, the face pair of a record.
-fn in_stored_order<'a>(
+fn in_stored_order(
     stored: [u32; 2],
     faces: [u32; 2],
-    [first, second]: [Option<&'a SurfaceGeometry>; 2],
-) -> Option<[Option<&'a SurfaceGeometry>; 2]> {
+    [first, second]: [Option<&SurfaceGeometry>; 2],
+) -> Option<[Option<&SurfaceGeometry>; 2]> {
     if stored == faces {
         Some([first, second])
     } else if stored == [faces[1], faces[0]] {

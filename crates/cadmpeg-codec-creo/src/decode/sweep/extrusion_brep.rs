@@ -17,7 +17,7 @@ use super::nurbs::{
     extrusion_brep_side_surface, oriented_sketch_nurbs_curve, placed_section_nurbs,
     translated_nurbs_curve,
 };
-use super::pcurves::add_extrusion_pcurve;
+use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
     ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
@@ -684,14 +684,16 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     annotations,
                     source_carriers,
                     &bottom_surface,
-                    extrusion_id!(
-                        PcurveId,
-                        "pcurve:{}:{}:bottom-cap",
-                        profile_index,
-                        edge_index
-                    ),
-                    transform.offset,
-                    caps[edge_index].clone(),
+                    SweptPcurve {
+                        id: extrusion_id!(
+                            PcurveId,
+                            "pcurve:{}:{}:bottom-cap",
+                            profile_index,
+                            edge_index
+                        ),
+                        source_offset: transform.offset,
+                        geometry: caps[edge_index].clone(),
+                    },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
                 source_carriers.admit_coedge(
@@ -723,9 +725,16 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     annotations,
                     source_carriers,
                     &top_surface,
-                    extrusion_id!(PcurveId, "pcurve:{}:{}:top-cap", profile_index, ring_index),
-                    transform.offset,
-                    caps[ring_index].clone(),
+                    SweptPcurve {
+                        id: extrusion_id!(
+                            PcurveId,
+                            "pcurve:{}:{}:top-cap",
+                            profile_index,
+                            ring_index
+                        ),
+                        source_offset: transform.offset,
+                        geometry: caps[ring_index].clone(),
+                    },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
                 source_carriers.admit_coedge(
@@ -860,21 +869,22 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         annotations,
                         source_carriers,
                         &surface_id,
-                        extrusion_id!(
-                            PcurveId,
-                            "pcurve:{}:{}:side:{}",
-                            profile_index,
-                            index,
-                            use_index
-                        ),
-                        transform.offset,
-                        line_pcurve(side_uvs[use_index][0], side_uvs[use_index][1]).ok_or_else(
-                            || {
+                        SweptPcurve {
+                            id: extrusion_id!(
+                                PcurveId,
+                                "pcurve:{}:{}:side:{}",
+                                profile_index,
+                                index,
+                                use_index
+                            ),
+                            source_offset: transform.offset,
+                            geometry: line_pcurve(side_uvs[use_index][0], side_uvs[use_index][1])
+                                .ok_or_else(|| {
                                 cadmpeg_core::CodecError::malformed(
                                     "extrusion pcurve geometry is invalid",
                                 )
-                            },
-                        )?,
+                            })?,
+                        },
                     )?;
                     ctx.charge_entities(1, "admit Creo model coedges")?;
                     source_carriers.admit_coedge(

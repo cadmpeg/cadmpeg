@@ -9,7 +9,7 @@ use super::super::uniqueness::{
 };
 use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
-    revolved_brep_surface, RevolutionBoundary,
+    revolved_brep_surface, RevolutionBoundary, SweptPcurve,
 };
 use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles};
 use super::surfaces::revolved_section_circle;
@@ -395,12 +395,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     annotations,
                     source_carriers,
                     &surface_id,
-                    revolution_identity::<PcurveId>(
-                        feature_id,
-                        format_args!("pcurve:{index}:{boundary_key}"),
-                    )?,
-                    transform.offset,
-                    pcurve_geometry,
+                    SweptPcurve {
+                        id: revolution_identity::<PcurveId>(
+                            feature_id,
+                            format_args!("pcurve:{index}:{boundary_key}"),
+                        )?,
+                        source_offset: transform.offset,
+                        geometry: pcurve_geometry,
+                    },
                 )?;
                 let ring_coedges = vec![coedge_id.clone()];
                 ctx.charge_entities(1, "admit Creo model loops")?;

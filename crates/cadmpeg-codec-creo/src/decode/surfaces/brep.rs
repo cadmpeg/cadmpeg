@@ -1701,8 +1701,8 @@ struct ProjectedRing {
 }
 
 impl FaceBoundary<'_> {
-    fn ends(&self, half_edge: &HalfEdgeId) -> Option<[[f64; 3]; 2]> {
-        self.incidence.get(half_edge)?.ends(self.vertices)
+    fn ends(&self, half_edge: HalfEdgeId) -> Option<[[f64; 3]; 2]> {
+        self.incidence.get(&half_edge)?.ends(self.vertices)
     }
 
     fn projected_ring(&self, lp: &crate::topology::Loop) -> Option<ProjectedRing> {
@@ -1723,7 +1723,7 @@ impl FaceBoundary<'_> {
         let mut finishes = Vec::new();
         let mut world = Vec::new();
         for half_edge in lp.half_edges() {
-            let ends = self.ends(half_edge)?;
+            let ends = self.ends(*half_edge)?;
             let [start, end] = ends.map(project);
             polygon.push(start?);
             finishes.push(end?);
@@ -1773,7 +1773,7 @@ impl FaceBoundary<'_> {
     fn push_edge(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        half_edge: &HalfEdgeId,
+        half_edge: HalfEdgeId,
         ends: [[f64; 3]; 2],
         polygon: &mut Vec<[f64; 2]>,
         start: [f64; 2],
@@ -2011,7 +2011,7 @@ fn sampled_chart_loop_polygon(
     let mut polygon = Vec::new();
     for half_edge in lp.half_edges() {
         let (Some(ends), Some(candidates)) = (
-            boundary.ends(half_edge),
+            boundary.ends(*half_edge),
             boundary
                 .native_pcurves
                 .get(&(half_edge.curve_id, boundary.face_id)),
@@ -2065,7 +2065,7 @@ fn sampled_chart_loop_polygon(
                 }
             }
             None => {
-                boundary.push_edge(ctx, half_edge, ends, &mut polygon, oriented.endpoints[0])?;
+                boundary.push_edge(ctx, *half_edge, ends, &mut polygon, oriented.endpoints[0])?;
             }
         }
     }
@@ -2186,7 +2186,7 @@ fn geometry_sampled_chart_loop_polygon(
     let mut polygon = Vec::new();
     for half_edge in lp.half_edges() {
         let (Some(ends), Some(curve)) = (
-            boundary.ends(half_edge),
+            boundary.ends(*half_edge),
             boundary.curves.model_curve(half_edge.curve_id),
         ) else {
             return Ok(None);
@@ -2695,7 +2695,7 @@ fn stored_parameter_loop_polygon(
     let mut world_segments = Vec::new();
     let mut all_pcurves = true;
     for half_edge in lp.half_edges() {
-        let Some(ends) = boundary.ends(half_edge) else {
+        let Some(ends) = boundary.ends(*half_edge) else {
             return Ok(None);
         };
         world_segments.push(ends);
@@ -2761,7 +2761,7 @@ fn stored_parameter_loop_polygon(
     } else {
         for ((half_edge, segment), ends) in lp.half_edges().iter().zip(segments).zip(world_segments)
         {
-            boundary.push_edge(ctx, half_edge, ends, &mut polygon, segment[0])?;
+            boundary.push_edge(ctx, *half_edge, ends, &mut polygon, segment[0])?;
         }
     }
     Ok(Some(NativeParameterLoopPolygon {

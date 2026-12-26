@@ -42,15 +42,24 @@ fn nurbs_sense_sample(lower: f64, upper: f64) -> (f64, f64) {
     }
 }
 
+/// A pcurve of a body that a feature sweeps, with the offset of the feature.
+pub(super) struct SweptPcurve {
+    pub(super) id: PcurveId,
+    pub(super) source_offset: usize,
+    pub(super) geometry: PcurveGeometry,
+}
+
 pub(super) fn add_extrusion_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: &SurfaceId,
-    id: PcurveId,
-    source_offset: usize,
-    geometry: PcurveGeometry,
+    SweptPcurve {
+        id,
+        source_offset,
+        geometry,
+    }: SweptPcurve,
 ) -> Result<PcurveId, cadmpeg_core::CodecError> {
     let parameter_range = match &geometry {
         PcurveGeometry::Nurbs { nurbs } => usize::try_from(nurbs.degree())

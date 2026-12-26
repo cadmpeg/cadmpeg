@@ -692,15 +692,14 @@ fn legacy_carriers_of_the_two_sections_may_share_an_id() {
         namespace,
         surface_id: 5,
         geometry: LegacySurfaceGeometry::Plane {
-            frame: crate::test_support::positional_cylinder_frame(
+            frame: *crate::test_support::positional_cylinder_frame(
                 [0.0, 0.0, height],
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
                 1.0,
                 None,
             )
-            .frame()
-            .clone(),
+            .frame(),
         },
         offset: 0,
     };
