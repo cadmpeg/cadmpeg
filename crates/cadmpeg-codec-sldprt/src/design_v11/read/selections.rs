@@ -363,6 +363,17 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The turn words of the helix `record`.
+    pub(in crate::design_v11) fn helix_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let words = |lane: &records::FeatureInputLane| exact.helix(&lane.id, feature);
+        words(self.lane(|lane| words(lane).is_some())?)
+    }
+
     pub(in crate::design_v11) fn loft_merge(&self, record: &records::Feature) -> Option<u32> {
         let exact = self.objects.witnessed.exact_profiles;
         let merge = |lane: &records::FeatureInputLane| exact.loft_merge(&lane.id, &record.name);

@@ -555,6 +555,7 @@ fn type_scalars_from_archive(
     exact.insert_children(&lane.id, std::mem::take(&mut walk.feature_children));
     exact.insert_extensions(&lane.id, std::mem::take(&mut walk.extensions));
     exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
+    exact.insert_helices(&lane.id, std::mem::take(&mut walk.helices));
     exact.insert_loft_merges(&lane.id, std::mem::take(&mut walk.loft_merges));
     exact.insert_split_lines(&lane.id, std::mem::take(&mut walk.split_lines));
     exact.insert_wraps(&lane.id, std::mem::take(&mut walk.wraps));

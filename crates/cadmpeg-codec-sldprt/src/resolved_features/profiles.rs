@@ -163,6 +163,8 @@ pub(crate) struct ExactProfiles {
     drafts: HashMap<String, Vec<crate::carchive::reader::WalkedDraft>>,
     /// The references of planes that the walk of each lane read.
     plane_references: HashMap<String, Vec<crate::carchive::reader::WalkedPlane>>,
+    /// The turn words of the helices that the walk of each lane read.
+    helices: HashMap<String, Vec<crate::carchive::reader::HelixWords>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -598,6 +600,26 @@ impl ExactProfiles {
         let [first, last] =
             [span.start, span.end].map(|at| contacts.partition_point(|contact| contact.end <= at));
         contacts.get(first..last).unwrap_or_default()
+    }
+
+    /// Keep the turn words of the helices that the walk of the lane `lane`
+    pub(crate) fn insert_helices(
+        &mut self,
+        lane: &str,
+        helices: Vec<crate::carchive::reader::HelixWords>,
+    ) {
+        self.helices.insert(lane.to_owned(), helices);
+    }
+
+    /// The turn words of the one helix of the feature number `feature` in the
+    /// lane `lane`.
+    pub(crate) fn helix(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        let helices = self.helices.get(lane)?.iter();
+        sole::sole(helices.filter(|helix| helix.feature == feature)).copied()
     }
 
     pub(crate) fn insert_loft_merges(&mut self, lane: &str, merges: Vec<(String, u32)>) {

@@ -119,6 +119,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwg"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.17"
 dependencies = [
@@ -447,6 +455,7 @@ dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dwg",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",

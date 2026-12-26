@@ -376,7 +376,10 @@ saved terminal image is the body's pre-operation geometry.
 
 `DELETE` is a body-deletion operation only when its bounded record contains the
 primary-body field. A `DELETE` record without that field does not identify a
-body target and remains native.
+body target. It remains native, except where it names no object at all: its
+parameter class is `UGS::CM_STUB_PARMS`, every reference slot of its record
+header and its payload is null, and it has no body write. Such a record has
+no operand and no result, and projects as a history node.
 
 A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 01 00 01, count:u8, nullable-reference[count-1], 00`. The control byte is the one-based class-registry ordinal for `UGS::CM_STUB_PARMS`. A non-null reference uses the canonical payload object-index form `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; a null slot is one `ff` byte. Every non-null slot independently uses the unique-store resolution rule. The field retains the control byte, all ordered nullable indices, exact tokens, resolved blocks, and source offsets. The count includes one implicit slot and lies in `2..255`. A fixed-byte mismatch, a reference-count mismatch, noncanonical or truncated reference, missing terminator, or wrong operation family rejects the field atomically without rejecting the bounded operation record. The field does not identify a body target.
 
@@ -1412,28 +1415,35 @@ GROUPs hold one current entity ([`parasolid.md`](parasolid.md) §4.2 "Main-line
 replay" and "Feature join"). A change creates a node when the map of its mark
 lists the node. The parts are:
 
-- **Maker.** One change creates the entity, the GROUP, and the entity's
-  MEMBER_OF_GROUP node in that GROUP. The feature that names the GROUP makes
-  the entity.
-- **Modifier.** A change later than the entity's creates the GROUP and the
-  entity's MEMBER_OF_GROUP node in it. The feature that names the GROUP takes
-  an existing entity into its result, and modifies it.
+- **Maker.** One change creates the entity and the GROUP, and puts the entity
+  in the GROUP. The feature that names the GROUP makes the entity.
+- **Modifier.** A change later than the entity's creates the GROUP and puts the
+  entity in it. The feature that names the GROUP takes an existing entity into
+  its result, and modifies it.
 - **Collector.** The entity is a FACE, and the GROUP is older than it. The
-  change that creates the FACE also creates its surface and its
-  MEMBER_OF_GROUP node in the GROUP, so the FACE is no piece of an older face.
-  A `HOLE PACKAGE` collects the faces of its hole operations in this way.
+  change that creates the FACE also creates its surface and puts the FACE in
+  the GROUP, so the FACE is no piece of an older face. A `HOLE PACKAGE`
+  collects the faces of its hole operations in this way. A `HOLE PACKAGE` is
+  also a collector where one change creates its GROUP and the GROUP of a
+  `SIMPLE HOLE`, `CBORE_HOLE`, or `CSUNK_HOLE`: the hole operation is then the
+  maker or the modifier.
 
-The MEMBER_OF_GROUP node must name the same GROUP and entity at the mark that
-creates it as it does in the partition. An entity has a lineage when it has
-exactly one maker, every other feature is a modifier or a collector, no two
-modifiers have GROUPs of one change, and body writes of one feature alone name
-each GROUP. The maker generates the entity. Each modifier modifies it in
-main-line order. A collector is no part of its name.
+A change puts an entity in a GROUP when the state after it, and each later
+state, holds a MEMBER_OF_GROUP node that names both. A later change can replace
+that node with another node of the same GROUP and entity: the membership holds
+since the first of them.
 
-A GROUP that the change of another GROUP also creates has no order against it.
-A MEMBER_OF_GROUP node that is newer than both its GROUP and its entity states
-no part. In these cases, and where no feature is the maker, the name of the
-entity is the merge of the generated name of each feature.
+An entity has a lineage when it has exactly one maker, every other feature is a
+modifier or a collector, no two modifiers have GROUPs of one change, and body
+writes of one feature alone name each GROUP. The maker generates the entity.
+Each modifier modifies it in main-line order. A collector is no part of its
+name.
+
+Except for a `HOLE PACKAGE` and its hole operation, a GROUP that the change of
+another GROUP also creates has no order against it. A membership that is newer
+than both its GROUP and its entity states no part. In these cases, and where no
+feature is the maker, the name of the entity is the merge of the generated name
+of each feature.
 
 An explicit Boolean operation admits a body-write output relation only when it
 has exactly one body-write frame, that frame's body-image object equals the
