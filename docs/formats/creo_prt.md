@@ -5772,6 +5772,8 @@ midpoint lies on the cylinder axis and half either span is the radius. When both
 cap outlines are complete, their radial midpoints and radii agree. One complete
 cap outline is sufficient because the second placed cap plane fixes the sweep
 direction and axial span independently. Both cylinder uses share this carrier.
+A cap whose edge rows bound another face and not the cylinder is blended; its
+outline states the shrunken cap and does not supply the cylinder radius.
 The two-cap table has entry classes `204, 203, 200, 200`; the two cap entries
 and the source-less cylinder entry are materialized table surfaces, while the
 source-bearing profile entry is non-surface. Each cap plane has one
