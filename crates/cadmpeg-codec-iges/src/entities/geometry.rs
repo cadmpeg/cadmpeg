@@ -159,16 +159,8 @@ pub(super) fn plane_coordinates(
     points: &[Point3],
     plane: (Point3, Vector3),
 ) -> Option<Vec<[f64; 2]>> {
-    let normal = plane.1.unit()?;
-    let reference = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let u_axis = normal.cross(reference).unit()?;
-    let v_axis = normal.cross(u_axis).unit()?;
+    let normal = UnitVector3::normalized(plane.1)?;
+    let [u_axis, v_axis] = normal.derived_basis().map(Vector3::from);
     let coordinates = points
         .iter()
         .map(|point| {

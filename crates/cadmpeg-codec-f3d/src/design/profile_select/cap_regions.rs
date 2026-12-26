@@ -103,20 +103,13 @@ impl PlaneFrame {
     }
 
     pub(super) fn of_plane(origin: Point3, normal: Vector3) -> Option<Self> {
-        let normal = normal.unit()?;
-        let across = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ]
-        .into_iter()
-        .min_by(|a, b| a.dot(normal).abs().total_cmp(&b.dot(normal).abs()))?;
-        let u = across.cross(normal).unit()?;
+        let normal = cadmpeg_ir::units::UnitVector3::normalized(normal)?;
+        let [u, v] = normal.derived_basis().map(Vector3::from);
         Some(Self {
             origin,
             u,
-            v: normal.cross(u),
-            normal,
+            v,
+            normal: Vector3::from(normal),
         })
     }
 

@@ -4,7 +4,8 @@
 use super::geom::{corner, dot, norm, sub, to_u32, to_usize, Slot, NONE};
 use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 
 pub(super) struct Adjacency {
     pub(super) twin: Vec<u32>,
@@ -170,24 +171,11 @@ fn angular_order(
         *mesh.pos.slot(to_usize(hi)?)?,
     );
     let axis = sub(p_hi, p_lo);
-    let length = norm(axis);
-    if length <= 0.0 {
+    let Some(d_unit) = UnitVector3::normalized(Vector3::from(axis)) else {
         return Ok(None);
-    }
-    let d = [axis[0] / length, axis[1] / length, axis[2] / length];
-    let helper = if d[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
     };
-    let e1_raw = cross(d, helper);
-    let e1_norm = norm(e1_raw);
-    let e1 = [
-        e1_raw[0] / e1_norm,
-        e1_raw[1] / e1_norm,
-        e1_raw[2] / e1_norm,
-    ];
-    let e2 = cross(d, e1);
+    let d: [f64; 3] = (*d_unit.as_raw()).into();
+    let [e1, e2]: [[f64; 3]; 2] = d_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let mut items: Vec<(f64, u32, bool)> = Vec::with_capacity(group.len());
     let mut forward_count = 0;
     for &(_, _, he) in group {
@@ -269,4 +257,56 @@ fn ordered_alternates(items: &[(f64, u32, bool)]) -> bool {
             .get((i + 1) % items.len())
             .is_some_and(|next| item.2 != next.2)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angular_order_handles_large_finite_and_overflowing_edge_vectors() {
+        let large_mesh = Mesh {
+            pos: vec![
+                [0.0, 0.0, 0.0],
+                [1.0e200, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+            ],
+            tris: vec![[0, 1, 2], [0, 1, 3], [1, 0, 4], [1, 0, 5]],
+            groups: Vec::new(),
+            normal: Vec::new(),
+            area: Vec::new(),
+            min_cos: Vec::new(),
+            dropped: 0,
+            signed_volume: 0.0,
+        };
+        let group = [(0, 1, 0), (0, 1, 3), (0, 1, 6), (0, 1, 9)];
+        let ordered = angular_order(&large_mesh, 0, 1, &group, false)
+            .expect("no error")
+            .expect("large finite edge must produce alternating angular order");
+        assert_eq!(ordered.len(), 4);
+
+        let overflow_mesh = Mesh {
+            pos: vec![
+                [-1.0e308, 0.0, 0.0],
+                [1.0e308, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+            ],
+            tris: vec![[0, 1, 2], [0, 1, 3], [1, 0, 4], [1, 0, 5]],
+            groups: Vec::new(),
+            normal: Vec::new(),
+            area: Vec::new(),
+            min_cos: Vec::new(),
+            dropped: 0,
+            signed_volume: 0.0,
+        };
+        assert!(angular_order(&overflow_mesh, 0, 1, &group, false)
+            .expect("no error")
+            .is_none());
+    }
 }

@@ -21,7 +21,7 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -1036,19 +1036,10 @@ fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue>
 
 fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
     let normal = plane.normal();
-    let n = Vector3::from(normal);
-    let [x, y, z] = [n.x.abs(), n.y.abs(), n.z.abs()];
-    let along = if x >= y && x >= z {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else if y >= z {
-        Vector3::new(0.0, 0.0, 1.0)
-    } else {
-        Vector3::new(1.0, 0.0, 0.0)
-    };
     Some(PlaneValue {
         origin: plane.origin(),
         normal,
-        x_axis: UnitVector3::normalized(along - n.scale(along.dot(n)))?,
+        x_axis: cadmpeg_ir::units::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
     })
 }
 

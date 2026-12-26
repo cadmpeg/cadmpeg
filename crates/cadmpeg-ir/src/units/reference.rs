@@ -12,6 +12,7 @@ use crate::math::Vector3;
 enum Seed {
     LeastAligned,
     XUnlessNear,
+    CyclicAfterLargest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,14 +22,20 @@ enum Square {
     SeedCrossNormal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuleKind {
+    Seeded { seed: Seed, square: Square },
+    AlongXFallback,
+}
+
 const NEAR_X: f64 = 0.9;
+const ALONG_X: f64 = 1.0e-6;
 
 /// The rule by which a source derives the x axis of a plane, an axis or a
 /// joint for which it states none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceRule {
-    seed: Seed,
-    square: Square,
+    kind: RuleKind,
 }
 
 impl ReferenceRule {
@@ -37,6 +44,8 @@ impl ReferenceRule {
     /// A plane surface of an ACIS save that states no `u` vector. The rule
     /// gives +y for +z.
     pub const ACIS_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
+    /// A solved pattern plane of a Fusion document. The rule gives +x for +z.
+    pub const F3D_SOLVED_PLANE: Self = Self::new(Seed::CyclicAfterLargest, Square::Projected);
     /// An axis or a mirror plane of a `FreeCAD` feature. The rule gives +y
     /// for +z.
     pub const FREECAD_AXIS: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
@@ -47,43 +56,79 @@ impl ReferenceRule {
     /// A plane that an Onshape evaluation states by its normal. The rule
     /// gives +y for +z.
     pub const ONSHAPE_EVALUATION: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
+    /// The zero-angle direction of an Onshape cylindrical-face helix. The rule
+    /// gives -y for +z.
+    pub const ONSHAPE_HELIX: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
     /// The plane of an Onshape mirror. The rule gives +x for +z.
     pub const ONSHAPE_MIRROR: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The axis of a SOLIDWORKS mate connector. The rule gives -y for +z.
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
     /// An axis or a joint of a `SolidCraft` document. The rule gives +x for +z.
     pub const SOLIDCRAFT_AXIS: Self = Self::new(Seed::XUnlessNear, Square::Projected);
+    /// The unturned radial reference of a `SolidCraft` coil. The rule projects
+    /// +x unless the axis lies along ±x within `1e-6`, where it uses `axis × +y`.
+    pub const SOLIDCRAFT_COIL: Self = Self {
+        kind: RuleKind::AlongXFallback,
+    };
     /// A Solid Edge reference plane, or a plane that an assembly relation
     /// picks. The rule gives +y for +z.
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
+    /// The orientation axis of a STEP PMI dimension. The rule gives +y for +z.
+    pub const STEP_PMI: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
     /// An axis in the B-rep records of a USD file. The rule gives +y for +z.
     pub const USD_BREP: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a USD collider. The rule gives -y for +z.
     pub const USD_COLLIDER: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
 
     const fn new(seed: Seed, square: Square) -> Self {
-        Self { seed, square }
+        Self {
+            kind: RuleKind::Seeded { seed, square },
+        }
     }
 
     /// The x axis that this rule gives to a plane with this normal.
     ///
     /// The component of the normal along a least-aligned seed is at most
-    /// `1/√3`, and along the other seed below [`NEAR_X`], so the vector that
-    /// is normalized here is longer than `0.4`.
+    /// `1/√3`, and along the other seeds below [`NEAR_X`] or `1/√2` (or
+    /// `1 - 1e-6` for [`Self::SOLIDCRAFT_COIL`]), so the vector that is
+    /// normalized here is nonzero and finite.
     #[must_use]
     pub fn direction(self, normal: UnitVector3) -> UnitVector3 {
-        let seed = match self.seed {
-            Seed::LeastAligned => least_aligned(normal.0),
-            Seed::XUnlessNear if normal.0.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
-            Seed::XUnlessNear => Vector3::new(0.0, 1.0, 0.0),
+        let perpendicular = match self.kind {
+            RuleKind::Seeded { seed, square } => {
+                let seed = match seed {
+                    Seed::LeastAligned => least_aligned(normal.0),
+                    Seed::XUnlessNear if normal.0.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
+                    Seed::XUnlessNear => Vector3::new(0.0, 1.0, 0.0),
+                    Seed::CyclicAfterLargest => {
+                        let [x, y, z] = [normal.0.x.abs(), normal.0.y.abs(), normal.0.z.abs()];
+                        if x >= y && x >= z {
+                            Vector3::new(0.0, 1.0, 0.0)
+                        } else if y >= z {
+                            Vector3::new(0.0, 0.0, 1.0)
+                        } else {
+                            Vector3::new(1.0, 0.0, 0.0)
+                        }
+                    }
+                };
+                match square {
+                    Square::Projected => normal.perpendicular_part(seed),
+                    Square::NormalCrossSeed => normal.0.cross(seed),
+                    Square::SeedCrossNormal => seed.cross(normal.0),
+                }
+            }
+            RuleKind::AlongXFallback => {
+                let toward_x = normal.perpendicular_part(Vector3::new(1.0, 0.0, 0.0));
+                if toward_x.norm() > ALONG_X {
+                    toward_x
+                } else {
+                    normal.0.cross(Vector3::new(0.0, 1.0, 0.0))
+                }
+            }
         };
-        UnitVector3(divided_by_norm(match self.square {
-            Square::Projected => normal.perpendicular_part(seed),
-            Square::NormalCrossSeed => normal.0.cross(seed),
-            Square::SeedCrossNormal => seed.cross(normal.0),
-        }))
+        UnitVector3(divided_by_norm(perpendicular))
     }
 }
 
@@ -112,7 +157,7 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 13] = [
+    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 17] = [
         (
             ReferenceRule::ALIBRE_DATUM,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
@@ -120,6 +165,10 @@ mod tests {
         (
             ReferenceRule::ACIS_PLANE,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
+        (
+            ReferenceRule::F3D_SOLVED_PLANE,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::FREECAD_AXIS,
@@ -138,6 +187,10 @@ mod tests {
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
         ),
         (
+            ReferenceRule::ONSHAPE_HELIX,
+            [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.8, 0.0, -0.6]],
+        ),
+        (
             ReferenceRule::ONSHAPE_MIRROR,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
@@ -150,12 +203,20 @@ mod tests {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
+            ReferenceRule::SOLIDCRAFT_COIL,
+            [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.8, 0.0, -0.6]],
+        ),
+        (
             ReferenceRule::SOLID_EDGE_PLANE,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
         ),
         (
             ReferenceRule::STEP_CSG,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
+        (
+            ReferenceRule::STEP_PMI,
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
         ),
         (
             ReferenceRule::USD_BREP,
@@ -209,5 +270,25 @@ mod tests {
         assert!(near(0.899).as_raw().x > 0.0);
         assert_eq!(near(0.9), UnitVector3::Y_AXIS);
         assert_eq!(near(-0.9), UnitVector3::Y_AXIS);
+    }
+
+    #[test]
+    fn derived_basis_and_rule_basis_are_right_handed_orthonormal() {
+        for raw in [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 1.0e-12, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 2.0, -3.0),
+        ] {
+            let axis = UnitVector3::normalized(raw).expect("unit axis");
+            let [u, v] = axis.derived_basis();
+            assert!((u.as_raw().norm() - 1.0).abs() < 1.0e-15);
+            assert!((v.as_raw().norm() - 1.0).abs() < 1.0e-15);
+            assert!(u.as_raw().dot(*axis.as_raw()).abs() < 1.0e-15);
+            assert!(v.as_raw().dot(*axis.as_raw()).abs() < 1.0e-15);
+            assert!(u.as_raw().dot(*v.as_raw()).abs() < 1.0e-15);
+            assert!((u.as_raw().cross(*v.as_raw()) - *axis.as_raw()).norm() < 1.0e-15);
+        }
     }
 }

@@ -497,20 +497,9 @@ fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
 }
 
 fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
-    let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let mut u = axis.cross(helper);
-    let u_length = u.norm();
-    if !u_length.is_finite() || u_length <= 0.0 {
-        return None;
-    }
-    u = Vector3::new(u.x / u_length, u.y / u_length, u.z / u_length);
-    let v = axis.cross(u);
+    let [u, v] = cadmpeg_ir::units::UnitVector3::normalized(axis)?
+        .derived_basis()
+        .map(Vector3::from);
     Some((u, v))
 }
 
@@ -569,6 +558,23 @@ mod tests {
         assert_eq!(origin.y, 0.0);
         assert_eq!(origin.z, 0.0);
         assert_eq!(radius, 5.0);
+    }
+
+    #[test]
+    fn circle_fit_normalizes_non_unit_axis() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let points = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(-5.0, -5.0, 0.0),
+            Point3::new(-2.0, -4.0, 0.0),
+            Point3::new(-1.0, 3.0, 0.0),
+        ];
+        let (origin, radius) =
+            super::fit_circle_on_axis(&points, Vector3::new(0.0, 0.0, 2.0)).unwrap();
+        assert!((origin.x + 5.0).abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.y.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.z.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!((radius - 5.0).abs() < EPS_COORD_E9, "got {radius}");
     }
 
     #[test]

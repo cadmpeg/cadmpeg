@@ -415,12 +415,9 @@ impl<'a> Writer<'_, 'a> {
 
     fn orientation(&mut self, direction: &NonzeroVector<3>) -> Option<Ref> {
         let [x, y, z] = *direction.as_raw();
-        let along = cadmpeg_ir::math::Vector3::new(x, y, z).unit()?;
-        let across = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
-            .into_iter()
-            .map(|(x, y, z)| cadmpeg_ir::math::Vector3::new(x, y, z))
-            .find(|axis| axis.dot(along).abs() < 0.9)?;
-        let axis = cadmpeg_ir::units::UnitVector3::new(along.cross(across).unit()?)?;
+        let along =
+            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+        let axis = cadmpeg_ir::units::reference::ReferenceRule::STEP_PMI.direction(along);
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
         let axis = geometry::direction(emitter, axis.into());
