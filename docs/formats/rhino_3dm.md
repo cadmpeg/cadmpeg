@@ -7087,7 +7087,9 @@ long `TCODE_VIEW_RECORD` children. The list records are CRC-bearing; their CRC
 covers the count and any direct suffix bytes and excludes each complete child
 chunk. Each child has its own CRC and bounded body. The readers require
 the defined child typecode for every counted child; an unexpected typecode or
-short framing fails that list read.
+short framing fails that list read. A framed construction plane that does not
+parse is dropped alone, and so is a view child. A repeated child of one view
+replaces the preceding one. Each case has a loss.
 
 The direct-body long children `TCODE_VIEW_VIEWPORT`, `TCODE_VIEW_CPLANE`,
 `TCODE_VIEW_TARGET`, `TCODE_VIEW_POSITION`, `TCODE_VIEW_NAME`,
