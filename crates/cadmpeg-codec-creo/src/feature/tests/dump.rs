@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 use crate::test_support::allfeatur_row;
@@ -67,12 +66,7 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
 }
 
 fn strong_parent_part(mdl_status: &[u8]) -> Vec<u8> {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    push_fields(
-        &mut datum,
-        "04 22 01 01 01 00 0f*4 46 00 00 00 00 00 00 00 0f 46 08 00 00 00 00 00 00 2d 00 00 \
-             00 00 00 00 00 0f 2d 08 00 00 00 00 00 00",
-    );
+    let datum = crate::test_support::complete_datum_plane_payload();
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     let allfeatur = allfeatur_row(

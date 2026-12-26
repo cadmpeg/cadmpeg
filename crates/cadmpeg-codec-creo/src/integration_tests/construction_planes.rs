@@ -12,14 +12,18 @@ fn scalars(values: &[f64]) -> Vec<u8> {
 }
 
 fn row(frame_z: f64, one_point: bool) -> Vec<u8> {
+    row_at(5.0, frame_z, one_point)
+}
+
+fn row_at(outline_z: f64, frame_z: f64, one_point: bool) -> Vec<u8> {
     let mut bytes = b"\xe0\x00srf_array\0\xf8\x01".to_vec();
     bytes.extend([4, 0x22, 7, 1, 1, 0]);
     let end = if one_point {
-        [-2.0, -3.0, 5.0]
+        [-2.0, -3.0, outline_z]
     } else {
-        [2.0, 3.0, 5.0]
+        [2.0, 3.0, outline_z]
     };
-    bytes.extend(scalars(&[-2.0, -3.0, 2.0, 3.0, -2.0, -3.0, 5.0]));
+    bytes.extend(scalars(&[-2.0, -3.0, 2.0, 3.0, -2.0, -3.0, outline_z]));
     bytes.extend(scalars(&end));
     bytes.push(0xe3);
     bytes.extend(scalars(&[
@@ -91,7 +95,7 @@ fn a_visible_plane_with_the_same_number_keeps_its_own_namespace() {
         "test",
         &[
             ("ND:0:NovisGeom:0", row(5.0, false)),
-            ("ND:0:VisibGeom:0", row(8.0, false)),
+            ("ND:0:VisibGeom:0", row_at(8.0, 8.0, false)),
         ],
     ));
     assert!(!result.ir().geometry.surfaces.iter().any(|s| s.id.as_str() == "creo:visibgeom:surface#4" && matches!(s.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref plane)) if plane.origin().get().z == 5.0)));

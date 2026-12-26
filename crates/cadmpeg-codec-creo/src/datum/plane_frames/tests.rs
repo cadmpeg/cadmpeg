@@ -180,7 +180,7 @@ fn named_default_plane_reads_zero_one_and_the_complete_dict_coordinates() {
     let (env, frame) = named(&bytes, 0).expect("complete named stream");
     assert_eq!(
         env,
-        [-0.5, 0.0, 0.265625, 1.0, 0.0, -0.5, 0.0, 0.0, 0.265625, 1.0]
+        [-0.5, 0.0, 0.265_625, 1.0, 0.0, -0.5, 0.0, 0.0, 0.265_625, 1.0]
     );
     assert_eq!(frame.axis(), [1.0, 0.0, 0.0]);
     assert_eq!(named(&bytes[..5], 0), Err(Refusal::Envelope));

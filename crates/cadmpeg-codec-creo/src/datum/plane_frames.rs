@@ -23,20 +23,17 @@ pub(crate) enum Refusal {
 }
 
 fn matrix(values: [f64; 12]) -> Option<PositionalFrame> {
-    let [ux, vx, nx, uy, vy, ny, uz, vz, nz, x, y, z] = values;
-    let (u, v, n) = ([ux, uy, uz], [vx, vy, vz], [nx, ny, nz]);
-    let cross: [f64; 3] = cadmpeg_ir::math::Vector3::from(u)
-        .cross(cadmpeg_ir::math::Vector3::from(v))
-        .into();
-    ([u, v, n]
+    let [ux, vx, nx, uy, vy, ny, uz, vz, nz, origin @ ..] = values;
+    let (first, second, normal) = ([ux, uy, uz], [vx, vy, vz], [nx, ny, nz]);
+    ([first, second, normal]
         .into_iter()
-        .all(|a| (vecmath::dot(a, a) - 1.0).abs() <= EPS_FRAME)
-        && cross
+        .all(|axis| (vecmath::dot(axis, axis) - 1.0).abs() <= EPS_FRAME)
+        && vecmath::cross(first, second)
             .into_iter()
-            .zip(n)
-            .all(|(a, b)| (a - b).abs() <= EPS_FRAME))
+            .zip(normal)
+            .all(|(turned, stored)| (turned - stored).abs() <= EPS_FRAME))
     .then_some(())?;
-    PositionalFrame::new([x, y, z], n, u)
+    PositionalFrame::new(origin, normal, first)
 }
 
 pub(crate) fn definition_agrees(frame: PositionalFrame, values: [f64; 12]) -> bool {
