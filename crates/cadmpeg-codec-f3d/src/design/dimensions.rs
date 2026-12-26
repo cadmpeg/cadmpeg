@@ -586,37 +586,130 @@ fn radial_members(
 }
 
 /// The parameters with a repeated radius or diameter in `constraints` that the
-/// constraints of typed frames, `stated`, replace: two or more parameters of
-/// the sketch size these circles, and each has one circle that no other of them
-/// has (DR-1285).
-fn parameters_with_own_circle(
+/// constraints of typed frames, `stated`, can replace, each with the parameters
+/// that size its circles in the sketch: these are two or more, and each has one
+/// circle that no other of them has (DR-1285).
+fn own_circle_groups(
     constraints: &[crate::design::sketches::SketchConstraint],
     stated: &[&crate::design::sketches::SketchConstraint],
-) -> HashSet<ParameterId> {
-    constraints
+) -> HashMap<ParameterId, HashSet<ParameterId>> {
+    let radial = constraints
         .iter()
-        .filter_map(|repeated| {
-            let (parameter, circles) = radial_members(&repeated.definition)?;
-            if circles.len() < 2 {
-                return None;
-            }
-            let mut named = HashMap::<_, HashSet<_>>::new();
-            for (peer, members) in constraints
-                .iter()
-                .chain(stated.iter().copied())
-                .filter(|constraint| constraint.sketch == repeated.sketch)
-                .filter_map(|constraint| radial_members(&constraint.definition))
-                .filter(|(_, members)| members.iter().any(|member| circles.contains(member)))
-            {
-                let named = named.entry(peer).or_default();
-                if let [member] = members {
-                    named.insert(member);
-                }
-            }
-            each_names_its_own(named.into_values().map(|members| sole(members.into_iter())))
-                .then(|| parameter.clone())
+        .chain(stated.iter().copied())
+        .filter_map(|constraint| {
+            radial_members(&constraint.definition)
+                .map(|(parameter, circles)| (&constraint.sketch, parameter, circles))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut named = HashMap::<_, HashSet<_>>::new();
+    for (sketch, parameter, circles) in &radial {
+        if let [circle] = circles {
+            named
+                .entry((*sketch, *parameter))
+                .or_default()
+                .insert(circle);
+        }
+    }
+    let mut groups = HashMap::<_, HashSet<_>>::new();
+    let mut shared = HashSet::new();
+    for repeated in constraints {
+        let Some((parameter, circles)) = radial_members(&repeated.definition) else {
+            continue;
+        };
+        if circles.len() < 2 {
+            continue;
+        }
+        let peers = radial
+            .iter()
+            .filter(|(sketch, _, members)| {
+                **sketch == repeated.sketch && members.iter().any(|member| circles.contains(member))
+            })
+            .map(|(_, peer, _)| *peer)
+            .collect::<HashSet<_>>();
+        if !each_names_its_own(peers.iter().map(|peer| {
+            named
+                .get(&(&repeated.sketch, *peer))
+                .and_then(|members| sole(members.iter()))
+        })) {
+            shared.insert(parameter);
+        }
+        groups
+            .entry(parameter.clone())
+            .or_default()
+            .extend(peers.into_iter().cloned());
+    }
+    groups.retain(|parameter, _| !shared.contains(parameter));
+    groups
+}
+
+/// Whether the constraint of a typed frame replaces `constraint`.
+fn yields_to_typed_frame(
+    constraint: &crate::design::sketches::SketchConstraint,
+    groups: &HashMap<ParameterId, HashSet<ParameterId>>,
+) -> bool {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    matches!(constraint.definition, Definition::Native { .. })
+        || repeated_measure_members(&constraint.definition).is_some()
+        || radial_members(&constraint.definition)
+            .is_some_and(|(parameter, circles)| circles.len() > 1 && groups.contains_key(parameter))
+}
+
+/// Drops each group of `groups` of which a parameter has no circle of its own in
+/// `added` or `constraints`, with the constraints of its typed frames. Returns
+/// those of `frames` that state a dropped parameter.
+fn withhold_incomplete_groups(
+    constraints: &[crate::design::sketches::SketchConstraint],
+    frames: &HashMap<ParameterId, Vec<String>>,
+    added: &mut Vec<crate::design::sketches::SketchConstraint>,
+    groups: &mut HashMap<ParameterId, HashSet<ParameterId>>,
+) -> BTreeSet<String> {
+    let mut single = HashSet::new();
+    let mut repeated = HashSet::new();
+    for (parameter, circles) in constraints
+        .iter()
+        .filter_map(|constraint| radial_members(&constraint.definition))
+    {
+        if circles.len() == 1 {
+            single.insert(parameter);
+        } else {
+            repeated.insert(parameter);
+        }
+    }
+    let mut withheld = BTreeSet::new();
+    loop {
+        let stated = added
+            .iter()
+            .filter_map(|constraint| radial_members(&constraint.definition))
+            .map(|(parameter, _)| parameter)
+            .collect::<HashSet<_>>();
+        let incomplete = groups
+            .iter()
+            .filter(|(parameter, peers)| {
+                !stated.contains(parameter)
+                    || peers.iter().any(|peer| {
+                        !stated.contains(peer)
+                            && (repeated.contains(peer) || !single.contains(peer))
+                    })
+            })
+            .map(|(parameter, _)| parameter.clone())
+            .collect::<HashSet<_>>();
+        if incomplete.is_empty() {
+            return withheld;
+        }
+        groups.retain(|parameter, _| !incomplete.contains(parameter));
+        added.retain(|constraint| {
+            radial_members(&constraint.definition)
+                .is_none_or(|(parameter, _)| !incomplete.contains(parameter))
+        });
+        withheld.extend(
+            incomplete
+                .iter()
+                .filter_map(|parameter| frames.get(parameter))
+                .flatten()
+                .cloned(),
+        );
+    }
 }
 
 fn merge_typed_frame_constraints(
@@ -644,14 +737,7 @@ fn merge_typed_frame_constraints(
                 && !spatial.contains(&constraint.sketch)
         })
         .collect::<Vec<_>>();
-    let with_own_circle = parameters_with_own_circle(&constraints, &radial);
-    let yields = |constraint: &SketchConstraint| {
-        matches!(constraint.definition, Definition::Native { .. })
-            || repeated_measure_members(&constraint.definition).is_some()
-            || radial_members(&constraint.definition).is_some_and(|(parameter, circles)| {
-                circles.len() > 1 && with_own_circle.contains(parameter)
-            })
-    };
+    let mut groups = own_circle_groups(&constraints, &radial);
     let mut repeated = HashMap::<_, Vec<_>>::new();
     let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
     for constraint in &constraints {
@@ -684,7 +770,10 @@ fn merge_typed_frame_constraints(
         .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
         .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
-    for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
+    for constraint in constraints
+        .iter()
+        .filter(|constraint| !yields_to_typed_frame(constraint, &groups))
+    {
         for parameter in constraint_parameters(&constraint.definition) {
             related
                 .entry(parameter.clone())
@@ -762,6 +851,18 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
+    let mut radial_frames = HashMap::<_, Vec<_>>::new();
+    for constraint in &added {
+        if let (Some((parameter, _)), Some(frame)) = (
+            radial_members(&constraint.definition),
+            &constraint.native_ref,
+        ) {
+            radial_frames
+                .entry(parameter.clone())
+                .or_default()
+                .push(frame.clone());
+        }
+    }
     let mut replaced = BTreeMap::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
@@ -780,13 +881,17 @@ fn merge_typed_frame_constraints(
         }
         holds && replaces(constraint) && seen.insert(constraint.id.clone())
     });
+    let withheld =
+        withhold_incomplete_groups(&constraints, &radial_frames, &mut added, &mut groups);
+    replaced.retain(|frame, _| !withheld.contains(frame));
+    kept.extend(withheld);
     let stated = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
-        !yields(constraint)
+        !yields_to_typed_frame(constraint, &groups)
             || constraint_parameters(&constraint.definition)
                 .all(|parameter| !stated.contains(parameter))
     });
