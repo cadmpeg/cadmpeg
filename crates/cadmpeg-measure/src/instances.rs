@@ -18,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     instance_bodies, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
 };
@@ -44,8 +44,15 @@ pub(crate) struct EnumerationFailure {
     pub(crate) message: &'static str,
 }
 
-pub(crate) fn enumerate_instances<'ir>(
+pub(crate) fn enumerate_instances(
+    ir: &CadIr,
+) -> Result<Vec<PlacedInstance<'_>>, EnumerationFailure> {
+    enumerate_with(ir, &mut |_, _| {})
+}
+
+pub(crate) fn enumerate_with<'ir>(
     ir: &'ir CadIr,
+    visit_definition: &mut dyn FnMut(&'ir ProductDefinitionId, Transform),
 ) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
     let model = &ir.model;
     let mut definitions: FastMap<&'ir str, &'ir ProductDefinition> =
@@ -110,6 +117,7 @@ pub(crate) fn enumerate_instances<'ir>(
         .iter()
         .filter(|definition| definition.is_root())
     {
+        visit_definition(&root.id, Transform::identity());
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
@@ -143,6 +151,7 @@ pub(crate) fn enumerate_instances<'ir>(
             let Some(prototype) = definitions.get(last.prototype.as_str()) else {
                 continue;
             };
+            visit_definition(&prototype.id, placement);
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
             let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
                 .unwrap_or(&prototype.bodies);

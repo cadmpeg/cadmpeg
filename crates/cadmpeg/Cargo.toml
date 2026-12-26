@@ -45,6 +45,7 @@ default = [
   "vwx",
   "skp",
   "xt",
+  "mesh",
   "3dxml",
 ]
 #
@@ -74,6 +75,7 @@ shapr3d = ["cadmpeg-registry/shapr3d"]
 vwx = ["cadmpeg-registry/vwx"]
 skp = ["cadmpeg-registry/skp"]
 xt = ["cadmpeg-registry/xt"]
+mesh = ["cadmpeg-registry/mesh"]
 3dxml = ["cadmpeg-registry/3dxml"]
 
 [dependencies]

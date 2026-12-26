@@ -34,7 +34,7 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" => DecodeDemand::at(DecodeDepth::Geometry),
+                "step" | "iges" | "rhino" | "xt" | "stl" | "obj" | "3mf" | "ply" | "off" => DecodeDemand::at(DecodeDepth::Geometry),
                 "cadir" => DecodeDemand::everything(),
                 "f3d" | "sldprt" | "fcstd" | "solidcraft" => DecodeDemand::at(DecodeDepth::Design),
                 "usd" => DecodeDemand::at(DecodeDepth::Design)
@@ -53,7 +53,7 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" | "usd" => EditSupport::EvaluatedOnly,
+                "step" | "iges" | "rhino" | "xt" | "usd" | "stl" | "obj" | "3mf" | "ply" | "off" => EditSupport::EvaluatedOnly,
                 "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
                 "cadir" | "solidcraft" => EditSupport::VerifiedHistory,
                 other => panic!("{other}: no pinned edit support"),

@@ -26,6 +26,7 @@ type ScanConstructor = fn(
     feature = "iges",
     feature = "sat",
     feature = "xt",
+    feature = "mesh",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
@@ -99,6 +100,7 @@ pub(crate) enum FormatKind {
         feature = "iges",
         feature = "sat",
         feature = "xt",
+        feature = "mesh",
         feature = "pvz",
         feature = "edrawings",
         feature = "alibre",
@@ -122,7 +124,8 @@ pub(crate) enum OutputPhysics {
         feature = "sldprt",
         feature = "rhino",
         feature = "solidcraft",
-        feature = "xt"
+        feature = "xt",
+        feature = "mesh"
     ))]
     Binary,
 }
@@ -137,7 +140,8 @@ impl OutputPhysics {
                 feature = "sldprt",
                 feature = "rhino",
                 feature = "solidcraft",
-                feature = "xt"
+                feature = "xt",
+                feature = "mesh"
             ))]
             Self::Binary => true,
         }
@@ -177,6 +181,7 @@ impl FormatDescriptor {
                 feature = "iges",
                 feature = "sat",
                 feature = "xt",
+                feature = "mesh",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -212,6 +217,7 @@ impl FormatDescriptor {
                 feature = "iges",
                 feature = "sat",
                 feature = "xt",
+                feature = "mesh",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -245,6 +251,7 @@ impl FormatDescriptor {
                 feature = "iges",
                 feature = "sat",
                 feature = "xt",
+                feature = "mesh",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -276,6 +283,7 @@ impl FormatDescriptor {
     feature = "shapr3d",
     feature = "vwx",
     feature = "3dxml",
+    feature = "mesh",
     feature = "skp"
 ))]
 macro_rules! reader {
@@ -300,7 +308,8 @@ macro_rules! reader {
     feature = "iges",
     feature = "usd",
     feature = "solidcraft",
-    feature = "xt"
+    feature = "xt",
+    feature = "mesh"
 ))]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
@@ -469,6 +478,75 @@ writable!(
     &["x_b"],
     OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_xt::XtCodec)
+);
+#[cfg(feature = "mesh")]
+writable!(
+    STL,
+    STL_OUTPUT,
+    cadmpeg_ir::format_id!("stl"),
+    &["stl"],
+    || Box::new(cadmpeg_codec_mesh::StlCodec),
+    &["stl"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_mesh::StlCodec)
+);
+#[cfg(feature = "mesh")]
+writable!(
+    OBJ,
+    OBJ_OUTPUT,
+    cadmpeg_ir::format_id!("obj"),
+    &["obj"],
+    || Box::new(cadmpeg_codec_mesh::ObjCodec),
+    &["obj"],
+    OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_mesh::ObjCodec)
+);
+#[cfg(feature = "mesh")]
+writable!(
+    THREE_MF,
+    THREE_MF_OUTPUT,
+    cadmpeg_ir::format_id!("3mf"),
+    &["3mf"],
+    || Box::new(cadmpeg_codec_mesh::ThreeMfCodec),
+    &["3mf"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_mesh::ThreeMfCodec)
+);
+#[cfg(feature = "mesh")]
+writable!(
+    PLY,
+    PLY_OUTPUT,
+    cadmpeg_ir::format_id!("ply"),
+    &["ply"],
+    || Box::new(cadmpeg_codec_mesh::PlyCodec),
+    &["ply"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_mesh::PlyCodec)
+);
+#[cfg(feature = "mesh")]
+writable!(
+    OFF,
+    OFF_OUTPUT,
+    cadmpeg_ir::format_id!("off"),
+    &["off"],
+    || Box::new(cadmpeg_codec_mesh::OffCodec),
+    &["off"],
+    OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_mesh::OffCodec)
+);
+#[cfg(feature = "mesh")]
+reader!(
+    GLTF,
+    cadmpeg_ir::format_id!("gltf"),
+    &["gltf", "glb"],
+    || Box::new(cadmpeg_codec_mesh::GltfCodec)
+);
+#[cfg(feature = "mesh")]
+reader!(
+    COLLADA,
+    cadmpeg_ir::format_id!("dae"),
+    &["dae"],
+    || Box::new(cadmpeg_codec_mesh::ColladaCodec)
 );
 #[cfg(feature = "pvz")]
 reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
@@ -647,6 +725,20 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &XT,
     #[cfg(feature = "3dxml")]
     &THREE_DXML,
+    #[cfg(feature = "mesh")]
+    &STL,
+    #[cfg(feature = "mesh")]
+    &OBJ,
+    #[cfg(feature = "mesh")]
+    &THREE_MF,
+    #[cfg(feature = "mesh")]
+    &PLY,
+    #[cfg(feature = "mesh")]
+    &OFF,
+    #[cfg(feature = "mesh")]
+    &GLTF,
+    #[cfg(feature = "mesh")]
+    &COLLADA,
     &CADIR,
 ];
 
@@ -672,6 +764,16 @@ impl Format {
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
             Self::Xt => (&XT, &XT_OUTPUT),
+            #[cfg(feature = "mesh")]
+            Self::Stl => (&STL, &STL_OUTPUT),
+            #[cfg(feature = "mesh")]
+            Self::Obj => (&OBJ, &OBJ_OUTPUT),
+            #[cfg(feature = "mesh")]
+            Self::ThreeMf => (&THREE_MF, &THREE_MF_OUTPUT),
+            #[cfg(feature = "mesh")]
+            Self::Ply => (&PLY, &PLY_OUTPUT),
+            #[cfg(feature = "mesh")]
+            Self::Off => (&OFF, &OFF_OUTPUT),
         }
     }
 }

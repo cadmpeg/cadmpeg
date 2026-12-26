@@ -246,6 +246,7 @@ impl InputCatalog {
                             feature = "iges",
                             feature = "sat",
                             feature = "xt",
+                            feature = "mesh",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",
