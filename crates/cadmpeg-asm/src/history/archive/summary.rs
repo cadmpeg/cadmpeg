@@ -31,6 +31,17 @@ pub enum ChunkRef {
     Negative(i64),
 }
 
+impl ChunkRef {
+    /// The resolved entity slot when this reference is non-negative.
+    #[must_use]
+    pub const fn as_slot(self) -> Option<SlotId> {
+        match self {
+            Self::Resolved(slot) => Some(slot),
+            Self::Negative(_) => None,
+        }
+    }
+}
+
 /// Exact summary of one payload value chunk (`Record::chunk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChunkSummary {

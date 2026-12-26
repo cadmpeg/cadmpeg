@@ -76,7 +76,7 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
         }
         _ => match constant(head) {
             Some(value) => value,
-            None => crate::assembly::frame_scalar(head, view)?,
+            None => crate::scalar::frame_scalar(head, view)?,
         },
     };
     value.is_finite().then_some((value, 1))

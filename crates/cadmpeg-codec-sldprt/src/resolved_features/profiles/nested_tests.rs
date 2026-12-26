@@ -72,3 +72,26 @@ fn the_bytes_after_a_feature_in_the_data_of_a_datum_are_those_of_the_datum() {
     assert_eq!(spans(5, 16), [16..24, 32..46]);
     assert_eq!(spans(7, 26), std::slice::from_ref(&(26..32)));
 }
+
+#[test]
+fn what_follows_an_object_in_place_is_of_the_feature_around_it() {
+    let nested = [(9, 14, 30), (8, 5, 60)];
+    let nested = nested.map(|(parent, at, end)| NestedFeature {
+        parent,
+        at,
+        end,
+        headed: false,
+    });
+    let mut exact = ExactProfiles::default();
+    exact.insert_nested("lane", nested.to_vec());
+    let holder = |start, at| exact.holder_after_nested("lane", start, at);
+    assert_eq!(holder(16, 20), None);
+    assert_eq!(holder(16, 40), Some(9));
+    assert_eq!(holder(16, 70), Some(8));
+    assert_eq!(holder(40, 50), None);
+    assert_eq!(exact.holder_after_nested("other", 16, 40), None);
+    let nests = |feature, span| exact.nests_before("lane", feature, span);
+    assert!(nests(9, 12..35));
+    // The inner object has not ended, starts before the span, or is of another feature.
+    assert!(!nests(9, 12..25) && !nests(9, 16..35) && !nests(8, 12..35));
+}

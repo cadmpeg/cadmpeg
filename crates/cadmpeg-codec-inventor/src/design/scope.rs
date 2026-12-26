@@ -14,7 +14,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
-use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity, RecordPayload};
@@ -408,50 +407,6 @@ pub(crate) fn resolve_assembly_scopes(
             &table.names,
         );
     }
-}
-
-pub(crate) fn project_model_nodes(
-    ctx: &DecodeContext<'_>,
-    roots: &[PmDcModelRoot],
-    segments: &[BrepSegmentName],
-    first_ordinal: u64,
-) -> Result<Vec<Node>, CodecError> {
-    let mut document_roots = HashMap::<&str, usize>::new();
-    for root in roots {
-        if root_role(root, segments) == Some(BrepSegmentRole::Document) {
-            *document_roots
-                .entry(root.identity.segment_token.as_str())
-                .or_default() += 1;
-        }
-    }
-    let mut nodes = Vec::new();
-    let mut ordinal = first_ordinal;
-    for root in roots {
-        if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
-            || document_roots.get(root.identity.segment_token.as_str()) != Some(&1)
-        {
-            continue;
-        }
-        ctx.charge_entities(1, "project Inventor flat-pattern feature")?;
-        nodes.push(Node {
-            id: model_feature_id(root)?,
-            record: root.id(),
-            ordinal,
-            name: None,
-            suppressed: None,
-            placed: false,
-            below_end: false,
-            flat_pattern: true,
-            holder: crate::feature::history::WorkGeometryHolder::User,
-            inputs: Vec::new(),
-            shown: None,
-            kind: NodeKind::FlatPattern,
-        });
-        ordinal = ordinal
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    }
-    Ok(nodes)
 }
 
 #[cfg(test)]

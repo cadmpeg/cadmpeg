@@ -28,9 +28,8 @@ use super::super::native::annotate;
 use super::super::sketch_transfer::recipe::FeatureSchemaClasses;
 use super::super::surfaces::NativeSurfaceNamespaces;
 
-use super::super::uniqueness::{exactly_one, ExactIdPositions, UniqueById};
 use super::equations::{
-    CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
+    CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
 use super::pcurves::{ModelSurfaceIndex, NamedSurfaces};
 use super::planes::{
@@ -38,6 +37,8 @@ use super::planes::{
     placed_planes, topology_bound_plane,
 };
 use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{exactly_one, ExactIdPositions, UniqueById};
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;

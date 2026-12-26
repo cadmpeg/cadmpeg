@@ -385,10 +385,10 @@ fn cache_resolving_refs(
     table: &toks::SubtypeTable,
     cache: fn(&[Token]) -> Option<NurbsSurface>,
 ) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
-    if let Some((start, _)) =
-        toks::find_owned_subtype_marker(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
+    if let Some((_, _, scope)) =
+        toks::find_owned_subtype_def(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
     {
-        return owned_surface_cache(ctx, toks::subtype_span(toks, start)?);
+        return owned_surface_cache(ctx, scope?);
     }
     cache(toks).map(Ok).or_else(|| {
         cache_from_subtype_refs(toks, table, |scope| {
@@ -950,5 +950,31 @@ mod tests {
         };
         assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
         assert_eq!(limit.operation, "admit ASM variable-blend cache");
+    }
+
+    #[test]
+    fn unclosed_variable_blend_does_not_fall_through_to_other_surface_cache() {
+        use crate::sab::Token;
+        let table = SubtypeTable::from_records(&[]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+        let mut tokens = variable_blend_tokens("other_def", 1);
+        assert!(
+            super::surface_cache_resolving_refs(&ctx, &tokens, &table)
+                .is_some_and(|res| res.is_ok()),
+            "closed other_def should decode its surface cache on its own"
+        );
+
+        tokens.extend([
+            Token::SubtypeOpen,
+            Token::Ident("var_blend_spl_sur".into()),
+            Token::Long(1),
+        ]);
+        assert!(
+            super::surface_cache_resolving_refs(&ctx, &tokens, &table).is_none(),
+            "unclosed variable-blend def must refuse rather than falling through to other_def"
+        );
     }
 }

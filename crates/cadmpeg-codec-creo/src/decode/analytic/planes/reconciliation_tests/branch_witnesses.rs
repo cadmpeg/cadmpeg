@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::analytic::equations::{CylinderEquation, PlaneEquation};
+use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::analytic::planes::{
     fc05_cylinder_model_witness, fc05_cylinder_resolved_plane_witness, plane_candidates,
     select_stored_frame_branches, select_stored_frame_carrier_pcurve_branches,
-    stored_parameter_normal_candidates, unique_round_edge_origin_candidate, PlaneCandidate,
-    PlaneChart,
+    stored_parameter_normal_candidates, unique_round_edge_origin_candidate,
 };
+use crate::plane::PlaneEquation;
+use crate::plane::{PlaneCandidate, PlaneChart};
 use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::{model_surface, plane_geometry};

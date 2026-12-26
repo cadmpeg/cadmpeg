@@ -219,7 +219,9 @@ pub enum Evaluated {
 }
 
 /// A state, by the evaluation that holds it, in a configuration.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StateRef {
@@ -237,7 +239,7 @@ pub struct StateRef {
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
 
 /// Where a state holds a record that left the current geometry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct InState<'s> {
     /// The state.
     pub state: &'s StateRef,

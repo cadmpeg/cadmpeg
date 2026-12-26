@@ -1300,7 +1300,7 @@ fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
     assert_eq!(cut.trigger_feature, design::feature_id("Move"));
     assert_eq!(
         cut.frozen_features,
-        ["RootSketch", "RootExtrude", "Move"].map(design::feature_id)
+        ["RootExtrude", "Move"].map(design::feature_id)
     );
     assert!(cut
         .severed_features

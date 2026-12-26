@@ -2,15 +2,16 @@
 //! Round and chamfer radius reconstruction from support geometry.
 
 use super::super::surfaces::prototypes::{prototype_scalar, unique_surface_prototype_associations};
-use super::super::uniqueness::exactly_one;
 use super::selections::agreed_feature_geometry_ids;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::{
-    circular_cone, solve_planes, ConeEquation, CylinderEquation, PlaneEquation,
+    circular_cone, solve_planes, ConeEquation, CylinderEquation,
 };
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::feature::dimensions::RoundDimensionRadius;
+use crate::plane::PlaneEquation;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;

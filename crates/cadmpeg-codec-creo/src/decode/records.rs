@@ -1422,7 +1422,8 @@ pub(super) fn plane_local_system_records<'a>(
             normal: frame.normal(),
             classification: match record.classification {
                 crate::surface::LocalSystemClassification::Simple => "simple",
-                crate::surface::LocalSystemClassification::Unclassified => "unclassified",
+                crate::surface::LocalSystemClassification::Unclassified
+                | crate::surface::LocalSystemClassification::StoredRow => "unclassified",
             },
             row_offset: record.row_offset,
             offset: record.offset,
@@ -2046,14 +2047,9 @@ pub(super) fn surface_prototype_records<'a>(
     use crate::surface::SurfacePrototypeFamily;
     let mut unique_knots = BTreeMap::new();
     for record in prototypes {
-        match unique_knots.entry(record.offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(record.tabulated_cylinder_cubic_knots());
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique_with(&mut unique_knots, record.offset, || {
+            record.tabulated_cylinder_cubic_knots()
+        });
     }
     let mut records = Vec::new();
     for record in prototypes {

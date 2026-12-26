@@ -9,10 +9,9 @@ use super::entity_record::CatiaEntityRecord;
 use super::feature_tree::compact_entries;
 use super::properties::Properties;
 use super::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaValueBlock};
-use crate::design_v11::classes::is_sketch;
-use crate::sketch::geometry::{
-    is_drawn_class, CENTERLINE_MARK, CONSTRUCTION_MARK, FIT_POINT_CLASS, PROJECTED_CLASSES,
-};
+use crate::classes::is_sketch;
+use crate::classes::{is_drawn_class, FIT_POINT_CLASS, PROJECTED_CLASSES};
+use crate::sketch_record::{CENTERLINE_MARK, CONSTRUCTION_MARK};
 use crate::value_block::{groups, Property};
 
 const SHOW_STATED: u8 = 0x01;

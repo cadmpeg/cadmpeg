@@ -387,6 +387,12 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/zw3d_codec", "minimal", &synthetic_zw3d_seed())?;
+    write_seed(
+        "seeds/plasticity_codec",
+        "minimal",
+        &synthetic_plasticity_seed(),
+    )?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -987,6 +993,20 @@ fn synthetic_dwg_seed() -> Vec<u8> {
     file.to_vec()
 }
 
+fn synthetic_zw3d_seed() -> Vec<u8> {
+    // Minimal 768-byte Z3 asterisk-padded preamble plus representative body markers.
+    let mut file = vec![b'*'; 0x300];
+    file[0x000..0x002].copy_from_slice(b"Z3");
+    file[0x07F] = b'\n';
+    file[0x080..0x082].copy_from_slice(b"@,");
+    file[0x0FF] = b'\n';
+    file[0x17F] = b'\n';
+    file[0x1FF] = b'\n';
+    file[0x2FF] = b'\n';
+    file.extend_from_slice(b"WINDOWSNT 0000 CGAT DMAT");
+    file
+}
+
 fn synthetic_registry_seed() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);
@@ -1414,6 +1434,23 @@ fn synthetic_jt_seed() -> Result<Vec<u8>, SeedError> {
     out.extend_from_slice(&seg_len.to_le_bytes());
     out.extend_from_slice(&seg_payload);
     Ok(out)
+}
+
+fn synthetic_plasticity_seed() -> Vec<u8> {
+    let manifest = br#"{"asset":{"version":2},"units":{"length":"millimeter","angle":"degree"},"nodes":[],"items":[],"groups":[],"meshes":[],"materials":[],"bufferViews":[]}"#;
+    let total = 18_u32 + 8 + u32::try_from(manifest.len()).expect("seed manifest fits u32");
+    let mut out = Vec::with_capacity(usize::try_from(total).expect("seed total fits usize"));
+    out.extend_from_slice(b"plasticity");
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&total.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(manifest.len())
+            .expect("seed manifest fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(manifest);
+    out
 }
 
 #[cfg(test)]

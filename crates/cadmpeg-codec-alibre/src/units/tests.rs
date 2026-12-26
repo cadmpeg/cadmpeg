@@ -5,8 +5,7 @@ use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::scalar::NonNegativeReal;
 
-use super::{display_units, literal, DisplayUnits};
-use crate::history::ParameterKind;
+use super::{display_units, literal, DisplayUnits, ParameterKind};
 
 const CORPUS: DisplayUnits = DisplayUnits {
     length: Some(UnitSymbol::In),

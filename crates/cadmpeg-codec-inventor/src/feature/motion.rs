@@ -16,12 +16,13 @@ use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};
 use super::result::FeatureResult;
 use super::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
-use crate::assembly::constraints::MM_PER_CM;
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
 use crate::sketch::PmDcTransform;
+use crate::units::MM_PER_CM;
 
 pub(super) const TRANSFORM_LIST_TYPE: [u8; 16] = [
     0x29, 0xfe, 0x00, 0x08, 0xd5, 0x11, 0xdd, 0x35, 0x10, 0x00, 0x36, 0x97, 0xab, 0x9f, 0x0a, 0xb5,
@@ -33,18 +34,18 @@ pub(super) const MOTION_MODE_TYPE: [u8; 16] = [
     0xfb, 0x79, 0x82, 0xef, 0x33, 0x47, 0xf2, 0x4f, 0x71, 0x81, 0x33, 0x96, 0x8e, 0xff, 0xfa, 0x3f,
 ];
 
-pub(super) const MOVE_CLASS_ID: super::ClassId =
-    super::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+pub(super) const MOVE_CLASS_ID: crate::label::ClassId =
+    crate::label::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
         0xde, 0xa6, 0xa6, 0x8f, 0x4c, 0x4b, 0x52, 0x91, 0x88, 0xca, 0x31, 0xb5, 0x63, 0x01, 0x98,
         0xc8,
     ]));
-pub(super) const ROTATE_CLASS_ID: super::ClassId =
-    super::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+pub(super) const ROTATE_CLASS_ID: crate::label::ClassId =
+    crate::label::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
         0xe6, 0xda, 0x3f, 0x26, 0x92, 0x4b, 0x5d, 0xab, 0x8e, 0x1b, 0xc5, 0xa9, 0x3f, 0xea, 0xd7,
         0xde,
     ]));
-pub(super) const MOVE_BODY_CLASS_ID: super::ClassId =
-    super::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+pub(super) const MOVE_BODY_CLASS_ID: crate::label::ClassId =
+    crate::label::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
         0xe9, 0x9f, 0x83, 0x2b, 0x7a, 0x42, 0x95, 0xa1, 0xd9, 0x76, 0x33, 0x83, 0xbe, 0xa1, 0x7c,
         0xce,
     ]));
@@ -425,7 +426,7 @@ pub(crate) fn property_is_valid<'a>(
         }
 }
 
-pub(crate) fn class_admits(class: super::ClassId, property_count: usize) -> bool {
+pub(crate) fn class_admits(class: crate::label::ClassId, property_count: usize) -> bool {
     match property_count {
         3 => [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID].contains(&class),
         13 => class == MOVE_CLASS_ID,

@@ -38,6 +38,7 @@ use crate::loss::CatiaLossCode;
 use crate::native::display::BlockDisplay;
 use crate::native::named_records::NamedRecords;
 use crate::native::{CatiaLegacyValue, CatiaNative, CatiaObjectGraph};
+use crate::object_graph::ModelingGraphScope;
 use crate::pmi;
 use crate::presentation;
 use crate::product::structure::Structure;
@@ -2682,35 +2683,6 @@ fn knowledge_losses(
     losses
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ModelingGraphScope {
-    Unscoped,
-    Unresolved,
-    Scoped(String),
-}
-
-impl ModelingGraphScope {
-    pub(crate) fn contains(&self, graph: &str) -> bool {
-        match self {
-            Self::Unscoped => true,
-            Self::Unresolved => false,
-            Self::Scoped(part) => part == graph,
-        }
-    }
-
-    pub(crate) fn is_unscoped(&self) -> bool {
-        matches!(self, Self::Unscoped)
-    }
-
-    fn graph_count(&self, decoded: usize) -> usize {
-        match self {
-            Self::Unscoped => decoded,
-            Self::Unresolved => 0,
-            Self::Scoped(_) => 1,
-        }
-    }
-}
-
 fn modeling_graph_scope(
     has_outer_declarations: bool,
     graphs: &[CatiaObjectGraph],
@@ -2897,7 +2869,7 @@ struct PresentationSource<'a, 'n> {
     scope: &'a ModelingGraphScope,
     face_starts: &'a [usize],
     product: Option<&'a Structure>,
-    selected: &'a crate::appearance::SelectedFaces,
+    selected: &'a crate::design_v11::SelectedFaces,
 }
 
 fn transfer_presentation(

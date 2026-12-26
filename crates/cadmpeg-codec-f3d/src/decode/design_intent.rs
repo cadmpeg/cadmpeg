@@ -528,6 +528,19 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
+const HEAVY_OPEN_WS_BUDGET: u64 = 768 << 20;
+
+fn open_heavy_concurrency_cap(workers: usize, max_heavy_len: u64) -> usize {
+    if workers <= 1 {
+        return 1;
+    }
+    let ws_cap = max_heavy_len
+        .checked_mul(6)
+        .map(|ws| ws.max(64 << 20))
+        .and_then(|est_ws| usize::try_from(HEAVY_OPEN_WS_BUDGET / est_ws).ok())
+        .map_or(1, |n| n.clamp(2, 4));
+    (workers / 2).clamp(2, 4).min(workers).min(ws_cap)
+}
 
 fn decode_histories(
     ctx: &DecodeContext<'_>,
@@ -558,17 +571,27 @@ fn decode_histories(
         .map_or(0, |last| last + 1);
     let mut committed = 0;
     while committed < end {
-        let wave_end = if breps[committed].uncompressed_len >= HEAVY_HISTORY_BYTES {
-            committed + 1
-        } else {
-            let mut end_idx = committed + 1;
-            let max_end = (committed + WAVE_LIMIT).min(end);
-            while end_idx < max_end && breps[end_idx].uncompressed_len < HEAVY_HISTORY_BYTES {
-                end_idx += 1;
+        let max_end = (committed + WAVE_LIMIT).min(end);
+        let mut wave_end = committed;
+        let mut heavy_in_wave = 0_usize;
+        let mut max_heavy_len = 0_u64;
+        while wave_end < max_end {
+            let len = breps[wave_end].uncompressed_len;
+            if len >= HEAVY_HISTORY_BYTES {
+                let next_max = max_heavy_len.max(len);
+                let cap = open_heavy_concurrency_cap(workers, next_max);
+                if heavy_in_wave >= cap && wave_end > committed {
+                    break;
+                }
+                max_heavy_len = next_max;
+                heavy_in_wave += 1;
             }
-            end_idx
-        };
+            wave_end += 1;
+        }
         let wave = &breps[committed..wave_end];
+        let heavy_concurrent = open_heavy_concurrency_cap(workers, max_heavy_len);
+        let active_heavy = heavy_concurrent.min(heavy_in_wave).max(1);
+        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -578,7 +601,7 @@ fn decode_histories(
             max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
         .with_heavy_weight(HEAVY_HISTORY_BYTES);
-        schedule.max_heavy_concurrent = 1;
+        schedule.max_heavy_concurrent = heavy_concurrent;
         let runs = ctx.fork_each_with(
             schedule,
             wave,
@@ -592,7 +615,7 @@ fn decode_histories(
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    workers
+                    heavy_inner_workers
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
                 } else {
@@ -1729,6 +1752,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_entities: &sketches.entities,
         spatial_sketches: &sketches.spatial,
         spatial_sketch_entities: &sketches.spatial_entities,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
@@ -3311,6 +3336,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         crate::design::decode::operands::datum_inputs::DatumInputRecords {
             headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,

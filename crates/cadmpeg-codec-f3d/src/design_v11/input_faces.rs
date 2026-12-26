@@ -190,18 +190,12 @@ impl<'a> FaceState<'a> {
             FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
         for face in &topology.faces {
             faces.push(face);
-            face_unique
-                .entry(face.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(face));
+            cadmpeg_core::decode::insert_unique(&mut face_unique, face.id.as_str(), face);
         }
         let mut surfaces =
             FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
         for surface in &topology.surfaces {
-            surfaces
-                .entry(surface.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(surface));
+            cadmpeg_core::decode::insert_unique(&mut surfaces, surface.id.as_str(), surface);
         }
         Self {
             bodies,
