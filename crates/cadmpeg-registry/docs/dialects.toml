@@ -2327,3 +2327,30 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Bentley MicroStation DGN V7 and V8 identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-dgn/src/decode.rs"
+
+# --------------------------------------------------------------------------
+# CATIA V4 (.model, .exp)
+# --------------------------------------------------------------------------
+# A CATIA V4 `.model` file opens with three 80-byte header records (EBCDIC
+# model name, ASCII "CATIA   " signature at offset 0x50, and EBCDIC model ID
+# with charset tag) followed by 80-byte-framed chunks carrying the control
+# block, element data stream, and index stream, terminated by 0xFFFFFFFF
+# sentinel records.
+[format.catiav4]
+complete = false
+
+[[dialect]]
+id = "catiav4:model"
+title = "CATIA V4 80-byte-framed model (.model)"
+discriminants = { signature = "CATIA   ", offset = "0x50", framing = "80-byte-records" }
+witness = "spec:docs/formats/catiav4.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# the recognized CATIA V4 `.model` framing.
+id = "catiav4:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the CATIA V4 model framing"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-catiav4/src/container.rs"
