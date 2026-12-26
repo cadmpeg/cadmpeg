@@ -288,7 +288,7 @@ pub(in crate::families) fn transfer_groups(
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
         let plan = if graph.complete {
-            build_plan(admission.ctx, graph, payload, refusal)?
+            build_plan(admission.context(), graph, payload, refusal)?
         } else {
             None
         };
@@ -355,7 +355,7 @@ pub(in crate::families) fn transfer(
     if !graph.complete {
         return Ok(false);
     }
-    let Some(plan) = build_plan(admission.ctx, graph, payload, refusal)? else {
+    let Some(plan) = build_plan(admission.context(), graph, payload, refusal)? else {
         return Ok(false);
     };
     emit(ir, annotations, graph, plan, payload, refusal, admission)
