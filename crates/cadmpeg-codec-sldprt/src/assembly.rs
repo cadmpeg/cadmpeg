@@ -24,7 +24,7 @@ use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
@@ -79,6 +79,7 @@ pub(crate) struct AssemblyProjection {
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
     root_instances: Vec<mirror::RootInstance>,
     mirrors: Vec<mirror::ProjectedMirror>,
+    keeps_design: bool,
 }
 
 const PART_MODEL_ABSENT: [SldprtLossCode; 3] = [
@@ -131,9 +132,11 @@ impl AssemblyProjection {
                 )),
             );
         }
+        self.join_root(&mut decoded.ir);
         let root = self
             .definitions
             .iter()
+            .chain(&decoded.ir.model.product_definitions)
             .find(|definition| definition.is_root())
             .map(|definition| definition.id.clone());
         decoded
@@ -174,7 +177,12 @@ impl AssemblyProjection {
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
         if let Some(root) = root {
-            state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
+            let mirrors = if self.keeps_design {
+                type_mirrors(&mut decoded.ir, self.mirrors)
+            } else {
+                self.mirrors
+            };
+            state_mirrors(ctx, &mut decoded.ir, &root, mirrors, self.keeps_design)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
@@ -188,6 +196,39 @@ impl AssemblyProjection {
         )?);
         decoded.ir.finalize();
         Ok(())
+    }
+
+    /// Gives the components to the root definition that the design of the
+    /// document has, so that the document has one root. A body of a virtual
+    /// component stays with that component only.
+    fn join_root(&mut self, ir: &mut CadIr) {
+        let Some(root) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.is_root())
+        else {
+            return;
+        };
+        let Some(index) = self.definitions.iter().position(ProductDefinition::is_root) else {
+            return;
+        };
+        let assembly = self.definitions.remove(index);
+        root.occurrences.extend(assembly.occurrences);
+        if root.source_name.is_none() {
+            root.source_name = assembly.source_name;
+        }
+        let held = self
+            .definitions
+            .iter()
+            .flat_map(|definition| &definition.bodies)
+            .collect::<BTreeSet<_>>();
+        root.bodies.retain(|body| !held.contains(body));
+    }
+
+    /// Whether the design of the document is transferred beside its components.
+    pub(crate) fn keeps_design(&self) -> bool {
+        self.keeps_design
     }
 
     pub(crate) fn virtual_site_keys(&self) -> BTreeSet<String> {
@@ -253,11 +294,56 @@ impl AssemblyProjection {
     }
 }
 
+/// Gives the operands of the component mirrors to the features of the design
+/// that are these mirrors, and returns the mirrors without one. A mirror and
+/// its feature have the same name, which no other mirror has.
+fn type_mirrors(
+    ir: &mut CadIr,
+    mirrors: Vec<mirror::ProjectedMirror>,
+) -> Vec<mirror::ProjectedMirror> {
+    let kind = format!("sldprt:{}", mirror::KEYWORD_TYPE);
+    let mut features = BTreeMap::<String, Option<&mut Feature>>::new();
+    for feature in &mut ir.design.features {
+        let FeatureOperation::Native { kind: own, .. } = &feature.definition.operation else {
+            continue;
+        };
+        if own.as_str() != kind {
+            continue;
+        }
+        if let Some(name) = feature.name.clone() {
+            features
+                .entry(name)
+                .and_modify(|feature| *feature = None)
+                .or_insert(Some(feature));
+        }
+    }
+    let mut names = BTreeMap::<Option<String>, usize>::new();
+    for mirror in &mirrors {
+        *names.entry(mirror.feature.name.clone()).or_default() += 1;
+    }
+    let mut left = Vec::new();
+    for mirror in mirrors {
+        let name = mirror.feature.name.as_ref();
+        let feature = name
+            .filter(|_| names.get(&mirror.feature.name) == Some(&1))
+            .and_then(|name| features.get_mut(name)?.as_mut());
+        match feature {
+            Some(feature) => {
+                feature.definition = mirror.feature.definition;
+                feature.unstated = mirror.feature.unstated;
+            }
+            None => left.push(mirror),
+        }
+    }
+    left
+}
+
 fn state_mirrors(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     root: &ProductDefinitionId,
     mirrors: Vec<mirror::ProjectedMirror>,
+    keeps_design: bool,
 ) -> Result<(), CodecError> {
     if mirrors.is_empty() {
         return Ok(());
@@ -276,7 +362,10 @@ fn state_mirrors(
         .collect::<Vec<_>>();
     let unproduced = scope_bodies(ir, root);
     ir.add_scope_group(root, container, features);
-    ir.scope_entry(root).unproduced = unproduced;
+    // The design of the document states these bodies itself.
+    if !keeps_design {
+        ir.scope_entry(root).unproduced = unproduced;
+    }
     Ok(())
 }
 
@@ -442,6 +531,9 @@ pub(crate) fn read(
     if displays_differ {
         display = None;
     }
+    // Only its configuration stream tells that the document is an assembly. The
+    // features of its own are read as those of a part.
+    let keeps_design = !is_assembly;
     is_assembly |= configuration_payloads.iter().any(|(name, payload)| {
         name.strip_prefix(CONFIG_PREFIX)
             .and_then(decimal_number::<u32>)
@@ -571,6 +663,7 @@ pub(crate) fn read(
     }
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
+    projection.keeps_design = keeps_design;
     if ctx.wants(Product::ModelingHistory) {
         projection.state_listed_mirrors(
             &listed_mirrors(ctx, keywords)?,

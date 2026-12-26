@@ -1023,6 +1023,64 @@ fn a_mirrored_component_without_an_instance_tree_states_its_operands() {
     };
     assert_eq!(operands.results.len(), 1);
     assert!(operands.results[0].orientation.is_some());
+
+    // The feature of the design is that mirror, and gets its operands.
+    let mut source = outer_header();
+    for (section, payload) in &sections {
+        source.extend(make_block(0x42, section, payload));
+    }
+    let result = crate::test_support::decode_bytes(source);
+    let features = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.name.as_deref() == Some("MirrorComponent1"))
+        .map(|feature| &feature.definition.operation)
+        .collect::<Vec<_>>();
+    assert_eq!(features, [&mirror.feature.definition.operation]);
+}
+
+/// The names of the design features and the number of occurrences of the
+/// document of `sections`.
+fn decoded(sections: &[(String, Vec<u8>)]) -> (Vec<String>, usize) {
+    let mut source = outer_header();
+    for (section, payload) in sections {
+        source.extend(make_block(0x42, section, payload));
+    }
+    let result = crate::test_support::decode_bytes(source);
+    let ir = result.ir();
+    let report = cadmpeg_ir::validate_neutral(ir).expect("validate");
+    assert!(report.is_ok(), "{:?}", report.findings);
+    let names = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.name.as_deref().map(ToOwned::to_owned))
+        .collect();
+    (names, ir.model.occurrences.len())
+}
+
+#[test]
+fn the_design_of_an_assembly_without_other_assembly_sections_is_kept() {
+    let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
+    sections.push((
+        "swXmlContents/KeyWords".to_owned(),
+        br#"<Keywords><Sketch Name="Sketch1" Type="Sketch" id="1"/><Extrusion Name="Extrude" Type="BossExtrude" id="31" Profile="1" Operation="Join" EndCondition="Blind"><Dimension Name="Depth">1m</Dimension></Extrusion><Feature id="35" Name="MirrorComponent1" Type="MirrorComponent"/></Keywords>"#
+            .to_vec(),
+    ));
+    let (features, occurrences) = decoded(&sections);
+    assert_eq!(occurrences, 1);
+    for name in ["Sketch1", "Extrude", "MirrorComponent1"] {
+        // The mirror that the assembly types is the one of the timeline.
+        let count = features.iter().filter(|feature| *feature == name).count();
+        assert_eq!(count, 1, "{name}: {features:?}");
+    }
+    // The document as a part, which has the same features.
+    sections[1].1[6] = b'x';
+    let (part, none) = decoded(&sections);
+    assert_eq!(none, 0);
+    assert!(part.iter().all(|feature| features.contains(feature)));
 }
 
 const SCAN: &str = "read SolidWorks component string";

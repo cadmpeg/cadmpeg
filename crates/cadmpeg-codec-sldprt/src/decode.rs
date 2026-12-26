@@ -132,7 +132,9 @@ fn decode_scanned(
         .as_ref()
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
-    let part = assembly.is_none();
+    let part = assembly
+        .as_ref()
+        .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
     let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;

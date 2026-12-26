@@ -190,6 +190,7 @@ impl NativeAssembly {
             virtual_sites,
             root_instances: self.root_instances,
             mirrors: Vec::new(),
+            keeps_design: false,
         }
     }
 
