@@ -192,7 +192,7 @@ The definitions and child occurrences form a directed acyclic graph. Exactly one
 
 The number of occurrence paths can grow exponentially with the depth of the graph. When the decoder reaches its occurrence limit, it gives up the occurrence at which it stops, by the occurrence id that the occurrence would hold (§9). The loss lists as dropped, by the same ids, each other occurrence that the expansion reaches and does not place, root placements included.
 
-A definition cycle breaks the format. The decoder leaves out the child occurrence that closes the cycle. When no root definition leads to a child occurrence, because the occurrence lies on a cycle or below one, the decoder gives up the occurrence and keeps its definition.
+A definition cycle breaks the format. The decoder leaves out the child occurrence that closes the cycle. When the structure has a root definition but none leads to a child occurrence, because the occurrence lies on a cycle or below one, the decoder gives up the occurrence and keeps its definition. When the structure has no root definition, the one loss `pvz/structure.root-ambiguous` applies to all its occurrences.
 
 When the package carries illustrations, the root is a definition of type `0x01` (§3.12), and one of its child occurrences places the top model definition.
 
@@ -736,7 +736,7 @@ The decoder gives up a unit that it does not transfer with one loss. The loss is
 | Exact surface, edge-curve, or pcurve record | A B-spline degree above 20. | Any other record of a defined type that does not follow its layout (§8.3, §8.15, §8.16). |
 | Exact face | A face that has a loop with a `marker` below 0 other than −2, or a loop with no coedge record (§8.11). | |
 | Appearance table entry | | A tag-7 record that does not follow the layout of §5.2. |
-| Child occurrence | An occurrence at the occurrence limit or past the recursion depth limit (§3.11). | An occurrence that closes a definition cycle, or to which no root definition leads (§3.11). |
+| Child occurrence | An occurrence at the occurrence limit or past the recursion depth limit (§3.11). | An occurrence that closes a definition cycle, or to which none of the root definitions leads (§3.11). |
 | Tessellation | | A mesh with a position or a normal that is not finite, or with a triangle index outside its vertices. |
 
 `pvz/container.directory-recovered` carries strict floor Warning (CADIR §3.2): the decoder reads the members from their local headers when the ZIP central directory does not read. No other PVZ code carries a strict floor.

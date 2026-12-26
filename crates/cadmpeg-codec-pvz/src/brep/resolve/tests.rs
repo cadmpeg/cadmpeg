@@ -165,14 +165,14 @@ fn wrapping_loops_leave_their_region_unclassified() {
 }
 
 /// A loop around the first direction at `level` of the second one.
-fn ring(start: f64, level: f64, forward: bool) -> Option<LoopPolygon> {
+fn ring(start: f64, level: f64, forward: bool) -> LoopPolygon {
     let step = if forward { TAU / 4.0 } else { -TAU / 4.0 };
-    Some(LoopPolygon {
+    LoopPolygon {
         points: (0..4)
             .map(|index| [start + step * f64::from(index), level])
             .collect(),
         wrap: [step * 4.0, 0.0],
-    })
+    }
 }
 
 #[test]
@@ -192,8 +192,8 @@ fn a_band_takes_its_winding_from_both_of_its_loops() {
     };
     for (low_forward, expected) in [(true, 1.0), (false, -1.0)] {
         // The upper loop starts two periods away, and a hole lies between.
-        let low = ring(0.3, -5.0, low_forward);
-        let high = ring(0.3 + 2.0 * TAU, 2.0, !low_forward);
+        let low = Some(ring(0.3, -5.0, low_forward));
+        let high = Some(ring(0.3 + 2.0 * TAU, 2.0, !low_forward));
         let hole = Some(square([1.0, -1.0], 0.5, low_forward));
         for polygons in [
             vec![low.clone(), high.clone()],
@@ -212,12 +212,13 @@ fn a_band_takes_its_winding_from_both_of_its_loops() {
 #[test]
 fn a_band_without_two_opposite_loops_has_no_winding() {
     let periods = [Some(TAU), None];
-    let (low, high) = (ring(0.0, 0.0, true), ring(0.0, 1.0, false));
+    let low = Some(ring(0.0, 0.0, true));
+    let high = Some(ring(0.0, 1.0, false));
     for polygons in [
         vec![low.clone()],
         vec![low.clone(), None],
-        vec![low.clone(), ring(0.0, 1.0, true)],
-        vec![low.clone(), ring(0.0, 0.0, false)],
+        vec![low.clone(), Some(ring(0.0, 1.0, true))],
+        vec![low.clone(), Some(ring(0.0, 0.0, false))],
         vec![Some(square([0.0, 0.0], 1.0, false))],
     ] {
         assert_eq!(band_winding(&polygons, periods), None, "{polygons:?}");

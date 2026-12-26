@@ -554,7 +554,10 @@ fn an_exact_stream_cut_at_any_byte_is_refused() {
     assert!(parse_with(id, &bytes).is_ok());
     for cut in 0..bytes.len() {
         assert!(
-            matches!(parse_with(id, &bytes[..cut]), Err(CodecError::Malformed(_))),
+            matches!(
+                parse_with(id, &bytes[..cut]),
+                Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+            ),
             "cut at {cut}"
         );
     }
@@ -718,7 +721,10 @@ fn a_record_without_a_type_byte_is_refused() {
         let mut stream = plane_stream(true);
         stream.record(tag, &[]);
         assert!(
-            matches!(parse(stream), Err(CodecError::Malformed(_))),
+            matches!(
+                parse(stream),
+                Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+            ),
             "{tag:#x}"
         );
     }

@@ -158,19 +158,14 @@ impl StreamBuilder {
                 let (precision, index) = (self.precision(), self.model.faces.len());
                 let mut unknown = Vec::new();
                 let read = read_surface(ctx, precision, index, body, &mut unknown);
-                let surface = match self.keep(
-                    ctx,
-                    (RecordKind::Surface, index),
-                    body,
-                    unknown,
-                    read,
-                )? {
-                    Ok(surface) => surface,
-                    Err(surface_type) => SurfaceRecord {
-                        geometry: SurfaceGeometry::Undefined { surface_type },
-                        embedded: None,
-                    },
-                };
+                let surface =
+                    match self.keep(ctx, (RecordKind::Surface, index), body, unknown, read)? {
+                        Ok(surface) => surface,
+                        Err(surface_type) => SurfaceRecord {
+                            geometry: SurfaceGeometry::Undefined { surface_type },
+                            embedded: None,
+                        },
+                    };
                 ctx.charge_entities(1, "pvz exact face")?;
                 self.model.faces.push(Face {
                     surface,

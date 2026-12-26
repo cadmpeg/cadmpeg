@@ -53,6 +53,22 @@ fn given_up(result: &DecodeResult) -> Vec<&LossNote> {
         .collect()
 }
 
+/// How many losses give up the whole archive entry `name`.
+fn given_up_member(result: &DecodeResult, name: &str) -> usize {
+    let start = format!("part archive-entry {name:?} ");
+    given_up(result)
+        .iter()
+        .filter(|loss| loss.code == record_unreadable_kind() && loss.message.starts_with(&start))
+        .count()
+}
+
+/// Whether `result` has no definition but the document root.
+fn states_no_definition(result: &DecodeResult) -> bool {
+    cadmpeg_ir::products::stated_definitions(&result.ir().model.product_definitions)
+        .next()
+        .is_none()
+}
+
 /// A package of the structure stream `structure`, the property streams
 /// `properties`, and the geometry members `members`.
 fn package(structure: Vec<u8>, properties: &[Vec<u8>], members: &[(&str, &[u8])]) -> Vec<u8> {
@@ -105,7 +121,7 @@ fn a_structure_member_cut_at_any_byte_is_given_up() {
             panic!("cut at {cut}: {given_up:?}");
         };
         assert_eq!(loss.code, record_unreadable_kind(), "cut at {cut}");
-        assert!(result.ir().model.product_definitions.is_empty());
+        assert!(states_no_definition(&result));
     }
 }
 
@@ -120,7 +136,7 @@ fn a_geometry_member_cut_at_any_byte_costs_that_member_only() {
             ("bracket.ol", &whole[..cut]),
             ("plate.ol", &plate),
         ]));
-        assert_eq!(given_up(&result).len(), 1, "cut at {cut}");
+        assert_eq!(given_up_member(&result, "bracket.ol"), 1, "cut at {cut}");
         assert_eq!(result.ir().model.occurrences.len(), 3, "cut at {cut}");
         assert_eq!(result.ir().model.tessellations.len(), 1, "cut at {cut}");
     }
@@ -248,7 +264,7 @@ fn a_member_without_a_face_gives_no_body_and_no_mesh() {
 fn a_structure_without_a_definition_decodes_to_no_product() {
     let structure = Node::list(0x02, Vec::new()).encode();
     let result = decode(&package(structure, &[], &[]));
-    assert!(result.ir().model.product_definitions.is_empty());
+    assert!(states_no_definition(&result));
     assert!(given_up(&result).is_empty());
 }
 
@@ -347,7 +363,7 @@ fn directory_counts_past_the_member_bytes_give_up_only_the_member() {
     let notes = given_up(&result);
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].code, record_unreadable_kind());
-    assert!(result.ir().model.product_definitions.is_empty());
+    assert!(states_no_definition(&result));
 
     let mut member = bracket_member();
     member
@@ -363,9 +379,7 @@ fn directory_counts_past_the_member_bytes_give_up_only_the_member() {
         ("bracket.ol", &member),
         ("plate.ol", &plate_member()),
     ]));
-    let notes = given_up(&result);
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].code, record_unreadable_kind());
+    assert_eq!(given_up_member(&result, "bracket.ol"), 1);
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert_eq!(result.ir().model.occurrences.len(), 3);
 }

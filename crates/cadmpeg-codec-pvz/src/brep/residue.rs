@@ -37,13 +37,14 @@ pub(super) fn unknown_bits(
         .map(describe_bits)
         .collect::<Vec<_>>()
         .join("; ");
-    let note = PvzLossCode::ExactHeadBitsUnknown.note(format!(
+    let note = PvzLossCode::ExactHeadBitsUnknown
+        .note(format!(
         "geometry member {member:?}: {} exact-stream record heads set bits with no known meaning \
          (PVZ-18, PVZ-19); each record was read under the assumption that the bits were 0: \
          {records}",
         exact.unknown_bits.len()
     ))
-    .with_count(u64_from_index(exact.unknown_bits.len()));
+        .with_count(u64_from_index(exact.unknown_bits.len()));
     charged(ctx, note).map(Some)
 }
 
@@ -84,9 +85,7 @@ pub(super) fn unread_records(
             )
             .costing(cost)
             .loss()
-            .with_entity(
-                crate::ids::exact_record(member, record.kind, record.index).to_string(),
-            );
+            .with_entity(crate::ids::exact_record(member, record.kind, record.index).to_string());
             charged(ctx, loss)
         })
         .collect()
@@ -147,13 +146,14 @@ pub(super) fn unbounded_faces(
     if faces.is_empty() {
         return Ok(None);
     }
-    let note = PvzLossCode::ExactFaceUnboundedOmitted.note(format!(
+    let note = PvzLossCode::ExactFaceUnboundedOmitted
+        .note(format!(
         "geometry member {member:?}: {} face records have no loop, bound no region, and were not \
          transferred (PVZ-41): {}",
         faces.len(),
         faces.join("; ")
     ))
-    .with_count(u64_from_index(faces.len()));
+        .with_count(u64_from_index(faces.len()));
     charged(ctx, note).map(Some)
 }
 

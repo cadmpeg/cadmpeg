@@ -285,7 +285,7 @@ pub(crate) fn occurrences(
     past_depth.sort_unstable();
     past_depth.dedup();
     let unrooted: Vec<_> = (0..definitions.len())
-        .filter(|index| !placed.contains(index))
+        .filter(|index| !roots.is_empty() && !placed.contains(index))
         .flat_map(|definition| {
             (0..children(definition).len()).map(move |occurrence| (definition, occurrence))
         })
