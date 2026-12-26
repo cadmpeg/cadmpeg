@@ -2623,6 +2623,30 @@ Parsed by:
 | 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
 | 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
 
+## `body_move_transform`
+
+Spec §2 · layout: byte offsets · size: 204 B
+
+Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/body_move.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/direct_edits.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | nine little-endian f64 of a 3 by 3 rotation |
+| 72 | 8 | `words` | `u32[2]` | little | spec | two little-endian u32, the first `1` for the identity |
+| 80 | 24 | `shift` | `f64[3]` | little | spec | the whole translation at +80 |
+| 104 | 8 | `unit` | `f64` | little | spec | f64 `1.0` at +104 · value `1.0` |
+| 112 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes at +112 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 120 | 24 | `center` | `f64[3]` | little | spec | the center of the bodies at +120 |
+| 144 | 4 | `zero` | `bytes[4]` | little | spec | four zero bytes at +144 · value `[0, 0, 0, 0]` |
+| 148 | 24 | `angles` | `f64[3]` | little | spec | three angles in radians at +148 |
+| 172 | 24 | `delta` | `f64[3]` | little | spec | the stated translation at +172 |
+| 196 | 4 | `copy` | `u32` | little | spec | a little-endian u32 at +196 |
+| 200 | 4 | `copies` | `u32` | little | spec | the little-endian u32 count of the copies at +200 |
+
 ## `revolution_turn_block`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 9 B
