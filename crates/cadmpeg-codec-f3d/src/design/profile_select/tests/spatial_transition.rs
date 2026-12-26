@@ -12,19 +12,17 @@ use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::ids::neutral_spatial_sketch_curve_id;
-use crate::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::HashMap;
 
-/// A Sketch with a triangle at the origin, of the curves 100 to 102, and one
-/// beside it, of the curves 200 to 202.
 fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchEntity; 6]) {
     let entities = [
         spatial_line(
@@ -77,15 +75,14 @@ fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchE
     (sketch, entities)
 }
 
-/// The topology of one triangular face.
 fn triangular_face(corners: [Point3; 3]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![1],
-        loops: vec![10],
-        coedges: vec![20, 21, 22],
-        edges: vec![30, 31, 32],
-        vertices: vec![40, 41, 42],
-        points: vec![50, 51, 52],
+        faces: vec![1].into(),
+        loops: vec![10].into(),
+        coedges: vec![20, 21, 22].into(),
+        edges: vec![30, 31, 32].into(),
+        vertices: vec![40, 41, 42].into(),
+        points: vec![50, 51, 52].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![10],
@@ -258,8 +255,86 @@ fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
     );
 }
 
-/// Members that name two profiles contradict their group. The transition alone
-/// selects the first profile here, and it does not settle the contradiction.
+#[test]
+fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
+    let sketch_id =
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#elliptical")
+            .unwrap();
+    let ellipse_id = neutral_spatial_sketch_curve_id(&sketch_id, 200, 0);
+    let entities = [
+        spatial_line(
+            &sketch_id,
+            100,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            101,
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            102,
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ),
+        SpatialSketchEntity::new(
+            ellipse_id.clone(),
+            sketch_id.clone(),
+            SpatialSketchGeometry::ellipse(
+                Point3::new(10.0, 10.0, 0.0),
+                [Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)],
+                [
+                    PositiveLength::new(3.0).unwrap(),
+                    PositiveLength::new(1.0).unwrap(),
+                ],
+                None,
+            )
+            .unwrap(),
+        ),
+    ];
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![
+            spatial_profile(&sketch_id, &[100, 101, 102]),
+            SpatialSketchProfile::new(
+                Point3::new(10.0, 10.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                vec![SpatialSketchEntityUse {
+                    entity: ellipse_id,
+                    reversed: false,
+                }],
+            )
+            .expect("fixture collection admission"),
+        ],
+        native_ref: None,
+    };
+    let selected = |points: &[Point3]| {
+        spatial_polyline_profile_containing_points(&sketch, &entities, points, 1.0e-6)
+    };
+    assert_eq!(
+        selected(&[
+            Point3::new(0.25, 0.25, 0.0),
+            Point3::new(0.5, 0.25, 0.0),
+            Point3::new(0.25, 0.5, 0.0),
+        ]),
+        Some(0)
+    );
+    assert_eq!(
+        selected(&[
+            Point3::new(10.0, 12.5, 0.0),
+            Point3::new(10.5, 10.0, 0.0),
+            Point3::new(9.5, 10.0, 0.0),
+        ]),
+        None
+    );
+}
+
 #[test]
 fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
     crate::test_support::with_decode_context(|ctx| {
@@ -305,7 +380,7 @@ fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
                 &group,
                 &members,
                 &sketch,
-                &entities,
+                &[],
                 resolution.scoped(&histories),
                 Some(1),
                 Some(0),
@@ -313,7 +388,6 @@ fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
             .unwrap()
         };
         let (first, second) = (Some(100), Some(200));
-        // One curve of no profile, and one member without geometry.
         for unresolved in [Some(300), None] {
             assert_eq!(selected([first, unresolved, first]), Some(0));
             assert_eq!(selected([first, second, unresolved]), None);

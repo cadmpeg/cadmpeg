@@ -10,7 +10,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::CodecError;
@@ -18,12 +17,13 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
@@ -43,28 +43,11 @@ use crate::presentation;
 use crate::product::structure::Structure;
 use crate::sketch;
 
-/// Decodes a `.CATPart` reader into an IR document and decode report.
-///
-/// When [`DecodeOptions::container_only`] is set, the result contains source
-/// metadata and container diagnostics without entity decoding.
-///
-/// Otherwise each route in [`crate::families::ROUTES`] whose applicability
-/// predicate accepts the scanned variant is tried in table order; the first to
-/// return a model wins, a `None` falls through to the next applicable route, and
-/// exhausting the table yields the metadata-only fallback. A standard result
-/// with no faces, edges, or surfaces can be merged with a wire result. The
-/// standard points remain unlinked to the wire edges.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    // The sink outlives every route exit: a route that answers `None` after a
-    // refusal has already stated the refusal here, and `finish_decode` drains
-    // the sink into the report before its first fallible step and again after
-    // the native decode, so no `?` sits between a push and its drain. The
-    // fall-through to the next route and to the metadata fallback is stated in
-    // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
@@ -240,10 +223,6 @@ fn merge_standard_with_wire(
     Ok(standard)
 }
 
-/// Decodes `root` over `routes`, the ordered fall-back table.
-///
-/// `routes` is a parameter so a test can drive the router with a table whose
-/// behaviour it states: the production call passes [`families::ROUTES`].
 fn decode_over_routes(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -255,7 +234,7 @@ fn decode_over_routes(
     let mut matched = crate::dialect::classify(&scan)?;
 
     if ctx.container_only() {
-        let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
+        let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
         let mut report = build_container_report(&scan);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         return decode_result(
@@ -265,7 +244,7 @@ fn decode_over_routes(
             ir,
             report,
             None,
-            (annotations, unknowns, untyped, Vec::new()),
+            (annotations, unknowns, Vec::new()),
         );
     }
 
@@ -316,7 +295,6 @@ fn decode_over_routes(
                     annotations: out.annotations,
                     unknowns: out.unknowns,
                     given_up: out.given_up,
-                    untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
                     standard_face_population,
                     face_families: out.face_families,
@@ -338,10 +316,7 @@ fn decode_over_routes(
         }
     }
 
-    // The fallback keeps the payload whole as a retained record, so a route
-    // that fell through gives up only the records it refused, each charged
-    // where the route refused it.
-    let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
+    let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
     let report = build_container_report(&scan);
     finish_decode(
         ctx,
@@ -354,7 +329,6 @@ fn decode_over_routes(
             annotations,
             unknowns,
             given_up: Vec::new(),
-            untyped,
             admitted_model_entities: 0,
             standard_face_population: false,
             face_families: crate::face_family::FaceFamilies::default(),
@@ -364,20 +338,13 @@ fn decode_over_routes(
     )
 }
 
-/// Largest distance between a transferred vertex and its stored row.
 const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-/// Largest distance between a vertex of an E5 result and the vertex of the
-/// nested body that stands for it.
 const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
 
-/// Distances that the check of a nested body can compute. A body that needs
-/// more is no evidence for the part.
 // resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
 const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;
 
-/// Whether an E5 result has no face, lacks a face or a face surface, or is one
-/// of several candidates.
 fn e5_result_is_incomplete(output: &families::FamilyOutput) -> bool {
     output.ir.geometry.faces.is_empty()
         || output.report.losses.iter().any(|loss| {
@@ -431,8 +398,6 @@ fn nested_spine_after_incomplete_e5(
     Ok(Some((nested_variant, nested)))
 }
 
-/// Why the nested body does not stand for an E5 result with faces, or `None`
-/// when it has no fewer faces and a vertex at each vertex of the result.
 fn e5_result_conflict(
     e5: &families::FamilyOutput,
     nested: &families::FamilyOutput,
@@ -452,8 +417,6 @@ fn e5_result_conflict(
     .then_some("it has no vertex at a vertex of the E5 result")
 }
 
-/// Why the nested body is not evidence for this part, or `None` when its
-/// boundary graph closes and every vertex lies on a stored vertex row.
 fn nested_spine_conflict(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -487,36 +450,16 @@ fn nested_spine_conflict(
     )
 }
 
-/// Whether each point is at most `reach` from a row.
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
-    let cell = |value: f64| (value / reach).floor();
-    // Adding zero gives both signs of zero one key.
-    let key = |cell: [f64; 3]| cell.map(|step| (step + 0.0).to_bits());
-    let mut grid = HashMap::<_, Vec<Point3>>::new();
-    for row in rows {
-        grid.entry(key([row.x, row.y, row.z].map(cell)))
-            .or_default()
-            .push(*row);
-    }
+    let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
     let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
-    let steps = [-1.0, 0.0, 1.0];
     points.into_iter().all(|point| {
-        let [x, y, z] = [point.x, point.y, point.z].map(cell);
-        steps.iter().any(|dx| {
-            steps.iter().any(|dy| {
-                steps.iter().any(|dz| {
-                    grid.get(&key([x + dx, y + dy, z + dz]))
-                        .into_iter()
-                        .flatten()
-                        .take_while(|_| budget.charge())
-                        .any(|row| row.distance(point) <= reach)
-                })
-            })
-        })
+        grid.around(point)
+            .take_while(|_| budget.charge())
+            .any(|row| rows[row].distance(point) <= reach)
     })
 }
 
-// Keep the single classified match explicit beside the independently built decode artifacts.
 struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     scan: &'input0 ContainerScan<'input0>,
     matched: &'input1 DialectMatch,
@@ -524,11 +467,7 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     report: DecodeBody,
     annotations: Annotations,
     unknowns: Vec<UnknownRecord>,
-    /// Parts the route gave up.
     given_up: Vec<GivenUpPart>,
-    /// Classes every retained unknown holds undecoded; empty when a route
-    /// decoded their bytes.
-    untyped: BTreeSet<ArenaClass>,
     admitted_model_entities: u64,
     standard_face_population: bool,
     face_families: crate::face_family::FaceFamilies,
@@ -549,7 +488,6 @@ fn finish_decode(
         mut annotations,
         unknowns,
         mut given_up,
-        untyped,
         mut admitted_model_entities,
         standard_face_population,
         face_families,
@@ -557,12 +495,6 @@ fn finish_decode(
         refusal,
     } = inputs;
 
-    // Drain before the first fallible step: every refusal a route stated is in
-    // the `report` value. The `Ok` route returns that value, so the notes reach
-    // the caller. The `Err` route below drops the value and returns the bare
-    // `CodecError`: a refusal note is subordinate to a hard failure by design.
-    // The fall-through statements say which route refused and where the decode
-    // went next.
     report.losses.extend(fell_through.iter().cloned());
     for note in refusal.take_notes() {
         report.losses.push(note);
@@ -592,7 +524,6 @@ fn finish_decode(
     } else if tables.is_from_main() {
         scan.main_data_stream()
     } else {
-        // An E5 part can store its display tables outside the main data stream.
         e5.then_some(scan.data.as_ref())
     };
     if let Some(stream) = display_stream {
@@ -613,7 +544,7 @@ fn finish_decode(
         display_stream = None;
     }
     if let Some(stream) = display_stream {
-        if crate::surfacic_mesh::attach(ctx, tables, stream, &mut ir, &mut report)? {
+        if crate::surfacic_mesh::attach(tables, stream, &mut ir, &mut report) {
             tables_unread = false;
         }
     }
@@ -623,7 +554,7 @@ fn finish_decode(
     if tables.exhausted() {
         crate::display_mesh::charge_exhausted(&mut report);
     }
-    crate::mesh_owner::bind_and_orient(ctx, &mut ir)?;
+    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete(
         ctx,
@@ -659,14 +590,11 @@ fn finish_decode(
         &scan.edge_blocks,
         refusal,
     )?;
-    // A geometry-depth decode stores only the native records that the model
-    // names; the counts in the losses then describe the source.
     let native_data = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         "CATIA native data retains"
     } else {
         "The CATIA source holds"
     };
-    // Drain lane refusals from a successful native decode before transfers run.
     for note in refusal.take_notes() {
         report.losses.push(note);
     }
@@ -710,115 +638,6 @@ fn finish_decode(
         &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
-    let mut pmi_annotations =
-        cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-    let tolerance_transfer = pmi::geometric_tolerance::transfer(
-        ctx,
-        cadmpeg_core::decode::View::over_retained(design.bytes()),
-        &mut ir,
-        &mut pmi_annotations,
-        &native,
-        &modeling_graph_scope,
-    )?;
-    annotations = pmi_annotations.build();
-    if tolerance_transfer.annotations != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_ANNOTATION_COUNT,
-            tolerance_transfer.annotations,
-        );
-    }
-    if tolerance_transfer.main_tolerances != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_MAIN_TOLERANCE_COUNT,
-            tolerance_transfer.main_tolerances,
-        );
-    }
-    if tolerance_transfer.secondary_tolerances != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_SECONDARY_TOLERANCE_COUNT,
-            tolerance_transfer.secondary_tolerances,
-        );
-    }
-    if tolerance_transfer.unresolved_identity_collisions != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-                "Retained {} PMI candidates with conflicting neutral identities",
-                tolerance_transfer.unresolved_identity_collisions
-            )));
-    }
-    if tolerance_transfer.unresolved_candidates != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
-                "Retained {} untransferred source geometric tolerances",
-                tolerance_transfer.unresolved_candidates
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_secondaries != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
-                "Retained {} untransferred secondary geometric tolerance values",
-                tolerance_transfer.unresolved_secondaries
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_magnitudes != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
-                "Retained {} unread magnitudes of transferred geometric tolerances",
-                tolerance_transfer.unresolved_magnitudes
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_target_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
-                "Retained {} unresolved PMI target-roster members in source records",
-                tolerance_transfer.unresolved_target_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
-                "Retained {} source ShapeAspect identities without neutral face or edge bindings",
-                tolerance_transfer.unresolved_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_datum_systems != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
-                "Retained {} unresolved PMI datum systems in source records",
-                tolerance_transfer.unresolved_datum_systems
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_semantics != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
-                "Retained unassigned fields for {} source geometric tolerances",
-                tolerance_transfer.unresolved_semantics
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_field_keys != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
-                "Retained unbound source field keys for {} geometric tolerances",
-                tolerance_transfer.unresolved_field_keys
-            )));
-    }
-    if tolerance_transfer.unresolved_composite_links != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
-                "Retained {} composite tolerance relationships without neutral links",
-                tolerance_transfer.unresolved_composite_links
-            )),
-        );
-    }
     let displays = BlockDisplay::all(&native);
     let structure =
         crate::product::read(ctx, scan.document_kind, design.bytes(), &named, &displays)?;
@@ -2221,7 +2040,6 @@ fn finish_decode(
                 "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
             )
         });
-    // The line records of a product are the carriers of its connectors.
     let is_product = scan.document_kind == crate::container::V5DocumentKind::CatProduct;
     let untransferred_line_profile_count = if owned_bodies_complete || is_product {
         0
@@ -2369,8 +2187,6 @@ fn finish_decode(
                 native.zero_entity_oriented_use_pairs.len(),
             )));
     }
-    // A product has no part design. The reader of its structure gives the
-    // graph or the run that has its design.
     let reads_product = structure.is_some()
         && native.object_graphs.iter().all(|graph| {
             let container = graph.outer_container.as_ref();
@@ -2532,7 +2348,8 @@ fn finish_decode(
     };
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
-    let mut selected = crate::appearance::SelectedFaces::new();
+    let mut selections = crate::design_v11::Selections::default();
+    let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let symbols = scene
             .as_ref()
@@ -2540,47 +2357,154 @@ fn finish_decode(
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let stated_design = ir.design.clone();
-        let definitions = ir.model.product_definitions.clone();
-        let reported = report.losses.len();
-        match ctx.run_part(|| {
-            crate::design_v11::project(
-                ctx,
-                &mut ir,
-                &native,
-                &modeling_graph_scope,
-                &crate::design_v11::Records {
-                    named: &named,
-                    reports: &reports,
-                    elements: &elements,
-                    symbols: &symbols,
-                    parameters: &formula_transfer.parameters,
-                    programs: &formula_transfer.programs,
-                    table: formula_transfer.table.as_ref(),
-                    constraints: &design_feature_transfer.constraints,
-                    operations: &design_feature_transfer.operations,
-                },
-                &mut report.losses,
-            )
-        })? {
-            Err(error) => {
-                ir.design = stated_design;
-                ir.model.product_definitions = definitions;
-                report.losses.truncate(reported);
-                report.losses.push(
-                    cadmpeg_ir::unknown::part::Cause::Undecoded
-                        .note(format!("catia v11 design layer is not stated: {error}")),
-                );
-            }
-            Ok(faces) => {
-                selected = faces;
-                let mut stated =
-                    cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-                crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
-                crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
-                annotations = stated.build();
-            }
+        let projected = cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("catia"),
+            &mut ir,
+            &mut report.losses,
+            |ir, losses| {
+                crate::design_v11::project(
+                    ctx,
+                    ir,
+                    &native,
+                    &modeling_graph_scope,
+                    &crate::design_v11::Records {
+                        named: &named,
+                        reports: &reports,
+                        elements: &elements,
+                        symbols: &symbols,
+                        parameters: &formula_transfer.parameters,
+                        programs: &formula_transfer.programs,
+                        table: formula_transfer.table.as_ref(),
+                        constraints: &design_feature_transfer.constraints,
+                        operations: &design_feature_transfer.operations,
+                        stale: &stale,
+                    },
+                    losses,
+                )
+            },
+        )?;
+        if let Some(projected) = projected {
+            selections = projected;
+            let mut stated =
+                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
+            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
+            annotations = stated.build();
         }
+    }
+    let mut pmi_annotations =
+        cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+    let tolerance_transfer = pmi::geometric_tolerance::transfer(
+        ctx,
+        cadmpeg_core::decode::View::over_retained(design.bytes()),
+        &mut ir,
+        &mut pmi_annotations,
+        &pmi::geometric_tolerance::Source {
+            native: &native,
+            named: &named,
+            scope: &modeling_graph_scope,
+            targets: &selections.targets,
+        },
+    )?;
+    annotations = pmi_annotations.build();
+    if tolerance_transfer.annotations != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_ANNOTATION_COUNT,
+            tolerance_transfer.annotations,
+        );
+    }
+    if tolerance_transfer.main_tolerances != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_MAIN_TOLERANCE_COUNT,
+            tolerance_transfer.main_tolerances,
+        );
+    }
+    if tolerance_transfer.secondary_tolerances != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_SECONDARY_TOLERANCE_COUNT,
+            tolerance_transfer.secondary_tolerances,
+        );
+    }
+    if tolerance_transfer.unresolved_identity_collisions != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
+                "Retained {} PMI candidates with conflicting neutral identities",
+                tolerance_transfer.unresolved_identity_collisions
+            )));
+    }
+    if tolerance_transfer.unresolved_candidates != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
+                "Retained {} untransferred source geometric tolerances",
+                tolerance_transfer.unresolved_candidates
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_secondaries != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
+                "Retained {} untransferred secondary geometric tolerance values",
+                tolerance_transfer.unresolved_secondaries
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_magnitudes != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
+                "Retained {} unread magnitudes of transferred geometric tolerances",
+                tolerance_transfer.unresolved_magnitudes
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_target_bindings != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
+                "Retained {} unresolved PMI target-roster members in source records",
+                tolerance_transfer.unresolved_target_bindings
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_bindings != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
+                "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
+                tolerance_transfer.unresolved_bindings
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_datum_systems != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
+                "Retained {} unresolved PMI datum systems in source records",
+                tolerance_transfer.unresolved_datum_systems
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_semantics != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
+                "Retained unassigned fields for {} source geometric tolerances",
+                tolerance_transfer.unresolved_semantics
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_field_keys != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
+                "Retained unbound source field keys for {} geometric tolerances",
+                tolerance_transfer.unresolved_field_keys
+            )));
+    }
+    if tolerance_transfer.unresolved_composite_links != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
+                "Retained {} composite tolerance relationships without neutral links",
+                tolerance_transfer.unresolved_composite_links
+            )),
+        );
     }
     let owners = transfer_presentation(
         ctx,
@@ -2592,7 +2516,7 @@ fn finish_decode(
             scope: &modeling_graph_scope,
             face_starts: &face_families.population_starts,
             product: structure.as_ref(),
-            selected: &selected,
+            selected: &selections.faces,
         },
         &mut ir,
         &mut appearances,
@@ -2664,6 +2588,7 @@ fn finish_decode(
             owners: &owners,
             producers: &producers,
         },
+        &stale,
     )?);
     let mut decoded = decode_result(
         ctx,
@@ -2672,14 +2597,12 @@ fn finish_decode(
         ir,
         report,
         structure.as_ref(),
-        (annotations, unknowns, untyped, given_up),
+        (annotations, unknowns, given_up),
     )?;
     decoded.body.notes.extend(omitted);
     Ok(decoded)
 }
 
-/// The losses of the parameter sets, the design tables, and the relations
-/// other than formulas.
 fn knowledge_losses(
     transfer: &formula::FormulaTransfer,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -2758,19 +2681,14 @@ fn knowledge_losses(
     losses
 }
 
-/// Modeling scope of a part's decoded object graphs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelingGraphScope {
-    /// No outer container declarations: every object graph is in modeling scope.
     Unscoped,
-    /// Outer declarations exist, but no single part graph is resolvable.
     Unresolved,
-    /// The uniquely resolved part object graph.
     Scoped(String),
 }
 
 impl ModelingGraphScope {
-    /// Reports whether an object graph identity is inside the modeling scope.
     pub(crate) fn contains(&self, graph: &str) -> bool {
         match self {
             Self::Unscoped => true,
@@ -2779,12 +2697,10 @@ impl ModelingGraphScope {
         }
     }
 
-    /// Reports whether no outer container declaration bounds the modeling scope.
     pub(crate) fn is_unscoped(&self) -> bool {
         matches!(self, Self::Unscoped)
     }
 
-    /// Returns the number of scoped graphs among `decoded` decoded graphs.
     fn graph_count(&self, decoded: usize) -> usize {
         match self {
             Self::Unscoped => decoded,
@@ -2809,7 +2725,6 @@ fn modeling_graph_scope(
     });
     let part = match (part_graphs.next(), part_graphs.next()) {
         (Some(graph), None) => Some(graph),
-        // A run that no container holds is restated only as the part.
         (None, _) => graphs
             .iter()
             .find(|graph| graph.legacy_run.is_some() && graph.outer_container.is_none()),
@@ -2820,11 +2735,6 @@ fn modeling_graph_scope(
     })
 }
 
-/// The single site that finishes a decode and records dialect admission loss.
-///
-/// Identity is authored once from the match classified at the decode entry;
-/// the sealed wrapper stamps it onto the report. This function merges the
-/// container-level notes and records dialect loss from that same match.
 fn decode_result(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2832,19 +2742,9 @@ fn decode_result(
     mut ir: CadIr,
     mut body: DecodeBody,
     structure: Option<&Structure>,
-    retained: (
-        Annotations,
-        Vec<UnknownRecord>,
-        BTreeSet<ArenaClass>,
-        Vec<GivenUpPart>,
-    ),
+    retained: (Annotations, Vec<UnknownRecord>, Vec<GivenUpPart>),
 ) -> Result<Decoded, CodecError> {
-    let (mut annotations, unknowns, untyped, given_up) = retained;
-    // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
-    // that holds a record's position in it moves to the stream that holds the
-    // record, so the retained buffer starts at offset 0 of `MainDataStream`.
-    // Every other name is a decoder lane, not a stream of the file, so those
-    // notes are dropped; a record retained from the whole file has none.
+    let (mut annotations, unknowns, given_up) = retained;
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
     if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
@@ -2876,7 +2776,49 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
-    ir.source = Some(crate::assemble::source_meta(scan, matched)?);
+    if !ctx.container_only() {
+        if let Some(preview) = &scan.preview {
+            match ctx.admit_optional(
+                u64_from_index(preview.data.len()),
+                1,
+                "admit CATIA preview asset",
+            ) {
+                Ok(()) => {
+                    if let Some(data) = cadmpeg_ir::assets::AssetData::new(preview.data.clone()) {
+                        let id = cadmpeg_ir::assets::AssetId::compose(
+                            &cadmpeg_ir::identity_namespace!("catia", "document", "asset"),
+                            cadmpeg_ir::identity_key!("preview"),
+                        );
+                        let native_ref = ctx
+                            .wants_native("catia")
+                            .then(|| cadmpeg_ir::ids::Identity::new("catia:outer:preview#0").ok())
+                            .flatten();
+                        let asset = cadmpeg_ir::assets::Asset::try_new(
+                            id,
+                            Some("document preview".to_owned()),
+                            Some("image/jpeg".to_owned()),
+                            cadmpeg_ir::assets::AssetContent::Embedded { data },
+                            native_ref,
+                        )
+                        .map_err(CodecError::Malformed)?;
+                        ir.model.assets.push(asset);
+                    }
+                }
+                Err(limit) => {
+                    body.losses
+                        .push(CatiaLossCode::PreviewAssetOmitted.note(format!(
+                            "the {} budget left by the document cannot hold the preview asset",
+                            limit.dimension.as_str()
+                        )));
+                }
+            }
+        }
+    }
+    ir.source = Some(crate::assemble::source_meta(
+        scan,
+        matched,
+        &mut body.losses,
+    )?);
     body.notes = crate::container::notes(scan);
     let admission = if ctx.container_only() {
         crate::product::admission(
@@ -2922,16 +2864,7 @@ fn decode_result(
     }
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
-    let ids = unknowns
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
     source_fidelity.attach_native_unknown_records(&mut ir, "catia", unknowns, ctx)?;
-    if !untyped.is_empty() {
-        for id in &ids {
-            source_fidelity.mark_untyped(id.as_str(), untyped.iter().copied())?;
-        }
-    }
     body.losses.extend(GivenUpPart::commit_all(
         given_up,
         ctx,
@@ -2945,38 +2878,27 @@ fn decode_result(
     })
 }
 
-/// The root definition of the document, stated where the model holds none.
 fn state_root<'i>(
     ctx: &DecodeContext<'_>,
     ir: &'i mut CadIr,
 ) -> Result<Option<&'i mut cadmpeg_ir::products::ProductDefinition>, CodecError> {
     ir.state_root_definition(
         ctx,
-        cadmpeg_ir::ids::ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
-            cadmpeg_ir::identity_key!("root"),
-        ),
+        crate::design_v11::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )
 }
 
-/// The records that state how a document shows.
 struct PresentationSource<'a, 'n> {
     native: &'n CatiaNative,
     named: &'a NamedRecords<'n>,
     displays: &'a [BlockDisplay<'a>],
     scope: &'a ModelingGraphScope,
-    /// The first face of each standard face population.
     face_starts: &'a [usize],
     product: Option<&'a Structure>,
-    /// The faces that the selection records of the part name.
     selected: &'a crate::appearance::SelectedFaces,
 }
 
-/// Give each transferred body the name, the visibility, the color and the
-/// material that the part stores for it, and each design record and product
-/// component its color.
-/// Returns the record that owns each body, in body order.
 fn transfer_presentation(
     ctx: &DecodeContext<'_>,
     tree: Option<&container::scene_tree::SceneTree>,
@@ -3109,7 +3031,6 @@ fn transfer_presentation(
     Ok(places.into_iter().map(|place| place.owner).collect())
 }
 
-/// The name and the number of each entry, or `none`.
 fn tally<K: std::fmt::Display>(counts: &BTreeMap<K, usize>) -> String {
     if counts.is_empty() {
         return "none".to_owned();

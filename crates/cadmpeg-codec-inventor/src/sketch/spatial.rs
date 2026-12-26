@@ -16,11 +16,13 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+use super::stored_curve::{stored_curve, StoredCurve};
 use crate::{
     pmdc::{
-        content_header, entity_values, reference_list, reference_list_with_context,
-        state_content_header, Cursor, PmDcContentHeader, PmDcReference, PmDcReferenceList,
+        content_header, entity_values, reference_list, state_content_header, PmDcContentHeader,
+        PmDcReference, PmDcReferenceList,
     },
+    reader::Cursor,
     record_identity::{push_record, Located, RecordPayload, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
@@ -30,48 +32,38 @@ pub(crate) const TYPE: [u8; 16] = [
     0xda, 0xd8, 0xe9, 0x3a, 0xd4, 0x11, 0x3a, 0x2c, 0xc0, 0x00, 0xad, 0x96, 0x7a, 0x14, 0x68, 0x4f,
 ];
 
-/// A spatial arc or circle: the annotation edge-item type read as a curve
-/// where a spatial sketch lists the record.
 pub(crate) const ARC_TYPE: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A spatial point-on-curve relation: a point and a curve it lies on.
 pub(crate) const POINT_ON_CURVE_TYPE: [u8; 16] = [
     0x31, 0x89, 0x53, 0xc5, 0xd6, 0x11, 0x98, 0x0b, 0x45, 0x44, 0x2d, 0xa8, 0x00, 0x42, 0x54, 0x53,
 ];
 
-/// A spatial fixed relation: one entity locked in place.
 pub(crate) const FIXED_TYPE: [u8; 16] = [
     0x1c, 0x0e, 0x24, 0x4f, 0xd9, 0x45, 0xb8, 0xfa, 0xb2, 0x3a, 0xd5, 0xaf, 0x63, 0xdb, 0x21, 0xa5,
 ];
 
-/// The work-point type, read as a spatial point where a spatial sketch lists
-/// the record.
+pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
+    0x05, 0xc5, 0x74, 0x25, 0x39, 0x45, 0x68, 0xb8, 0x3e, 0xf5, 0xd1, 0xb5, 0x0c, 0x90, 0x88, 0x1b,
+];
+
 pub(crate) const POINT_TYPE: [u8; 16] = crate::feature::WORK_POINT_TYPE;
 
-/// The work-axis type, read as a spatial line where a spatial sketch lists
-/// the record.
 pub(crate) const LINE_TYPE: [u8; 16] = crate::feature::WORK_AXIS_TYPE;
 
-/// A spatial spline: a stored polynomial curve block with three-coordinate
-/// poles.
 pub(crate) const SPLINE_TYPE: [u8; 16] = [
     0xde, 0xab, 0x44, 0x7c, 0xd2, 0x11, 0x7a, 0x25, 0x60, 0x00, 0x8c, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A route line: a spatial line that also lists the point at its middle.
 pub(crate) const ROUTE_TYPE: [u8; 16] = [
     0x98, 0x5d, 0xa4, 0xc1, 0x37, 0x47, 0x88, 0x03, 0xbf, 0x8d, 0xee, 0x8b, 0x5f, 0x1a, 0x5d, 0xc9,
 ];
 
-/// A spatial ellipse arc: an ellipse carrier with the angle interval of the
-/// piece.
 pub(crate) const ELLIPSE_ARC_TYPE: [u8; 16] = [
     0x6b, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A copied curve: a reference curve that stores no geometry of its own.
 pub(crate) const COPIED_CURVE_TYPE: [u8; 16] = [
     0x43, 0xad, 0x86, 0x0b, 0x1c, 0x42, 0x69, 0x4a, 0xe0, 0xe0, 0xde, 0xaa, 0xb1, 0x6e, 0x71, 0x54,
 ];
@@ -127,6 +119,7 @@ impl RecordPayload for ArcPayload {
 pub(crate) enum ConstraintKind {
     PointOnCurve,
     Fixed,
+    CenterPoint,
 }
 
 /// A spatial sketch relation with the plain envelope.
@@ -153,24 +146,6 @@ impl RecordPayload for ConstraintPayload {
     const KIND: &'static str = "spatial-sketch-constraint";
 }
 
-/// The stored curve block of a spatial spline: the polynomial lane of the
-/// planar member curve with three-coordinate poles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SplineCurve {
-    pub(crate) form: u32,
-    pub(crate) degree: u32,
-    pub(crate) tolerance: FiniteReal,
-    pub(crate) knot_value: u32,
-    pub(crate) knots: Vec<FiniteReal>,
-    pub(crate) weight_value: u32,
-    pub(crate) weights: Vec<FiniteReal>,
-    pub(crate) pole_value: u32,
-    pub(crate) poles: Vec<[FiniteReal; 3]>,
-    pub(crate) pole_tolerance: FiniteReal,
-    pub(crate) values: [u32; 2],
-    pub(crate) interval: [FiniteReal; 2],
-}
-
 /// A spatial spline member. The bytes after the primary curve block are
 /// retained; their roles are not resolved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,8 +159,7 @@ pub(crate) struct SplinePayload {
     /// The listed points; the first two are the curve's end points.
     pub(crate) points: PmDcReferenceList,
     pub(crate) state: u32,
-    pub(crate) curve: SplineCurve,
-    pub(crate) terminal_value: FiniteReal,
+    pub(crate) curve: StoredCurve<[FiniteReal; 3]>,
     /// The retained bytes after the primary curve block.
     pub(crate) tail_len: u64,
     pub(crate) tail_sha256: String,
@@ -268,8 +242,6 @@ impl RecordPayload for CopiedCurvePayload {
     const KIND: &'static str = "spatial-sketch-copied-curve";
 }
 
-/// The fields a spatial curve member shares for the native-link check: the
-/// content header, the listed points, the value words, and the save version.
 pub(crate) trait SpatialCurveMember {
     /// The content header of the record.
     fn header(&self) -> &PmDcContentHeader;
@@ -327,8 +299,6 @@ pub(crate) struct Inventory {
     pub(crate) routes: Vec<LocatedRoute>,
     pub(crate) ellipse_arcs: Vec<LocatedEllipseArc>,
     pub(crate) copied_curves: Vec<LocatedCopiedCurve>,
-    /// Member records a spatial sketch lists whose kind is not read, or
-    /// whose record did not parse exactly, by type identifier.
     pub(crate) unread_members: BTreeMap<String, usize>,
     pub(crate) issues: Vec<RecordIssue>,
 }
@@ -359,7 +329,7 @@ pub(crate) fn inventory(
             .collect::<HashMap<_, _>>();
         let mut admitted = HashSet::new();
         for record in table.records.iter().filter(|record| record.type_id == TYPE) {
-            match parse(ctx, record.payload, version) {
+            match parse(record.payload, version) {
                 Ok(payload) => {
                     push_record(
                         ctx,
@@ -387,9 +357,6 @@ pub(crate) fn inventory(
                 }
             }
         }
-        // The members a spatial sketch lists: arcs, splines, route lines, ellipse
-        // arcs, copied curves, and plain relations are read here; points and
-        // lines are read with the work geometry.
         let mut seen = HashSet::new();
         for sketch in inventory.records.iter().filter(|record| {
             record.identity.segment_token.as_str() == token.as_str()
@@ -468,11 +435,13 @@ pub(crate) fn inventory(
                             )
                         })
                     }
-                    POINT_ON_CURVE_TYPE | FIXED_TYPE => {
+                    POINT_ON_CURVE_TYPE | FIXED_TYPE | CENTER_POINT_TYPE => {
                         let kind = if member.type_id == POINT_ON_CURVE_TYPE {
                             ConstraintKind::PointOnCurve
-                        } else {
+                        } else if member.type_id == FIXED_TYPE {
                             ConstraintKind::Fixed
+                        } else {
+                            ConstraintKind::CenterPoint
                         };
                         parse_constraint(member.payload, version, kind).and_then(|payload| {
                             push_record(
@@ -510,15 +479,15 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-fn parse(ctx: &DecodeContext<'_>, source: View<'_>, version: u8) -> Result<Payload, CodecError> {
+fn parse(source: View<'_>, version: u8) -> Result<Payload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = state_content_header(&mut cursor, version)?;
     let state = cursor.u32("spatial sketch state")?.cast_signed();
     let count_value = cursor.u32("spatial sketch count value")?;
-    let entities = reference_list_with_context(ctx, &mut cursor, 8, "spatial sketch entities")?;
+    let entities = reference_list(&mut cursor, 8, "spatial sketch entities")?;
     let values = cursor.u32_array("spatial sketch values")?;
-    let lower = cursor.f64_triple("spatial sketch lower")?;
-    let upper = cursor.f64_triple("spatial sketch upper")?;
+    let lower = cursor.f64_array("spatial sketch lower")?;
+    let upper = cursor.f64_array("spatial sketch upper")?;
     cursor.finish("spatial sketch")?;
     Ok(Payload {
         save_version_major: version,
@@ -538,9 +507,9 @@ fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     let entity_flags = cursor.u32("spatial arc entity flags")?;
     let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial arc points")?;
-    let center = cursor.f64_triple("spatial arc center")?;
-    let normal = cursor.f64_triple("spatial arc normal")?;
-    let direction = cursor.f64_triple("spatial arc direction")?;
+    let center = cursor.f64_array("spatial arc center")?;
+    let normal = cursor.f64_array("spatial arc normal")?;
+    let direction = cursor.f64_array("spatial arc direction")?;
     let radius = cursor.f64("spatial arc radius")?;
     let start = cursor.f64("spatial arc start angle")?;
     let end = cursor.f64("spatial arc end angle")?;
@@ -562,9 +531,6 @@ fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     })
 }
 
-/// The plain relation envelope. The trailing word is read first; where that
-/// read does not consume the record exactly, the read without it is tried.
-/// The two reads differ in length, so at most one consumes the record.
 fn parse_constraint(
     source: View<'_>,
     version: u8,
@@ -612,103 +578,12 @@ fn parse_constraint_body(
     })
 }
 
-/// Width in bytes of every scalar of a stored curve lane.
-const SCALAR_WIDTH: u32 = 8;
-
-fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    if cursor.u32("spatial curve scalar width")? != SCALAR_WIDTH {
-        return Err(CodecError::NotImplemented(
-            "Inventor spatial curve scalar width is not 8".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn reals(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-    count: u32,
-    field: &'static str,
-) -> Result<Vec<FiniteReal>, CodecError> {
-    cursor.counted_reals(
-        ctx,
-        count,
-        field,
-        field,
-        "Inventor spatial curve scalar count exceeds remaining payload",
-    )
-}
-
-/// The retained bytes after a parsed prefix, as their length and digest.
 fn retained_tail(cursor: Cursor<'_>) -> (u64, String) {
     let view = cursor.into_view();
     (
         cadmpeg_core::decode::u64_from_index(view.remaining()),
         String::from(Sha256Digest::digest(view.unread())),
     )
-}
-
-/// The stored curve block of a spatial spline.
-fn spline_curve(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-) -> Result<SplineCurve, CodecError> {
-    let form = cursor.u32("spatial spline curve form")?;
-    let degree = cursor.u32("spatial spline degree")?;
-    let tolerance = cursor.f64("spatial spline tolerance")?;
-    let knot_count = cursor.u32("spatial spline knot count")?;
-    let knot_value = cursor.u32("spatial spline knot value")?;
-    width(cursor)?;
-    let knots = reals(
-        ctx,
-        cursor,
-        knot_count,
-        "read Inventor spatial spline knots",
-    )?;
-    let weight_count = cursor.u32("spatial spline weight count")?;
-    let weight_value = cursor.u32("spatial spline weight value")?;
-    width(cursor)?;
-    let weights = reals(
-        ctx,
-        cursor,
-        weight_count,
-        "read Inventor spatial spline weights",
-    )?;
-    let pole_count = cursor.u32("spatial spline pole count")?;
-    let pole_value = cursor.u32("spatial spline pole value")?;
-    width(cursor)?;
-    let scalar_count = pole_count
-        .checked_mul(3)
-        .ok_or_else(|| CodecError::malformed("Inventor spatial spline pole count overflows"))?;
-    let poles = reals(
-        ctx,
-        cursor,
-        scalar_count,
-        "read Inventor spatial spline poles",
-    )?
-    .chunks_exact(3)
-    .map(|pole| [pole[0], pole[1], pole[2]])
-    .collect();
-    let pole_tolerance = cursor.f64("spatial spline pole tolerance")?;
-    let values = cursor.u32_array("spatial spline curve values")?;
-    let interval = [
-        cursor.f64("spatial spline interval")?,
-        cursor.f64("spatial spline interval")?,
-    ];
-    Ok(SplineCurve {
-        form,
-        degree,
-        tolerance,
-        knot_value,
-        knots,
-        weight_value,
-        weights,
-        pole_value,
-        poles,
-        pole_tolerance,
-        values,
-        interval,
-    })
 }
 
 fn parse_spline(
@@ -720,10 +595,9 @@ fn parse_spline(
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial spline entity flags")?;
     let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list_with_context(ctx, &mut cursor, 2, "spatial spline point list")?;
+    let points = reference_list(&mut cursor, 2, "spatial spline point list")?;
     let state = cursor.u32("spatial spline state")?;
-    let curve = spline_curve(ctx, &mut cursor)?;
-    let terminal_value = cursor.f64("spatial spline terminal value")?;
+    let curve = stored_curve(ctx, &mut cursor)?;
     let (tail_len, tail_sha256) = retained_tail(cursor);
     Ok(SplinePayload {
         save_version_major: version,
@@ -733,7 +607,6 @@ fn parse_spline(
         points,
         state,
         curve,
-        terminal_value,
         tail_len,
         tail_sha256,
     })
@@ -746,8 +619,8 @@ fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError
     let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial route point list")?;
     let marker = crate::feature::frame_marker(&mut cursor, "spatial route frame marker")?;
-    let origin = cursor.f64_triple("spatial route origin")?;
-    let span = cursor.f64_triple("spatial route span")?;
+    let origin = cursor.f64_array("spatial route origin")?;
+    let span = cursor.f64_array("spatial route span")?;
     let state = cursor.u8("spatial route state")?;
     cursor.finish("spatial route")?;
     Ok(RoutePayload {
@@ -769,9 +642,9 @@ fn parse_ellipse_arc(source: View<'_>, version: u8) -> Result<EllipseArcPayload,
     let entity_flags = cursor.u32("spatial ellipse arc entity flags")?;
     let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial ellipse arc point list")?;
-    let center = cursor.f64_triple("spatial ellipse arc center")?;
-    let major_direction = cursor.f64_triple("spatial ellipse arc major direction")?;
-    let minor_direction = cursor.f64_triple("spatial ellipse arc minor direction")?;
+    let center = cursor.f64_array("spatial ellipse arc center")?;
+    let major_direction = cursor.f64_array("spatial ellipse arc major direction")?;
+    let minor_direction = cursor.f64_array("spatial ellipse arc minor direction")?;
     let major_radius = cursor.f64("spatial ellipse arc major radius")?;
     let minor_radius = cursor.f64("spatial ellipse arc minor radius")?;
     let start = cursor.f64("spatial ellipse arc start angle")?;

@@ -14,42 +14,24 @@ use cadmpeg_ir::CadIr;
 
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::{
-    first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
-};
-use crate::records::xref::XrefReference;
 use crate::tree::operand_keys::{KeyedOccurrences, OperandKeys};
 use crate::tree::{pose_below, InstanceTree, OwnerPoseError};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope_joint::{
+    first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
+};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-7;
 
-/// Derive `Occurrence.transform` for unplaced identity members of active Fusion
-/// rigid groups from the group's agreed frame and each member's stored locator.
-///
-/// Explicit carriers (`current_pose`, `contained_poses`, `owned_poses`,
-/// `operation_pose`, `XrefReference.transform`, `protected`, or an already
-/// non-identity `Occurrence.transform`) take precedence and act as anchors.
-///
-/// A connector on the origin of the component that owns the group is an anchor
-/// at the pose of that component ([`origin_placement`]). Where several
-/// occurrences place the component, the connector of `joints` keeps the
-/// occurrence. In a group of an archive member, that connector is no anchor.
-///
-/// Where the anchors disagree, the members that share a frame carry along each
-/// member outside it ([`majority_targets`]).
-///
-/// A member whose pose cannot be computed keeps the pose that it has, is no
-/// anchor, and is charged as `assembly.rigid-group-member-unplaced`.
 pub(crate) fn state_member_poses(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut CadIr,
     joints: &mut [ScopeJoint],
-    protected: &BTreeSet<OccurrenceId>,
+    (protected, superseded): (&BTreeSet<OccurrenceId>, &BTreeSet<String>),
     instance_scopes: &BTreeMap<OccurrenceId, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<usize, CodecError> {
@@ -59,21 +41,17 @@ pub(crate) fn state_member_poses(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(0);
     };
-    let scopes = namespace
-        .arena_iter_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")
+    let scopes = cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
+    let carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
+    let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
 
     let scope_owners = scopes
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), scope.product_owner.as_ref()?)))
         .collect::<HashMap<_, _>>();
-    // Whether each group is active, by scope id.
     let groups = scopes
         .iter()
         .filter(|scope| rigid_as_built_scope(scope))
@@ -89,7 +67,7 @@ pub(crate) fn state_member_poses(
         return Ok(0);
     }
 
-    let explicit_pose_refs = explicit_pose_native_refs(&carriers, &references);
+    let explicit_pose_refs = explicit_pose_native_refs(&carriers, &references, superseded);
     let tree = InstanceTree::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
@@ -129,8 +107,8 @@ pub(crate) fn state_member_poses(
         if first.refused {
             continue;
         }
-        let scope_member = crate::ids::member_key(scope_id)
-            .map(|key| format!("{}{key}", crate::ids::SCHEME_PREFIX));
+        let scope_member = cadmpeg_f3d_native::ids::member_key(scope_id)
+            .map(|key| format!("{}{key}", cadmpeg_f3d_native::ids::SCHEME_PREFIX));
         let mut connectors: Vec<&Connector> = vec![&first.connectors[0], &first.connectors[1]];
         for member in scope_joints {
             if member.id != first.id {
@@ -358,32 +336,15 @@ pub(crate) fn state_member_poses(
     Ok(updated)
 }
 
-/// A connector of a group with the body that its locator follows.
 struct Vote {
-    /// The occurrence that carries the connector's object along, or `None` for
-    /// the group's owner.
     carrier: Option<usize>,
-    /// The world pose of the occurrence that holds `carrier`.
     parent_world: Transform,
-    /// The connector's frame in `carrier`.
     locator: Transform,
-    /// The connector's frame in world coordinates.
     frame: Transform,
     explicit: bool,
-    /// Whether the pose of `carrier` is stated by an operation and `carrier`
-    /// is the member itself, not a holder that a contained member carries.
     kept: bool,
 }
 
-/// The poses that the members of a group with disagreeing anchors take from the
-/// frame that more members share than any other, and the number of members whose
-/// pose cannot be computed.
-///
-/// The sharing members number at least two and include an explicit anchor. A
-/// linked design takes part through the connectors of its contained
-/// occurrences, which carry their holder along. The holder's own connector
-/// takes part only where the group names no contained occurrence, because its
-/// locator dates from the insertion.
 fn majority_targets(
     ir: &CadIr,
     resolved: &[ResolvedMember],
@@ -485,8 +446,6 @@ fn majority_targets(
     (targets, unposed)
 }
 
-/// For `member`, the occurrence at `idx` that `holder` holds: the pose of the
-/// frame that `holder` is placed in, and the connector's frame in `holder`.
 fn carried_by(
     ir: &CadIr,
     tree: &InstanceTree,
@@ -506,8 +465,6 @@ fn carried_by(
     ))
 }
 
-/// The placement, in the frame at `parent_world`, that brings a connector whose
-/// frame in the placed object is `locator` to `frame`.
 fn pose_in_frame(
     frame: Transform,
     parent_world: Transform,
@@ -517,7 +474,6 @@ fn pose_in_frame(
     pose_below(parent_world, world).ok()
 }
 
-/// The occurrences that hold `id`, innermost first.
 fn ancestors<'a>(
     id: &'a OccurrenceId,
     parents: &'a BTreeMap<OccurrenceId, OccurrenceId>,
@@ -525,7 +481,6 @@ fn ancestors<'a>(
     std::iter::successors(parents.get(id), move |id| parents.get(*id)).take(parents.len())
 }
 
-/// Whether `operand` names an object inside `holder`.
 fn reaches_into(
     operand: &Operand,
     holder: &OccurrenceId,
@@ -553,33 +508,23 @@ fn reaches_into(
         .is_some_and(|at| at + 1 < segments.len())
 }
 
-/// Whether `occurrence` places a linked design, before or after the archive
-/// member that stores the design is merged.
 fn places_linked_design(occurrence: &Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
-        || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
+        || cadmpeg_f3d_native::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
-/// Whether the host document holds `occurrence`. The host's note on
-/// joint-placed occurrences does not count those of an archive member.
 fn in_host_document(occurrence: &Occurrence) -> bool {
-    crate::ids::member_key(occurrence.id.as_str()).is_none()
+    cadmpeg_f3d_native::ids::member_key(occurrence.id.as_str()).is_none()
 }
 
-/// Where the origin of the component that owns a group stands.
 struct OriginPlacement<'a> {
-    /// The occurrence that places the component, where several do.
     occurrence: Option<&'a OccurrenceId>,
-    /// Its world pose, where it gives the other members of the group a pose.
     pose: Option<Transform>,
-    /// Whether no member of the group selects `occurrence`.
     assumed: bool,
-    /// Whether the world pose of the placement cannot be computed.
     unposed: bool,
 }
 
 impl OriginPlacement<'_> {
-    /// The origin of a component without an occurrence.
     fn root() -> Self {
         Self {
             occurrence: None,
@@ -590,11 +535,6 @@ impl OriginPlacement<'_> {
     }
 }
 
-/// The placement of the component that owns a group, among its `placements` with
-/// their world poses, `None` where the pose cannot be computed: the one that
-/// holds the occurrences `reached` that the group connects. Where none or several
-/// hold them, the first placement with the identity pose is assumed, or else the
-/// first placement, which then gives the other members no pose.
 fn origin_placement<'a>(
     placements: &[(&'a OccurrenceId, Option<Transform>)],
     reached: &[Option<OccurrenceId>],
@@ -639,7 +579,6 @@ fn origin_placement<'a>(
     }
 }
 
-/// Charge the group of `scope_id` for the assumed `occurrence` of its origin.
 fn charge_assumed_origin(
     scope_id: &str,
     occurrence: &OccurrenceId,
@@ -661,7 +600,6 @@ struct ResolvedMember {
     parent_world: Transform,
     member_world: Transform,
     locator: Transform,
-    /// The connector's frame in world coordinates.
     frame: Transform,
     anchor_explicit: bool,
     unplaced_identity: bool,
@@ -670,10 +608,12 @@ struct ResolvedMember {
 fn explicit_pose_native_refs<'a>(
     carriers: &'a [DesignComponentOccurrence],
     references: &'a [XrefReference],
+    superseded: &BTreeSet<String>,
 ) -> BTreeSet<&'a str> {
     let mut set = BTreeSet::new();
     for carrier in carriers {
-        if carrier.current_pose.is_some() || carrier.operation_pose.is_some() {
+        let current = carrier.current_pose.is_some() && !superseded.contains(&carrier.id);
+        if current || carrier.operation_pose.is_some() {
             set.insert(carrier.id.as_str());
         }
     }
@@ -706,9 +646,6 @@ fn reach_occurrence(children: &KeyedOccurrences<'_>, operand: &Operand) -> Optio
         .then(|| descent.occurrence.clone())
 }
 
-/// The pose of the frame that the occurrence at `idx` is placed in, and the pose
-/// of the occurrence, both relative to the archive member `scope_member`, or to
-/// the root of the document. `None` for an occurrence outside the member.
 fn world_poses(
     tree: &InstanceTree,
     occurrences: &[Occurrence],
@@ -723,9 +660,10 @@ fn world_poses(
                 .get(&occurrences[owner].id)
                 .is_some_and(|instance| instance == scope)
         });
-        // The root of the member can be the top of the tree.
-        let in_member = crate::ids::member_key(occurrences[idx].id.as_str())
-            .is_some_and(|key| scope.strip_prefix(crate::ids::SCHEME_PREFIX) == Some(key));
+        let in_member = cadmpeg_f3d_native::ids::member_key(occurrences[idx].id.as_str())
+            .is_some_and(|key| {
+                scope.strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX) == Some(key)
+            });
         if member.is_none() && !in_member {
             return Ok(None);
         }

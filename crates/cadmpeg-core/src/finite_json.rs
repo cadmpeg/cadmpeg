@@ -173,22 +173,49 @@ impl PrettyBatch {
                 RenderError::Serialize(error) => FiniteJsonError::Serialize(error),
             })
     }
+
+    /// Appends the pretty JSON text of a concrete `Serialize` value at
+    /// indentation `level` to `out` without `serde_erase` enum dispatch or
+    /// closure indirection, returning the deepest nesting the value enters.
+    pub fn render_serialize_at<T: Serialize + ?Sized>(
+        &mut self,
+        level: usize,
+        out: &mut Vec<u8>,
+        value: &T,
+    ) -> Result<usize, FiniteJsonError> {
+        self.renderer
+            .render_serialize_into(level, out, value)
+            .map_err(|err| match err {
+                RenderError::NonFinite(value) => FiniteJsonError::NonFinite(value),
+                RenderError::Serialize(error) => FiniteJsonError::Serialize(error),
+            })
+    }
+
+    /// Appends the pretty JSON text of a concrete `Serialize` value at
+    /// indentation `level` directly to a `String` without `serde_erase`
+    /// dispatch or whole-buffer `String::from_utf8` re-validation, returning
+    /// the deepest nesting the value enters.
+    pub fn render_serialize_str_at<T: Serialize + ?Sized>(
+        &mut self,
+        level: usize,
+        out: &mut String,
+        value: &T,
+    ) -> Result<usize, FiniteJsonError> {
+        self.renderer
+            .render_serialize_str_into(level, out, value)
+            .map_err(|err| match err {
+                RenderError::NonFinite(value) => FiniteJsonError::NonFinite(value),
+                RenderError::Serialize(error) => FiniteJsonError::Serialize(error),
+            })
+    }
 }
 
-/// What a pretty-JSON walk shares with the values it writes.
 struct WalkShared {
     floats: JsonFloats,
-    /// The containers the formatter has open.
     level: Cell<usize>,
-    /// The values the walk has entered and not yet left.
     depth: Cell<usize>,
-    /// The deepest `depth` the walk reached.
     peak: Cell<usize>,
-    /// The nesting levels the walk's admission admitted below its root, or
-    /// `None` where it admits every depth.
     headroom: Option<u64>,
-    /// Further nested levels that the admission of the next value entered
-    /// also enters and leaves.
     pending: Cell<usize>,
 }
 
@@ -209,8 +236,6 @@ thread_local! {
     static CURRENT_WALK: RefCell<Option<Rc<WalkShared>>> = const { RefCell::new(None) };
 }
 
-/// Makes a walk the current walk of this thread until dropped, then restores
-/// the enclosing one.
 struct CurrentWalk(Option<Rc<WalkShared>>);
 
 impl CurrentWalk {
@@ -281,16 +306,14 @@ impl CurrentWalkView {
     }
 }
 
-/// The text of `serde_json::ser::PrettyFormatter` with its two-space indent.
-/// Each line break goes to the writer with its separator and indentation in
-/// one write, where `PrettyFormatter` writes each indentation level apart.
 struct PrettyLines<'w> {
     level: &'w Cell<usize>,
     has_value: bool,
 }
 
-/// A separator, a line break, and the indentation of the deepest line one
-/// write states; a deeper line takes more writes.
+/// Static separator, newline, and indentation string for `line_break_str`.
+const LINE_STR: &str = ",\n                                                                                                                                                                                                                                                                ";
+
 static LINE: [u8; 2 + 2 * 128] = {
     let mut line = [b' '; 2 + 2 * 128];
     line[0] = b',';
@@ -298,7 +321,29 @@ static LINE: [u8; 2 + 2 * 128] = {
     line
 };
 
-/// Emits a line break and the indent of `level`, after a comma where `comma`.
+const _: () = assert!(LINE_STR.len() == LINE.len());
+
+/// Emits a line break and the indent of `level` as `&'static str`, after a
+/// comma where `comma`.
+#[inline]
+pub fn line_break_str<E>(
+    level: usize,
+    comma: bool,
+    mut emit: impl FnMut(&'static str) -> Result<(), E>,
+) -> Result<(), E> {
+    let start = usize::from(!comma);
+    let mut spaces = 2 * level;
+    let first = spaces.min(LINE_STR.len() - 2);
+    emit(&LINE_STR[start..2 + first])?;
+    spaces -= first;
+    while spaces > 0 {
+        let part = spaces.min(LINE_STR.len() - 2);
+        emit(&LINE_STR[2..2 + part])?;
+        spaces -= part;
+    }
+    Ok(())
+}
+
 #[inline]
 pub(crate) fn line_break<E>(
     level: usize,
@@ -326,8 +371,6 @@ impl<'w> PrettyLines<'w> {
         }
     }
 
-    /// Writes a line break at the current level, after a comma where
-    /// `comma`.
     fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
         line_break(self.level.get(), comma, |part| writer.write_all(part))
     }
@@ -415,7 +458,6 @@ struct FiniteGuard<'a, 'input> {
     walk: &'a WalkShared,
 }
 
-/// One value the guard has entered, left when dropped.
 struct Entered<'g> {
     walk: &'g WalkShared,
     _depth: Option<DepthGuard<'g>>,
@@ -1100,7 +1142,6 @@ mod tests {
             .replace('\n', "\n      ");
         assert_eq!(String::from_utf8(indented).unwrap(), prefix_expected);
 
-        // Non-finite refusal precedence: first non-finite value wins.
         let mut buf = Vec::new();
         let err = batch
             .render_at(0, &mut buf, &|adapter| {
@@ -1116,7 +1157,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err_f32, super::FiniteJsonError::NonFinite(v) if v.is_nan()));
 
-        // Raw JSON chunk inside PrettyBatch emits verbatim.
         let mut raw_out = Vec::new();
         let raw_depth = batch
             .render_at(1, &mut raw_out, &|adapter| {
@@ -1129,32 +1169,76 @@ mod tests {
         );
         assert_eq!(raw_depth, 3);
     }
-
     #[test]
-    fn pretty_vec_serializer_matches_erased_depth_at_all_nesting_shapes() {
-        use super::{render_pretty_at, write_pretty_json_erased, JsonFloats};
-        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
-        for level in 0..150 {
-            deep = if level % 2 == 0 {
-                crate::json!([deep, level])
-            } else {
-                crate::json!({"a": deep, "b": []})
-            };
+    fn pretty_batch_direct_and_str_match_erased_writer_and_escapes() {
+        use super::{write_pretty_json_erased, FiniteJsonError, JsonFloats, PrettyBatch};
+        use std::collections::BTreeMap;
+
+        #[derive(serde::Serialize)]
+        struct Nested {
+            text: String,
+            nums: Vec<f64>,
+            map: BTreeMap<String, Vec<Option<i64>>>,
+            flag: bool,
+            ch: char,
         }
-        let mut expected = Vec::new();
-        write_pretty_json_erased(
-            None,
-            JsonFloats::Canonical,
-            None,
-            &mut expected,
-            &|adapter| serde::Serialize::serialize(&deep, adapter),
-        )
-        .unwrap();
-        let mut actual = Vec::new();
-        render_pretty_at(0, JsonFloats::Canonical, &mut actual, &|adapter| {
-            serde::Serialize::serialize(&deep, adapter)
-        })
-        .unwrap();
-        assert_eq!(actual, expected);
+
+        let mut all_ascii = String::new();
+        for b in 0_u8..=0x7f {
+            all_ascii.push(char::from(b));
+        }
+        all_ascii.push_str("héllo € 😀");
+
+        let mut map = BTreeMap::new();
+        map.insert("plain".to_owned(), vec![Some(-1), None, Some(i64::MAX)]);
+        map.insert("a\"b\\c\n\t\x01".to_owned(), vec![Some(0)]);
+        let value = Nested {
+            text: all_ascii,
+            nums: vec![-0.0, 0.0, 1.25, -3.5e-40, 9.876_543_21e100],
+            map,
+            flag: true,
+            ch: '\n',
+        };
+
+        for level in [0, 2, 5] {
+            let mut erased = Vec::new();
+            let mut batch = PrettyBatch::new(JsonFloats::Canonical);
+            let d_erased = batch
+                .render_at(level, &mut erased, &|s| {
+                    serde::Serialize::serialize(&value, s)
+                })
+                .unwrap();
+
+            let mut direct_bytes = Vec::new();
+            let d_direct = batch
+                .render_serialize_at(level, &mut direct_bytes, &value)
+                .unwrap();
+
+            let mut direct_str = String::new();
+            let d_str = batch
+                .render_serialize_str_at(level, &mut direct_str, &value)
+                .unwrap();
+
+            assert_eq!(direct_bytes, erased);
+            assert_eq!(direct_str.as_bytes(), erased.as_slice());
+            assert_eq!(d_direct, d_erased);
+            assert_eq!(d_str, d_erased);
+
+            if level == 0 {
+                let mut walked = Vec::new();
+                write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut walked, &|s| {
+                    serde::Serialize::serialize(&value, s)
+                })
+                .unwrap();
+                assert_eq!(direct_str.as_bytes(), walked.as_slice());
+            }
+        }
+
+        let mut batch = PrettyBatch::new(JsonFloats::Canonical);
+        let mut s_out = String::new();
+        let err = batch
+            .render_serialize_str_at(0, &mut s_out, &vec![1.0_f64, f64::NAN, f64::INFINITY])
+            .unwrap_err();
+        assert!(matches!(err, FiniteJsonError::NonFinite(v) if v.is_nan()));
     }
 }

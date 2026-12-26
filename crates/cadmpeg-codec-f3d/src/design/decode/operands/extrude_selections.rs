@@ -3,29 +3,28 @@
 
 use super::construction_groups::take_record_reference;
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     extrude_selection_member_fixed_frame as extrude_member,
     typed_reference_extrude_selection_group_prefix as typed_group,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::construction::DesignConstructionOperandIdentity;
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember, DesignExtrudeSelectionScopeTail,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember, DesignExtrudeSelectionScopeTail,
+};
 use std::collections::{HashMap, HashSet};
 
-/// Decode compact counted selections in Extrude and Emboss scopes.
 pub(crate) fn decode_extrude_selection_groups(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -82,7 +81,7 @@ pub(super) fn parse_extrude_selection_group(
 ) -> Result<Option<DesignExtrudeSelectionGroup>, CodecError> {
     let wire = (|| -> Option<
         Result<
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire,
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire,
             CodecError,
         >,
     > {
@@ -91,23 +90,19 @@ pub(super) fn parse_extrude_selection_group(
         if bytes.get(start + typed_group::ZERO_RUN_10..scope_reference_at)? != [0; 10] {
             return None;
         }
-        // Every reference of one group uses one spelling; the scope
-        // reference selects it.
-        let typed = crate::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
+        let typed = cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
         let width = if typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             11
         };
-        let reference = |at: usize| crate::bytes::local_reference_target(bytes, at, typed);
+        let reference = |at: usize| cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed);
         if reference(scope_reference_at)? != scope.record_index {
             return None;
         }
         let member_count_at = scope_reference_at + width;
         let member_count = usize::try_from(View::u32_le_at(bytes, member_count_at)?).ok()?;
         let mut position = member_count_at.checked_add(4)?;
-        // A count the remaining bytes cannot supply is corrupt and must not
-        // reach the allocator.
         if member_count == 0 || member_count > bytes.len().checked_sub(position)? / width {
             return None;
         }
@@ -149,7 +144,7 @@ pub(super) fn parse_extrude_selection_group(
         let paired_class_tag =
             crate::design::decode::text::class_tag_from_view(paired_class_tag).ok()?;
         Some(Ok(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
                 id: String::new(),
                 scope_record_index: scope.record_index,
                 scope_reference_ordinal,
@@ -176,7 +171,6 @@ pub(super) fn parse_extrude_selection_group(
     Ok(DesignExtrudeSelectionGroup::try_from(wire?).ok())
 }
 
-/// Decode the fixed-width records named by Extrude selection groups.
 pub(crate) fn decode_extrude_selection_members(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -233,8 +227,6 @@ pub(crate) fn decode_extrude_selection_members(
     Ok(out)
 }
 
-/// Resolve selection-member local identities against persistent point and
-/// curve identities owned by the Extrude scope's selected Sketch.
 pub(crate) fn bind_extrude_selection_geometry(
     members: &mut [DesignExtrudeSelectionMember],
     groups: &[DesignExtrudeSelectionGroup],
@@ -301,8 +293,6 @@ pub(crate) fn bind_extrude_selection_geometry(
     }
 }
 
-/// Bind selection members to construction-operand identity chains that
-/// terminate at the same fixed persistent identity record.
 pub(crate) fn bind_extrude_selection_identities(
     members: &mut [DesignExtrudeSelectionMember],
     identities: &[DesignConstructionOperandIdentity],
@@ -346,7 +336,7 @@ pub(super) fn parse_extrude_selection_member(
     let start = usize::try_from(header.byte_offset).ok()?;
     let member = parse_extrude_identity_member(bytes, start, Some(group.scope_record_index))?;
     DesignExtrudeSelectionMember::try_new(
-        crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
             id: String::new(),
             group_record_index: group.record_index,
             group_member_ordinal,
@@ -372,9 +362,7 @@ pub(super) fn parse_extrude_selection_member(
     .ok()
 }
 
-/// Width of a same-segment marked reference.
 pub(super) const MARKED_REFERENCE_LEN: usize = 11;
-/// Bytes between the two chain references of a selection-member scope tail.
 pub(super) const EXTRUDE_SCOPE_TAIL_SEPARATOR: [u8; 3] = [1, 0, 0];
 
 pub(super) struct ParsedExtrudeIdentityMember {
@@ -437,8 +425,6 @@ pub(super) fn parse_extrude_selection_scope_tail(
     ))
 }
 
-/// Fields shared by every selection-member tail form: the identity run up to
-/// and including the optional-slot marker.
 pub(super) struct ExtrudeIdentityFrame {
     pub(super) local_id: u64,
     pub(super) asset_id: String,
@@ -485,7 +471,6 @@ pub(super) fn parse_extrude_identity_frame(
     })
 }
 
-/// Longest extended selection-member tail that a following record header ends.
 pub(super) const EXTRUDE_EXTENDED_TAIL_MAX: usize = 1024;
 
 /// End of an extended selection-member tail that starts at `tail_start`.
@@ -511,10 +496,6 @@ pub(super) fn extended_extrude_tail_end(bytes: &[u8], tail_start: usize) -> Opti
     (bytes.len() > tail_start && !typed_length(bytes.len())).then_some((0, bytes.len()))
 }
 
-/// Parse a selection-member identity frame.
-///
-/// `scope_record_index` names the scope that owns the selection group; the
-/// scope-tail and extended-tail forms are admitted only when it is given.
 pub(super) fn parse_extrude_identity_member(
     bytes: &[u8],
     start: usize,
@@ -657,7 +638,8 @@ pub(super) fn parse_extrude_identity_member_exact(
 }
 
 pub(super) struct ParsedEdgeIdentityMember {
-    pub(super) layout: crate::records::topology::edge_identity::DesignEdgeIdentityLayout,
+    pub(super) layout:
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout,
     pub(super) local_id: u64,
     pub(super) asset_id: String,
     pub(super) asset_id_offset: u64,
@@ -669,7 +651,7 @@ pub(super) fn parse_edge_identity_member(
     bytes: &[u8],
     start: usize,
 ) -> Option<ParsedEdgeIdentityMember> {
-    use crate::records::topology::edge_identity::DesignEdgeIdentityLayout;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout;
     let layout = if bytes.get(start + 11..start + 23) == Some(&[0; 12]) {
         DesignEdgeIdentityLayout::Full
     } else if bytes.get(start + 11..start + 22) == Some(&[0; 11]) {

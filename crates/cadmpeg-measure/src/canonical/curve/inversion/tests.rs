@@ -6,7 +6,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 
 use super::{CurveInverter, CurvePoints, MAX_CACHED_CURVE_POINTS};
-use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_curve_parameter_near_point};
+use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_curve_witness_near_point};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
@@ -45,7 +45,7 @@ fn cached_boundary_points_keep_inverse_parameter_bits() {
                 let target = nurbs_curve_point_at(ctx, &curve, parameter).unwrap().get();
                 for seed in [0.0, 1.0, 0.5] {
                     let expected =
-                        nurbs_curve_parameter_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
+                        nurbs_curve_witness_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
                             .unwrap();
                     let actual = inverter
                         .parameter(ctx, target, FIT_TOLERANCE, seed)
@@ -99,7 +99,7 @@ fn a_warm_cache_keeps_depth_admission() {
     });
     with_policy(policy, |ctx| {
         assert!(matches!(
-            nurbs_curve_parameter_near_point(
+            nurbs_curve_witness_near_point(
                 ctx,
                 &curve,
                 Point3::new(0.5, 0.5, 0.0),
@@ -204,7 +204,7 @@ fn a_periodic_upper_seed_keeps_the_stateless_witness_at_depth_one() {
             let target = nurbs_curve_point_at(ctx, &curve, parameter).unwrap().get();
             for seed in [0.0, 0.5, 1.0] {
                 let expected =
-                    nurbs_curve_parameter_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
+                    nurbs_curve_witness_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
                         .unwrap();
                 let actual = inverter
                     .parameter(ctx, target, FIT_TOLERANCE, seed)
@@ -243,7 +243,7 @@ fn translated_rational_curve_matches_reference_parameter_bits() {
         for target in [on_curve, off_curve] {
             for seed in [0.0, 0.5, 1.0] {
                 let expected =
-                    nurbs_curve_parameter_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
+                    nurbs_curve_witness_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
                         .unwrap();
                 let actual = inverter
                     .parameter(ctx, target, FIT_TOLERANCE, seed)
@@ -321,7 +321,7 @@ fn span_power_newton_matches_exact_reference_within_rel_bound() {
 
                 for seed in [0.05, 0.2, 0.45, 0.7, 0.95] {
                     let expected =
-                        nurbs_curve_parameter_near_point(ctx, curve, exact, FIT_TOLERANCE, seed)
+                        nurbs_curve_witness_near_point(ctx, curve, exact, FIT_TOLERANCE, seed)
                             .unwrap();
                     let actual = inverter.parameter(ctx, exact, FIT_TOLERANCE, seed).unwrap();
                     assert_eq!(actual.is_some(), expected.is_some());

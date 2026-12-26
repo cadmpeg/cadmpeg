@@ -5,14 +5,16 @@ use std::collections::BTreeMap;
 
 use super::{feature, id, operation, timeline};
 use crate::design::construction::Construction;
+use crate::design::dimension::Dimension;
 use crate::design::edit::EditError;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{MirrorComponents, MirrorResult, Place, PlaceSet};
 use crate::design::ops::body::{Combine, NewComponent};
-use crate::design::options::NativeOptions;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::Member;
 use crate::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use crate::CadIr;
+use cadmpeg_core::text::NonBlankString;
 
 fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
@@ -33,6 +35,17 @@ fn place() -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+fn cut() -> FeatureOperation {
+    let FeatureOperation::Place(mut cut) = place() else {
+        panic!("expected a placement")
+    };
+    cut.source_settings.insert(
+        crate::codec_name!("f3d:item_kind"),
+        NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste").unwrap())),
+    );
+    FeatureOperation::Place(cut)
 }
 
 fn place_set() -> FeatureOperation {
@@ -77,8 +90,6 @@ fn mirror() -> FeatureOperation {
     }))
 }
 
-/// [`timeline`] without its evaluations, with the operations of features 1 to
-/// 3 replaced where stated.
 fn with(operations: [Option<FeatureOperation>; 3]) -> CadIr {
     let mut document = timeline();
     document.design.evaluations.clear();
@@ -114,6 +125,7 @@ fn removing_a_feature_that_creates_an_occurrence_is_refused() {
         (2, [None, Some(place()), Some(place())]),
         (2, [None, Some(combine()), Some(place())]),
         (3, [None, Some(mirror()), Some(place())]),
+        (2, [None, Some(mirror()), Some(cut())]),
     ] {
         let mut document = with(operations);
         let before = document.clone();
@@ -127,6 +139,8 @@ fn removing_a_feature_that_places_an_occurrence_again_is_not_refused() {
     for operations in [
         [None, Some(place()), Some(place())],
         [None, Some(combine()), Some(place())],
+        [None, Some(mirror()), Some(cut())],
+        [None, None, Some(cut())],
     ] {
         let mut document = with(operations);
         assert_eq!(remove(&mut document, 3), Ok(()));

@@ -20,14 +20,10 @@ use crate::xt::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
 
-/// The underscore-separated components of a schema token that declares
-/// embedded schema edits and a maximum node type.
 const EMBEDDED_TOKEN_COMPONENTS: usize = 4;
 
-/// The node type of the terminator.
 const TERMINATOR_KIND: u16 = 1;
 
-/// The first-use count that declares the base field list.
 const BASE_LIST_COUNT: u8 = 0xff;
 
 /// Where and why a stored transmit stream stopped before its terminator.
@@ -89,17 +85,13 @@ impl std::fmt::Display for TransmitStopReason {
     }
 }
 
-/// The strings of the transmit grammar, by the field that states their
-/// length.
 #[derive(Clone, Copy)]
 pub(crate) enum StringKind {
     Description,
     SchemaToken,
-    /// A name in a first-use declaration.
     Short,
 }
 
-/// The value readings of one stored encoding.
 pub(crate) trait Encoding {
     /// Byte offset of the next value.
     fn position(&mut self) -> usize;
@@ -126,7 +118,6 @@ pub(crate) trait Encoding {
     ) -> Result<(), TransmitStopReason>;
 }
 
-/// Writes one logical index as its encoded pointer.
 pub(crate) fn write_index(out: &mut Vec<u8>, index: u32) -> Result<(), TransmitStopReason> {
     index
         .checked_add(1)
@@ -134,27 +125,13 @@ pub(crate) fn write_index(out: &mut Vec<u8>, index: u32) -> Result<(), TransmitS
         .ok_or(TransmitStopReason::InvalidToken)
 }
 
-/// What one walk read.
 #[derive(Debug)]
 pub(crate) struct Transcoded {
-    /// Where the walk stopped before the terminator.
     pub(crate) stop: Option<TransmitStop>,
-    /// Declarations of node types absent from the base schema.
     pub(crate) new_types: usize,
-    /// Declared variable fields, each of which states a transmit flag.
     pub(crate) transmit_flags: usize,
 }
 
-/// Writes the transmit stream of `source` in the neutral-binary encoding.
-///
-/// `keep` receives the header, then each complete node up to and including
-/// the terminator. A walk that stops earlier has kept every node before the
-/// stop.
-///
-/// # Errors
-///
-/// Returns an error of `keep`, or an error when an embedded field name is
-/// outside printable ASCII.
 pub(crate) fn transcode(
     source: &mut impl Encoding,
     mut keep: impl FnMut(&[u8]) -> Result<(), CodecError>,
@@ -197,8 +174,6 @@ pub(crate) fn transcode(
     }
 }
 
-/// The neutral-binary transmit header that `source` states, or `None` when
-/// its values frame none.
 pub(crate) fn binary_header(source: &mut impl Encoding) -> Option<Vec<u8>> {
     let mut walk = Walk::new(source);
     if walk.header().is_err() {
@@ -208,7 +183,6 @@ pub(crate) fn binary_header(source: &mut impl Encoding) -> Option<Vec<u8>> {
     Some(walk.out)
 }
 
-/// Why one node read ended early: a stop in the stream, or a decode error.
 enum NodeFault {
     Stop(TransmitStopReason),
     Codec(CodecError),
@@ -226,8 +200,6 @@ impl From<CodecError> for NodeFault {
     }
 }
 
-/// One stored source and the neutral-binary bytes of its current header or
-/// node.
 struct Walk<'s, S> {
     source: &'s mut S,
     out: Vec<u8>,
@@ -283,7 +255,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(value)
     }
 
-    /// A u32 length and the bytes. Returns the offset of the bytes.
     fn long_string(&mut self, kind: StringKind) -> Result<usize, TransmitStopReason> {
         let length = self.source.string_length(kind)?;
         self.out.extend_from_slice(&length.to_be_bytes());
@@ -293,7 +264,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(start)
     }
 
-    /// A byte count and the bytes.
     fn short_string(&mut self) -> Result<(), TransmitStopReason> {
         let length = self.source.string_length(StringKind::Short)?;
         self.out
@@ -302,8 +272,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
             .string_bytes(index_from_u32(length), &mut self.out)
     }
 
-    /// Reads the header. The inner result is the field-list state, or why
-    /// the header names no node sequence that the walk frames.
     fn header(&mut self) -> Result<Result<Header, TransmitStopReason>, TransmitStopReason> {
         self.source.signature()?;
         self.out.extend_from_slice(b"PS");
@@ -331,7 +299,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         })
     }
 
-    /// Reads one node and returns whether it is the terminator.
     fn node(
         &mut self,
         header: &Header,
@@ -374,7 +341,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(false)
     }
 
-    /// The field list that the first node of type `kind` establishes.
     fn first_use(&mut self, header: &Header, kind: u16) -> Result<SchemaPlan, NodeFault> {
         let plan = if header.embedded {
             let count = self.byte()?;
@@ -394,9 +360,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         plan.ok_or_else(|| TransmitStopReason::InvalidDefinition.into())
     }
 
-    /// Reads one first-use declaration after its count: an edit program over
-    /// the base list, or the complete declaration of a type that the base
-    /// schema lacks.
     fn declaration(&mut self, in_base: bool, count: u8) -> Result<(), TransmitStopReason> {
         if count == BASE_LIST_COUNT {
             return Ok(());
@@ -420,8 +383,6 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(())
     }
 
-    /// Reads one field declaration: name, pointer class, extent, the type
-    /// when the class is zero, and the transmit flag of a variable field.
     fn descriptor(&mut self) -> Result<(), TransmitStopReason> {
         self.short_string()?;
         let class = self.short()?;

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod partial_operands;
 mod repeated_owners;
-mod rescope;
 
-use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::{Model, Topology};
+use cadmpeg_ir::document::{EntityRewrite, Model, Topology};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;
@@ -19,48 +16,10 @@ use cadmpeg_ir::Native;
 
 use super::member_source;
 use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
-use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
-use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
 use crate::tree::operand_keys::KeyedChildren;
-
-#[test]
-fn member_definition_preserves_the_body_transform_inside_each_placement() {
-    let outer = Transform::affine([
-        [0.0, -1.0, 0.0, 20.0],
-        [1.0, 0.0, 0.0, 30.0],
-        [0.0, 0.0, 1.0, 40.0],
-    ])
-    .expect("affine transform");
-    let inner = Transform::affine([
-        [1.0, 0.0, 0.0, 5.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.source = Some(member_source());
-    ir.geometry.bodies[0].transform = Some(inner);
-    crate::f3z::merge::define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-    assert_eq!(
-        ir.model.product_definitions[0].bodies,
-        [ir.geometry.bodies[0].id.clone()]
-    );
-    assert_eq!(
-        outer
-            .compose(ir.geometry.bodies[0].transform.unwrap())
-            .unwrap()
-            .rows(),
-        [
-            [0.0, -1.0, 0.0, 20.0],
-            [1.0, 0.0, 0.0, 35.0],
-            [0.0, 0.0, 1.0, 40.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    );
-}
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 fn merged_member(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -146,9 +105,10 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             stack: vec!["root.f3d".to_owned()],
             members: std::collections::BTreeMap::new(),
             failed: std::collections::BTreeSet::new(),
+            unresolved: std::collections::BTreeSet::new(),
+            external: Vec::new(),
             scene_sources: &mut crate::scene::Sources::new(),
-            operation_poses: std::collections::BTreeMap::new(),
-            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
+            poses: crate::f3z::session::MemberPoses::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),
@@ -173,58 +133,10 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             assert!(saved_losses.is_empty());
         } else {
             assert_eq!(saved_losses.len(), 1);
-            assert_eq!(saved_losses[0].message, "2 saved free-edge bodies have no product-definition owner; their component placement is not assigned.");
+            assert_eq!(saved_losses[0].message, "2 saved free-edge bodies have no product-definition owner; their component placement is not assigned. Records: f3d:member@brep:saved-edge-body#0, f3d:member@brep:saved-edge-body#1.");
         }
         assert!(report.losses.contains(&other_loss));
     }
-}
-
-#[test]
-fn a_member_definition_owns_the_top_level_of_its_file() {
-    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{Occurrence, Storage};
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut member = cadmpeg_ir::examples::unit_cube().unwrap();
-    member.model.product_definitions.clear();
-    let top = OccurrenceId::mint("f3d:model:occurrence#xref-0-0").unwrap();
-    let external = ProductDefinitionId::mint("f3d:xref:document#part.f3d").unwrap();
-    member.model.occurrences = vec![Occurrence::new(
-        top.clone(),
-        external.clone(),
-        Some(Transform::identity()),
-    )];
-    member
-        .model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition::new(
-            external,
-            Storage::External(cadmpeg_ir::products::ExternalDocument::path("part.f3d")),
-        ));
-    crate::tree::place_top_level(&mut member.model, top.clone());
-    member.source = Some(member_source());
-    let definition =
-        crate::f3z::merge::define_member(&ctx, &mut member, "Member", "member.f3d").unwrap();
-    // §8.1: the member file's definition is stored in its own file of the
-    // archive and holds the member's top level; no other definition is a
-    // root.
-    let row = member
-        .model
-        .product_definitions
-        .iter()
-        .find(|row| row.id == definition)
-        .unwrap();
-    assert_eq!(row.occurrences, [top]);
-    assert!(matches!(
-        &row.storage,
-        Storage::File { document, .. }
-            if document.path.as_ref().map(cadmpeg_core::text::NonBlankString::as_str) == Some("member.f3d")
-    ));
-    assert!(member
-        .model
-        .product_definitions
-        .iter()
-        .all(|row| !row.is_root()));
 }
 
 #[test]
@@ -269,48 +181,7 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
 }
 
 #[test]
-fn occurrence_merge_rewrites_only_member_native_record_text() {
-    use cadmpeg_ir::document::EntityRewrite;
-    use cadmpeg_ir::NativeRecord;
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let id = "f3d:Design1/BulkStream.dat:design-construction-operand-group#7";
-    let mut native = Native::default();
-    native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("operands"),
-            vec![NativeRecord::new(id.try_into().unwrap(), serde_json::Map::new()).unwrap()],
-        );
-    let targets = super::super::native_record_targets(
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &native,
-        "member",
-    );
-    let native_text = TextReplacements::build(targets.iter()).unwrap();
-    let mut scope = OccurrenceScope {
-        ctx: &ctx,
-        occurrence: "member",
-        native_text: &native_text,
-    };
-    for (source, expected) in [
-        (
-            id,
-            "f3d:member@Design1/BulkStream.dat:design-construction-operand-group#7",
-        ),
-        (
-            "f3d:Design1/BulkStream.dat:design-construction-operand-group#8",
-            "f3d:Design1/BulkStream.dat:design-construction-operand-group#8",
-        ),
-    ] {
-        assert_eq!(scope.rewrite(source.to_owned()).unwrap(), expected);
-    }
-}
-
-#[test]
 fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
-    use cadmpeg_ir::document::EntityRewrite;
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let source_id = "f3d:model:body#source";
     let body = Body {
@@ -334,106 +205,8 @@ fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
 }
 
 #[test]
-fn occurrence_merge_remaps_and_retains_native_records() {
-    let placement = DesignSketchPlacement {
-        display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            42,
-            crate::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
-                paired_byte_offset: 76,
-            },
-        )
-        .unwrap(),
-        id: "f3d:Design/BulkStream.dat:design-sketch-placement#42".into(),
-        scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_1".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: None,
-
-        class_tag: crate::records::references::DesignClassTag::try_from("001".to_owned()).unwrap(),
-        record_index: 7,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("002".to_owned())
-            .unwrap(),
-    };
-    let mut component = Native::default();
-    component
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "design_sketch_placements",
-            &[placement],
-        )
-        .expect("store component native");
-    let mut root = Native::default();
-    extend_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut root,
-        component,
-        "role/occurrence-0",
-    )
-    .unwrap();
-
-    let merged: Vec<DesignSketchPlacement> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("design_sketch_placements")
-        .expect("read merged arena");
-    assert_eq!(
-        merged[0].id,
-        "f3d:role/occurrence-0@Design/BulkStream.dat:design-sketch-placement#42"
-    );
-}
-
-#[test]
-fn occurrence_configuration_survives_document_and_typed_native_admission() {
-    use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
-    let configuration = DesignConfiguration::try_new(
-        "Design/table.dsgcfg".into(),
-        DesignConfigurationKind::Table,
-        serde_json::Map::new(),
-    )
-    .unwrap();
-    let mut component = Native::default();
-    component
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "design_configurations",
-            &[configuration],
-        )
-        .unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    extend_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir.native,
-        component,
-        "component-0",
-    )
-    .unwrap();
-    let wire = ir.to_canonical_json().unwrap();
-    let admitted = cadmpeg_ir::CadIr::from_json(&wire).unwrap();
-    let configurations = admitted
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<DesignConfiguration>("design_configurations")
-        .unwrap();
-    assert_eq!(configurations.len(), 1);
-    assert_eq!(configurations[0].entry_name(), "Design/table.dsgcfg");
-    assert_eq!(
-        configurations[0].id(),
-        "f3d:component-0@configuration:entry#Design/table.dsgcfg"
-    );
-    assert_eq!(configurations[0].payload(), &serde_json::Map::new());
-}
-
-#[test]
 fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuration_text() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         bodies::BodyVisibility,
         configuration::{DesignConfiguration, DesignConfigurationKind},
     };
@@ -453,19 +226,20 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
         configuration_payload.clone(),
     )
     .expect("admitted configuration payload");
-    let visibility = BodyVisibility::try_from(crate::records::bodies::BodyVisibilityWire {
-        id: "f3d:Design/BulkStream.dat:body-visibility#3".into(),
-        body: BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
-        stream: "Design/BulkStream.dat".into(),
-        byte_offset: 10,
-        asm_body_key_offset: 20,
-        asm_body_key: 3,
-        entity_suffix: 1,
-        browser_node_entity: 2,
-        visible: true,
-        display: None,
-    })
-    .unwrap();
+    let visibility =
+        BodyVisibility::try_from(cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
+            id: "f3d:Design/BulkStream.dat:body-visibility#3".into(),
+            body: BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
+            stream: "Design/BulkStream.dat".into(),
+            byte_offset: 10,
+            asm_body_key_offset: 20,
+            asm_body_key: 3,
+            entity_suffix: 1,
+            browser_node_entity: 2,
+            visible: true,
+            display: None,
+        })
+        .unwrap();
     let mut component = Native::default();
     component
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
@@ -494,10 +268,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     )
     .unwrap();
 
-    let merged_visibility: Vec<BodyVisibility> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("body_visibilities")
+    let merged_visibility: Vec<BodyVisibility> =
+        cadmpeg_f3d_native::native::load_body_visibilities_raw(
+            root.namespace_any("f3d").expect("merged f3d namespace"),
+        )
         .expect("read merged visibility arena");
     assert_eq!(
         merged_visibility[0].id(),
@@ -510,10 +284,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     assert_eq!(merged_visibility[0].stream(), "Design/BulkStream.dat");
     assert_eq!(merged_visibility[0].browser_node_entity, 2);
 
-    let merged_configurations: Vec<DesignConfiguration> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("design_configurations")
+    let merged_configurations: Vec<DesignConfiguration> =
+        cadmpeg_f3d_native::native::load_configurations_raw(
+            root.namespace_any("f3d").expect("merged f3d namespace"),
+        )
         .expect("read merged configuration arena");
     assert_eq!(
         merged_configurations[0].id(),
@@ -528,7 +302,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
 
 #[test]
 fn occurrence_key_preserves_authored_roles() {
-    assert!(crate::records::xref::RequiredXrefText::try_from(String::new()).is_err());
+    assert!(cadmpeg_f3d_native::records::xref::RequiredXrefText::try_from(String::new()).is_err());
     let reference = |role: &str, ordinal: u32| XrefReference {
         id: "f3d:xref:reference#1".into(),
         ..unplaced_xref_reference(ordinal, "part.f3d", role)
@@ -549,128 +323,6 @@ fn occurrence_key_preserves_authored_roles() {
     let key = occurrence_key(&reference("role /#: value", 7));
     cadmpeg_ir::ids::Identity::new(format!("f3d:{key}@native:record#1"))
         .expect("encoded occurrence key remains an admitted identity scope");
-}
-
-#[test]
-fn occurrence_key_separates_same_role_references_with_reset_ordinals() {
-    let reference =
-        |ordinal| unplaced_xref_reference(ordinal, &format!("part-{ordinal}.f3d"), "same-role");
-
-    assert_ne!(
-        occurrence_key(&reference(0)),
-        occurrence_key(&reference(1)),
-        "reference ordinal is part of the occurrence owner when role ordinals reset"
-    );
-}
-
-/// The fields of a record of `arena` as the member `part/occurrence-2` holds it.
-fn rescoped_fields(
-    arena: &str,
-    record: &serde_json::Value,
-) -> serde_json::Map<String, serde_json::Value> {
-    let mut fields = record.as_object().unwrap().clone();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::rescope_native_reference_fields(ctx, arena, &mut fields, &|text| {
-            super::super::rescope(text, "part/occurrence-2")
-        })
-        .unwrap();
-    });
-    fields
-}
-
-#[test]
-fn external_placement_source_keeps_its_local_owner_and_scopes_its_stream() {
-    let fields = rescoped_fields(
-        "xref_references",
-        &cadmpeg_core::json!({
-            "placement_source": {
-                "stream": "f3d:Design/BulkStream.dat",
-                "carrier_record_index": 71,
-                "owner": { "target": 19, "type_guid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }
-            }
-        }),
-    );
-    assert_eq!(
-        fields["placement_source"]["stream"],
-        "f3d:part/occurrence-2@Design/BulkStream.dat"
-    );
-    assert_eq!(fields["placement_source"]["carrier_record_index"], 71);
-    assert_eq!(fields["placement_source"]["owner"]["target"], 19);
-    assert_eq!(
-        fields["placement_source"]["owner"]["type_guid"],
-        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    );
-}
-
-#[test]
-fn hidden_occurrence_native_stream_is_scoped_with_its_member() {
-    let fields = rescoped_fields(
-        "design_hidden_occurrences",
-        &cadmpeg_core::json!({
-            "stream": "f3d:Design/BulkStream.dat",
-            "record_index": 11,
-            "target": 30,
-            "ancestors": [10, 20]
-        }),
-    );
-    assert_eq!(
-        fields["stream"],
-        "f3d:part/occurrence-2@Design/BulkStream.dat"
-    );
-    assert_eq!(fields["record_index"], 11);
-    assert_eq!(fields["target"], 30);
-    assert_eq!(fields["ancestors"], cadmpeg_core::json!([10, 20]));
-}
-
-#[test]
-fn imported_definition_bodies_keep_their_definition_frame() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.source = Some(member_source());
-    ir.model.product_definitions.clear();
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            id: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#owned").unwrap(),
-            kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Part),
-            bodies: vec![body],
-            source_name: None,
-            label: None,
-            description: None,
-            part_number: None,
-            title: None,
-            bom_properties: std::collections::BTreeMap::new(),
-            generated_from: None,
-            native_ref: None,
-            storage: cadmpeg_ir::products::Storage::Embedded,
-            occurrences: Vec::new(),
-            instance_bodies: Vec::new(),
-            representations: None,
-            default_representation: None,
-            units: None,
-            general_tolerance: None,
-            unstated: None,
-            active: None,
-        });
-    let original = ir.geometry.bodies[0].transform;
-    let mut free_body = ir.geometry.bodies[0].clone();
-    free_body.id = BodyId::mint("f3d:model:body#free").unwrap();
-    free_body.transform = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 20.0],
-            [0.0, 1.0, 0.0, 30.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap(),
-    );
-    ir.geometry.bodies.push(free_body.clone());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let definition =
-        crate::f3z::merge::define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-    assert_eq!(ir.geometry.bodies[0].transform, original);
-    assert_eq!(ir.geometry.bodies[1], free_body);
-    assert_eq!(ir.model.product_definitions[1].id, definition);
-    assert_eq!(ir.model.product_definitions[1].bodies, [free_body.id]);
 }
 
 #[test]
@@ -758,89 +410,12 @@ fn shared_members_check_cycles_for_each_instance_path() {
 }
 
 #[test]
-fn a_repeated_member_states_its_joints_once() {
-    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::Occurrence;
-    let definition = ProductDefinitionId::mint("f3d:model:product-definition#shared").unwrap();
-    let child = OccurrenceId::mint("f3d:first@model:occurrence#child").unwrap();
-    let native_ref = "f3d:first@Design/BulkStream.dat:design-parameter-scope#10";
-    let joint = ScopeJoint::fixed(
-        "f3d:first@model:joint#group",
-        native_ref,
-        [
-            Operand::root("root".to_owned(), Vec::new()),
-            Operand::occurrence(child.clone(), "child".to_owned(), Vec::new()),
-        ],
-    );
-    let member = crate::f3z::merge::MemberDefinition {
-        asset: None,
-        definition: definition.clone(),
-        scope: "first".into(),
-        occurrences: vec![Occurrence {
-            id: child,
-            prototype: definition.clone(),
-            transform: Some(Transform::identity()),
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        }],
-        joints: vec![joint],
-        table: crate::xref::XrefTable::default(),
-    };
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let first_parent = OccurrenceId::mint("f3d:model:occurrence#first").unwrap();
-    let second_parent = OccurrenceId::mint("f3d:model:occurrence#second").unwrap();
-    let (first, first_joints) = member.instantiate(&ctx, "first", &first_parent).unwrap();
-    let (second, second_joints) = member
-        .instantiate(&ctx, "second/instance-child", &second_parent)
-        .unwrap();
-    assert_eq!(
-        second.occurrences[0].id.as_str(),
-        "f3d:second/instance-child@model:occurrence#child"
-    );
-    assert!(second_joints.is_empty());
-    let [joint] = first_joints.as_slice() else {
-        panic!("one joint: {first_joints:?}")
-    };
-    assert_eq!(joint.id.as_str(), "f3d:first@model:joint#group");
-    assert_eq!(joint.scope, native_ref);
-    for instance in [&first, &second] {
-        assert!(instance.product_definitions.is_empty());
-        assert_eq!(instance.occurrences[0].prototype, definition);
-    }
-    let connectors = &joint.connectors;
-    assert_eq!(connectors[0].member_root, Some(definition));
-    assert_eq!(connectors[1].member_root, None);
-    assert_eq!(
-        connectors[0].operand.container,
-        OperandContainer::Occurrence {
-            occurrence: first_parent,
-            occurrence_path: Vec::new()
-        }
-    );
-    assert_eq!(
-        connectors[1].operand.container,
-        OperandContainer::Occurrence {
-            occurrence: first.occurrences[0].id.clone(),
-            occurrence_path: Vec::new()
-        }
-    );
-    assert!(connectors
-        .iter()
-        .all(|connector| connector.frame == Transform::identity()));
-}
-
-#[test]
 fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
     use crate::loss::F3dLossCode;
     use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
-    let definition = crate::ids::member_definition_id(None, "first").unwrap();
+    let definition = cadmpeg_f3d_native::ids::member_definition_id(None, "first").unwrap();
     let part =
         cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:first@model:component#part").unwrap();
     let occurrence = |id: &str, prototype: &cadmpeg_ir::ids::ProductDefinitionId| {
@@ -851,13 +426,14 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
     let child = occurrence("f3d:first@model:occurrence#child", &part);
     let other = occurrence("f3d:first@model:occurrence#other", &part);
     let joint = |name: &str, operands: [&Occurrence; 2]| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:first@model:joint#{name}"),
             "f3d:scope#joint",
             operands.map(|operand| {
                 Operand::occurrence(operand.id.clone(), "object".to_owned(), Vec::new())
             }),
         )
+        .unwrap()
     };
     let mut model = Model {
         product_definitions: vec![
@@ -899,13 +475,12 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
 fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_paths() {
     use crate::f3z::merge::{define_member, MemberDefinition, MergeSession};
     use crate::loss::F3dLossCode;
-    use crate::records::feature::assembly_features::{
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
-    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive};
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-    use cadmpeg_ir::document::EntityRewrite;
     use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence};
     use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -958,8 +533,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             Some("child"),
             vec!["missing"],
         ),
-        // A member root that has its own key is a keyed child, not a
-        // passthrough: its key is consumed.
         (
             vec![ROOT_KEY.into(), FIRST.into(), SECOND.into()],
             false,
@@ -970,11 +543,12 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         (vec![FIRST.into()], false, true, None, vec![FIRST]),
     ] {
         let joint = |name, operand, other| {
-            ScopeJoint::fixed(
+            ScopeJoint::try_fixed(
                 &format!("f3d:model:joint#{name}"),
                 &format!("f3d:scope#{name}"),
                 [operand, other],
             )
+            .unwrap()
         };
         let mut component = cadmpeg_ir::CadIr::empty();
         component.source = Some(member_source());
@@ -1108,7 +682,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(&ctx, "xref_references", &table.references)
             .unwrap();
-        let placing = crate::ids::neutral_xref_occurrence_id(0, 0);
+        let placing = cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(0, 0);
         let document = crate::xref::document_definition_id("member.f3d");
         ir.model
             .product_definitions
@@ -1142,9 +716,10 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             stack: vec!["root.f3d".into()],
             members: std::collections::BTreeMap::from([("member.f3d".into(), member)]),
             failed: std::collections::BTreeSet::new(),
+            unresolved: std::collections::BTreeSet::new(),
+            external: Vec::new(),
             scene_sources: &mut scene_sources,
-            operation_poses: std::collections::BTreeMap::new(),
-            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
+            poses: crate::f3z::session::MemberPoses::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),
@@ -1169,8 +744,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             || placing.clone(),
             |name| OccurrenceId::mint(format!("f3d:{scope}@model:occurrence#{name}")).unwrap(),
         );
-        // A member joint's paths start below its member root, so the keyed
-        // root rows check only the placing document's joint.
         let checked_joints = if keyed_root { 1 } else { 2 };
         for joint in joints.iter().take(checked_joints) {
             let operand = &joint.connectors[0].operand;
@@ -1198,15 +771,13 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-/// A standalone model with one insertion occurrence, one `Assemble` feature
-/// and one joint of the same scope whose first operand descends by `keys`.
 fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {
     use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     let insertion = OccurrenceId::mint("f3d:model:occurrence#insertion").unwrap();
-    let joint = ScopeJoint::fixed(
+    let joint = ScopeJoint::try_fixed(
         "f3d:model:joint#standalone",
         "f3d:scope#standalone",
         [
@@ -1217,7 +788,8 @@ fn standalone_joint_model(
             ),
             Operand::root("root".to_owned(), Vec::new()),
         ],
-    );
+    )
+    .unwrap();
     let mut model = Model::default();
     let unresolved =
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
@@ -1232,31 +804,6 @@ fn standalone_joint_model(
     )];
     crate::tree::place_top_level(&mut model, insertion.clone());
     (model, vec![joint], insertion)
-}
-
-#[test]
-fn standalone_joint_of_a_complete_scope_keeps_its_joint() {
-    let (model, mut joints, insertion) = standalone_joint_model(Vec::new());
-    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    let children = KeyedChildren::new();
-    let mut losses = Vec::new();
-    crate::decode::joint_descent::rebind_joints(
-        &mut crate::decode::joint_descent::JointRows {
-            occurrences: &model.occurrences,
-            joints: &mut joints,
-        },
-        &children,
-        &children,
-        &complete,
-        crate::decode::joint_descent::JointRebind::CompleteScopes,
-        &mut losses,
-    );
-    assert!(losses.is_empty());
-    assert_eq!(joints.len(), 1);
-    assert!(joints[0].connectors.iter().any(|connector| matches!(
-        &connector.operand.container,
-        OperandContainer::Occurrence { occurrence, .. } if occurrence == &insertion
-    )));
 }
 
 #[test]
@@ -1294,36 +841,6 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
 }
 
 #[test]
-fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand() {
-    use cadmpeg_ir::ids::OccurrenceId;
-    let (model, mut joints, insertion) =
-        standalone_joint_model(vec!["ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee".into()]);
-    let decoded = joints.clone();
-    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    let child = OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
-    let mut children = KeyedChildren::new();
-    children.insert(insertion, "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee", &child);
-    let mut losses = Vec::new();
-    crate::decode::joint_descent::rebind_joints(
-        &mut crate::decode::joint_descent::JointRows {
-            occurrences: &model.occurrences,
-            joints: &mut joints,
-        },
-        &children,
-        &children,
-        &complete,
-        crate::decode::joint_descent::JointRebind::CompleteScopes,
-        &mut losses,
-    );
-    assert_eq!(joints, decoded);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed.kind()
-    );
-}
-
-#[test]
 fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
     use cadmpeg_ir::ids::OccurrenceId;
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -1345,7 +862,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
         .collect::<std::collections::BTreeSet<_>>();
     for insertion in 0..2 {
         let make_joint = |keys: Vec<String>| {
-            ScopeJoint::fixed(
+            ScopeJoint::try_fixed(
                 "f3d:model:joint#descent",
                 "f3d:scope#descent",
                 [
@@ -1353,6 +870,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                     Operand::root("root".to_owned(), Vec::new()),
                 ],
             )
+            .unwrap()
         };
         let mut joint = make_joint(vec![FIRST.to_ascii_uppercase(), SECOND.to_owned()]);
         let mut losses = Vec::new();

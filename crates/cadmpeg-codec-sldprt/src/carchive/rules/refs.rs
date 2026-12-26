@@ -1,11 +1,9 @@
 //! Face, edge, loop and vertex references.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
+use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
-
-#[cfg(test)]
-mod tests;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
@@ -24,7 +22,6 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
         && r.pu16(at + header::ZERO_TAIL).ok() == Some(header::ZERO_TAIL_VALUE)
 }
 
-/// Whether an identity-hop object (a `*IdRep_c` or `*IdRep2_c` class) starts at `at`.
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
     let Ok(word) = r.pu16(at) else {
         return false;
@@ -42,7 +39,6 @@ pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
     class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
 }
 
-/// Whether a back-reference (a u16 index) to an earlier identity object stands at `at`.
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu16(at)
         .ok()
@@ -51,25 +47,17 @@ fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
         .is_some_and(|class| class.ends_with("IdRep_c") || class.ends_with("IdRep2_c"))
 }
 
-/// The most zero bytes before a hop a reference writes after its counted hops.
 const EXTRA_HOP_ZEROS: usize = 16;
-/// The most identity hops a reference writes after its counted hops.
 const EXTRA_HOPS: usize = 256;
 
-/// The oldest version number a reference's trailer writes.
 const REFERENCE_VERSION_MIN: u32 = 3000;
-/// The newest version number a reference's trailer writes.
 const REFERENCE_VERSION_MAX: u32 = 40000;
 
-/// Whether `word` is a version number a reference's trailer writes: a
-/// multiple of 100 from `REFERENCE_VERSION_MIN` to `REFERENCE_VERSION_MAX`.
 fn reference_version(word: u32) -> bool {
     (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
 }
 
-/// The zero bytes a reference's trailer writes before its version.
 const TRAILER_LEAD: usize = 8;
-/// The shorter zero runs that can stand before the trailer's version in place of those bytes.
 const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
 
 /// The zero bytes of a reference's trailer at the reader's position: eight, or two or four when
@@ -83,23 +71,16 @@ fn trailer_lead(r: &Reader<'_>) -> Option<usize> {
         .find(|&z| r.zeros(r.p, z) && super::feature::isver(r, r.p + z) && r.zeros(r.p + z + 4, 4))
 }
 
-/// The zero bytes a reference can write between its trailer and its version.
 pub(crate) const VERSION_GAPS: [usize; 3] = [2, 4, 6];
-/// The zero bytes a reference can write between its trailer and its version besides those gaps.
 const REFERENCE_LONG_VERSION_GAP: usize = 8;
-/// The largest u32 a reference writes between two of its extra hops.
 const HOP_SEPARATOR_MAX: u32 = 1;
-/// The largest middle word of a three-word hop separator.
 const HOP_GROUP_WORD_MAX: u32 = 16;
-/// The header bytes of a reference that holds a `moVertexRef_c`.
 const VERTEX_HEADER: usize = 36;
 /// The hop separator u32 `1` that can follow a reference's last hop.
 const LAST_HOP_SEPARATOR: [u8; 4] = [1, 0, 0, 0];
 /// The u32 `2`, alone or before u32 `0`, that can follow one of a
 /// reference's hops.
 const HOP_WORD: [u8; 4] = [2, 0, 0, 0];
-/// The zero bytes after the trailer of a face reference whose counted hops
-/// hold that word.
 const WORDED_FACE_TAIL: usize = 6;
 /// The zero bytes after the trailer of an edge reference whose last hop
 /// is followed by that word or by u32 `1`.
@@ -108,30 +89,18 @@ const WORDED_EDGE_TAIL: usize = 4;
 /// it: the four optional zero bytes, the u16 `0` that opens the GUID's `CString` and fourteen
 /// further zero bytes (§2.3).
 const GUID_LEAD: usize = 20;
-/// The class that writes the GUID of each of its faces itself.
 const MARK_RECORD: &str = "moPMarkRecord_c";
 /// The UTF-16 code units of a GUID: eight, four, four, four and twelve
 /// hexadecimal digits, separated by hyphens.
 const GUID_UNITS: usize = 36;
-/// The code units of a GUID that hold a hyphen.
 const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
-/// Whether the Unicode `CString` at `at` holds a GUID.
 fn guid_at(r: &Reader<'_>, at: usize) -> bool {
-    if !r.eq(at, &[0xff, 0xfe, 0xff]) {
+    let Some(text) = text_range(r.b, at).filter(|text| text.len() == 2 * GUID_UNITS) else {
         return false;
-    }
-    let mut start = at + 4;
-    let mut n = usize::from(r.slice(at + 3, 1).first().copied().unwrap_or(0));
-    if n == 0xff {
-        n = usize::from(r.pu16(at + 4).unwrap_or(0));
-        start = at + 6;
-    }
-    if n != GUID_UNITS {
-        return false;
-    }
+    };
     (0..GUID_UNITS).all(|i| {
-        let Ok(unit) = r.pu16(start + 2 * i) else {
+        let Ok(unit) = r.pu16(text.start + 2 * i) else {
             return false;
         };
         if GUID_HYPHENS.contains(&i) {
@@ -144,8 +113,6 @@ fn guid_at(r: &Reader<'_>, at: usize) -> bool {
     })
 }
 
-/// `moFaceRef_c`, `moEdgeRef_c`, `moLoopRef_c`, `moSilhEdgeRef_c`,
-/// `moSilhVertexRef_c` (`ref`).
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
     let h = r.p;
@@ -160,8 +127,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         false
     };
     let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
-    let [from, _] = r.hop_marks();
-    let result = ref_inner(r);
+    let [mut from, _] = r.hop_marks();
+    let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
         let entries = r.pu32(h + 8)?;
         r.note_edge_ref(h + 20, entries, from);
@@ -172,13 +139,15 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
-/// Whether the body of a face, edge, loop or silhouette reference at `body` holds its marker.
+const EDGE_IDENTITY_ENTRY: u32 = 4;
+
 pub(crate) fn marker_at(r: &Reader<'_>, body: usize) -> bool {
     r.eq(body + 20, &MARKER)
 }
 
-fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
+fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c");
     r.st.face = face;
     let h = r.p;
     let kind2 = r.eq(h, &[2, 0, 0, 0])
@@ -192,12 +161,23 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("count"));
     }
     if kind2 {
-        r.ptr(Some(&["moVertexRef_c"]))?;
+        let [before, _] = r.hop_marks();
+        let vertex = r.ptr(Some(&["moVertexRef_c"]))?;
+        if let Ptr::Obj { value, .. } = &vertex {
+            let counted = value.as_int().and_then(|n| usize::try_from(n).ok());
+            *from += counted.unwrap_or(0);
+        } else {
+            r.forget_hops(before);
+        }
     }
     let mut worded = false;
     let mut last_null = false;
-    for _ in 0..cnt {
+    for entry in 0..cnt {
+        let [before, _] = r.hop_marks();
         last_null = r.ptr(None)?.is_null();
+        if edge && entry == EDGE_IDENTITY_ENTRY {
+            r.note_edge_identity(h + 20, before);
+        }
         if r.eq(r.p, &HOP_WORD) && (hop_at(r, r.p + 4) || r.zeros(r.p + 4, 8)) {
             r.skip(HOP_WORD.len());
             worded = true;
@@ -212,7 +192,6 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             break;
         }
         if r.zeros(r.p, 8) {
-            // Zero bytes before a further hop.
             let Some(z) = (8..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
             else {
                 break;
@@ -296,7 +275,6 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("cnt", V::from(cnt))]));
         }
         if last_null && extra == 0 {
-            // A reference whose last counted hop is null ends after it, with no trailer.
             return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
         }
         return Err(bad("trailer zeros"));
@@ -355,7 +333,6 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
 /// The words between a vertex reference's hop chains: u32 `1` and eight zero bytes.
 const VERTEX_HOP_SEPARATOR: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-/// The largest first u32 of a vertex reference trailer.
 const VERTEX_TRAILER_WORD_MAX: u32 = 3;
 
 /// Whether a vertex reference's 8-byte trailer starts at `at`: eight zero
@@ -364,7 +341,6 @@ fn vertex_trailer_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu32(at).is_ok_and(|word| word <= VERTEX_TRAILER_WORD_MAX) && r.zeros(at + 4, 4)
 }
 
-/// `moVertexRef_c`.
 pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     let h = r.p;
     r.skip(38);
@@ -383,7 +359,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
             // u32 `1` and eight zero bytes before further hops.
             VERTEX_HOP_SEPARATOR.len()
         } else if !vertex_trailer_at(r, r.p) || hop_at(r, r.p + 8) {
-            // Zero bytes before further hops.
             let Some(z) = (2..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
             else {
                 break;
@@ -407,8 +382,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     if let Some(end) =
         own_hops.filter(|_| super::feature::isclass(r, r.p + 8, &["moEdgeRef_c"]).unwrap_or(false))
     {
-        // The next edge follows the trailer, so the trailer and the further hops are the owning
-        // edge's: the vertex ends after its counted hops, with no coordinate list.
         r.restore(end);
         return Ok(V::from(cnt));
     }
@@ -426,7 +399,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(cnt))
 }
 
-/// The bytes before the -12345 run in a reference block's long form.
 const REF_BLOCK_LONG_LEAD: usize = 44;
 
 /// The bytes of a handle block's -12345 run and the u32 `0` after it.
@@ -438,7 +410,6 @@ fn words_before_version(r: &Reader<'_>) -> bool {
     r.zeros(r.p + REF_BLOCK_RUN - 4, 4) && super::feature::isver(r, r.p + REF_BLOCK_RUN)
 }
 
-/// `refblock`: a reference's handle block.
 pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &[0, 0, 1, 0]) && isclass(r, r.p + 4, &["moContextChainComponent_c"])? {
         r.skip(4);
@@ -504,21 +475,45 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     } else {
         r.expect_bytes(&m, "ref block -12345")?;
     }
+    version_tail(r)
+}
+
+/// The bytes of a handle-only reference before its back-reference.
+const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+/// The zero bytes between that back-reference and the handle run.
+const HANDLE_ONLY_ZEROS: usize = 14;
+/// The bytes from the start of a handle-only reference to its handle run.
+const HANDLE_ONLY_RUN: usize = 26;
+
+pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
+    r.eq(r.p, &HANDLE_ONLY_LEAD) && r.eq(r.p + HANDLE_ONLY_RUN, &M12345)
+}
+
+/// The handle block of a reference that writes no reference object: u16 `0`,
+/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32
+/// `-12345`, u32 `0` and the version with its tail.
+pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
+    r.skip(HANDLE_ONLY_LEAD.len());
+    r.ptr(None)?;
+    r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    r.skip(M12345.len());
+    r.expect_zeros(4, "handle-only reference u32 0")?;
+    version_tail(r)
+}
+
+/// The version that follows a handle run, twelve zero bytes and, in one form,
+/// i32 `-1`.
+fn version_tail(r: &mut Reader<'_>) -> Res<()> {
     r.u32()?;
-    if r.ffs(r.p + 12, 4) {
-        let mut x = vec![0; 12];
-        x.extend_from_slice(&[0xff; 4]);
-        r.expect_bytes(&x, "ref block -1")?;
-    } else {
-        // The twelve bytes are zero when no i32 -1 stands before them.
-        r.expect_zeros(12, "ref block 12 zero (no -1)")?;
+    r.expect_zeros(12, "handle block 12 zero")?;
+    if r.ffs(r.p, 4) {
+        r.skip(4);
     }
     Ok(())
 }
 
 /// The zero bytes before a mark record's back-reference count after its GUID entries.
 const PMARK_GUID_REFS_LEAD: usize = 8;
-/// The zero bytes after those back-references.
 const PMARK_GUID_REFS_TAIL: usize = 4;
 /// The most back-references after a mark record's GUID entries.
 const PMARK_GUID_REFS: u16 = 4096;
@@ -556,11 +551,8 @@ pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>,
         .then_some((refs, q + PMARK_GUID_REFS_TAIL))
 }
 
-/// How far the words of a derived feature reference's feature can run before its `moFR_c`.
 const DERIVED_FIELDS_REACH: usize = 256;
 
-/// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
-/// the feature's data object.
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     let feature = r.ptr(None)?;
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
@@ -588,13 +580,9 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most identifiers a body selector in a framed block lists.
 const SELECTOR_WORD_IDS: u32 = 4096;
-/// How far words without `ff` bytes, or a handle block, run after such a selector before the
-/// next object.
 const SELECTOR_WORDS_REACH: usize = 200;
 
-/// The u16 that opens a long class tag.
 const LONG_TAG: u16 = 0x7fff;
 
 /// The next object after a body selector at the reader's position and the words that follow it:
@@ -627,11 +615,8 @@ pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
         })
 }
 
-/// The most zero bytes before a counted word list in a framed block.
 const COUNTED_WORDS_LEAD: usize = 128;
-/// The fewest words such a list holds.
 const COUNTED_WORDS_MIN: u16 = 8;
-/// The largest word such a list holds.
 const COUNTED_WORD_MAX: u32 = 0xffff;
 
 /// The end of zero bytes, a u16 count and that many small u32 at the reader's position (a

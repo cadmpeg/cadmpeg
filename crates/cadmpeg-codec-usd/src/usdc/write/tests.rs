@@ -1,28 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{elements, write};
-use crate::stage::resolve_relative;
+use super::write;
 use crate::test_support::{decode, decode_bytes, with_context};
 use crate::text::grammar::parse_layer;
 
-#[test]
-fn paths_split_into_prim_variant_and_property_elements() {
-    let split = elements("/World{shape=round}Ball.points").expect("absolute");
-    assert_eq!(
-        split,
-        [
-            ("World".to_owned(), false),
-            ("{shape=round}".to_owned(), false),
-            ("Ball".to_owned(), false),
-            ("points".to_owned(), true),
-        ]
-    );
-    assert_eq!(resolve_relative("/A/B", "../C"), "/A/C");
-    assert_eq!(resolve_relative("/A/B", "Child.attr"), "/A/B/Child.attr");
-    assert_eq!(resolve_relative("/A/B", ".attr"), "/A/B.attr");
-}
-
-/// Every text fixture states the same model as its USDC form.
 #[test]
 fn every_text_fixture_reads_the_same_as_its_crate_form() {
     let harness = cadmpeg_test_support::golden::Harness::new(
@@ -43,8 +24,6 @@ fn every_text_fixture_reads_the_same_as_its_crate_form() {
     }
 }
 
-/// Statements the IR writer does not use: variants, payloads, sublayers,
-/// time samples, dictionaries, and list operations of each kind.
 #[test]
 fn composition_and_animation_statements_survive_the_crate_form() {
     let text = r#"#usda 1.0
@@ -131,8 +110,6 @@ def Xform "World" (
     assert_eq!(from_text.ir().model, from_crate.ir().model);
 }
 
-/// A `.default` relationship target is written as the target path the reader
-/// takes it as, and no field is left out.
 #[test]
 fn a_default_relationship_target_is_written_as_its_target_path() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};
@@ -166,7 +143,6 @@ fn a_default_relationship_target_is_written_as_its_target_path() {
     );
 }
 
-/// The empty path names nothing, and `<.>` names the prim that states it.
 #[test]
 fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};

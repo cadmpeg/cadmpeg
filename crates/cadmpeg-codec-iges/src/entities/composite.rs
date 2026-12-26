@@ -2,6 +2,7 @@
 //! Ordered composite-curve projection.
 
 use super::curve_conversion::TURN_ARCS;
+use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, WireProjectionOutcome};
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
@@ -9,7 +10,7 @@ use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{
@@ -25,8 +26,8 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::{Point, Sense};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -41,7 +42,6 @@ const MAX_COMPOSITE_CHILDREN: usize = 100_000;
 const MAX_COMPOSITE_DEGREE: usize = 1024;
 // resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
-/// The poles that the children of one composite may hold together.
 // resource-cap: MAX_COMPOSITE_POLES = 4
 const MAX_COMPOSITE_POLES: usize = 1 << 22;
 
@@ -68,40 +68,6 @@ fn composite_child_type_allowed(entity_type: i64, form: i64, global_table: Globa
 
 fn composite_use_flag_valid(use_flag: UseFlag, global_table: GlobalTable) -> bool {
     !matches!(global_table, GlobalTable::V4_0) || use_flag == UseFlag::Geometry
-}
-
-fn boundary_pcurve_sequences(
-    directory: &[DirectoryEntry],
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeSet<u32> {
-    let mut pcurves = BTreeSet::new();
-    for entry in directory {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            continue;
-        };
-        if entry.entity_type == 142 && entry.form == 0 {
-            if let Some(pcurve) = super::pointer(record, 3) {
-                pcurves.insert(pcurve);
-            }
-        } else if entry.entity_type == 141 && entry.form == 0 {
-            let Some(segment_count) = record.count(4) else {
-                continue;
-            };
-            let mut cursor = 5;
-            for _ in 0..segment_count {
-                let Some(pcurve_count) = record.count(cursor + 2) else {
-                    break;
-                };
-                for offset in 0..pcurve_count {
-                    if let Some(pcurve) = super::pointer(record, cursor + 3 + offset) {
-                        pcurves.insert(pcurve);
-                    }
-                }
-                cursor += 3 + pcurve_count;
-            }
-        }
-    }
-    pcurves
 }
 
 fn transform_nurbs_curve(
@@ -188,8 +154,7 @@ impl CompositePointContext<'_, '_, '_, '_> {
             entry,
             self.entries,
             self.records,
-            self.global.length_factor_mm(),
-            self.global.real_precision(),
+            self.global.matrix_context(),
             self.ctx,
         ) {
             Ok(transform) => transform,
@@ -271,8 +236,6 @@ pub(super) fn curve_carrier_id(
         .map(|carrier| crate::ids::curve(&crate::ids::Stem::directory(carrier)))
 }
 
-/// The Directory sequence of the entity whose curve record is the
-/// model-space carrier of the curve entity `sequence`.
 pub(super) fn curve_carrier_sequence(
     sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -295,11 +258,9 @@ pub(super) fn curve_carrier_sequence(
 struct CompositeEdge {
     start: VertexId,
     end: VertexId,
-    param_range: Option<[f64; 2]>,
+    param_range: Option<FiniteVector<2>>,
 }
 
-/// Curve positions, bounded edges by carrier, and vertex positions of one
-/// model. Every lookup is by identity, so each map hashes its ids.
 #[derive(Default)]
 pub(super) struct CompositeIndex {
     curve_positions: HashMap<CurveId, usize>,
@@ -319,7 +280,7 @@ impl CompositeIndex {
                 edges.entry(curve.clone()).or_default().push(CompositeEdge {
                     start: ends.start.clone(),
                     end: ends.end.clone(),
-                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    param_range: edge.param_range(),
                 });
             }
         }
@@ -347,11 +308,14 @@ impl CompositeIndex {
             .and_then(|position| ir.geometry.curves.get(*position))
     }
 
-    /// Adds an edge that enters the model with its curve at `curve_index`.
-    fn add_edge(&mut self, staged: &FreeEdge, curve_index: usize, param_range: Option<[f64; 2]>) {
-        let curve = &staged.curve.id;
+    pub(super) fn add_edge(
+        &mut self,
+        curve: &CurveId,
+        curve_index: usize,
+        ends: [(&VertexId, FinitePoint3); 2],
+        param_range: Option<FiniteVector<2>>,
+    ) {
         self.curve_positions.insert(curve.clone(), curve_index);
-        let ends = staged.ends();
         let [start, end] = ends.map(|(vertex, _)| vertex.clone());
         self.edges
             .entry(curve.clone())
@@ -388,86 +352,47 @@ fn point_for_vertex(
         .map(Point::position)
 }
 
-fn composite_edge_endpoints_agree(
-    ir: &CadIr,
-    index: Option<&CompositeIndex>,
-    left: &CompositeEdge,
-    right: &CompositeEdge,
-    tolerance: f64,
-) -> bool {
-    match (
-        point_for_vertex(ir, &left.start, index),
-        point_for_vertex(ir, &right.start, index),
-        point_for_vertex(ir, &left.end, index),
-        point_for_vertex(ir, &right.end, index),
-    ) {
-        (Some(left_start), Some(right_start), Some(left_end), Some(right_end)) => {
-            // GE-05: the MUR boundary is excluded; zero still means exact equality.
-            close_with_tolerance(left_start.get(), right_start.get(), Some(tolerance))
-                && close_with_tolerance(left_end.get(), right_end.get(), Some(tolerance))
-        }
-        (None, None, None, None) => true,
-        _ => false,
-    }
-}
-
-fn select_composite_edge(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+fn select_composite_edge<'edges>(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     index: Option<&CompositeIndex>,
     geometry: &SolvedCurveGeometry,
-    candidates: &[CompositeEdge],
+    candidates: &'edges [CompositeEdge],
     tolerance: f64,
-) -> Result<Option<CompositeEdge>, CodecError> {
-    let mut first: Option<&CompositeEdge> = None;
-    let mut agreement = true;
-    for edge in candidates {
-        let Some(range) = edge.param_range else {
-            continue;
-        };
-        if matches!(geometry, SolvedCurveGeometry::Line(_)) {
-            let (Some(start), Some(end)) = (
-                point_for_vertex(ir, &edge.start, index),
-                point_for_vertex(ir, &edge.end, index),
-            ) else {
-                continue;
-            };
-            let Some(evaluated_start) =
-                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[0]),
-                )?)?
-            else {
-                continue;
-            };
-            let Some(evaluated_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[1]),
-            )?)?
-            else {
-                continue;
-            };
-            if !close_with_tolerance(evaluated_start.get(), start.get(), Some(tolerance))
-                || !close_with_tolerance(evaluated_end.get(), end.get(), Some(tolerance))
-            {
-                continue;
-            }
-        }
-        if let Some(previous) = first {
-            agreement &= edge.param_range == previous.param_range
-                && composite_edge_endpoints_agree(ir, index, edge, previous, tolerance);
+) -> Result<Option<(FiniteVector<2>, &'edges CompositeEdge)>, ResourceLimit> {
+    let on_line = matches!(geometry, SolvedCurveGeometry::Line(_));
+    let edges = candidates.iter().filter_map(|edge| {
+        let points = if on_line {
+            Some([
+                point_for_vertex(ir, &edge.start, index)?.get(),
+                point_for_vertex(ir, &edge.end, index)?.get(),
+            ])
         } else {
-            first = Some(edge);
-        }
+            None
+        };
+        Some((edge.param_range?, points, edge))
+    });
+    Ok(agreed_range(ctx, geometry, edges, tolerance)?.stated())
+}
+
+impl CompositeIndex {
+    pub(super) fn vertex_checked_range(
+        &self,
+        ctx: &DecodeContext<'_>,
+        curve_id: &CurveId,
+        geometry: &SolvedCurveGeometry,
+        tolerance: f64,
+    ) -> Result<Option<FiniteVector<2>>, ResourceLimit> {
+        let edges = self.edges.get(curve_id).into_iter().flatten();
+        let edges = edges.filter_map(|edge| {
+            let point = |vertex| self.vertex_points.get(vertex).map(|point| point.get());
+            let points = [point(&edge.start)?, point(&edge.end)?];
+            Some((edge.param_range?, Some(points), ()))
+        });
+        Ok(agreed_range(ctx, geometry, edges, tolerance)?
+            .stated()
+            .map(|(range, ())| range))
     }
-    first
-        .filter(|_| agreement)
-        .map(|edge| {
-            Ok(CompositeEdge {
-                start: edge.start.clone(),
-                end: edge.end.clone(),
-                param_range: edge.param_range,
-            })
-        })
-        .transpose()
 }
 
 #[derive(Debug)]
@@ -499,11 +424,6 @@ impl<T> ConcatenatedSegments<T> {
     }
 }
 
-/// Reflects a child about its own parameter domain.
-///
-/// Every answer here is either the reversed child or a named cause: the values
-/// read are the child's own stated degree, knots and interval, so a reader that
-/// cannot reflect them states which of them it refused.
 fn reverse_nurbs(
     mut curve: NurbsCurve,
     interval: [f64; 2],
@@ -554,8 +474,6 @@ fn reverse_nurbs(
     Ok((curve, reversed_range))
 }
 
-/// Trim a curve to `interval`. `Ok(None)` states an interval the curve cannot
-/// be trimmed to; `Err` states a trimmed curve the carrier refuses.
 fn trim_nurbs_to_interval(
     curve: &NurbsCurve,
     interval: [f64; 2],
@@ -567,148 +485,71 @@ fn trim_nurbs_to_interval(
     }
 }
 
-/// Why a child curve could not be raised to the composite's degree.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DegreeElevationError {
-    /// The composite degree is above the supported bound.
     #[error("the composite degree {degree} is above the supported bound {bound}")]
-    TargetDegree {
-        /// Degree the composite stated.
-        degree: u32,
-        /// Highest degree this reader raises a child to.
-        bound: usize,
-    },
+    TargetDegree { degree: u32, bound: usize },
     /// The child's poles and weights do not state a usable homogeneous net.
     #[error("the child states no usable homogeneous control net")]
     HomogeneousControlNet,
 }
 
-/// Why a composite curve states no joined carrier.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CompositeCurveError {
-    /// A carrier the IR refuses.
     #[error(transparent)]
     Carrier(#[from] cadmpeg_ir::geometry::nurbs::NurbsError),
-    /// A child that does not raise to the composite degree.
     #[error("{0}")]
     Elevation(#[from] DegreeElevationError),
-    /// The composite states no child at all.
     #[error("the composite states no child curve")]
     EmptyChildList,
-    /// A child's knot vector is not clamped at the ends of its interval.
     #[error(
         "child {child} states the interval [{start}, {end}], and its knot vector [{first}, {last}] does not span its declared interval"
     )]
     ChildKnots {
-        /// Position of the child in the composite.
         child: usize,
-        /// Stated interval start.
         start: f64,
-        /// Stated interval end.
         end: f64,
-        /// First knot of the child.
         first: f64,
-        /// Last knot of the child.
         last: f64,
     },
-    /// The composite nests deeper than the flattening limit.
     #[error("the composite nests deeper than {limit} levels")]
-    NestingLimit {
-        /// The nesting depth the flattening admits.
-        limit: usize,
-    },
-    /// The children of the composite hold more poles than [`MAX_COMPOSITE_POLES`].
+    NestingLimit { limit: usize },
     #[error("the composite holds more than {limit} child poles")]
-    PoleLimit {
-        /// The child poles that one composite admits.
-        limit: usize,
-    },
-    /// The boundary composes more parameter curves than one boundary admits.
+    PoleLimit { limit: usize },
     #[error("the boundary composes more than {limit} parameter curves")]
-    PcurvePieceLimit {
-        /// The parameter curves that one boundary admits.
-        limit: usize,
-    },
+    PcurvePieceLimit { limit: usize },
     /// Raising the children's Bézier spans to the composite degree exceeds
     /// [`MAX_BEZIER_BLENDS`].
     #[error("raising the children to the composite degree {degree} exceeds MAX_BEZIER_BLENDS")]
-    ElevationBlendLimit {
-        /// Degree the composite states.
-        degree: u32,
-    },
-    /// A decode resource refusal.
+    ElevationBlendLimit { degree: u32 },
     #[error(transparent)]
     Resource(#[from] cadmpeg_core::CodecError),
-    /// A child's degree does not fit the platform's index width.
     #[error("a reversed child states the degree {degree}, which is not a usize")]
-    ReversedChildDegree {
-        /// Degree the child states.
-        degree: u32,
-    },
+    ReversedChildDegree { degree: u32 },
     /// A reversed child's stated interval is non-finite or decreasing.
     #[error("a reversed child states the interval [{start}, {end}]")]
-    ReversedChildInterval {
-        /// Stated interval start.
-        start: f64,
-        /// Stated interval end.
-        end: f64,
-    },
-    /// A reversed child's stated interval leaves its own knot domain.
+    ReversedChildInterval { start: f64, end: f64 },
     #[error(
         "a reversed child states the interval [{start}, {end}], which is outside its domain [{domain_start}, {domain_end}]"
     )]
     ReversedChildIntervalOutsideDomain {
-        /// Stated interval start.
         start: f64,
-        /// Stated interval end.
         end: f64,
-        /// First domain knot of the child.
         domain_start: f64,
-        /// Last domain knot of the child.
         domain_end: f64,
     },
-    /// Reflecting a child's domain does not stay finite.
     #[error("reflecting a child about its domain [{domain_start}, {domain_end}] is not finite")]
-    ReversedChildReflectionNonFinite {
-        /// First domain knot of the child.
-        domain_start: f64,
-        /// Last domain knot of the child.
-        domain_end: f64,
-    },
-    /// A child's stated interval does not increase.
+    ReversedChildReflectionNonFinite { domain_start: f64, domain_end: f64 },
     #[error("child {child} states the reversed interval [{start}, {end}]")]
-    ChildIntervalReversed {
-        /// Position of the child in the composite.
-        child: usize,
-        /// Stated interval start.
-        start: f64,
-        /// Stated interval end.
-        end: f64,
-    },
-    /// A child states a weight the rational lane cannot carry.
+    ChildIntervalReversed { child: usize, start: f64, end: f64 },
     #[error("a child states the non-positive or non-finite weight {weight}")]
-    ChildWeight {
-        /// The refused weight.
-        weight: f64,
-    },
-    /// A child's end parameter is not finite once shifted onto the composite.
+    ChildWeight { weight: f64 },
     #[error("a child states the non-finite end parameter {end}")]
-    ChildEndParameter {
-        /// The refused end parameter.
-        end: f64,
-    },
-    /// The weight scale that joins two children is not usable.
+    ChildEndParameter { end: f64 },
     #[error("two children join on the non-positive or non-finite weight scale {scale}")]
-    JoinWeightScale {
-        /// The refused scale.
-        scale: f64,
-    },
-    /// The joined carrier states no point at one of its own endpoints.
+    JoinWeightScale { scale: f64 },
     #[error("the joined carrier states no point at the endpoint parameter {t}")]
-    EndpointEvaluation {
-        /// The endpoint parameter the carrier does not evaluate at.
-        t: f64,
-    },
+    EndpointEvaluation { t: f64 },
 }
 
 impl From<cadmpeg_core::decode::ResourceLimit> for CompositeCurveError {
@@ -718,7 +559,6 @@ impl From<cadmpeg_core::decode::ResourceLimit> for CompositeCurveError {
 }
 
 impl CompositeCurveError {
-    /// Return a decode resource refusal before a caller considers geometric fallback.
     pub(super) fn non_resource(self) -> Result<Self, CodecError> {
         match self {
             Self::Resource(error) => Err(error),
@@ -727,7 +567,6 @@ impl CompositeCurveError {
     }
 }
 
-/// One child of a composite, raised to the composite degree over its interval.
 struct ComposedChild<T> {
     spline: HomogeneousSpline,
     ends: [Option<FinitePoint3>; 2],
@@ -735,8 +574,6 @@ struct ComposedChild<T> {
     child: T,
 }
 
-/// Reads child `position` with its stated interval at the composite `degree`.
-/// Each refusal names what the child states.
 fn composed_child<T>(
     position: usize,
     (curve, [start, end], child): (NurbsCurve, [f64; 2], T),
@@ -790,9 +627,6 @@ fn composed_child<T>(
     })
 }
 
-/// Joins the children into one curve that starts at the parameter zero.
-/// `Ok(None)` states that two children do not meet within `join_tolerance`,
-/// and only that.
 fn concatenate_nurbs<T>(
     ctx: &DecodeContext<'_>,
     children: Vec<(NurbsCurve, [f64; 2], T)>,
@@ -870,9 +704,6 @@ fn concatenate_nurbs<T>(
         segments.preceding.push(preceding);
     }
     let nurbs = joined.without_equal_weights().into_curve()?;
-    // The joined carrier evaluates at both of its own endpoints: reading the
-    // two points is the statement, and each names its own parameter when the
-    // carrier does not answer.
     let endpoint = |t: f64| -> Result<FinitePoint3, CompositeCurveError> {
         finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, t),
@@ -891,7 +722,7 @@ fn bounded_edge_for_curve(
     tolerance: f64,
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<CompositeEdge>, CodecError> {
+) -> Result<Option<(FiniteVector<2>, CompositeEdge)>, ResourceLimit> {
     let curve = match index {
         Some(index) => index
             .curve_positions
@@ -922,7 +753,7 @@ fn bounded_edge_for_curve(
                 candidates.push(CompositeEdge {
                     start: ends.start.clone(),
                     end: ends.end.clone(),
-                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    param_range: edge.param_range(),
                 });
             }
             Cow::Owned(candidates)
@@ -931,14 +762,14 @@ fn bounded_edge_for_curve(
     let Some(geometry) = curve.geometry.solved() else {
         return Ok(None);
     };
-    select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)
+    Ok(
+        select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)?
+            .map(|(range, edge)| (range, edge.clone())),
+    )
 }
 
-/// The flattened carrier of each nested composite, with the deepest nesting at
-/// which it flattened.
 type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
 
-/// Add the poles of one more child to the `poles` that a composite holds.
 fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
     *poles = poles
         .checked_add(child.pole_count())
@@ -1020,14 +851,12 @@ fn bounded_nurbs_for_id(
         }
         return Ok(Some((concatenated.nurbs, range)));
     }
-    let Some(edge) =
+    let Some((interval, edge)) =
         bounded_edge_for_curve(ir, curve_id, join_tolerance.unwrap_or(0.0), index, ctx)?
     else {
         return Ok(None);
     };
-    let Some(interval) = edge.param_range else {
-        return Ok(None);
-    };
+    let interval = interval.get();
     let Some(solved) = curve.geometry.solved() else {
         return Ok(None);
     };
@@ -1104,8 +933,7 @@ pub(super) fn bounded_parameter_range_for_curve(
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    Ok(bounded_edge_for_curve(ir, curve_id, tolerance, index, ctx)?
-        .and_then(|edge| edge.param_range))
+    Ok(bounded_edge_for_curve(ir, curve_id, tolerance, index, ctx)?.map(|(range, _)| range.get()))
 }
 
 pub(super) fn bounded_nurbs_for_curve_with_tolerance(
@@ -1144,7 +972,7 @@ fn close(left: Point3, right: Point3) -> bool {
         && (left.z - right.z).abs() <= scale * EPS_COMPOSITE_DEGENERATE
 }
 
-fn close_with_tolerance(left: Point3, right: Point3, tolerance: Option<f64>) -> bool {
+pub(super) fn close_with_tolerance(left: Point3, right: Point3, tolerance: Option<f64>) -> bool {
     match tolerance {
         Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => {
             let distance = left.distance(right);
@@ -1179,7 +1007,7 @@ fn curve_endpoints(
         return Ok(None);
     };
     let edge = select_composite_edge(ctx, ir, Some(index), geometry, candidates, tolerance)?;
-    Ok(edge.and_then(|edge| {
+    Ok(edge.and_then(|(_, edge)| {
         Some((
             point_for_vertex(ir, &edge.start, Some(index))?,
             point_for_vertex(ir, &edge.end, Some(index))?,
@@ -1241,22 +1069,56 @@ fn anchor_analytic_nurbs_endpoint_poles(
         .map(|()| nurbs))
 }
 
-fn project_native_composite(
-    ir: &mut CadIr,
-    index: &mut CompositeIndex,
-    entry: &DirectoryEntry,
+type ChildEnds = (FinitePoint3, FinitePoint3);
+
+/// The senses in which the children of a composite join end to start within
+/// `tolerance`, where the stated senses do not join them. Of two such choices,
+/// the one with fewer reversed children holds, and then the one that keeps the
+/// first child. A child whose two ends coincide has no sense, so it gives none.
+fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
+    let meet = |left: FinitePoint3, right: FinitePoint3| {
+        close_with_tolerance(left.get(), right.get(), Some(tolerance))
+    };
+    let (&(first_start, first_end), rest) = endpoints.split_first()?;
+    if rest.is_empty() || endpoints.iter().any(|&(start, end)| meet(start, end)) {
+        return None;
+    }
+    let chain = |first: Sense| {
+        let mut senses = vec![first];
+        let mut reached = match first {
+            Sense::Forward => first_end,
+            Sense::Reversed => first_start,
+        };
+        for &(start, end) in rest {
+            let (sense, next) = match (meet(reached, start), meet(reached, end)) {
+                (true, false) => (Sense::Forward, end),
+                (false, true) => (Sense::Reversed, start),
+                _ => return None,
+            };
+            senses.push(sense);
+            reached = next;
+        }
+        Some(senses)
+    };
+    let reversed = |senses: &Vec<Sense>| {
+        senses
+            .iter()
+            .filter(|sense| **sense == Sense::Reversed)
+            .count()
+    };
+    [Sense::Forward, Sense::Reversed]
+        .into_iter()
+        .filter_map(chain)
+        .min_by_key(reversed)
+}
+
+fn native_child_ends(
+    ir: &CadIr,
+    index: &CompositeIndex,
     child_curves: &[CurveId],
     join_tolerance: f64,
     ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
-) -> Result<Option<EdgeId>, CodecError> {
-    if child_curves
-        .iter()
-        .any(|curve_id| !index.curve_positions.contains_key(curve_id))
-    {
-        return Ok(None);
-    }
-
+) -> Result<Option<Vec<ChildEnds>>, CodecError> {
     let mut endpoints = Vec::new();
     for curve_id in child_curves {
         let Some(endpoint) = curve_endpoints(ctx, ir, curve_id, index, join_tolerance)? else {
@@ -1264,6 +1126,30 @@ fn project_native_composite(
         };
         endpoints.push(endpoint);
     }
+    Ok(Some(endpoints))
+}
+
+fn project_native_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    children: impl IntoIterator<Item = (ChildEnds, Sense)>,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+) -> Result<Option<EdgeId>, CodecError> {
+    let CompositeCarrier {
+        entry,
+        child_curves,
+        join_tolerance,
+        ..
+    } = carrier;
+    let (endpoints, senses): (Vec<_>, Vec<_>) = children
+        .into_iter()
+        .map(|((start, end), sense)| match sense {
+            Sense::Forward => ((start, end), sense),
+            Sense::Reversed => ((end, start), sense),
+        })
+        .unzip();
     let (Some(start), Some(end)) = (
         endpoints.first().map(|pair| pair.0),
         endpoints.last().map(|pair| pair.1),
@@ -1271,10 +1157,10 @@ fn project_native_composite(
         return Ok(None);
     };
     let mut segments = Vec::new();
-    for (position, curve) in child_curves.iter().enumerate() {
+    for (position, (curve, sense)) in child_curves.iter().zip(senses).enumerate() {
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
-            same_sense: true,
+            same_sense: sense == Sense::Forward,
             transition: if close_with_tolerance(
                 endpoints[position].1.get(),
                 endpoints[(position + 1) % endpoints.len()].0.get(),
@@ -1305,17 +1191,20 @@ fn project_native_composite(
             tolerance: None,
         },
     )?;
-    index.add_edge(&staged, ir.geometry.curves.len(), None);
+    index.add_edge(
+        &staged.curve.id,
+        ir.geometry.curves.len(),
+        staged.ends(),
+        staged.param_range(),
+    );
     Ok(Some(staged.push(ir, sequences)))
 }
 
-/// The degraded carrier, if one was built, and the loss it charges either way.
 #[derive(Clone, Copy)]
 struct CompositeCarrier<'a> {
     entry: &'a DirectoryEntry,
     child_curves: &'a [CurveId],
     join_tolerance: f64,
-    /// The child whose curve has no projected record.
     missing_child: Option<u32>,
 }
 
@@ -1356,12 +1245,99 @@ fn project_degraded_composite(
     sequences: &mut super::geometry::SourceSequences,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<EdgeId>, CodecError> {
+    let edge = project_ordered_composite(ir, index, carrier, &reason, ctx, sequences, losses)?;
+    if edge.is_some() {
+        charge_degraded_composite(losses, carrier.entry, reason);
+    }
+    Ok(edge)
+}
+
+const UNJOINED: &str = "child endpoints do not join within the Global minimum resolution";
+
+/// Charges a composite whose children do not join as the source states them.
+pub(super) fn charge_unjoined_composite(losses: &mut Vec<LossNote>, entry: &DirectoryEntry) {
+    charge_degraded_composite(losses, entry, UNJOINED);
+}
+
+fn charge_degraded_composite(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    reason: impl fmt::Display,
+) {
+    super::push_attributed_loss(
+        losses,
+        entry,
+        IgesLossCode::CompositeCarrierDegraded,
+        format_args!(
+            "IGES Type 102 entity D{} has no admitted concatenated carrier because {reason}; \
+             the ordered native composite carrier was retained",
+            entry.sequence
+        ),
+    );
+}
+
+/// The composite of the children in their stated order and senses. Where none
+/// can be constructed, the entity is given up for `reason`.
+fn project_ordered_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    reason: impl fmt::Display,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<EdgeId>, CodecError> {
+    let edge =
+        match native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)? {
+            Some(ends) => project_native_composite(
+                ir,
+                index,
+                carrier,
+                ends.into_iter().map(|ends| (ends, Sense::Forward)),
+                ctx,
+                sequences,
+            )?,
+            None => None,
+        };
+    if edge.is_none() {
+        super::push_geometry_loss_needing(
+            losses,
+            carrier.entry,
+            carrier.missing_child,
+            Cause::Undecoded,
+            format_args!("{reason}, and no ordered native composite carrier can be constructed"),
+        );
+    }
+    Ok(edge)
+}
+
+/// The composite whose children join when the senses of [`joining_senses`]
+/// replace the stated ones, `None` where no such senses exist.
+fn project_reversed_child_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<EdgeId>, CodecError> {
+    let Some(ends) =
+        native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(senses) = joining_senses(&ends, carrier.join_tolerance) else {
+        return Ok(None);
+    };
+    let reversed = senses
+        .iter()
+        .filter(|sense| **sense == Sense::Reversed)
+        .count();
     let edge = project_native_composite(
         ir,
         index,
-        carrier.entry,
-        carrier.child_curves,
-        carrier.join_tolerance,
+        carrier,
+        ends.into_iter().zip(senses),
         ctx,
         sequences,
     )?;
@@ -1369,20 +1345,13 @@ fn project_degraded_composite(
         super::push_attributed_loss(
             losses,
             carrier.entry,
-            IgesLossCode::CompositeCarrierDegraded,
+            IgesLossCode::CompositeChildSenseAssumed,
             format_args!(
-                "IGES Type 102 entity D{} has no admitted concatenated carrier because \
-                 {reason}; the ordered native composite carrier was retained",
-                carrier.entry.sequence
+                "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
+                 of {} run backward, and are read so",
+                carrier.entry.sequence,
+                carrier.child_curves.len(),
             ),
-        );
-    } else {
-        super::push_geometry_loss_needing(
-            losses,
-            carrier.entry,
-            carrier.missing_child,
-            Cause::Undecoded,
-            format_args!("{reason}, and no ordered native composite carrier can be constructed"),
         );
     }
     Ok(edge)
@@ -1463,8 +1432,6 @@ fn project_with_type_130_policy(
     }
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
-    // Each policy pass projects only its own composites. A pass with none
-    // returns before indexing the document's curves, edges and vertices.
     let composites = directory
         .iter()
         .filter(|entry| {
@@ -1481,13 +1448,12 @@ fn project_with_type_130_policy(
             wire_edges,
         });
     }
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();
-    let referenced_pcurves = boundary_pcurve_sequences(directory, &records);
+    let referenced_pcurves = super::ownership::boundary_pcurve_sequences(directory, &records);
 
     for entry in composites {
         let Some(use_flag) = entry
@@ -1605,14 +1571,7 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match entry_transform(
-                entry,
-                &entries,
-                &records,
-                global.length_factor_mm(),
-                global.real_precision(),
-                ctx,
-            ) {
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                 Ok(transform) => Some(transform),
                 Err(error) => {
                     let message = error.non_resource()?;
@@ -1802,9 +1761,6 @@ fn project_with_type_130_policy(
                     ir,
                     &mut index,
                     carrier,
-                    // The error names its own cause: a carrier the IR
-                    // refuses, or a child that does not raise to the
-                    // composite degree.
                     match error {
                         error @ CompositeCurveError::Carrier(_) => {
                             CompositeRefusal::JoinedCarrier(error)
@@ -1837,16 +1793,29 @@ fn project_with_type_130_policy(
                 );
                 continue;
             }
-            let edge = project_degraded_composite(
+            if let Some(edge) = project_reversed_child_composite(
                 ir,
                 &mut index,
                 carrier,
-                "child endpoints do not join within the Global minimum resolution",
+                ctx,
+                sequences,
+                &mut losses,
+            )? {
+                wire_edges.push(edge);
+                decoded.insert(entry.sequence);
+                continue;
+            }
+            let edge = project_ordered_composite(
+                ir,
+                &mut index,
+                carrier,
+                UNJOINED,
                 ctx,
                 sequences,
                 &mut losses,
             )?;
             if let Some(edge) = edge {
+                sequences.record_unjoined_composite(entry.sequence);
                 wire_edges.push(edge);
                 decoded.insert(entry.sequence);
                 continue;
@@ -1920,7 +1889,12 @@ fn project_with_type_130_policy(
                 tolerance: None,
             },
         )?;
-        index.add_edge(&staged, ir.geometry.curves.len(), Some([0.0, cursor]));
+        index.add_edge(
+            &staged.curve.id,
+            ir.geometry.curves.len(),
+            staged.ends(),
+            staged.param_range(),
+        );
         let curve_id = staged.curve.id.clone();
         let edge = staged.push(ir, sequences);
         let mut boundaries = vec![0.0];

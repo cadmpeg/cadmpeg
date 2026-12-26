@@ -26,7 +26,6 @@ mod dialect;
 mod export;
 mod geometry;
 mod ids;
-mod lex;
 mod loss;
 mod native;
 mod options;

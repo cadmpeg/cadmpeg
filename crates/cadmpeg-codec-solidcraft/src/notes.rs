@@ -11,10 +11,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey, PmiId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+use crate::decode::SectionOutcome;
 use crate::loss::SolidcraftLossCode;
 
 fn anchor(value: Option<&Value>) -> Option<FinitePoint3> {
@@ -30,16 +30,12 @@ fn anchor(value: Option<&Value>) -> Option<FinitePoint3> {
     ))
 }
 
-/// The notes of `document`, as PMI notes.
 pub(crate) fn notes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     document: &serde_json::Map<String, Value>,
     ir: &mut CadIr,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    let Some(records) = document.get("notes").and_then(Value::as_array) else {
-        return Ok(losses);
-    };
+) -> Result<SectionOutcome, CodecError> {
+    let (mut outcome, records) = SectionOutcome::of(document, "notes");
     ctx.charge_entities(u64_from_index(records.len()), "decode notes")?;
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "note");
     let section = Identity::compose(
@@ -47,6 +43,7 @@ pub(crate) fn notes(
         IdentityKey::encode_segment("notes"),
     );
     for (index, record) in records.iter().enumerate() {
+        outcome.expect_fields(record, &["id", "text", "anchor", "hidden"]);
         let key = record
             .get("id")
             .and_then(Value::as_u64)
@@ -55,9 +52,12 @@ pub(crate) fn notes(
             record.get("text").and_then(Value::as_str),
             anchor(record.get("anchor")),
         ) else {
-            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
-                "note {key} has no text or anchor, so it stays in the retained section"
-            )));
+            outcome.unread = true;
+            outcome
+                .losses
+                .push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
+                    "note {key} has no text or anchor, so it stays in the retained section"
+                )));
             continue;
         };
         let mut presentation = Presentation::new(
@@ -78,5 +78,5 @@ pub(crate) fn notes(
         annotation.native_ref = Some(section.clone());
         ir.model.pmi.push(annotation);
     }
-    Ok(losses)
+    Ok(outcome)
 }

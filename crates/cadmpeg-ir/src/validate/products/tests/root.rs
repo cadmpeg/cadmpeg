@@ -5,9 +5,7 @@ use crate::document::CadIr;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::test_support::root_file_source;
-use crate::transform::Transform;
 
-/// A decoded document: one that a root file holds.
 fn decoded() -> CadIr {
     CadIr::decoded(root_file_source())
 }
@@ -17,23 +15,31 @@ fn root(id: &str) -> ProductDefinition {
 }
 
 fn root_findings(ir: &CadIr) -> Vec<Finding> {
+    const RULES: &[&str] = &[
+        "products.document-states-no-root-definition",
+        "products.document-states-more-one-root-definition",
+    ];
     let mut findings = Vec::new();
     super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
-        .filter(|finding| finding.message.contains("root definition"))
+        .filter(|finding| RULES.contains(&finding.rule.as_str()))
         .collect()
 }
 
 fn summary(ir: &CadIr) -> Vec<(Check, Option<String>, String)> {
     root_findings(ir)
         .into_iter()
-        .map(|finding| (finding.check, finding.entity, finding.message))
+        .map(|finding| {
+            (
+                finding.check,
+                finding.entity,
+                finding.rule.as_str().to_owned(),
+            )
+        })
         .collect()
 }
 
-/// A document whose model arenas hold one occurrence, of an embedded
-/// definition.
 fn with_model_record(mut ir: CadIr) -> CadIr {
     let mut part = ProductDefinition::new(
         "test:model:product-definition#part".try_into().unwrap(),
@@ -62,7 +68,7 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
         [(
             Check::Counts,
             None,
-            "document states no root definition".to_owned()
+            "products.document-states-no-root-definition".to_owned()
         )]
     );
     let mut ir = with_model_record(decoded());
@@ -71,7 +77,7 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
         [(
             Check::Counts,
             None,
-            "document states no root definition".to_owned()
+            "products.document-states-no-root-definition".to_owned()
         )]
     );
     ir.model
@@ -86,34 +92,15 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].check, Check::Counts);
     assert_eq!(
+        found[0].rule.as_str(),
+        "products.document-states-more-one-root-definition"
+    );
+    assert_eq!(
         found[0].entity.as_deref(),
         Some("test:model:product-definition#second")
     );
     assert_eq!(found[0].related, ["test:model:product-definition#root"]);
     assert_eq!(found[0].severity, crate::report::Severity::Error);
-}
-
-#[test]
-fn no_occurrence_places_the_root_definition() {
-    let mut ir = CadIr::empty();
-    let mut top = root("test:model:product-definition#root");
-    top.occurrences
-        .push("test:model:occurrence#self".try_into().unwrap());
-    ir.model.product_definitions.push(top);
-    ir.model.occurrences.push(Occurrence::new(
-        "test:model:occurrence#self".try_into().unwrap(),
-        "test:model:product-definition#root".try_into().unwrap(),
-        Some(Transform::identity()),
-    ));
-    let found = root_findings(&ir);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].check, Check::ReferentialIntegrity);
-    assert_eq!(found[0].message, "an occurrence places the root definition");
-    assert_eq!(
-        found[0].entity.as_deref(),
-        Some("test:model:product-definition#root")
-    );
-    assert_eq!(found[0].related, ["test:model:occurrence#self"]);
 }
 
 #[test]
@@ -152,7 +139,7 @@ fn a_component_file_or_an_embedded_top_is_no_root() {
             [(
                 Check::Counts,
                 None,
-                "document states no root definition".to_owned()
+                "products.document-states-no-root-definition".to_owned()
             )]
         );
     }

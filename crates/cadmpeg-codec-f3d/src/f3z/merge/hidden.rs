@@ -10,14 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
-/// Hide, among the occurrences of one member instance, each occurrence whose
-/// local carrier is a placement record that a hidden-occurrence record of
-/// the placing document hides inside `reference`. Only the member's own
-/// carriers are matched: a design nested in the member has its own record
-/// indices.
 pub(super) fn hide_contained(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -41,9 +35,7 @@ pub(super) fn hide_contained(
         })
         .collect::<BTreeSet<_>>();
     let mut hidden = BTreeSet::new();
-    for carrier in namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
-    {
+    for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace) {
         let carrier = carrier?;
         if own.contains(carrier.id.as_str())
             && reference

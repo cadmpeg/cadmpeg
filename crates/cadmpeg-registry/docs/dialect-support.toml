@@ -563,6 +563,16 @@ but the codec implements no BO-Model graph grammar; `refuse_alternate_encoding`
 returns UnsupportedDialect with that classified row"""
 
 [[support]]
+dialect = "step:ap242-domain-model-xml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = """
+`step:ap242-domain-model-xml` is recognized from its Domain Model namespace and
+root, but the codec implements no Domain Model graph grammar;
+`refuse_alternate_encoding` returns UnsupportedDialect with that classified row"""
+
+[[support]]
 dialect = "step:part26-hdf5"
 read = "refused"
 write = "none"
@@ -1006,12 +1016,17 @@ read = "detected"
 write = "none"
 
 [[support]]
+dialect = "edrawings:hsf-20-90"
+read = "detected"
+write = "none"
+
+[[support]]
 dialect = "edrawings:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = """
-no known model stream version; the package is read on the residual path and
-charges edrawings/source.dialect-unverified"""
+no known model stream version; the stream is read with the rules of
+edrawings:hsf-19-10 and charges edrawings/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # pvz
@@ -1165,8 +1180,8 @@ dialect = "usd:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = """
-a text header names no declared version; the layer is read on the residual
-path with the USDA 1.3 grammar and charges usd/source.dialect-unverified"""
+a text header names no declared version; the layer is read with the USDA 1.3
+grammar and charges usd/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # acis
@@ -1470,9 +1485,10 @@ dialect = "solidcraft:unknown"
 read = "unclassified-recovered"
 write = "preserved"
 reason = """
-a container with any other marker, a design format past 87, or an unrecognized
-format_pending list is read on the residual path, and decode charges
-solidcraft/source.dialect-unverified"""
+a design format past 87 is read with the format 87 grammar, a design with an
+unrecognized format_pending list with the grammar of its format, and a
+container with any other marker or a document without a design format on the
+residual path; each charges solidcraft/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # xt
@@ -1507,3 +1523,222 @@ refusal = "no-framing-grammar"
 reason = """
 `xt:unknown` means the preamble names no stream form and the stream does not
 open with the PS signature; decode returns UnsupportedDialect"""
+
+# --------------------------------------------------------------------------
+# shapr3d
+# --------------------------------------------------------------------------
+
+[format.shapr3d]
+level = 4
+scored = ["shapr3d:workspace"]
+
+[[support]]
+dialect = "shapr3d:workspace"
+read = "detected"
+write = "none"
+reason = "Content detection (ZIP and raw SQLite 3), container inspection, streaming SQLite 3 table reading, Settings and .metadata extraction, connected Parasolid B-rep decoding across BodyRevisionBlocks, BodyRevisionPartitions, Shapes, and HistoryImportedBodies/Prototypes with root ProductDefinition, item name/visibility/folder/material/placement/unit decoding (including imported face colors via Parasolid node_id), sketch, JSON and legacy typed constraint, and legacy construction geometry decoding, parametric history tree decoding with variables, expression ASTs, node_id-backed topology reference resolution, and typed readers for core, face, edge, body, boolean, pattern, and datum operations, and explicit losses for unreadable bodies, unverified deltas, history, unverified item assumptions, and unmapped sketch items. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
+
+[[support]]
+dialect = "shapr3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`shapr3d:unknown` means no Shapr3D workspace archive identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# vwx
+# --------------------------------------------------------------------------
+
+[format.vwx]
+level = 0
+scored = ["vwx:document"]
+
+[[support]]
+dialect = "vwx:document"
+read = "detected"
+write = "none"
+reason = "Content detection, 148-byte big-endian outer header parsing, document-header framing, Snappy block framing and bounded decompression, 64-bit length-prefixed body record walking, embedded Parasolid transmit stream inventory, and explicit pending losses for B-rep bodies and scene records. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "vwx:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`vwx:unknown` means no Vectorworks outer document header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# 3dxml
+# --------------------------------------------------------------------------
+
+[format.3dxml]
+level = 0
+scored = ["3dxml:archive", "3dxml:xml"]
+
+[[support]]
+dialect = "3dxml:archive"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+
+[[support]]
+dialect = "3dxml:xml"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+
+[[support]]
+dialect = "3dxml:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
+`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
+forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# skp
+# --------------------------------------------------------------------------
+
+[format.skp]
+level = 0
+scored = ["skp:classic", "skp:vff"]
+
+[[support]]
+dialect = "skp:classic"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, preamble, GUID, saved path, timestamp, CVersionMap, and CDib PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:vff"
+read = "detected"
+write = "none"
+reason = "Content detection, VFF header and embedded ZIP container inspection, meta/meta.dat TLV metadata, model.dat section counting, PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`skp:unknown` means no SketchUp classic or VFF identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# prc
+# --------------------------------------------------------------------------
+
+[format.prc]
+level = 0
+scored = ["prc:stream", "prc:pdf-3d"]
+
+[[support]]
+dialect = "prc:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ISO 14739-1 PRC stream detection, global FileHeader and
+FileStructure section framing, ModelFileData bitstream metadata extraction, and
+pending losses for exact geometry, tessellation, and product-tree sections. No
+committed binary fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "prc:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding 2D PDFs and non-PRC 3D PDFs), bounded extraction of
+raw and FlateDecode embedded PRC streams (both /Subtype /PRC 3D streams and
+embedded-file PRC payloads), PRC header/section inspection, ModelFileData
+metadata extraction, and pending losses. No committed binary fixture backs a
+higher dialect row score."""
+
+[[support]]
+dialect = "prc:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`prc:unknown` means neither a standalone PRC stream nor a 3D PDF with embedded
+PRC matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""
+
+# --------------------------------------------------------------------------
+# rvt
+# --------------------------------------------------------------------------
+
+[format.rvt]
+level = 0
+scored = ["rvt:project", "rvt:family"]
+
+[[support]]
+dialect = "rvt:project"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, BasicFileInfo, ProjectInformation, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+
+[[support]]
+dialect = "rvt:family"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+
+[[support]]
+dialect = "rvt:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`rvt:unknown` means no Autodesk Revit compound file identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# jt
+# --------------------------------------------------------------------------
+
+[format.jt]
+level = 1
+scored = ["jt:v9"]
+
+[[support]]
+dialect = "jt:v8"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and decodes JT 8 file headers, TOC segments, ZLIB LSG
+payloads, scene-graph structure, external partition references, transforms, and
+materials; JT 8 tri-strip shape LODs remain undecoded with explicit losses"""
+
+[[support]]
+dialect = "jt:v9"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and decodes JT 9 file headers, TOC segments, ZLIB LSG
+payloads, scene-graph structure, external partition references, Range-LOD
+selection, transforms, materials, and topologically compressed Int32CDP2
+tri-strip meshes through the shared cadmpeg-jt crate. Code-built synthetic
+goldens cover inspect and decode without committed binary fixtures"""
+
+[[support]]
+dialect = "jt:v10"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and frames JT 10 64-bit headers, 32-byte TOC entries, and
+ZLIB/LZMA compressed segments; JT 10 compressed mesh headers remain undecoded
+with explicit losses"""
+
+[[support]]
+dialect = "jt:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`jt:unknown` means a JT file header declares a major version outside {8, 9, 10};
+decode returns UnsupportedDialect"""

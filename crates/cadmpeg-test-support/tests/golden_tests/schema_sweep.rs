@@ -129,15 +129,11 @@ fn every_schema_position_has_one_spelling() {
     );
 }
 
-/// The reader preserves the established modifier-list admission, including
-/// any order and repeated members; the writer emits a sorted set.
 const INTERIM_SECOND_SPELLINGS: &[&str] = &[
     "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: duplicate member is accepted",
     "#/$defs/PmiDefinition/oneOf/4/properties/modifiers: two members out of order are read and written back sorted",
 ];
 
-/// Every readable golden document, every example, and every hand-written
-/// document.
 fn documents() -> Vec<Value> {
     let mut documents = Vec::new();
     for (_, golden) in parsed_goldens() {
@@ -170,9 +166,6 @@ fn documents() -> Vec<Value> {
     documents
 }
 
-/// Documents that state values whose readers check them against other
-/// members in ways a value built from the schema alone does not meet, such
-/// as a knot vector as long as its poles and degree need.
 fn seed_documents() -> Vec<(&'static str, Value)> {
     let identity = json!(cadmpeg_ir::transform::Transform::identity());
     let polar = |poles: Value| {
@@ -351,6 +344,51 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                     "occurrences": {},
                     "roots": ["test:sweep:container#0"],
                     "unproduced": ["test:sweep:body#0", "test:sweep:body#1"],
+                }),
+            ),
+        ),
+        (
+            "evaluation state delta with names, instance_bodies, and poses",
+            design_document(
+                "evaluations",
+                json!({
+                    "content": {
+                        "base": {"kind": "empty"},
+                        "delta": {
+                            "instance_bodies": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    ["test:sweep:body#0"],
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "members": {},
+                            "names": [
+                                [{"kind": "body", "value": "test:sweep:body#0"}, null],
+                                [{"kind": "body", "value": "test:sweep:body#1"}, null],
+                            ],
+                            "owners": {},
+                            "poses": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    identity,
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "records": cadmpeg_ir::document::Topology::default(),
+                            "removed": [],
+                        },
+                    },
+                    "id": "test:sweep:evaluation#0",
+                    "of": {"kind": "state", "value": {"kind": "start", "value": "test:sweep:container#0"}},
+                    "scope": "test:sweep:product-definition#0",
+                    "status": "current",
                 }),
             ),
         ),
@@ -597,8 +635,6 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// A design whose one feature is a two-corner seam with `seam` and, where
-/// given, `relief`.
 fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     let edge = |key: u32| {
         json!({
@@ -826,8 +862,6 @@ fn process_limits_document() -> Value {
     document
 }
 
-/// The empty document with `element` as the one element of the `design`
-/// arena `arena`.
 fn design_document(arena: &str, element: Value) -> Value {
     let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
     assert!(
@@ -838,7 +872,6 @@ fn design_document(arena: &str, element: Value) -> Value {
     document
 }
 
-/// The empty document with `element` as the one element of `arena`.
 fn document(arena: &str, element: Value) -> Value {
     let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
     let home = ["geometry", "model"]

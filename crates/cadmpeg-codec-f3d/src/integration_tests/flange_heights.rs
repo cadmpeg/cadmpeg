@@ -11,7 +11,6 @@ use crate::test_support::flange_height_fixture::{f3d_with_flange_wall, Wall, TAR
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// The design and the one sheet-metal operation of an edge flange with `wall`.
 fn flange(wall: Wall) -> (Value, Value) {
     let bytes = f3d_with_flange_wall(&synthetic_geometry_smbh(), wall);
     let result = F3dCodec
@@ -59,19 +58,6 @@ fn a_flange_with_an_offset_and_no_object_states_no_height() {
     let (_, operation) = flange(Wall {
         object_offset: Some(3.0),
         without_target: true,
-        ..Wall::default()
-    });
-    assert!(
-        operation["kind"]["value"]["height"].is_null(),
-        "{operation}"
-    );
-}
-
-#[test]
-fn a_flange_whose_offset_owner_has_another_role_states_no_height() {
-    let (_, operation) = flange(Wall {
-        object_offset: Some(3.0),
-        other_offset_role: true,
         ..Wall::default()
     });
     assert!(

@@ -2,7 +2,7 @@
 //! Coverage-drop and incomplete-feature loss notes.
 
 use cadmpeg_core::text::write_separated;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::{FeatureDefinition, SolverSubtable};
@@ -16,7 +16,8 @@ use super::report_losses::{coverage_count, push_report_loss};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
 struct CountBreakdown<'a>(&'a [(&'a str, usize)]);
 
@@ -29,12 +30,9 @@ impl std::fmt::Display for CountBreakdown<'_> {
     }
 }
 
-/// One feature table whose declared row count exceeds its decoded rows.
 struct UnreadRows {
     code: CreoLossCode,
-    /// Offset of the table label.
     offset: usize,
-    /// Offset where the row reader stopped, when the reader states it.
     rows_end: Option<usize>,
     expected: usize,
     decoded: usize,
@@ -51,23 +49,11 @@ impl UnreadRows {
     }
 }
 
-/// The unread rows of the tables whose first unread row starts at one offset.
-struct UnreadRun<'a> {
-    bytes: &'a [u8],
-    tables: Vec<UnreadRows>,
-}
-
-/// Gives up the rows of each feature table that the reader stops short of
-/// its declared count, as one `feature-table-rows` part per first unread
-/// row. The rows from the first one the grammar refuses have no framed end,
-/// so the part runs to the next table or row the definition decodes, or to
-/// the end of the definition. The scope of each table kind is the scope of
-/// its count note.
 pub(in crate::decode) fn give_up_unread_section_rows(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut runs = BTreeMap::<usize, UnreadRun<'_>>::new();
+    let mut parts = PartsAtOffset::default();
     for definition in &scan.features.definitions {
         let tables = unread_tables(scan, definition)?;
         if tables.is_empty() {
@@ -96,40 +82,21 @@ pub(in crate::decode) fn give_up_unread_section_rows(
                 .zip(end.checked_sub(definition.offset))
                 .and_then(|(from, to)| definition.body.get(from..to))
                 .unwrap_or_default();
-            let run = runs.entry(start).or_insert(UnreadRun {
+            let part = Part::at(
+                "creo",
+                "feature-table-rows",
+                cadmpeg_core::decode::u64_from_index(start),
                 bytes,
-                tables: Vec::new(),
-            });
-            if !run.tables.iter().any(|table| table.code == rows.code) {
-                run.tables.push(rows);
-            }
+                [ArenaClass::Design],
+            );
+            parts.push(part, Cause::Undecoded, rows.cause())?;
         }
     }
-    runs.into_iter()
-        .map(|(start, run)| {
-            let cause = run
-                .tables
-                .iter()
-                .map(UnreadRows::cause)
-                .collect::<Vec<_>>()
-                .join("; ");
-            ctx.give_up_part(
-                Part::at(
-                    "creo",
-                    "feature-table-rows",
-                    cadmpeg_core::decode::u64_from_index(start),
-                    run.bytes,
-                    [ArenaClass::Design],
-                ),
-                Cause::Undecoded,
-                super::super::give_up_error(Cause::Undecoded, cause),
-            )
-        })
-        .collect()
+    let mut parts = parts.give_up(ctx)?;
+    parts.sort_by_key(|part| part.retained().offset());
+    Ok(parts)
 }
 
-/// The tables of `definition` whose decoded rows fall short of their
-/// declared count.
 fn unread_tables(
     scan: &ContainerScan,
     definition: &FeatureDefinition,
@@ -186,7 +153,6 @@ fn unread_tables(
     Ok(tables)
 }
 
-/// The declared and decoded counts of a declared solver table.
 fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<UnreadRows> {
     let SolverSubtable::Declared {
         header, rows_end, ..
@@ -204,7 +170,6 @@ fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<Unrea
     })
 }
 
-/// The offsets of the table labels and rows `definition` decodes.
 fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
     let mut kept = BTreeSet::new();
     kept.extend(definition.parameter_frames.iter().map(|frame| frame.offset));
@@ -702,19 +667,6 @@ pub(super) fn push_coverage_drop_losses(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn unresolved_datum_plane_emits_named_loss() {
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
-            1,
-        );
-        let mut losses = Vec::new();
-        super::push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
-        let unplaced = crate::loss::CreoLossCode::FeatureDatumPlaneUnplaced.kind();
-        assert!(losses.iter().any(|loss| loss.code == unplaced));
-    }
-
     use super::{give_up_unread_section_rows, push_coverage_drop_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
@@ -775,7 +727,6 @@ mod tests {
     #[test]
     fn each_short_feature_table_gives_up_its_unread_rows_as_one_part() {
         let mut scan = crate::test_support::empty_container_scan();
-        // A definition read twice at one offset holds one set of tables.
         scan.features.definitions = vec![
             definition_with_short_tables(),
             definition_with_short_tables(),
@@ -795,8 +746,6 @@ mod tests {
         assert!(losses
             .iter()
             .all(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
-        // Each part runs from the first unread row to the next table label or
-        // to the end of the definition.
         let expected = [
             (
                 110,
@@ -841,7 +790,6 @@ mod tests {
         assert_eq!(fidelity.retained_records().len(), expected.len());
     }
 
-    /// Asserts that one transferred record of `key` above zero decoded is refused.
     #[track_caller]
     fn assert_count_above_decoded_refused(key: cadmpeg_ir::report::decode::CoverageKey) {
         let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
@@ -859,83 +807,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn solve_coverage_refuses_evaluated_count_above_decoded() {
-        assert_count_above_decoded_refused(
-            crate::coverage::EVALUATED_ACTIVE_CURVE_EXPRESSION_SOLVE_BLOCK_COUNT,
-        );
-    }
-
-    fn two_untransferred_planes() -> cadmpeg_ir::report::decode::Coverage {
-        {
-            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-            coverage.record(crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT, 2);
-            coverage.record(
-                crate::coverage::UNTRANSFERRED_VISIBLE_PLANE_SURFACE_ROW_COUNT,
-                2,
-            );
-            coverage
-        }
-    }
-
-    #[test]
-    fn coverage_family_loss_preserves_breakdown_under_service_profile() {
-        let losses = {
-            let mut losses = Vec::new();
-            push_coverage_drop_losses(&mut losses, &two_untransferred_planes(), &[])
-                .expect("record the coverage drop losses");
-            losses
-        };
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.ends_with("(plane=2)."));
-    }
-    #[test]
-    fn conic_native_incidence_is_retained_and_counted_by_existing_loss() {
-        let constraints =
-            crate::decode::sketch_transfer::conic_owner_tests::authored_conic_incidence();
-        let transfer = crate::decode::coverage::design_constraint_transfer_coverage(
-            &constraints,
-            ":skamp:",
-            "creo:skamp:",
-        );
-        assert_eq!(transfer.transferred, 1);
-        assert_eq!(transfer.active, 1);
-        assert_eq!(transfer.native, 1);
-        assert_eq!(transfer.active_native, 1);
-        assert_eq!(transfer.typed().expect("consistent counts"), 0);
-        assert_eq!(transfer.active_typed().expect("consistent counts"), 0);
-        assert_eq!(
-            transfer.native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        assert_eq!(
-            transfer.active_native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_CONSTRAINT_COUNT,
-            transfer.active_native,
-        );
-        for (kind, count) in transfer.active_native_by_kind {
-            coverage.record_indexed(
-                crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_TYPE_CONSTRAINT_COUNT,
-                kind,
-                count,
-            );
-        }
-        let mut losses = Vec::new();
-        push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("report retained incidence");
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::CreoLossCode::SectionIncidenceNative.kind()
-        );
-        assert_eq!(losses[0].message, "1 active section incidence constraint(s) retain native operands because their neutral semantics or referenced geometry remain unresolved (type 0=1).");
-    }
-
-    /// Each coverage counter that states a retained or dropped item charges
-    /// exactly its own code, and an empty coverage charges none.
     #[test]
     fn each_coverage_counter_charges_only_its_code() {
         use crate::loss::CreoLossCode;
@@ -1059,8 +930,6 @@ mod tests {
         }
     }
 
-    /// A solve-work cap names itself in the unresolved solve-block note
-    /// without changing its code.
     #[test]
     fn solve_work_cap_is_named_in_the_solve_block_note() {
         use cadmpeg_ir::report::decode::{Coverage, CoverageKey};

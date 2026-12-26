@@ -33,7 +33,7 @@ pub mod pcurves;
 pub(crate) mod polyline;
 mod revolution;
 pub mod support_uv;
-mod sweep;
+pub(crate) mod sweep;
 
 use std::collections::BTreeMap;
 
@@ -48,7 +48,6 @@ use crate::geometry::{Analytic, Refusal};
 use crate::records::primary::Node;
 use crate::xt::node_kind::NodeKind;
 
-/// Resolves a pointer field to a node of `kind`.
 fn linked<'a>(
     nodes: &BTreeMap<u32, Node<'a>>,
     pointer: Option<u32>,
@@ -63,8 +62,6 @@ fn linked<'a>(
         .ok_or("names a node of another kind")
 }
 
-/// The definition of the procedural surface that `surface` is, or offsets
-/// through fewer than `depth` links, and whether an offset lies between them.
 fn offset_basis<'a>(
     index: &'a ModelIndex<'_>,
     surface: &SurfaceId,
@@ -88,10 +85,8 @@ fn offset_basis<'a>(
     None
 }
 
-/// Why a fixed analytic surface record has no surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceRefusal {
-    /// The shared analytic decoder refuses the value fields.
     Analytic(Refusal),
 }
 
@@ -105,7 +100,6 @@ fn analytic(record: &[u8], kind: NodeKind, shift: usize) -> Result<Analytic, Ref
     crate::geometry::analytic(code, values.get(..count).ok_or(Refusal::Fields)?)
 }
 
-/// Decode a graph-owned analytic surface at its resolved payload shift.
 pub(crate) fn decode_surface_record(
     record: &[u8],
     kind: NodeKind,
@@ -117,7 +111,6 @@ pub(crate) fn decode_surface_record(
     }
 }
 
-/// Decode a graph-owned analytic curve at its resolved payload shift.
 #[must_use]
 pub(crate) fn decode_curve_record(
     record: &[u8],

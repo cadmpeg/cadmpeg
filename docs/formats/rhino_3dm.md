@@ -2176,8 +2176,11 @@ present when their gates are met, and later bytes remain within the containing
 |    25 | parsecs            |
 |   255 | unset              |
 
-Unit system `none` retains native coordinates at scale 1.0 and supplies no
-millimetre binding. Unit system `unset` supplies no coordinate scale.
+Unit system `none` states no physical length. Its scale to every other unit
+system is 1.0. Unit system `unset` supplies no coordinate scale.
+
+CADIR decision: the lengths of a document in unit system `none` are read as
+millimetres, and the document charges `geometry.length-unit-assumed` once.
 
 Unit values 23, 24, and 25 scale one stored unit to
 `149597870000000`, `9460730472580800000`, and `30856775800000000000`
@@ -2282,6 +2285,22 @@ The annotation byte-count strings are not NUL-terminated in the payload. Any
 following V1 attribute or material chunks remain inside the containing direct
 chunk and follow the object-specific fields.
 
+A V1 annotation has the fields of an obsolete V2 annotation, with points of
+three coordinates in the entity plane; the third coordinate is ignored. In a
+linear dimension, the types `2`, `3`, `5`, and `10` measure along one direction
+of the plane, as V2 type `1` does. Every other type measures between the
+points, as V2 type `2` does. In a radial dimension, type `7` is a diameter and
+type `8` is a radius. The points have the roles of the V2 family. A plane
+coordinate whose absolute value is greater than `1.0e10` stands for the value
+of the default plane: origin `(0, 0, 0)`, x axis `(1, 0, 0)`, y axis
+`(0, 1, 0)`. The plane uses the unit vectors of the two stored axes, and its z
+axis is their unit product.
+
+CADIR decision: a V1 dimension is a dimension annotation, and a V1 text or
+leader is a presentation, as their V2 counterparts are. A text without
+characters and a leader of fewer than two points show nothing and have no
+annotation. The record stays in `native.rhino` with every stored field.
+
 Each pre-class NURBS curve or surface record contains one
 `TCODE_RHINOIO_OBJECT_DATA` child. Its wire version is `100` or `101` after
 clearing bit `0x100`. The curve child stores:
@@ -2296,6 +2315,9 @@ i32 flag (0)
 (order + control-point count - 2) × f64 knots
 control-point count × (dimension + rational form) × f64 control values
 ```
+
+The control values of a rational curve or surface are homogeneous: each
+coordinate is multiplied by the weight, which follows the coordinates.
 
 The surface child stores the same wire version, dimension, rational form, and
 flag, followed by U order, V order, U control-point count, and V control-point
@@ -2382,6 +2404,14 @@ face count × {
 2 × 3 × f64 bounding-box points
 ```
 
+The curve of a 2D-curve or a 3D-curve entry joins its segments in stored order.
+The legacy isocurve flag and the old trim points repeat what the parameter
+curve states.
+
+CADIR decision: a pre-class curve is a wire body, a pre-class surface is a
+surface carrier, and a pre-class Brep is a body. A record that does not form
+its geometry stays in `native.rhino`, with a loss that states the reason.
+
 In this direct pre-class Brep record, the vertex table and the vertex-index
 fields on edges and trims identify shared vertices by their stored source
 references. The legacy `TCODE_LEGACY_FAC` and `TCODE_LEGACY_SHL` records have
@@ -2400,7 +2430,7 @@ that many `TCODE_LEGACY_SPL` children. Each spline contains
 
 ```text
 u8 dimension (2 or 3)
-u8 rational form (0 nonrational, 1 euclidean, 2 homogeneous)
+u8 rational form (0 nonrational, 1 or 2 rational)
 u8 order
 u16 control-point count
 u8 closure (0 open, 1 closed, 2 periodic)
@@ -2413,7 +2443,9 @@ control-point count × (dimension + rational) × f64 control points
 
 The clamped-end mask supplies omitted repeated end knots. The neutral knot
 vector restores the two superfluous end knots. A rational control point stores
-one weight after its coordinates.
+one weight after its coordinates. The coordinates are the Euclidean position in
+both rational forms: writers put form 2 on Euclidean control points, so the form
+does not tell the two apart. A surface keeps the difference between its forms.
 
 `TCODE_LEGACY_FAC` (`0x00010004`) contains one
 `TCODE_LEGACY_FACSTUFF` (`0x00010104`). Face stuff stores:
@@ -2475,8 +2507,13 @@ curve.
 V1 Brep vertices are identified by trim-loop adjacency and the shared-edge
 permutations. The endpoint coordinates do not merge separate topological
 vertices. A vertex position is the arithmetic mean of its incident
-model-space edge endpoints, and its tolerance is the maximum incident edge
-tolerance.
+model-space edge endpoints. Its tolerance is the largest of the incident edge
+tolerances and of the distances from the position to those endpoints. An edge
+tolerance is the largest model-space tolerance of the trims on the edge.
+
+A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
+another length than its trims pairs none of them; CADIR reports it and keeps
+each trim on its own edge.
 
 `TCODE_LEGACY_SHL` (`0x00010003`) contains one
 `TCODE_LEGACY_SHLSTUFF` (`0x00010103`):
@@ -2500,7 +2537,9 @@ presence; a six-`f64` bounding box; three `u16` quantized coordinates per
 vertex; four `u16` indices per face when the point count is below 65535 and
 four `i32` indices otherwise; optional three signed bytes per normal; and
 optional two `u16` texture coordinates per vertex. Quantized coordinate 0 is
-the box minimum and 65535 is the box maximum.
+the box minimum and 65535 is the box maximum. A texture coordinate is the
+stored value divided by 65535; CADIR keeps the pair in the `rhino:uv` channel
+as two `f32`, as for a later mesh.
 
 V1 legacy wrapper/stuff pairs share the wrapper's trailing CRC16. The final
 stuff child ends at the wrapper end and does not add a second CRC16.
@@ -2799,6 +2838,12 @@ advanced texture preview from it.
 
 ## 9. Object attributes
 
+CADIR decision: the object UUID names the entities, the presentation, the
+annotation, and the product occurrence of an object. Where the UUID is nil, or
+an earlier object of the file holds the same one, the name is
+`record-<position>-offset-<offset>` instead, from the position in the object
+table and the byte offset of the object record.
+
 ### 9.1 V3 and V4 fixed attributes
 
 The payload begins with packed version `1.minor`:
@@ -2847,6 +2892,9 @@ The color source values are 0 layer color, 1 object color, 2 unresolved
 material color, and 3 parent color for an instance-definition member or layer
 color for another object. Other values retain the raw selector, leave neutral
 color unset, and emit a typed degradation loss.
+
+A nil object UUID means that the record stores no identity. CADIR decision: the
+source order and offset of the record then key the object, without a loss.
 
 The low nibble of object mode is 0 normal, 1 hidden, 2 locked, or 3 instance-
 definition member. Higher bits do not change the mode. Before the explicit
@@ -3097,6 +3145,7 @@ These registered legacy identities use the current class payload layout:
 | polycurve          | `EF638317-154B-11D4-8000-0010830122F0`                                                                  |
 | Brep               | `0705FDEF-3E2A-11D4-800E-0010830122F0`, `2D4CFEDB-3E2A-11D4-800E-0010830122F0`, `F06FC243-A32A-4608-9DD8-A7D2C4CE2A36` |
 | revolution surface | `0A8401B6-4D34-4B99-8615-1B4E723DC4E5`                                                                  |
+| sum surface        | `665F6331-2A66-4CCE-81D0-B5EEBD9B5417`                                                                  |
 
 Alias identity does not add a payload prefix or suffix. It participates in
 the same curve/surface base-class checks used by polymorphic Brep arrays.
@@ -3663,7 +3712,8 @@ unit conversion.
 The exact surface is `S(u,v)=basepoint+C0(u)+C1(v)`. For child homogeneous
 poles `H0=(wP,w)` and `H1=(vQ,v)`, the surface weight is `wv` and the
 homogeneous point is `v(wP)+w(vQ)+wv*basepoint`. U inherits the first curve;
-V inherits the second.
+V inherits the second. A CADIR `sum` construction evaluates
+`first(u)+second(v)-basepoint`, so it holds the negated record vector.
 Source validity requires both child pointers to name valid three-dimensional
 curves and requires a valid basepoint. A nil child is nevertheless a readable
 archive object because the polymorphic object slot can contain a nil UUID; it
@@ -3956,13 +4006,13 @@ direction against a curve that does not repeat. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance
 of its edge curve and of its coedge's vertices: the largest of the face,
-edge and pcurve fit tolerances. A written plane trim that is not the exact
-projection of its edge is charged `export:record.invalid`. A face with a
-trim beyond the trim tolerance or outside the parameter domain of its NURBS
-surface, a singular trim that leaves its vertex, or a trim that cannot be
-measured, is left out, with the edge and the finding
-(`writer.record-omitted`). The edges that only such faces use stay
-unranged where every other ranged edge keeps its range.
+edge and pcurve fit tolerances. A face with a trim beyond the trim
+tolerance or outside the parameter domain of its NURBS surface, a singular
+trim that leaves its vertex, or a trim that cannot be measured, is left out,
+with the edge and the finding (`writer.record-omitted`). The edges that only
+such faces use stay unranged where every other ranged edge keeps its range.
+A face without a ranged edge is written with such a trim, and the trim is
+charged `export:record.invalid`.
 
 ### 15.3 Trim
 
@@ -3988,6 +4038,7 @@ curve slot.
 Each stored tolerance is a finite nonnegative value or an explicit unset
 sentinel. The unset sentinels are `-1.23432101234321e308` and
 `+1.23432101234321e308`.
+The two values of `tolerance` measure the two surface parameters.
 
 When archive version is at least 3 and writer version is at least 200206180:
 
@@ -4000,6 +4051,8 @@ u8 reserved[24]
 
 Otherwise two legacy `ON_3dPoint` placeholders are read. Both branches append
 legacy 2D and 3D tolerance doubles.
+The legacy 3D tolerance is a model-space distance. CADIR states it as the
+tolerance of the edge that it makes for a singular trim.
 
 Trim types are 0 unknown, 1 boundary, 2 mated, 3 seam, 4 singular, 5
 curve-on-surface, 6 point-on-surface, and 7 slit/reserved. ISO values are 0
@@ -4024,41 +4077,45 @@ serialized coincident 3D vertex and does not invent a pcurve. A slit loop
 invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
 
+The semantic writer runs each trim the way of its coedge, so that the trims of
+a loop meet end to start. Where the uses of a coedge state an interval, the
+trim runs as the interval does. A pcurve whose uses state no interval runs from
+its coedge's start, whatever interval its record states: such a use takes that
+interval in either direction. A use whose record states none either takes the
+interval over which its image reaches the ends of the edge. The pcurves of a
+coedge with several uses run one after the other, each over the interval of its
+record or its knot domain, and take one direction together: the direction comes
+from the start of the first and the end of the last, and pcurves that run
+against the coedge are written in the opposite order. On an edge whose ends are
+two different vertices, the uses take the direction in which these end images
+lie nearer the coedge's start and end vertices. On another edge, they take the
+direction in which their image turns as the coedge does. An edge between two
+vertices that lie within the tolerance of each other counts as such another edge
+where its middle lies farther away. Where neither direction is so decided, as
+along a joined edge curve that has no points of its own, the trim runs as the
+pcurves do. A pcurve on a plane that runs against its coedge gives way to the
+projection of its edge.
+
 The semantic writer writes the trims of a face on a cylinder, cone, sphere,
 torus, or NURBS surface periodic in a direction, also under a placement, in
 that surface's parameters. The period of an angle is 2π, and that of a NURBS
 direction is its knot domain. This applies to each loop of two or more trims
-where each coedge's pcurve is rebuilt from its own uses, on a face whose
-trims include no pcurve projected from its edge, and where the trims do not
-meet in those parameters as the pcurves state them. The writer runs each
-pcurve whose uses state no interval from its coedge's start, whatever
-interval its record states: such a use takes that interval in either
-direction. On an edge whose ends are two different vertices, it takes the
-direction in which the sum of the distances from the end images to the
-coedge's start and end vertices is less than half the sum in the other
-direction. On another edge, it takes the direction in which the image of the
-point an eighth of the pcurve's domain from its start lies at less than half
-the distance from the edge curve point an eighth of the edge's range from
-the end that the coedge leaves as from the point an eighth from the other
-end. Each pcurve after the first then moves by whole periods to start where
-the one before it ends. Trims meet where they differ by at most `1e-6` times
-the larger of the period and 1 in a periodic parameter, and by at most
-`1e-6` in another. In boundary order, each loop that closes so then moves as
-a whole by the whole number of periods nearest the difference between the
-middle of the control-point bounds of the face's other stated trims and of
-the loops moved before it, and the middle of its own bounds. A loop with no
-such trims does not move. The writer keeps the moved trims where the control
-points of all trims of the face then span at most the period times
-`1 + 1e-12` in each periodic parameter, the bound of a written periodic
-patch. It writes a loop as stated where a direction is not decided or where
-the loop does not close, and every loop of the face as stated where the
-trims span more. Where the stated trims of the face span more than that
-bound, the writer keeps the moved trims only where each trim, run through
-the surface, lies within a tolerance of its edge curve at the samples of its
-knot spans and of its coedge's start and end vertices at its ends. That
-tolerance is the larger of the face's write tolerance, the edge's tolerance,
-and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
-trims as stated.
+where each coedge's pcurve is rebuilt from its own uses, on a face whose trims
+include no pcurve projected from its edge, and where the trims do not meet in
+those parameters. Each trim after the first moves by whole periods to start
+where the one before it ends. Trims meet where they differ by at most `1e-6`
+times the larger of the period and 1 in a periodic parameter, and by at most
+`1e-6` in another. In boundary order, each loop that closes so then moves as a
+whole by the whole number of periods nearest the difference between the middle
+of the control-point bounds of the face's other stated trims and of the loops
+moved before it, and the middle of its own bounds. A loop with no such trims
+does not move. The writer keeps the moved trims where the control points of all
+trims of the face then span at most the period times `1 + 1e-12` in each
+periodic parameter, the bound of a written periodic patch. It does not move the
+trims of a loop where a direction is not decided or where the loop does not
+close, nor those of any loop of the face where the trims span more. A move by
+whole periods keeps the image of a trim on the surface, so a trim that misses
+its edge is reported as it is on a loop that does not move.
 
 On a torus face, not under a placement, whose boundary is two loops of
 one trim each, where each trim is a ring, the two rings bound two bands of
@@ -4067,9 +4124,7 @@ ring is a stated pcurve whose ends differ by 2π in `u` and whose control
 points lie at the `v` of its start, each within `1e-6` times 2π. The face
 lies to the left of each ring in `(u, v)` where its sense is forward, and
 to the right where it is reversed. The writer takes each ring's direction
-along its coedge as the trims of a loop take it above: from the interval
-its use states, or, where its uses state none, from the image of the point
-an eighth of its domain from its start. A ring that runs toward increasing
+along its coedge as above. A ring that runs toward increasing
 `u` on a forward face, or toward decreasing `u` on a reversed face, has the
 face toward increasing `v` and is the lower ring; the other ring is the
 upper ring. One ring whose direction is decided fixes both. The upper ring
@@ -4204,6 +4259,10 @@ outer, inner, and slit loop rings must be finite, endpoint-continuous, and
 closed. Procedural loop types 4 and 5 use the single-trim rules above instead
 of the closed-ring test.
 
+A face states its loops in the order of its loop-index list. The first loop is
+the outer loop. CADIR states the first loop as the outer boundary and the
+others as inner boundaries when each other loop is an inner or a slit loop.
+
 ### 15.5 Mesh sides, solid state, and regions
 
 For Brep minor at least 1, render and analysis side chunks each contain one
@@ -4234,9 +4293,9 @@ when the archive OpenNURBS writer version is before 2 October 2002. Thus 3 is a
 source-writable not-solid cache value, not a stable source-read value.
 
 CADIR decision: the parser retains the serialized `i32` in native fidelity and
-reports an enumeration degradation for values outside 0 through 2. Neutral
-body kind treats 1 and 2 as solid. It treats 0, a pre-2 October 2002 value, and
-an invalid value as unset and derives the result from the validated Brep. A
+reports an enumeration degradation for values outside 0 through 3. Neutral
+body kind treats 1 and 2 as solid. It treats 0, 3, a pre-2 October 2002 value,
+and an invalid value as unset and derives the result from the validated Brep. A
 Brep is closed when it has at least one face and every edge has exactly two
 trim uses. A closed Brep is solid; another Brep is a sheet. The outward and
 inward orientation distinction remains native fidelity because neutral
@@ -4444,7 +4503,33 @@ The symmetry record stores a type byte. Type 2 is rotate symmetry and type 113
 is its prototype form. The nested transform chunk stores the rotation axis as
 two `ON_3dPoint` values. For nested minor version at least 2, type 2 follows the
 axis with four ignored `f64` values. Writers store four quiet NaNs. Type 113
-omits these values.
+omits these values. Type 1 is reflection, and its nested chunk stores the plane
+equation `a, b, c, d` of `ax + by + cz + d = 0`. The coefficients need not be of
+unit length, and `d` uses document length conversion.
+
+CADIR decision: a reflection is a symmetry of the neutral cage with its plane
+and with no component pairs, because the record states no pairs. A rigid or
+uniformly scaled instance placement moves the plane with the cage. Another
+placement keeps no reflection, so it drops the symmetry and an
+`object.decode-diagnostic` loss names it.
+
+The neutral cage has no member for the content below. Where a SubD of the
+document stores it, one `object.decode-diagnostic` loss for each kind names the
+kind and counts how often it was read:
+
+| Content | Stored where |
+|---|---|
+| a symmetry that is not a reflection, or a reflection whose normal is zero | the symmetry record |
+| refined levels | a level count above 1 |
+| a texture-coordinate type or mapping | a nonzero texture-domain type, or a mapping tag with a nonzero UUID |
+| custom texture points | the face addition |
+| face packing | a nonzero face-packing UUID, a face pack ID, or a packing rectangle |
+| per-face material channels | the face addition |
+| per-face colors | the face addition |
+| component groups | the group ID of a component base |
+
+The bounds, saved limit points, render mesh, content serials, and topology and
+geometry hashes are caches that the control cage determines, and have no loss.
 
 Each level is anonymous version 1.1:
 
@@ -4490,8 +4575,8 @@ continuity, and closure.
 ## 18. Instance definitions and references
 
 Instance-definition records are in the instance-definition table. Archive
-versions through 50 use packed major version 1, minor 6. An archive-60 legacy
-record may use packed minor 7; archive versions 60 and later otherwise use an
+versions through 50 use packed major version 1, with minors up to 6. An
+archive-60 legacy record may use packed minor 7; archive versions 60 and later otherwise use an
 anonymous major-1 V6 payload. The packed field order is:
 
 ```
@@ -4513,7 +4598,10 @@ minor >= 6: linked component appearance
 minor >= 7: file-reference presence and record
 ```
 
-The unit-system detail replaces the earlier unit fields. A version-1.7 reader
+The unit-system detail replaces the earlier unit fields. Below minor 4 the
+earlier fields state the unit: a custom unit without a positive scale is the
+meter, and a definition without a unit field has no unit. The nested depth and
+the component appearance default to 0. A version-1.7 reader
 skips all bytes after the optional file-reference record as an abandoned tail.
 
 For a linked definition, the legacy relative-path Boolean makes the
@@ -4560,6 +4648,27 @@ member emits more than one typed geometry carrier, the same transform is applied
 to every carrier emitted from that member, including a body carrier and any
 point, curve, surface, mesh, or subdivision carrier. The wire format has no
 per-carrier transform or carrier-selection field.
+
+A placement moves the extrusion that states the construction of a surface: its
+direction as a vector, and its native position as a point.
+
+CADIR decision: a definition that no instance reference names is a product
+definition with embedded storage and no occurrence. It states the name and the
+description of the block, and its `native_ref` names the native definition
+record. Its members are in the coordinates of the block, and the root product
+does not list them. A member curve is a wire body with one edge. The edge has
+two vertices where the curve is open, and none where it is closed. The
+definition is stated whole or not at all. Its members stay retained, and an
+`object.decode-diagnostic` loss names the reason, in these cases:
+
+- The definition UUID is duplicated, or the definition type is unset.
+- The definition lists a member twice, or a member UUID names no object or more
+  than one object.
+- A member is an instance reference, or has no reading as a body or a mesh.
+- Another unplaced definition already holds a member.
+
+An instance reference that does not read can name any definition. A document
+that has one states no unplaced definition.
 
 ### 18.1 Modern dimensions
 
@@ -4608,6 +4717,11 @@ versions before 4 allow text scaling. The text-content body is a UTF-16 rich
 text string, obsolete plane, rectangle width `f64`, rotation `f64`, horizontal
 alignment `i32`, vertical alignment `i32`, obsolete text height `f64`, and
 wrap `bool`, in that order.
+
+A nil dimension-style UUID names no style. Another UUID is the component UUID
+of a dimension-style record of the document. CADIR states the UUID as a native
+option of the dimension presentation, and `dimension.style-unresolved` charges
+a UUID that no typed dimension-style record has.
 
 The text-content, annotation, common-dimension, and family chunks are
 independent boundaries. Each reader consumes its known prefix and ends its
@@ -5216,9 +5330,12 @@ minor >= 7: u8 double-vertices-present, optional double-vertex chunk
 minor >= 8: ON_BoundingBox vertex bounds
 ```
 
-The three minor-5 values are tri-state bytes: zero means unset, one means
-false, and two means true. Other values are invalid. They are not ordinary
-booleans.
+The three minor-5 bytes cache what the writer computed from the face list. The
+manifold and oriented bytes are 0 unset, 1 yes, and 2 no. The solid byte is 0
+unset, 1 solid with outward normals, 2 solid with inward normals, and 3 not
+solid. The openNURBS reader takes any other value as unset and computes the
+state again. A decoder skips the bytes: no value of them is content, and none
+makes the mesh invalid.
 
 The mapping tag is an anonymous major-1 chunk. Minor 1 adds the mapping type:
 
@@ -5532,14 +5649,14 @@ least three directed uses, valid edge pointers, and endpoint continuity.
 
 ### 19.6 Instance-definition exact tables
 
-The instance-definition table record contains the class payload. Archive 50
-uses packed version 1.6. Archive 60 accepts the legacy packed version 1.7
+The instance-definition table record contains the class payload. Archives
+through 50 use the packed form; the writer emits version 1.6. Archive 60 accepts the legacy packed version 1.7
 form and the anonymous V6 form; archives 70 and 80 use the anonymous V6 form.
 
-V5 packed field order:
+Packed field order:
 
 ```
-u8 packed version = 0x16 or 0x17
+u8 packed version = 0x10 through 0x17
 UUID definition ID
 i32 UUID-array count
 count × UUID member object ID
@@ -5561,8 +5678,8 @@ minor >= 7:
   if true: file-reference record
 ```
 
-The packed V5 reader requires major version 1. It reads each field through the
-minor-1.6 appearance field. At minor 1.7 it reads the file-reference presence
+The packed reader requires major version 1 and reads the fields that the minor
+version states. At minor 1.7 it reads the file-reference presence
 byte and, when set, the file-reference record; the writer then emits one
 obsolete linked-layer-settings Boolean. The reader does not assign that final
 Boolean a field meaning and returns after the file-reference record, so the
@@ -5595,7 +5712,9 @@ detail consumes a `u32` unit enum, an `f64` meters-per-unit value, and a custom-
 name. For custom units (enum 11), the scale must be greater than zero and less
 than the positive unset sentinel `1.23432101234321e308`. For all other unit
 enums, the stored scale and name are redundant; the unit enum
-determines the unit system. A redundant scale can have any binary64 bit pattern.
+determines the unit system. The reader ignores a redundant scale and name, so a
+scale or name that disagrees with the enum is not a repair. A redundant scale
+can have any binary64 bit pattern.
 Enum 255 denotes unset units. Unrecognized enum values also denote unset
 units. In the packed V5 layout, the minor-1.4 unit-system detail replaces the
 minor-1.2 enum and minor-1.3 scale.
@@ -5997,9 +6116,15 @@ payload has no modern height, secondary-text, font, or display fields, those
 fields use neutral values: height `0`, empty secondary text and font, and
 false display flags. V2 annotation arrows enter
 `native.rhino.annotation_arrows` with their scaled tail and head points and
-source links. CADIR does not create a neutral curve or a presentation for an
-arrow: it is a leader in space with no plane, and a presentation's leader path
-lies in a plane.
+source links.
+
+An arrow is also a leader presentation whose tip is the head. On a page, it is
+placed at the head on the sheet of its page, and its path runs from the head to
+the tail. In model space the record states no plane for a path, so the
+presentation is placed at the head as a point, and it draws one line curve from
+the tail to the head. An arrow whose two points are equal has no direction, and
+an arrow whose page is not known has no placement. Each is a presentation with
+an unstated member and no curve.
 
 The remaining V2 annotation classes use these class UUIDs:
 
@@ -6793,6 +6918,7 @@ long TCODE_NAMED_VIEW
   short TCODE_ENDOFTABLE = 0
 
 long TCODE_VIEWPORT
+  long TCODE_NAME: i32 ASCII byte count, ASCII name bytes
   long TCODE_CPLANE: as above
   long TCODE_VIEW: as above
   short TCODE_SHOWGRID
@@ -6823,12 +6949,84 @@ marker fails that presentation record. `TCODE_VIEWPORT_TRACEINFO` and
 not a nested `TCODE_NAME` chunk. A V1 file may omit the EOF marker after the
 flat settings stream.
 
+The view projection value 2 is perspective, and every other value is parallel.
+
+The flat stream also has these document records:
+
+```text
+long TCODE_SUMMARY (0x02000013), revision history:
+  i32 byte count, creator name bytes
+  8 × i32 creation time
+  i32 0
+  i32 byte count, last editor name bytes
+  8 × i32 last edit time
+  i32 0
+  i32 revision count
+  CRC16
+
+long TCODE_NOTES (0x0200000f):
+  i32 visible flag
+  4 × i32 window left, top, right, bottom
+  i32 byte count, note bytes
+
+long TCODE_BITMAPPREVIEW (0x02000014):
+  i32 header size = 40
+  i32 width
+  i32 height
+  u16 plane count
+  u16 bits per pixel
+  i32 compression
+  i32 image byte count
+  2 × i32 pixels per meter in x and y
+  i32 palette color count
+  i32 important color count
+  palette color count × 4 bytes blue, green, red, reserved
+  image bytes
+
+short TCODE_CURRENTLAYER (0x80400025) = layer index
+
+long TCODE_LAYER (0x00400010)
+  long TCODE_LAYERNAME (0x00400011): i32 byte count, name bytes
+  short TCODE_RGB (0x80400001) = color, red in the low byte
+  short TCODE_LAYERSTATE (0x80400033) = 1 hidden, 2 locked, otherwise normal
+  short TCODE_ENDOFTABLE = 0
+
+long TCODE_RH_SPOTLIGHT (0x00800001)
+  ON_Point origin
+  ON_Vector x axis
+  ON_Vector y axis
+  f64 radius
+  f64 height
+  f64 hotspot
+  optional attribute children, ended by TCODE_ENDOFTABLE
+```
+
+A time is second, minute, hour, day of the month, month from 0, year from 1900,
+day of the week, and day of the year. A preview image with palette color count
+0 has 2, 16, or 256 palette colors at 1, 4, or 8 bits per pixel and no palette
+at another depth. A V1 layer stores no index: its index is its position among
+the layer records. The short `TCODE_LAYERREF` (`0xa0000001`) attribute child of
+an object record holds the index of the layer of the object. The child follows
+the point of a `TCODE_RH_POINT` record, and it is a direct child of a legacy
+curve, face, or shell wrapper and of a mesh record.
+An object that the user hid or locked by itself stores the name of its earlier
+layer in an extended-data child, and its layer index names the layer of the
+hidden or locked objects.
+
 CADIR decision: the V1 decoder transfers the unit/tolerance record to neutral
-tolerances, retains complete V1 named-construction-plane, named-view, and
-viewport records as opaque source records, and reports
-`presentation.record-dropped` for each. It does not place these legacy records
-in the modern `views` or `construction_planes` arenas. The top-level short
-`TCODE_ENDOFTABLE` is structural and is not retained.
+tolerances. It types the presentation and document records in the native
+`legacy_v1_records` arena with their stored values, in document units, and does
+not place them in the modern `views`, `construction_planes`, `lights`, or
+`layers` arenas. A name is read as UTF-8, and its bytes stay beside it. The
+source record keeps the palette and the image bytes of the preview. Each V1
+layer is a neutral presentation layer that lists the bodies and meshes of the
+objects that name it; it is hidden where its state is 1. A record that does not
+read is given up. The top-level short `TCODE_ENDOFTABLE` is structural and is
+not retained. The settings records `TCODE_ANNOTATION_SETTINGS` (`0x00200001`)
+and `TCODE_RENDERMESHPARAMS` (`0x00400020`) hold settings of the document and no
+object. They have no typed reading, and each typecode has a
+`settings.record-not-typed` loss. A typecode that this section does not name has
+an `object.family-not-transferred` loss.
 
 A view record is an ordered child-chunk list terminated by `TCODE_ENDOFTABLE`.
 The `TCODE_VIEW_CPLANE` child has this body:

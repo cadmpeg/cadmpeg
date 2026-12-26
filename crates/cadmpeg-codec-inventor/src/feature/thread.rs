@@ -8,25 +8,19 @@ use cadmpeg_ir::scalar::PositiveLength;
 use serde::{Deserialize, Serialize};
 
 use super::{PmDcFeature, PmDcFeatureLabel};
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [
     0x1f, 0x7e, 0x08, 0xa4, 0xd4, 0x11, 0x5f, 0x95, 0x60, 0x00, 0xc6, 0xa4, 0xca, 0xe1, 0xfb, 0xb0,
 ];
 const MILLIMETRES_PER_INCH: f64 = 25.4;
-/// Relative tolerance for stating the note's minor diameter as the bore
-/// diameter.
 const MINOR_DIAMETER_TOLERANCE: f64 = 1e-9;
 
-/// Whether the thread-definition grammar of segment major version `version`
-/// is read. Records whose payload does not consume exactly under the grammar
-/// stay native, so one version admits every layout the grammar states.
 pub(crate) const fn definition_version_supported(version: u8) -> bool {
     version >= 15
 }
 
-/// The segment major versions whose numeric sizing forms are measured.
 const fn sizing_version_supported(version: u8) -> bool {
     matches!(version, 19 | 21)
 }
@@ -40,7 +34,9 @@ pub(crate) struct DefinitionPayload {
     nominal_size: String,
     designation: String,
     standard: String,
-    controls: [u32; 6],
+    controls_prefix: [u32; 4],
+    control_text: String,
+    controls_suffix: u32,
     class: String,
     values: [String; 8],
 }
@@ -59,7 +55,9 @@ pub(crate) fn parse(
     let nominal_size = cursor.utf16(ctx, "thread nominal size")?;
     let designation = cursor.utf16(ctx, "thread designation")?;
     let standard = cursor.utf16(ctx, "thread standard")?;
-    let controls = cursor.u32_array("thread definition controls")?;
+    let controls_prefix = cursor.u32_array("thread definition controls prefix")?;
+    let control_text = cursor.utf16(ctx, "thread definition control text")?;
+    let controls_suffix = cursor.u32("thread definition controls suffix")?;
     let class = cursor.utf16(ctx, "thread class")?;
     let values = [
         cursor.utf16(ctx, "thread table value 0")?,
@@ -78,7 +76,9 @@ pub(crate) fn parse(
         nominal_size,
         designation,
         standard,
-        controls,
+        controls_prefix,
+        control_text,
+        controls_suffix,
         class,
         values,
     })
@@ -115,36 +115,21 @@ pub(crate) fn fields(
     }
 }
 
-/// The thread readings of a tapped hole's own thread note.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HoleThreadFields {
-    /// The note's standard string.
     pub(crate) standard: Option<NonBlankString>,
-    /// The note's designation string.
     pub(crate) designation: Option<NonBlankString>,
-    /// The note's tolerance class string.
     pub(crate) class: Option<NonBlankString>,
-    /// The minor diameter, stated only when the sixth table string equals
-    /// the hole's diameter parameter.
     pub(crate) minor_diameter: Option<PositiveLength>,
-    /// The pitch in millimetres, stated only when the eighth table string equals
-    /// the designation's pitch or threads-per-inch value.
     pub(crate) pitch: Option<PositiveLength>,
 }
 
 impl HoleThreadFields {
-    /// Whether the note exists but a reading failed its check and stays
-    /// native.
     pub(crate) fn is_partial(&self) -> bool {
         self.standard.is_none() || self.minor_diameter.is_none() || self.pitch.is_none()
     }
 }
 
-/// The thread note a tapped hole owns. The minor diameter is the sixth table
-/// string, stated only when it equals the hole's diameter parameter; the
-/// pitch is the eighth table string, stated only when it equals the
-/// designation's pitch or threads-per-inch value. Decimal texts accept
-/// either decimal separator.
 pub(crate) fn hole_fields(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -172,7 +157,6 @@ pub(crate) fn hole_fields(
     })
 }
 
-/// A positive decimal text that accepts either decimal separator.
 fn decimal(text: &str) -> Option<f64> {
     let mut separator = false;
     let mut digits = 0usize;
@@ -190,12 +174,8 @@ fn decimal(text: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-/// The number texts of a thread designation.
 pub(crate) enum Designation<'a> {
-    /// `M<diameter>x<pitch>`, in millimetres.
     Metric { diameter: &'a str, pitch: &'a str },
-    /// `<size>-<count> <series>` of the `UNC` or `UNF` series, in inches and
-    /// threads per inch.
     Unified { size: &'a str, count: &'a str },
 }
 
@@ -211,9 +191,6 @@ impl<'a> Designation<'a> {
     }
 }
 
-/// The pitch in millimetres that a designation states when its count field
-/// equals `count`. The count field holds the pitch for a metric designation
-/// and the threads-per-inch value for a Unified designation.
 fn designation_pitch(designation: &str, count: f64) -> Option<f64> {
     let (stated, pitch) = match Designation::read(designation)? {
         Designation::Metric { pitch, .. } => (pitch, count),
@@ -257,9 +234,10 @@ fn definition<'a>(
 
 impl DefinitionPayload {
     fn sizing(&self) -> Option<Sizing> {
-        let [zero, form, a, b, c, d] = self.controls;
+        let [zero, form, a, b] = self.controls_prefix;
         if !sizing_version_supported(self.save_version_major)
-            || [zero, a, b, c, d] != [0; 5]
+            || [zero, a, b, self.controls_suffix] != [0; 4]
+            || !self.control_text.is_empty()
             || (self.save_version_major == 21
                 && (self.standard != "ANSI Metric M Profile" || !matches!(form, 0x10ea | 0x10ee)))
         {

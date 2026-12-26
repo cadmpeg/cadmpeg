@@ -95,8 +95,6 @@ fn decode(
         .expect("mesh archive")
 }
 
-/// Asserts the corners of the one triangle of a placed mesh, in the order that
-/// states its outside.
 fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[f64; 3]; 3]) {
     let meshes = &result.ir().model.tessellations;
     let is_source = |mesh: &&cadmpeg_ir::tessellation::Tessellation| {
@@ -454,7 +452,11 @@ fn application_mesh_linked_container_uses_relative_child_placement() {
 }
 
 #[test]
-fn application_mesh_nested_link_reports_withheld_placement() {
+fn application_mesh_nested_link_is_placed_through_the_chain() {
+    let mut inner = linked("Mesh", true);
+    inner.push(placement("LinkPlacement", [10.0, 0.0, 0.0], false));
+    let mut outer = linked("Inner", true);
+    outer.push(placement("LinkPlacement", [20.0, 0.0, 0.0], false));
     let result = decode(
         &[
             (
@@ -462,17 +464,44 @@ fn application_mesh_nested_link_reports_withheld_placement() {
                 "Mesh::Feature",
                 mesh_properties([1.0, 0.0, 0.0], false),
             ),
-            ("Inner", "App::Link", linked("Mesh", true)),
+            ("Inner", "App::Link", inner),
+            ("Outer", "App::Link", outer),
+        ],
+        &[],
+    );
+    assert_eq!(result.ir().model.tessellations.len(), 3);
+    for (index, x) in [(0, 1.0), (1, 11.0), (2, 31.0)] {
+        assert_vertices(
+            &result,
+            index,
+            [[x, 0.0, 0.0], [x + 2.0, 0.0, 0.0], [x, 3.0, 0.0]],
+        );
+    }
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "fcstd/geometry.mesh-placement-not-transferred"));
+}
+
+#[test]
+fn application_mesh_link_to_a_subelement_link_withholds_the_whole_mesh() {
+    let mut inner = linked("Mesh", true);
+    inner[0] = r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Mesh" count="1"><Sub value="Facet1"/></XLink></Property>"#.to_owned();
+    let result = decode(
+        &[
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([1.0, 0.0, 0.0], false),
+            ),
+            ("Inner", "App::Link", inner),
             ("Outer", "App::Link", linked("Inner", true)),
         ],
         &[],
     );
-    assert_eq!(result.ir().model.tessellations.len(), 2);
-    assert!(result
-        .report()
-        .losses
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(loss_codes(&result)
         .iter()
-        .any(|loss| loss.code.to_string() == "fcstd/geometry.mesh-placement-not-transferred"));
+        .any(|code| code == "fcstd/feature.link-content-unresolved"));
 }
 
 #[test]
@@ -557,7 +586,10 @@ fn application_mesh_nested_link_fanout_has_a_shared_work_bound() {
         .losses
         .iter()
         .any(|loss| loss.code.to_string() == "fcstd/geometry.mesh-placement-bounded"));
-    assert_eq!(result.ir().model.tessellations.len(), 2);
+    // The mesh, `Inner`, and the children, then whole uses of `Part` up to the bound.
+    let part_uses = result.ir().model.tessellations.len() - 302;
+    assert_eq!(part_uses % 300, 0);
+    assert!(part_uses > 0 && part_uses < 300 * 300);
     assert_vertices(
         &result,
         0,
@@ -581,8 +613,6 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         &[],
     );
     let ir = result.ir();
-    // The mesh is in its object's frame (§6.7): the object's own appearance is
-    // an occurrence at its `Placement`.
     let own = ir
         .model
         .occurrences

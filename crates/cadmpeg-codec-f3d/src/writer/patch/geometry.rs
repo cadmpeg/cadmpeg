@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry record patchers and the `patch_*_definition` byte-patcher family.
 
-use cadmpeg_core::convert::truncate_f64_to_u8;
-
 use std::collections::BTreeMap;
 
 use cadmpeg_core::bytes::assemble_u32_be;
@@ -25,12 +23,6 @@ use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::nurbs::support_chart::{plane_record_chart, NativeChart};
 use cadmpeg_asm::sab;
 
-/// The per-entity BREP edit maps that the geometry patchers apply as a unit.
-///
-/// Every field is keyed by BREP entity id (or record index) and carries the
-/// edited value for one geometry aspect. The maps travel together from
-/// validation through `patch_geometry` into `patch_framed_geometry`, so they
-/// are bundled rather than threaded positionally.
 #[derive(Clone, Copy)]
 pub(super) struct GeometryEdits<'a> {
     pub(in crate::writer) positions: &'a BTreeMap<String, Point3>,
@@ -61,7 +53,6 @@ pub(super) struct GeometryEdits<'a> {
     pub(in crate::writer) tolerant_vertices: &'a BTreeMap<usize, (f64, [f64; 2])>,
 }
 
-/// `error` with the edited carrier that it refuses.
 fn of_carrier(id: &str, error: CodecError) -> CodecError {
     match error {
         CodecError::NotImplemented(why) => {
@@ -88,9 +79,6 @@ fn asm_nurbs_curve_edit(edit: &NurbsCurveEdit) -> AsmNurbsCurveEdit<'_> {
     }
 }
 
-/// An edited pcurve that the writer converted with a unit plane chart, moved
-/// into the chart of the retained plane record it lies on: that plane's
-/// reference-vector length and v-sense.
 fn retained_plane_pcurve(
     native: &PcurveNurbs,
     chart: NativeChart,
@@ -113,7 +101,6 @@ fn retained_plane_pcurve(
     .map_err(|error| CodecError::NotImplemented(error.to_string()))
 }
 
-/// A pcurve edit whose poles are already in the chart of its retained support.
 fn asm_pcurve_edit<'a>(
     edit: &'a PcurveEdit,
     native_geometry: &'a PcurveNurbs,
@@ -204,7 +191,7 @@ fn patch_asm_geometry(
         .filter(|record| record.head() == "body")
         .filter_map(|body| {
             body_transforms
-                .get(&crate::ids::brep_entity_id(body.index))
+                .get(&cadmpeg_f3d_native::ids::brep_entity_id(body.index))
                 .and_then(|transform| {
                     body.ref_at(5)
                         .and_then(|reference| usize::try_from(reference).ok())
@@ -221,7 +208,7 @@ fn patch_asm_geometry(
                     reverse_v: false,
                     scale: 1.0,
                 })
-            .then(|| (crate::ids::brep_entity_id(record.index), chart))
+            .then(|| (cadmpeg_f3d_native::ids::brep_entity_id(record.index), chart))
         })
         .collect::<BTreeMap<_, _>>();
     let pcurve_geometry = pcurves
@@ -247,7 +234,7 @@ fn patch_asm_geometry(
         .iter()
         .filter(|record| record.head() == "pcurve")
         .filter_map(|record| {
-            let id = crate::ids::brep_entity_id(record.index);
+            let id = cadmpeg_f3d_native::ids::brep_entity_id(record.index);
             let PcurveEdit::Ref { periodic, .. } = pcurves.get(&id)? else {
                 return None;
             };
@@ -268,11 +255,11 @@ fn patch_asm_geometry(
         .iter()
         .filter(|record| record.head() == "body" || record.head() == "face")
     {
-        let id = crate::ids::brep_entity_id(entity.index);
+        let id = cadmpeg_f3d_native::ids::brep_entity_id(entity.index);
         let Some(color) = entity_colors.get(&id) else {
             continue;
         };
-        let carrier = attribute_chain_color_carrier(entity, records_by_index.len(), |index| {
+        let carrier = attribute_chain_color_carrier(entity, |index| {
             usize::try_from(index)
                 .ok()
                 .and_then(|index| records_by_index.get(&index).copied())
@@ -301,8 +288,6 @@ fn patch_asm_geometry(
                     record.index
                 )));
             }
-            // Position in chunk space, because the index feeds `chunk()` below
-            // and chunk indices skip payload identifiers.
             let Some(family) = record.chunks().position(
                 |token| matches!(token, sab::Token::Str(value) if value == "Timestamp_attrib_def"),
             ) else {
@@ -365,8 +350,6 @@ fn patch_asm_geometry(
                     record.index
                 )));
             }
-            // The record's three f64 tolerance slots: the two leading slots
-            // verbatim and the evaluated tolerance last.
             for (index, value) in [(6usize, leading[0]), (7, leading[1]), (8, *tolerance)] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
                 AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
@@ -416,7 +399,7 @@ fn patch_asm_geometry(
             asm_edits.patch_transform(bytes, record, *transform)?;
             continue;
         }
-        let id = crate::ids::brep_entity_id(record.index);
+        let id = cadmpeg_f3d_native::ids::brep_entity_id(record.index);
         if let Some(edit) = ref_pcurve_geometry.get(&record.index) {
             asm_edits
                 .patch_pcurve(bytes, record, *edit)
@@ -692,8 +675,6 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[1], 0x14)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[2], 0x14)?,
                 ];
-                // The reference-vector length scales the plane's pcurve
-                // coordinates, so the patched vector keeps the stored length.
                 let (_, [x, y, z]) =
                     asm_edits.required_payload_vector(bytes, record, field_indices[2])?;
                 let scale = x.hypot(y).hypot(z);
@@ -852,25 +833,15 @@ fn patch_asm_geometry(
 }
 
 fn exact_8_bit_rgb(color: Color, record: &sab::Record) -> Result<[u8; 3], CodecError> {
-    let channels = [color.r(), color.g(), color.b()];
-    let encoded = channels.map(|channel| truncate_f64_to_u8((channel * 255.0).round()));
-    let [Some(red), Some(green), Some(blue)] = encoded else {
-        return Err(CodecError::NotImplemented(format!(
-            "{} record {} requires exactly representable 8-bit RGB channels",
-            record.head(),
-            record.index
-        )));
-    };
-    let encoded = [red, green, blue];
-    let decoded = encoded.map(|channel| f64::from(channel) / 255.0);
-    if decoded != channels {
+    if !color.is_rgb8() {
         return Err(CodecError::NotImplemented(format!(
             "{} record {} requires exactly representable 8-bit RGB channels",
             record.head(),
             record.index
         )));
     }
-    Ok(encoded)
+    let [red, green, blue, _] = color.to_rgba8();
+    Ok([red, green, blue])
 }
 
 #[cfg(test)]

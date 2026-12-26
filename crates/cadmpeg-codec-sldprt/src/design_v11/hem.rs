@@ -21,14 +21,18 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     Hem as HemOperation, HemForm, HemLengthBasis, HemSide, SheetMetalKind,
 };
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{
+    Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::edge_flange::{length_of, Brep};
+use super::edge_flange::length_of;
 use super::parameters::Entries;
 use super::sheet_metal::{native_position, note, one_rule, position, typed, MM_PER_M};
-use super::sketch::{pick, selection};
+use super::sketch::selection;
 use super::tree::Timeline;
 use crate::brep::attrib::NativeIdentity;
 use crate::loss::SldprtLossCode;
@@ -70,7 +74,7 @@ pub(super) fn lengths(
 /// or an open hem.
 pub(super) fn project(
     features: &mut [Feature],
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     inputs: &Inputs<'_>,
 ) -> Vec<LossNote> {
     let mut native = Vec::new();
@@ -170,7 +174,7 @@ fn edge_pick(
     };
     let [first, second] = &edge.faces;
     let maker = maker(first)?.max(maker(second)?);
-    let mut picked = pick(PickTarget::Native {
+    let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(before[maker].id.clone())),
     });
     picked.native = Some(NativeName {
@@ -184,7 +188,7 @@ fn edge_pick(
 /// with the inner cylinder of the hem's bend is the one the hem folds over,
 /// and the face that shares one with the outer cylinder is the other.
 fn side(
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     identities: &[NativeIdentity<FaceId>],
     fold: &Fold,
     edge: &Edge,
@@ -198,7 +202,7 @@ fn side(
     let mut outer = false;
     let inner_radius = fold.radius * MM_PER_M;
     for (face, radius) in cylinders(brep, identities, fold.source) {
-        if brep.adjacent(face, &beside) {
+        if adjacent(brep, face, &beside) {
             if same_length(radius / MM_PER_M, inner_radius / MM_PER_M) {
                 inner = true;
             } else if radius > inner_radius {
@@ -235,15 +239,43 @@ fn face_of(identities: &[NativeIdentity<FaceId>], face: MadeFace) -> Option<&Fac
 /// The cylindrical faces that the feature `source` made, with their radii in
 /// millimetres.
 fn cylinders<'a>(
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     identities: &'a [NativeIdentity<FaceId>],
     source: u32,
 ) -> Vec<(&'a FaceId, f64)> {
     identities
         .iter()
         .filter(|identity| identity.values.get(1) == Some(&source))
-        .filter_map(|identity| Some((&identity.target, brep.cylinder_radius(&identity.target)?)))
+        .filter_map(|identity| Some((&identity.target, cylinder_radius(brep, &identity.target)?)))
         .collect()
+}
+
+/// The radius of the cylinder that carries `face`.
+fn cylinder_radius(brep: &TopologyRecords<'_>, face: &FaceId) -> Option<f64> {
+    let face = brep.faces(face.as_str())?;
+    match &brep.surfaces(face.surface.as_str())?.geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+            Some(cylinder.radius().get())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `face` shares an edge with one of `others`.
+fn adjacent(brep: &TopologyRecords<'_>, face: &FaceId, others: &[&FaceId]) -> bool {
+    let edges = |id: &FaceId| {
+        brep.faces(id.as_str())
+            .and_then(|item| item.loops.boundary())
+            .into_iter()
+            .flat_map(cadmpeg_ir::topology::FaceBoundary::iter)
+            .filter_map(|item| brep.loops(item.as_str()))
+            .flat_map(|item| item.coedges())
+            .filter_map(|item| brep.coedges(item.as_str()))
+            .map(|item| item.edge.as_str())
+            .collect::<HashSet<_>>()
+    };
+    let own = edges(face);
+    others.iter().any(|other| !own.is_disjoint(&edges(other)))
 }
 
 #[cfg(test)]

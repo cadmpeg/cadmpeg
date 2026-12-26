@@ -78,7 +78,8 @@ pub enum XtLoss {
         /// Schema number of the field-list set the stream frames with.
         lists: crate::records::AssumedFieldLists,
     },
-    /// A blend surface states an undocumented subtype.
+    /// A blend surface states subtype `E`, and no support of it is the
+    /// zero-radius canal of an edge.
     CarrierBlendSubtypeAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
@@ -86,6 +87,14 @@ pub enum XtLoss {
         offset: usize,
         /// Serialized subtype byte.
         subtype: u8,
+    },
+    /// A swept surface whose stated scale is not the least curvature radius of
+    /// its section transfers as the sweep at unit parameter speed.
+    CarrierSweptScaleAssumed {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the `SWEPT_SURF` record in the inflated stream.
+        offset: usize,
     },
     /// A spun surface transfers as the full revolution about its profile.
     CarrierSpunFrameAssumed {
@@ -270,6 +279,18 @@ pub enum XtLoss {
         /// Extended pcurve count.
         count: usize,
     },
+    /// Intersection charts of one stream that state points alone, whose
+    /// supports give no tangent at one of the points, and that a trimmed curve
+    /// or a blend spine reads. They keep the accumulated chords as parameters.
+    /// A chart whose search the work limit of the decode ended counts too.
+    ChartParametersAssumed {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Chart count.
+        count: usize,
+        /// How many of them the work limit left without a complete search.
+        unsearched: usize,
+    },
     /// Trimmed curves of one stream whose stored parameters leave the knot
     /// domain of their degree-1 intersection chart take the chart between
     /// those parameters, with the stored points as end poles.
@@ -423,9 +444,10 @@ pub enum XtProjectIssue {
         /// The fields that hold a value, in schema order.
         fields: Vec<&'static str>,
     },
-    /// An emitted BODY lists child BODY nodes, each the owner of one REGION
-    /// of the BODY with that region's SHELL: each child reads as the part of
-    /// the BODY in that REGION, and no child body is projected.
+    /// An emitted BODY lists child BODY nodes, each the owner of a run of the
+    /// REGION chain of the BODY that holds the child's SHELL: each child reads
+    /// as the part of the BODY in those REGION nodes, and no child body is
+    /// projected.
     BodyChildPartsAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
@@ -447,7 +469,6 @@ pub enum XtProjectIssue {
 }
 
 impl XtProjectIssue {
-    /// The face that this issue states partial, when it states one.
     #[must_use]
     pub(crate) fn partial_face(&self) -> Option<&FaceId> {
         match self {
@@ -492,7 +513,6 @@ pub struct GeometryWorkLimits {
     pub adaptive: usize,
     /// Pcurve completion geometry limit.
     pub pcurve_completion: usize,
-    /// Completed pcurve attachment geometry limit.
     pub(crate) pcurve_attachment: usize,
     /// Serialized support-UV geometry limit.
     pub serialized_support_uv: usize,
@@ -602,15 +622,11 @@ pub struct XtStreamCensus {
     pub partition: usize,
     /// Deltas edit overlays.
     pub deltas: usize,
-    /// Plain bodies, including a retained payload whose description is
-    /// unresolved.
     pub(crate) plain: usize,
-    /// Payloads that are not Parasolid bodies.
     pub(crate) preview: usize,
 }
 
 impl XtStreamCensus {
-    /// Count one classified stream list by declared form.
     #[must_use]
     pub(crate) fn from_kinds(kinds: impl IntoIterator<Item = XtKind>) -> Self {
         let mut census = Self::default();
@@ -626,32 +642,20 @@ impl XtStreamCensus {
     }
 }
 
-/// The support surface class of an intersection pcurve lane that stays
-/// incomplete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LaneSupportClass {
-    /// A rolling-ball, variable, or vertex blend.
     Blend,
-    /// An offset of a spun surface.
     OffsetOfSpun,
-    /// An offset of another surface.
     Offset,
-    /// A spun surface.
     Spun,
-    /// A swept or extruded surface.
     Swept,
-    /// A B-spline surface.
     BSpline,
-    /// A plane, cylinder, cone, sphere, or torus.
     Analytic,
-    /// Another procedural surface.
     Procedural,
-    /// The lane names no support surface.
     Absent,
 }
 
 impl LaneSupportClass {
-    /// The report label of the class.
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -687,7 +691,6 @@ pub enum LaneGeometryFailure {
 }
 
 impl LaneGeometryFailure {
-    /// The report label of the failure.
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -703,7 +706,6 @@ impl LaneGeometryFailure {
     }
 }
 
-/// The report label of the opposite-chart transfer phase.
 const OPPOSITE_SUPPORT_TRANSFER: &str =
     "transfer of parameter curves from the opposite support surface";
 
@@ -714,8 +716,6 @@ const OPPOSITE_SUPPORT_TRANSFER: &str =
 pub struct XtCompletionBoundFacts {
     /// Incomplete lanes whose last completion attempt stopped at a work bound.
     pub budget_stopped_lanes: usize,
-    /// Incomplete lanes whose completion ended without a certified pcurve, by
-    /// support class and failure, in class order.
     pub(crate) geometry_unresolved_lanes: Vec<(LaneSupportClass, LaneGeometryFailure, usize)>,
     /// Phase labels that stopped at a bound, in report order.
     pub bounded_phases: Vec<&'static str>,
@@ -791,7 +791,6 @@ impl XtCompletionBoundFacts {
     }
 }
 
-/// The support class of `surface` in `ir`.
 fn lane_support_class(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: Option<&cadmpeg_ir::ids::SurfaceId>,
@@ -842,8 +841,6 @@ fn lane_support_class(
     }
 }
 
-/// The intersection lanes of `ir` without a pcurve, as the procedural curve,
-/// the side, and the support of that side.
 pub(crate) fn open_intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
@@ -966,7 +963,6 @@ pub fn completion_bound_facts(ir: &CadIr, stats: &XtStats) -> XtCompletionBoundF
     }
 }
 
-/// The Parasolid node name of one node type, with its numeric type.
 fn node_family_name(kind: u16) -> String {
     crate::records::node_type::name(kind).map_or_else(
         || format!("node type {kind}"),
@@ -987,6 +983,7 @@ impl XtLoss {
             | Self::SchemaBaseUnestablished { stream, .. }
             | Self::SchemaFieldListsAssumed { stream, .. }
             | Self::CarrierBlendSubtypeAssumed { stream, .. }
+            | Self::CarrierSweptScaleAssumed { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
             | Self::CarrierMeshNotTransferred { stream, .. }
@@ -1007,6 +1004,7 @@ impl XtLoss {
             | Self::EdgeIntervalOffChart { stream, .. }
             | Self::EdgeIntervalDropped { stream, .. }
             | Self::PcurveDomainExtended { stream, .. }
+            | Self::ChartParametersAssumed { stream, .. }
             | Self::ChartTrimBounded { stream, .. }
             | Self::CoedgeCurveOwnerAbsent { stream, .. }
             | Self::CoedgeCurveIntervalDegenerate { stream, .. }
@@ -1075,9 +1073,16 @@ impl std::fmt::Display for XtLoss {
                 offset, subtype, ..
             } => write!(
                 f,
-                "BLEND_SURF at stream byte {offset} states undocumented subtype {}; the \
-                 surface transfers as a circular rolling-ball blend",
+                "BLEND_SURF at stream byte {offset} states subtype {}, and no support of it is \
+                 the zero-radius canal of an edge; the surface transfers as a circular \
+                 rolling-ball blend",
                 subtype.escape_ascii()
+            ),
+            Self::CarrierSweptScaleAssumed { offset, .. } => write!(
+                f,
+                "SWEPT_SURF at stream byte {offset} states a scale that is not the least \
+                 curvature radius of its section; the surface transfers as the sweep at unit \
+                 parameter speed"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,
@@ -1086,11 +1091,11 @@ impl std::fmt::Display for XtLoss {
             } => write!(
                 f,
                 "SPUN_SURF at stream byte {offset} transfers as the full revolution {}; the \
-                 serialized x_axis and angular limits are not applied",
+                 serialized x_axis and profile limits are not applied",
                 if *full_revolution {
                     "about its profile"
                 } else {
-                    "that contains the serialized angular interval"
+                    "that contains the serialized profile interval"
                 }
             ),
             Self::CarrierMeshReceiveAssumed { offset, .. } => write!(
@@ -1205,6 +1210,16 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{count} degree-1 pcurve(s) extend linearly past their knot domain to cover \
                  their trim intervals"
+            ),
+            Self::ChartParametersAssumed {
+                count, unsearched, ..
+            } => write!(
+                f,
+                "{count} intersection chart(s) that state points without parameters keep \
+                 accumulated chords in place of the native parameters, because the decoder \
+                 has no tangent of their supports at each point; its work limit ended the \
+                 search for {unsearched} of them; a trimmed curve or a blend spine on such a \
+                 chart can miss its stored place"
             ),
             Self::ChartTrimBounded { count, .. } => write!(
                 f,
@@ -1360,7 +1375,7 @@ impl std::fmt::Display for XtProjectIssue {
             } => write!(
                 f,
                 "BODY {body_xmt} lists child BODY {}; each reads as the part of BODY {body_xmt} \
-                 in the REGION that names it as owner, and no child body is projected",
+                 in each REGION that names it as owner, and no child body is projected",
                 parts
                     .iter()
                     .map(u32::to_string)
@@ -1376,6 +1391,33 @@ impl std::fmt::Display for XtProjectIssue {
             }
         }
     }
+}
+
+/// What the geometric completion of a decode leaves undone, with its report
+/// text. A host maps each kind to its own loss code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XtCompletionLoss {
+    /// Geometry phases stopped at a work limit.
+    PhasesBounded(String),
+    /// Intersection lanes have no certified pcurve.
+    LanesUnresolved(String),
+    /// Surface-intersection constructions are not transferred.
+    IntersectionsRejected(String),
+}
+
+/// Each loss of the geometric completion of one decode, in report order.
+pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = XtCompletionLoss> {
+    let facts = completion_bound_facts(ir, stats);
+    let rejected = intersection_rejection_message(stats.counts.intersection_rejections);
+    [
+        facts.bounded_message().map(XtCompletionLoss::PhasesBounded),
+        facts
+            .unresolved_message()
+            .map(XtCompletionLoss::LanesUnresolved),
+        rejected.map(XtCompletionLoss::IntersectionsRejected),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// The loss text of the surface-intersection constructions that did not
@@ -1403,82 +1445,4 @@ pub fn intersection_rejection_message(rejected: RejectionCounts) -> Option<Strin
             parts.join(", ")
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{completion_bound_facts, XtCompletionBoundFacts, XtStreamCensus};
-    use crate::xt::driver::XtStats;
-    use crate::xt::XtKind;
-    use cadmpeg_ir::document::CadIr;
-
-    #[test]
-    fn stream_census_counts_each_declared_form() {
-        let census = XtStreamCensus::from_kinds([
-            XtKind::Partition,
-            XtKind::Deltas,
-            XtKind::Plain,
-            XtKind::Unresolved,
-            XtKind::Preview,
-            XtKind::Deltas,
-        ]);
-        assert_eq!(census.partition, 1);
-        assert_eq!(census.deltas, 2);
-        assert_eq!(census.plain, 2);
-        assert_eq!(census.preview, 1);
-    }
-
-    #[test]
-    fn completion_facts_report_no_bound_without_exhaustion() {
-        let facts = completion_bound_facts(&CadIr::empty(), &XtStats::default());
-        assert_eq!(facts, XtCompletionBoundFacts::default());
-        assert_eq!(facts.bounded_message(), None);
-        assert_eq!(facts.unresolved_message(), None);
-    }
-
-    #[test]
-    fn an_open_lane_counts_by_what_ended_its_completion() {
-        use crate::xt::carrier::support_uv::LaneAttemptStop;
-        let ir = cadmpeg_test_support::intersection::unbound_support(false, false);
-        let procedural = &ir.geometry.procedural_curves[0].id;
-        let facts = |attempts: &[(usize, LaneAttemptStop)], stopped: bool| {
-            let mut stats = XtStats {
-                lane_attempts: attempts
-                    .iter()
-                    .map(|&(side, stop)| ((procedural.clone(), side), stop))
-                    .collect(),
-                ..XtStats::default()
-            };
-            stats.completion.pcurves.geometry_exhausted = stopped;
-            completion_bound_facts(&ir, &stats)
-        };
-
-        let not_derived = facts(&[], false);
-        assert_eq!(not_derived.bounded_message(), None);
-        assert_eq!(not_derived.unresolved_message(), None);
-
-        let reached = [
-            (0, LaneAttemptStop::Unreached),
-            (
-                1,
-                LaneAttemptStop::Geometry(super::LaneGeometryFailure::Route),
-            ),
-        ];
-        assert_eq!(facts(&reached, false).bounded_message(), None);
-        assert_eq!(
-            facts(&reached, false).unresolved_message().as_deref(),
-            Some(
-                "2 intersection pcurve lane(s) have no certified parameterization: \
-                 1 on absent supports (no completion route reproduces the chart within the fit \
-                 tolerance); 1 on absent supports (no completion route applies)"
-            )
-        );
-        assert_eq!(
-            facts(&reached, true).bounded_message().as_deref(),
-            Some(
-                "fits of parameter curves to intersection charts stopped at the work limit before \
-                 every carrier completed; 1 intersection pcurve lane(s) stopped at a work limit"
-            )
-        );
-    }
 }

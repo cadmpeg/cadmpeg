@@ -49,6 +49,8 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             fidelity: &fidelity,
             scope: &design.scope,
             tails: &tails,
+            owned: &crate::design_v11::states::owned::Items::default(),
+            unread: &mut std::collections::BTreeMap::new(),
             pairs: &pairs,
             bindings: &[],
             body_states: &BTreeSet::new(),

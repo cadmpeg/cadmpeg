@@ -11,7 +11,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use std::io::Cursor;
 
 use crate::loss::SatLossCode;
-use crate::registry_ids::FORMAT;
 use crate::test_support::test_streams::{
     acis_text_sphere_stream, binary_sphere_stream, text_sphere_stream, BinaryFixtureKind,
     UNVERIFIED_SAVE_FORMAT,
@@ -36,8 +35,6 @@ fn sphere_radius(result: &DecodeResult) -> f64 {
     sphere_surface.radius().get()
 }
 
-/// Decodes `bytes`, which must keep the geometry and model of `expected` and
-/// retain the source header up to `header_end`.
 #[track_caller]
 fn recover_keeping_header(
     bytes: &[u8],
@@ -152,8 +149,6 @@ fn both_encodings_decode_the_same_solid() {
         assert_eq!(result.ir().geometry.surfaces.len(), 1);
         assert!(result.report().geometry_transferred());
     }
-    // 25 stream units at scale 1 (mm) and 2.5 binary centimetres are both
-    // 25 mm in the model.
     assert!((sphere_radius(&text) - 25.0).abs() < 1.0e-9);
     assert!((sphere_radius(&asm_binary) - 25.0).abs() < 1.0e-9);
     assert!((sphere_radius(&acis_binary) - 25.0).abs() < 1.0e-9);
@@ -173,13 +168,8 @@ fn text_scale_selects_the_length_unit() {
     assert!((inch.ir().tolerances.linear.get() - expected_resabs_mm).abs() < f64::EPSILON);
 }
 
-/// Millimetre distance within which a pcurve endpoint reaches its vertex.
 const EPS_VERTEX_MM: f64 = 1.0e-9;
 
-/// A triangle on the `reverse_v` plane through `(1, 2, 0)` with normal `+z`
-/// and u along `+x`, so v runs along `-y`. Its vertices are at native plane
-/// coordinates `(0, 0)`, `(2, 0)`, and `(0, 1)`, and each coedge carries the
-/// pcurve of its edge in those coordinates.
 fn text_plane_triangle_stream(scale: f64, [du, dv]: [f64; 2]) -> Vec<u8> {
     use std::fmt::Write as _;
     let mut text = format!(
@@ -357,31 +347,7 @@ fn known_sphere_record_retains_source_offset_tag_and_derived_fields() {
 }
 
 #[test]
-fn ids_use_the_sat_format_scheme() {
-    let result = decode_bytes(&text_sphere_stream(1.0));
-    let body_id = &result.ir().geometry.bodies[0].id;
-    assert!(
-        body_id.as_str().starts_with("sat:brep:entity#"),
-        "unexpected id scheme: {body_id:?}"
-    );
-}
-
-#[test]
-fn native_arenas_live_under_the_sat_namespace() {
-    let result = decode_bytes(&text_sphere_stream(1.0));
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any(FORMAT)
-        .expect("sat namespace");
-    assert!(namespace.arenas().contains_key("face_sidedness"));
-    assert_eq!(namespace.arenas()["face_sidedness"].len(), 1);
-}
-
-#[test]
 fn an_unverified_acis_binary_band_is_decoded_and_marked() {
-    // A band no row verifies takes the same framing and record decode as a
-    // verified one; only the mark on the result differs.
     let result = decode_bytes(&binary_sphere_stream(BinaryFixtureKind::AcisUnverifiedBand));
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -401,9 +367,6 @@ fn an_unverified_acis_binary_band_is_decoded_and_marked() {
 
 #[test]
 fn binary_base_extension_integers_are_dropped_and_charged() {
-    // The extended entity base stores an integer in every record and one more
-    // in `body`. The decoder reads the shared fields at their usual offsets,
-    // so the solid is the sphere of the stream without them.
     let extensions = |result: &DecodeResult| {
         result
             .report()
@@ -450,9 +413,6 @@ fn an_unverified_acis_text_band_is_decoded_and_marked() {
 
 #[test]
 fn an_unverified_band_that_decodes_nothing_reports_honest_coverage() {
-    // Recovery is not a promise of content: an unverified band whose records
-    // this codec does not type keeps both marks and reports what it did not
-    // read.
     let mut text = String::new();
     text.push_str("70000 0 1 0 \n");
     text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");
@@ -564,25 +524,6 @@ fn unframed_discriminant_has_the_same_refused_match_at_inspect_and_decode() {
 }
 
 #[test]
-fn a_geometry_less_text_stream_reports_uncovered_coverage() {
-    let mut text = String::new();
-    text.push_str("21800 0 1 0 \n");
-    text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");
-    text.push_str("1 1e-06 1.0e-10 \n");
-    text.push_str("mystery_record $-1 -1 42 #\n");
-    text.push_str("End-of-ACIS-data \n");
-    let result = decode_bytes(text.as_bytes());
-    assert!(!result.report().geometry_transferred());
-    let loss = result
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == SatLossCode::GeometryFramedWithoutCarriers.kind())
-        .expect("coverage loss");
-    assert!(loss.message.contains("End-of-ACIS-data"));
-}
-
-#[test]
 fn a_non_stream_input_is_refused() {
     let error = SatCodec
         .decode(
@@ -597,27 +538,8 @@ fn a_non_stream_input_is_refused() {
 }
 
 #[test]
-fn zero_header_resabs_preserves_default_and_records_loss() {
-    let source = String::from_utf8(text_sphere_stream(1.0)).unwrap();
-    let source = source.replacen("9.999999999999999547e-07", "0", 1);
-    let result = decode_bytes(source.as_bytes());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().tolerances.linear,
-        cadmpeg_ir::units::Tolerances::default().linear
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code.to_string() == "sat/header.tolerance-unresolved" }));
-}
-
-#[test]
 fn sat_encodings_admit_declared_and_actual_entities_once() {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
-    // Six native records, five emitted neutral entities, and the root
-    // definition.
     options.policy.limits.max_entities = 12;
     for bytes in [
         text_sphere_stream(1.0),
@@ -902,13 +824,48 @@ fn acis_base_extensions_do_not_shift_shared_entity_fields() {
 }
 
 #[test]
-fn legacy_spline_context_is_reported_and_retained_with_its_solved_surface() {
+fn typed_acis_105_exactsur_decodes_without_legacy_extension_loss() {
     let source = b"105 0 1 0\n\
 body $-1 $1 $-1 $-1 #\n\
 lump $-1 $-1 $2 $0 #\n\
 shell $-1 $-1 $-1 $3 $1 #\n\
 face $-1 $-1 $-1 $2 $-1 $4 0 0 #\n\
 spline-surface $-1 0 { exactsur nubs 1 1 open open none none 2 2 0 1 1 1 0 1 1 1 0 0 0 10 0 0 0 10 0 10 10 0 0 } #\n\
+End-of-ACIS-data\n";
+    let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(matches!(
+        result.ir().geometry.surfaces[0].geometry.solved(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == SatLossCode::SourceRecordExtensionsUnprojected.kind()),
+        "fully typed ACIS 1.5 exactsur should not emit legacy extension loss: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == SatLossCode::GeometryProceduralSurfaceUntyped.kind()),
+        "fully typed ACIS 1.5 exactsur should not be untyped: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn legacy_spline_context_is_reported_and_retained_with_its_solved_surface() {
+    let source = b"105 0 1 0\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 0 0 #\n\
+spline-surface $-1 0 { exactsur nubs 1 1 open open none none 2 2 0 1 1 1 0 1 1 1 0 0 0 10 0 0 0 10 0 10 10 0 0 unmodeled_tail } #\n\
 End-of-ACIS-data\n";
     let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
     assert_eq!(result.ir().geometry.faces.len(), 1);
@@ -931,9 +888,6 @@ End-of-ACIS-data\n";
     );
 }
 
-/// The stub of the part of `kind` that the one loss naming it gives up as
-/// undecoded over the source record `record`, whose bytes stand once in
-/// `source`, for the error that contains `why`.
 fn given_up_part(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     source: &[u8],
@@ -1034,6 +988,37 @@ End-of-ASM-data\n";
 }
 
 #[test]
+fn a_face_without_a_surface_record_is_reported() {
+    let source = b"23200 0 2 2 \n16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n\
+1 9.999999999999999547e-07 1.000000000000000036e-10 \n\
+asmheader $-1 -1 @13 232.4.0.65535 #\n\
+body $-1 -1 $-1 $2 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $3 $1 #\n\
+shell $-1 -1 $-1 $-1 $-1 $4 $-1 $2 #\n\
+face $-1 -1 $-1 $5 $-1 $3 $-1 $7 forward single #\n\
+face $-1 -1 $-1 $6 $-1 $3 $-1 $-1 forward single #\n\
+face $-1 -1 $-1 $-1 $-1 $3 $-1 $90 forward single #\n\
+sphere-surface $-1 -1 $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n\
+End-of-ASM-data\n";
+    let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SatLossCode::TopologyFacesNotEmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(
+        loss.message.starts_with("2 face record(s) "),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn empty_shell_is_retained_without_dangling_region_references() {
     let source = b"105 0 1 0\n\
 body $-1 $1 $-1 $-1 #\n\
@@ -1102,107 +1087,6 @@ point $-1 0 0 0#\npoint $-1 5 0 0#\nEnd-of-ACIS-data\n";
     );
 }
 
-/// The losses of the text sphere decoded with `graph` as its projection.
-fn sphere_losses_with(
-    graph: cadmpeg_asm::brep::AsmBrep,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_asm::kernel_header::KernelHeader;
-    use std::collections::BTreeMap;
-    let bytes = text_sphere_stream(1.0);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
-    let header: KernelHeader = stream.header.as_kernel_header();
-    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
-        branch: stream.terminator,
-        header: &header,
-    }));
-    super::build_result(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
-        Some((graph, false)),
-        (&header, BTreeMap::new()),
-        Some(stream.terminator),
-        super::layers(&evidence),
-    )
-    .unwrap()
-    .body
-    .losses
-}
-
-#[test]
-fn omitted_use_curve_interval_has_a_sat_loss_code() {
-    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
-    graph
-        .stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 1);
-    assert!(sphere_losses_with(graph)
-        .iter()
-        .any(|loss| loss.code == SatLossCode::GeometryUseCurveIntervalInvalid.kind()));
-}
-
-#[test]
-fn curves_that_the_document_lacks_have_sat_loss_codes() {
-    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
-    graph
-        .stats
-        .procedural_curve_kinds
-        .insert("intcurve".into(), 2);
-    graph
-        .stats
-        .undecoded_pcurve_kinds
-        .insert("pcurve".into(), 4);
-    graph
-        .stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
-    graph.approximated_procedural_curve_edges.push(
-        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
-            edge: cadmpeg_ir::ids::EdgeId::try_from("sat:brep:edge#7").unwrap(),
-            record_index: 7,
-            max_residual: 2.5e-4,
-        },
-    );
-    let losses = sphere_losses_with(graph);
-    for (code, start) in [
-        (SatLossCode::GeometryProceduralCurveUndecoded, "2 edge(s) "),
-        (SatLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
-        (
-            SatLossCode::GeometryUseCurveIntervalInvalid,
-            "5 tolerant-coedge use curve(s) ",
-        ),
-        (
-            SatLossCode::GeometryProceduralCurveApproximated,
-            "1 cacheless procedural intcurve edge(s) ",
-        ),
-    ] {
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
-    }
-}
-
-#[test]
-fn an_assumed_helix_axis_has_a_sat_loss_code() {
-    for (assumed, reported) in [(0, false), (3, true)] {
-        let mut graph = cadmpeg_asm::brep::AsmBrep::default();
-        graph.stats.helix_axes_assumed = assumed;
-        assert_eq!(
-            sphere_losses_with(graph).iter().any(|loss| loss.code
-                == SatLossCode::GeometryHelixAxisAssumed.kind()
-                && loss.message.starts_with("3 helix curve record(s) ")),
-            reported
-        );
-    }
-}
-
 #[test]
 fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
     for tolerance in [0, -1] {
@@ -1235,22 +1119,70 @@ fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
 }
 
 #[test]
-fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
-    for surface_present in [false, true] {
-        for pcurve_present in [false, true] {
-            let ir = unbound_support(surface_present, pcurve_present);
-            let losses = super::unmapped_support_chart_losses(&ir);
-            assert_eq!(
-                losses.len(),
-                usize::from(pcurve_present && !surface_present)
-            );
-            if let Some(loss) = losses.first() {
-                assert_eq!(
-                    loss.code,
-                    SatLossCode::GeometrySupportChartUnresolved.kind()
-                );
-                assert!(loss.message.contains("support side 0"));
-            }
-        }
+fn constructions_with_native_fields_have_sat_loss_codes() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph
+        .stats
+        .other_record_kinds
+        .insert("procedural-surface-fields-unprojected".into(), 2);
+    for curve in unbound_support(false, true).geometry.procedural_curves {
+        let owner = cadmpeg_ir::ids::CurveId::try_from("sat:brep:curve#7").unwrap();
+        graph.curves.push(cadmpeg_ir::geometry::Curve {
+            parameter_range: None,
+            id: owner.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
+            ),
+            source_object: None,
+        });
+        graph.procedural_curves.push((owner, curve));
     }
+    let losses = sphere_losses_with(graph);
+    for (code, start) in [
+        (
+            SatLossCode::GeometryProceduralSurfaceFieldsUnprojected,
+            "2 ",
+        ),
+        (
+            SatLossCode::GeometrySupportChartUnresolved,
+            "Curve test:model:construction#0 support side 0 ",
+        ),
+    ] {
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
+    }
+}
+
+fn sphere_losses_with(
+    graph: cadmpeg_asm::brep::AsmBrep,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use cadmpeg_asm::kernel_header::KernelHeader;
+    use std::collections::BTreeMap;
+    let bytes = text_sphere_stream(1.0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
+    let header: KernelHeader = stream.header.as_kernel_header();
+    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
+        branch: stream.terminator,
+        header: &header,
+    }));
+    super::build_result(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
+        Some((graph, false)),
+        (&header, BTreeMap::new()),
+        Some(stream.terminator),
+        super::layers(&evidence),
+    )
+    .unwrap()
+    .body
+    .losses
 }

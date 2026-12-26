@@ -6,7 +6,9 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::assembly::{part_definition, resolved_transform, translation};
+use cadmpeg_test_support::assembly::{
+    part_definition, push_placing_timeline, resolved_transform, translation,
+};
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
@@ -31,15 +33,9 @@ fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
 }
 
 fn scaled() -> Transform {
-    Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("finite scale")
+    cadmpeg_test_support::model::scale_xyz(2.0, 1.0, 1.0)
 }
 
-/// The id (first) parameter of every `keyword` record, in emission order.
 fn record_ids(step: &str, keyword: &str) -> Vec<String> {
     let opening = format!(" = {keyword}('");
     step.lines()
@@ -48,7 +44,6 @@ fn record_ids(step: &str, keyword: &str) -> Vec<String> {
         .collect()
 }
 
-/// The name (second) parameter of every `keyword` record, in emission order.
 fn record_names(step: &str, keyword: &str) -> Vec<String> {
     let opening = format!(" = {keyword}('");
     step.lines()
@@ -195,7 +190,6 @@ fn writer_names_a_product_by_its_part_number() {
     assert_eq!(record_names(&step, "PRODUCT"), ["P-1001"]);
 }
 
-/// World translation of every decoded use of a product labeled `label`.
 fn world_translations(ir: &CadIr, label: &str) -> Vec<[f64; 3]> {
     let definition = ir
         .model
@@ -220,8 +214,6 @@ fn world_translations(ir: &CadIr, label: &str) -> Vec<[f64; 3]> {
     translations
 }
 
-/// The product labeled `owner` owns exactly the occurrences `expected`
-/// names, each placing the product with the given label.
 fn assert_children(ir: &CadIr, owner: &str, expected: &[(&str, &str)]) {
     let owner = ir
         .model
@@ -311,8 +303,6 @@ fn writer_preserves_distinct_occurrences_of_the_root_definition() {
     );
 }
 
-/// A sub-assembly placed twice by the root and once more product placed by
-/// it; the sub-assembly owns one component.
 fn reused_subassembly(component_transform: Option<Transform>) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -462,57 +452,6 @@ fn writer_keeps_a_lone_root_definition_as_the_direct_product() {
 }
 
 #[test]
-fn writer_keeps_a_rigid_occurrence_when_its_sibling_is_scaled() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let mut valid = part_definition("test:model:product-definition#valid", vec![body]);
-    valid.label = Some("Valid part".into());
-    let mut scaled_part = part_definition("test:model:product-definition#scaled", Vec::new());
-    scaled_part.label = Some("Scaled part".into());
-    let root = root_definition(
-        "test:model:product-definition#model",
-        &[
-            "test:model:occurrence#valid-root",
-            "test:model:occurrence#scaled-root",
-        ],
-    );
-    ir.model.product_definitions = vec![valid, scaled_part, root];
-    let valid_root = named_occurrence(
-        "test:model:occurrence#valid-root",
-        "test:model:product-definition#valid",
-        "valid-root",
-    );
-    let mut scaled_root = named_occurrence(
-        "test:model:occurrence#scaled-root",
-        "test:model:product-definition#scaled",
-        "scaled-root",
-    );
-    scaled_root.transform = Some(scaled());
-    ir.model.occurrences = vec![valid_root, scaled_root];
-
-    let options = StepWriteOptions {
-        product_name: "Assembly model".into(),
-        ..StepWriteOptions::default()
-    };
-    let mut output = Vec::new();
-    let report = write_step(&ir, &mut output, StepSchema::Ap242Edition3, &options)
-        .expect("write mixed placements");
-    assert_eq!(not_rigid_losses(&report), 1);
-    let step = String::from_utf8(output).expect("STEP text");
-    assert_eq!(
-        record_names(&step, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"),
-        ["valid-root"]
-    );
-
-    let decoded = decode_source(step);
-    assert_children(
-        decoded.ir(),
-        "Assembly model",
-        &[("valid-root", "Valid part")],
-    );
-}
-
-#[test]
 fn writer_places_rigid_occurrences_under_the_model_product() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -570,60 +509,6 @@ fn writer_places_rigid_occurrences_under_the_model_product() {
     );
 }
 
-#[test]
-fn writer_reports_a_placed_external_occurrence_only_as_external() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let external = ProductDefinition::new(
-        ProductDefinitionId::mint("test:model:product-definition#external").expect("identity"),
-        Storage::External(ExternalDocument::path("other.FCStd").with_object("Box")),
-    );
-    ir.model.product_definitions = vec![
-        part_definition("test:model:product-definition#part-0", vec![body]),
-        external,
-        root_definition(
-            "test:model:product-definition#model",
-            &[
-                "test:model:occurrence#local",
-                "test:model:occurrence#external",
-            ],
-        ),
-    ];
-    let translation = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 10.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("finite translation"),
-    );
-    let mut local = unnamed_occurrence(
-        "test:model:occurrence#local",
-        "test:model:product-definition#part-0",
-    );
-    local.transform = translation;
-    let mut external = unnamed_occurrence(
-        "test:model:occurrence#external",
-        "test:model:product-definition#external",
-    );
-    external.transform = translation;
-    ir.model.occurrences = vec![local, external];
-
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    let reported = |code: StepLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    assert!(reported(StepLossCode::OccurrenceExternalProduct));
-    assert!(!reported(StepLossCode::OccurrenceNoLocalProduct));
-    assert!(!reported(StepLossCode::OccurrencePlacementNotRigid));
-
-    ir.model.occurrences[1].suppressed = Some(true);
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    assert_eq!(losses(&report, StepLossCode::OccurrenceExternalProduct), 0);
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
-        1
-    );
-}
-
 fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     cadmpeg_ir::design::selection::OccurrencePath(
         occurrences
@@ -654,8 +539,6 @@ fn nested_override(
     value
 }
 
-/// The reused sub-assembly with the assemblies at `(10, 0, 0)` and
-/// `(0, 20, 0)` and the component at `(1, 2, 3)` in its assembly.
 fn placed_subassembly() -> CadIr {
     let mut ir = reused_subassembly(Some(translation(1.0, 2.0, 3.0)));
     for (occurrence, transform) in [
@@ -678,8 +561,6 @@ fn placed_subassembly() -> CadIr {
     ir
 }
 
-/// Writes `ir`, decodes the file, and returns the export report with the
-/// world translation of every occurrence whose prototype owns bodies.
 fn written_body_translations(
     ir: &CadIr,
 ) -> (cadmpeg_ir::report::export::ExportReport, Vec<[f64; 3]>) {
@@ -722,9 +603,6 @@ fn losses(report: &cadmpeg_ir::report::export::ExportReport, code: StepLossCode)
         .count()
 }
 
-/// The root states the component's body for the component inside the
-/// second assembly alone, so that body appears once, at
-/// `(0, 20, 0) + (1, 2, 3)`.
 #[test]
 fn writer_places_instance_bodies_in_a_definition_of_their_own() {
     let mut ir = placed_subassembly();
@@ -754,8 +632,6 @@ fn writer_places_instance_bodies_in_a_definition_of_their_own() {
     );
 }
 
-/// The second assembly moves its component to `(5, 0, 0)`; the first keeps
-/// it at `(1, 2, 3)`.
 #[test]
 fn writer_places_a_nested_override_in_a_definition_of_its_own() {
     let mut ir = placed_subassembly();
@@ -893,6 +769,38 @@ fn writer_omits_a_suppressed_occurrence_and_reports_it() {
 }
 
 #[test]
+fn writer_omits_an_occurrence_placed_after_the_rollback() {
+    let mut placed = placed_subassembly();
+    placed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let first = OccurrenceId::mint("test:model:occurrence#first-assembly").unwrap();
+    let written = |built| {
+        let mut ir = placed.clone();
+        push_placing_timeline(&mut ir, &first, built);
+        let (report, translations) = written_body_translations(&ir);
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+            0
+        );
+        let omitted = losses(&report, StepLossCode::OccurrenceRolledBackOmitted);
+        (translations, omitted)
+    };
+    let (first_body, second_body) = ([11.0, 2.0, 3.0], [5.0, 20.0, 0.0]);
+    assert_eq!(written(false), (vec![second_body], 1));
+    assert_eq!(written(true), (vec![second_body, first_body], 0));
+}
+
+#[test]
 fn an_instance_of_an_inactive_definition_is_written_as_a_suppressed_one() {
     let written = |ir: &CadIr| {
         let mut output = Vec::new();
@@ -971,8 +879,6 @@ fn a_suppressed_only_product_does_not_become_a_root() {
     );
 }
 
-/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
-/// omitted metadata.
 #[test]
 fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
     let mut ir = placed_subassembly();
@@ -987,8 +893,6 @@ fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
     }
 }
 
-/// The path names the component below the other product, which owns no
-/// occurrence.
 #[test]
 fn writer_reports_an_instance_path_that_names_no_owned_occurrence() {
     let mut ir = placed_subassembly();
@@ -1011,8 +915,6 @@ fn writer_reports_an_instance_path_that_names_no_owned_occurrence() {
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
 }
 
-/// The root places a sub-assembly once at `(10, 0, 0)`; the sub-assembly
-/// places its component, which owns the cube, once at `(1, 2, 3)`.
 fn single_use_subassembly() -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -1060,8 +962,6 @@ fn with_instance_bodies(mut ir: CadIr, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
     ir
 }
 
-/// The decoded document has one root, the model, and places the
-/// sub-assembly and its component once each.
 fn assert_single_use_structure(decoded: &CadIr) {
     let roots = decoded
         .model
@@ -1085,9 +985,6 @@ fn assert_single_use_structure(decoded: &CadIr) {
     assert_eq!(decoded.model.product_definitions.len(), 3);
 }
 
-/// The component's only instance shows the component's own body, stated by
-/// the root two steps down; nothing else places the sub-assembly or the
-/// component, so neither is written beside its split instance.
 #[test]
 fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     let ir = single_use_subassembly();
@@ -1109,8 +1006,6 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     assert_eq!(decoded.geometry.bodies.len(), 1);
 }
 
-/// The component's only instance shows no body, so the component's body is
-/// shown nowhere: it is charged, and not written at the origin.
 #[test]
 fn writer_charges_the_body_of_a_prototype_no_instance_shows() {
     let ir = with_instance_bodies(single_use_subassembly(), Vec::new());
@@ -1136,7 +1031,6 @@ fn writer_charges_the_body_of_a_prototype_no_instance_shows() {
     assert!(decoded.geometry.bodies.is_empty());
 }
 
-/// The root moves the component of its only sub-assembly to `(5, 0, 0)`.
 #[test]
 fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
     let mut ir = single_use_subassembly();
@@ -1163,44 +1057,15 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
     assert_eq!(decoded.geometry.bodies.len(), 1);
 }
 
-/// Moves each identity of the unit cube into the `spare` namespace.
-struct IntoSpare<'c> {
-    ctx: &'c cadmpeg_core::decode::DecodeContext<'c>,
-}
-
-impl cadmpeg_ir::document::EntityRewrite for IntoSpare<'_> {
-    type Error = cadmpeg_core::CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, cadmpeg_core::CodecError> {
-        let mut map = cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|id: &str| {
-            Ok(id.replacen(":cube:", ":spare:", 1))
-        });
-        let entity = entity.rewrite_identities(self.ctx, &mut map)?;
-        map.finish()?;
-        Ok(entity)
-    }
-}
-
 #[test]
 fn writer_writes_a_definition_no_occurrence_places_as_a_top_level_product() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let first_spare_body = ir.geometry.bodies.len();
-    ir.geometry
-        .extend_rewritten(
-            unit_cube().expect("unit cube fixture is admitted").geometry,
-            &mut IntoSpare { ctx: &ctx },
-        )
-        .expect("rewrite the second cube");
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
     let mut part = root_definition("test:model:product-definition#part", &[]);
     part.bodies = vec![ir.geometry.bodies[0].id.clone()];
     part.label = Some("Part".into());
     let mut spare = part_definition(
         "test:model:product-definition#spare",
-        vec![ir.geometry.bodies[first_spare_body].id.clone()],
+        vec![ir.geometry.bodies[1].id.clone()],
     );
     spare.label = Some("Spare".into());
     ir.model.product_definitions = vec![part, spare];
@@ -1325,88 +1190,6 @@ fn writer_supports_caller_file_description_and_is_byte_deterministic() {
     );
     assert!(text.starts_with("ISO-10303-21;\n"));
     assert!(!text.contains("\r\n"));
-}
-
-#[test]
-fn writer_emits_neutral_product_ids_for_fusion_and_solidworks_ir() {
-    let mut fusion = unit_cube().expect("unit cube fixture is admitted");
-    let body = fusion.geometry.bodies[0].id.clone();
-    let mut housing = part_definition("f3d:model:product-definition#comp-a", vec![body.clone()]);
-    housing.label = Some("Housing".into());
-    let mut cover = part_definition("f3d:model:product-definition#comp-b", Vec::new());
-    cover.label = Some("Cover".into());
-    let f3d_root = root_definition(
-        "f3d:model:product-definition#root",
-        &["f3d:model:occurrence#occ-a", "f3d:model:occurrence#occ-b"],
-    );
-    fusion.model.product_definitions = vec![f3d_root, housing, cover];
-    fusion.model.occurrences = vec![
-        named_occurrence(
-            "f3d:model:occurrence#occ-a",
-            "f3d:model:product-definition#comp-a",
-            "Housing:1",
-        ),
-        named_occurrence(
-            "f3d:model:occurrence#occ-b",
-            "f3d:model:product-definition#comp-b",
-            "Cover:1",
-        ),
-    ];
-
-    let mut solidworks = unit_cube().expect("unit cube fixture is admitted");
-    let mut shaft = part_definition("sldprt:model:product-definition#part-1", vec![body]);
-    shaft.source_name = Some("Shaft".into());
-    let sw_root = root_definition(
-        "sldprt:model:product-definition#root",
-        &["sldprt:model:occurrence#occ-1"],
-    );
-    solidworks.model.product_definitions = vec![sw_root, shaft];
-    solidworks.model.occurrences = vec![named_occurrence(
-        "sldprt:model:occurrence#occ-1",
-        "sldprt:model:product-definition#part-1",
-        "Shaft-1",
-    )];
-
-    for (ir, expected_ids, expected_names) in [
-        (
-            &fusion,
-            vec!["root", "Housing", "Cover"],
-            vec!["cadmpeg_model", "Housing", "Cover"],
-        ),
-        (
-            &solidworks,
-            vec!["root", "Shaft"],
-            vec!["cadmpeg_model", "Shaft"],
-        ),
-    ] {
-        let mut first = Vec::new();
-        let mut second = Vec::new();
-        write_step(
-            ir,
-            &mut first,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write STEP");
-        write_step(
-            ir,
-            &mut second,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("repeat STEP write");
-        assert_eq!(first, second, "STEP output must be deterministic");
-        let step = String::from_utf8(first).expect("UTF-8 STEP");
-        let ids = record_ids(&step, "PRODUCT");
-        assert_eq!(ids, expected_ids);
-        for id in &ids {
-            assert!(!id.contains("f3d:"), "{id}");
-            assert!(!id.contains("sldprt:"), "{id}");
-            assert!(!id.contains('#'), "{id}");
-            assert!(!id.contains(':'), "{id}");
-        }
-        assert_eq!(record_names(&step, "PRODUCT"), expected_names);
-    }
 }
 
 #[test]

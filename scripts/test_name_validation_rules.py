@@ -43,6 +43,15 @@ class RuleChecks(unittest.TestCase):
         self.assertIn(":4: `wire.missing` names no rule any finding states", output)
         self.assertNotIn("wire.present", output)
 
+    def test_a_constant_and_a_converted_error_state_a_rule(self) -> None:
+        source = '''const RECORDS: RuleName = rule_name!("codec/lib.records");
+fn f() {
+    error.into_finding(crate::rule_name!("codec/lib.namespace"), "summary");
+    [rule_name!("codec/lib.records"), rule_name!("codec/lib.namespace")]
+}
+'''
+        self.assertEqual(self.run_check(source, "--check"), (0, "", ""))
+
     def test_admission_lists_core_rules(self) -> None:
         source = 'fn f() { record(Check::WireTopology, rule!("wire.present", "message")); }'
         status, output, errors = self.run_check(source, "--admission")

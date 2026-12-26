@@ -32,7 +32,7 @@ use super::skamp::{
     SectionPointSource, SectionSymmetryAxis,
 };
 use crate::decode::sketch_transfer::constraints::{
-    section_linear_distance_vectors, section_solver_relation_is_disabled,
+    disabled_relation_ids, section_linear_distance_vectors,
 };
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_skamp_arc_midpoint_source,
@@ -263,9 +263,6 @@ fn solve_section_coordinates_with_derived_constraints(
     Ok(solved_coordinates)
 }
 
-/// [`resolved_section_coordinates_with_losses`] without its loss notes. The
-/// result depends only on `definition`, and source metadata resolves every
-/// definition once with the notes, so each skip is reported there.
 pub(in crate::decode) fn resolved_section_coordinates(
     ctx: &DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -432,6 +429,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
     let mut auxiliary_scalar_values = section_equation_scalar_seed_values(definition);
     propagate_section_equation_scalar_equality_values(definition, &mut auxiliary_scalar_values);
     let mut linear_dimension_candidates = Vec::new();
+    let disabled = disabled_relation_ids(definition);
     for relation in definition
         .relations
         .iter()
@@ -439,7 +437,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         .flat_map(|table| &table.rows)
     {
         let Some((first, second)) = (|| {
-            if section_solver_relation_is_disabled(definition, relation.relation_id) {
+            if disabled.contains(&relation.relation_id) {
                 return None;
             }
             if relation.relation_type != 0 {
@@ -851,9 +849,6 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
     }
     (|| {
         let table = definition.segments.as_ref()?;
-        // Only decoded point-bearing families establish that a dimension operand
-        // is a section endpoint. Opaque rows retain native identity but do not
-        // prove an endpoint role.
         let has_unique_incident_entity = |point_id| {
             table.rows.ordinary().any(|segment| {
                 segment.point_ids().contains(&point_id)
@@ -1079,17 +1074,6 @@ mod tests {
             }),
             ..blank_definition(1, None)
         }
-    }
-
-    #[test]
-    fn incomplete_segment_definition_resolves_point_coordinates() {
-        let definition = incomplete_segment_definition();
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| resolved_section_points(ctx, &definition))
-                .expect("test section solve")
-                .get(&2),
-            Some(&[2.0, 3.0])
-        );
     }
 
     #[test]

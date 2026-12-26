@@ -6,10 +6,11 @@ use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveNurbs},
     CurveGeometry, SolvedCurveGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::curve::TwoChartPcurveSamples;
-use crate::decode::analytic::stored_samples::paired_points;
+use crate::decode::analytic::stored_samples::chart_point;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
 use crate::vecmath::points_agree_within;
 
@@ -20,6 +21,15 @@ const VALIDATION_STEPS: usize = 8;
 pub(super) struct SampledIntersection {
     pub(super) geometry: CurveGeometry,
     pub(super) pcurves: [Option<PcurveGeometry>; 2],
+    /// The largest measured distance from the curve to the path on a surface.
+    pub(super) gap: f64,
+    /// The largest measured distance from each edge endpoint to the curve and
+    /// the paths.
+    pub(super) end_gaps: [f64; 2],
+}
+
+fn distance(first: [f64; 3], second: [f64; 3]) -> f64 {
+    Point3::from(first).distance(Point3::from(second))
 }
 
 fn agrees_within_scaled(
@@ -79,6 +89,28 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
     (finite(first) && finite(last)).then_some([first, last])
 }
 
+fn chord_parameters(points: &[[f64; 3]]) -> Option<Vec<f64>> {
+    let mut parameters = Vec::with_capacity(points.len());
+    let mut total = 0.0;
+    parameters.push(0.0);
+    for pair in points.windows(2) {
+        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
+        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
+        if !length.is_finite() || length <= 0.0 {
+            return None;
+        }
+        total += length;
+        parameters.push(total);
+    }
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    for parameter in &mut parameters {
+        *parameter /= total;
+    }
+    Some(parameters)
+}
+
 fn chart_parameter_derivatives(
     samples: &[[[f64; 2]; 2]],
     face_index: usize,
@@ -120,45 +152,24 @@ fn pcurve_nurbs(
 
 pub(super) fn chart_pcurve(
     ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
     record: &TwoChartPcurveSamples,
     face_index: usize,
-    face_id: u32,
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sign = scan
-        .surfaces
-        .legacy_pcurve_v_signs
-        .canonicalize(face_id, [[0.0, 1.0], [0.0, 1.0]])[0][1];
     let samples: Vec<_> = record
         .samples
         .iter()
-        .map(|sample| [sample[face_index][0], sample[face_index][1] * sign])
+        .map(|sample| sample[face_index])
         .collect();
     let chart_points: Vec<[f64; 3]> = samples
         .iter()
         .map(|point| [point[0], point[1], 0.0])
         .collect();
-    let mut parameters = Vec::with_capacity(chart_points.len());
-    let mut total = 0.0;
-    parameters.push(0.0);
-    for pair in chart_points.windows(2) {
-        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
-        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
-        if !length.is_finite() || length <= 0.0 {
-            return Ok(None);
-        }
-        total += length;
-        parameters.push(total);
-    }
-    if !total.is_finite() || total <= 0.0 {
+    let Some(parameters) = chord_parameters(&chart_points) else {
         return Ok(None);
-    }
-    for parameter in &mut parameters {
-        *parameter /= total;
-    }
+    };
     let Some(derivatives) = endpoint_derivatives(&chart_points, &parameters) else {
         return Ok(None);
     };
@@ -166,11 +177,17 @@ pub(super) fn chart_pcurve(
         .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
+/// The curve through the stored samples of `record`, on each surface that has
+/// geometry.
+///
+/// The two paths and the endpoints agree within the precision of the stored
+/// samples or, where it is given, within the `accuracy` that the model states.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
-    surfaces: [&SurfaceGeometry; 2],
+    surfaces: [Option<&SurfaceGeometry>; 2],
     endpoints: [[f64; 3]; 2],
+    accuracy: Option<PositiveReal>,
 ) -> Result<Option<SampledIntersection>, CodecError> {
     if record.samples.len() < 2 {
         return Ok(None);
@@ -182,38 +199,35 @@ pub(super) fn carrier(
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
+    let within_accuracy = |first: [f64; 3], second: [f64; 3]| {
+        accuracy.is_some_and(|accuracy| distance(first, second) <= accuracy.get())
+    };
+    let agrees = |first: [f64; 3], second: [f64; 3]| {
+        agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale)
+            || within_accuracy(first, second)
+    };
     let mut points = Vec::with_capacity(record.samples.len());
     for sample in &record.samples {
-        let Some([first, second]) = paired_points(ctx, surfaces, *sample)? else {
-            return Ok(None);
-        };
-        if !agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale) {
-            return Ok(None);
+        let mut images = [None; 2];
+        for (side, surface) in surfaces.into_iter().enumerate() {
+            let Some(surface) = surface else {
+                continue;
+            };
+            let Some(image) = chart_point(ctx, surface, sample[side])? else {
+                return Ok(None);
+            };
+            images[side] = Some(image);
         }
-        points.push(first);
+        points.push(match images {
+            [Some(first), Some(second)] if agrees(first, second) => first,
+            [Some(image), None] | [None, Some(image)] => image,
+            _ => return Ok(None),
+        });
     }
-    let forward = agrees_within_scaled(
-        points[0],
-        endpoints[0],
-        EPS_INTERPOLATED_SAMPLE,
-        chart_scale,
-    ) && agrees_within_scaled(
-        points[points.len() - 1],
-        endpoints[1],
-        EPS_INTERPOLATED_SAMPLE,
-        chart_scale,
-    );
-    let reverse = agrees_within_scaled(
-        points[0],
-        endpoints[1],
-        EPS_INTERPOLATED_SAMPLE,
-        chart_scale,
-    ) && agrees_within_scaled(
-        points[points.len() - 1],
-        endpoints[0],
-        EPS_INTERPOLATED_SAMPLE,
-        chart_scale,
-    );
+    let meets = |ends: [[f64; 3]; 2]| {
+        agrees(points[0], ends[0]) && agrees(points[points.len() - 1], ends[1])
+    };
+    let (forward, reverse) = (meets(endpoints), meets([endpoints[1], endpoints[0]]));
     let reversed = match (forward, reverse) {
         (true, false) => false,
         (false, true) => true,
@@ -227,24 +241,9 @@ pub(super) fn carrier(
     if reversed {
         points.reverse();
     }
-    let mut parameters = Vec::with_capacity(points.len());
-    let mut total = 0.0;
-    parameters.push(0.0);
-    for pair in points.windows(2) {
-        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
-        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
-        if !length.is_finite() || length <= 0.0 {
-            return Ok(None);
-        }
-        total += length;
-        parameters.push(total);
-    }
-    if !total.is_finite() || total <= 0.0 {
+    let Some(parameters) = chord_parameters(&points) else {
         return Ok(None);
-    }
-    for parameter in &mut parameters {
-        *parameter /= total;
-    }
+    };
     let Some(derivatives) = endpoint_derivatives(&points, &parameters) else {
         return Ok(None);
     };
@@ -253,7 +252,12 @@ pub(super) fn carrier(
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let mut pcurves = [None, None];
-    for face_index in 0..2 {
+    let mut gap = 0.0_f64;
+    let mut end_gaps = [0.0_f64; 2];
+    for (face_index, surface) in surfaces.into_iter().enumerate() {
+        let Some(surface) = surface else {
+            continue;
+        };
         let Some(chart_points) = samples
             .iter()
             .map(|sample| Some([sample[face_index][0], sample[face_index][1], 0.0]))
@@ -301,7 +305,7 @@ pub(super) fn carrier(
             let Some(mapped) = cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
                     ctx,
-                    surfaces[face_index],
+                    surface,
                     chart_point.x,
                     chart_point.y,
                 ))?,
@@ -309,12 +313,20 @@ pub(super) fn carrier(
             else {
                 return Ok(None);
             };
-            if !points_agree_within(
-                [model_point.x, model_point.y, model_point.z],
-                [mapped.x, mapped.y, mapped.z],
-                EPS_VALIDATION,
-            ) {
+            let model_point = [model_point.x, model_point.y, model_point.z];
+            let mapped = [mapped.x, mapped.y, mapped.z];
+            if !points_agree_within(model_point, mapped, EPS_VALIDATION)
+                && !within_accuracy(model_point, mapped)
+            {
                 return Ok(None);
+            }
+            gap = gap.max(distance(model_point, mapped));
+            for (end, station) in [0, total_steps].into_iter().enumerate() {
+                if interval == station {
+                    end_gaps[end] = end_gaps[end]
+                        .max(distance(model_point, endpoints[end]))
+                        .max(distance(mapped, endpoints[end]));
+                }
             }
         }
         let Some(nurbs) = pcurve_nurbs(ctx, &chart_points, &parameters, chart_derivatives)? else {
@@ -322,7 +334,12 @@ pub(super) fn carrier(
         };
         pcurves[face_index] = Some(PcurveGeometry::Nurbs { nurbs });
     }
-    Ok(Some(SampledIntersection { geometry, pcurves }))
+    Ok(Some(SampledIntersection {
+        geometry,
+        pcurves,
+        gap,
+        end_gaps,
+    }))
 }
 
 #[cfg(test)]
@@ -379,7 +396,13 @@ mod tests {
         let record = quarter_circle_samples();
         let endpoints = [[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]];
         let result = crate::decode::with_service_context(|ctx| {
-            carrier(ctx, &record, [&cylinder, &plane], endpoints)
+            carrier(
+                ctx,
+                &record,
+                [Some(&cylinder), Some(&plane)],
+                endpoints,
+                None,
+            )
         })
         .expect("carrier evaluation")
         .expect("sampled intersection");
@@ -391,21 +414,72 @@ mod tests {
         let mut mismatched = record;
         mismatched.samples[4][1][1] += 0.01;
         assert!(crate::decode::with_service_context(|ctx| {
-            carrier(ctx, &mismatched, [&cylinder, &plane], endpoints)
+            carrier(
+                ctx,
+                &mismatched,
+                [Some(&cylinder), Some(&plane)],
+                endpoints,
+                None,
+            )
         })
         .expect("carrier evaluation")
         .is_none());
     }
 
     #[test]
-    fn sampled_chart_pcurve_demands_a_complete_sample_path() {
+    fn paths_that_part_within_the_stated_accuracy_measure_their_gap() {
+        const PART: f64 = 0.01;
+        const EPS_GAP: f64 = 1.0e-9;
+        let (cylinder, plane) = cylinder_and_plane();
         let mut record = quarter_circle_samples();
-        record.samples.truncate(2);
-        let scan = crate::test_support::empty_container_scan();
-        let result = crate::decode::with_service_context(|ctx| {
-            super::chart_pcurve(ctx, &scan, &record, 0, 10)
+        for sample in &mut record.samples {
+            sample[0][1] += PART;
+        }
+        let endpoints = [[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]];
+        let at = |accuracy: f64| {
+            crate::decode::with_service_context(|ctx| {
+                carrier(
+                    ctx,
+                    &record,
+                    [Some(&cylinder), Some(&plane)],
+                    endpoints,
+                    cadmpeg_ir::scalar::PositiveReal::new(accuracy),
+                )
+            })
+            .expect("carrier evaluation")
+        };
+        let curve = at(0.02).expect("curve within the stated accuracy");
+        assert!((curve.gap - PART).abs() <= EPS_GAP);
+        assert!(curve
+            .end_gaps
+            .iter()
+            .all(|gap| (gap - PART).abs() <= EPS_GAP));
+        assert!(at(0.005).is_none());
+    }
+
+    #[test]
+    fn one_placed_surface_carries_the_sampled_curve() {
+        let (cylinder, _) = cylinder_and_plane();
+        let record = quarter_circle_samples();
+        let from = |endpoints| {
+            crate::decode::with_service_context(|ctx| {
+                carrier(ctx, &record, [Some(&cylinder), None], endpoints, None)
+            })
+            .expect("carrier evaluation")
+        };
+        let curve = from([[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]]).expect("one-surface curve");
+        assert!(matches!(curve.pcurves, [Some(_), None]));
+        assert!(from([[1.0, 0.0, 0.5], [0.0, 1.0, 0.6]]).is_none());
+        let none = crate::decode::with_service_context(|ctx| {
+            carrier(
+                ctx,
+                &record,
+                [None, None],
+                [[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]],
+                None,
+            )
         })
-        .expect("chart pcurve evaluation");
-        assert!(result.is_none());
+        .expect("carrier evaluation");
+        assert!(none.is_none());
     }
 }

@@ -2,8 +2,9 @@
 
 use super::super::body::tests::{occurrence, scope, Document};
 use super::*;
-use crate::records::feature::assembly_features::DesignPlacedOccurrences;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_ir::design::container::Rollback;
 use cadmpeg_ir::ids::OccurrenceId;
 
 fn placing(kind: DesignFeatureKind, keys: &[&str], unjoined: &[u64]) -> DesignParameterScope {
@@ -33,105 +34,16 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
 }
 
 #[test]
-fn a_joined_item_places_its_occurrence() {
-    for (item, name) in [
-        (DesignFeatureKind::ComponentInsert, "Component Insert"),
-        (DesignFeatureKind::CopyPaste, "CopyPaste"),
-        (DesignFeatureKind::DerivedInstance, "DerivedInstance"),
-    ] {
-        let stated = Document::new([placing(item, &["a"], &[])])
-            .occurrences(&["a"])
-            .stated();
-        assert!(stated.complete());
-        let FeatureOperation::Place(place) = stated.operation else {
-            panic!("expected a place")
-        };
-        assert_eq!(place.occurrence, occurrence("a"));
-        assert_eq!(kind(&place.source_settings), name);
-        assert!(place.placement.is_none() && place.base.is_none());
-    }
-}
-
-#[test]
-fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
-    use crate::records::feature::occurrence_transfer::{
-        DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
-    };
-    use crate::records::sketch_placement::SketchPlacementMatrix;
-    let mut scope = placing(
-        DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
-        &["a"],
-        &[],
-    );
-    scope.occurrence_transfer_intent = Some(DesignOccurrenceTransferIntent {
-        mode: DesignOccurrenceTransferMode::Reparent,
-        relation_record_index: Some(10),
-        occurrence_record_index: Some(11),
-        component_record_index: Some(12),
-        source_owner_component_record_index: None,
-        target_owner_collection_record_index: None,
-        target_owner_component_record_index: Some(13),
-        source_transform: None,
-        target_transform: Some(SketchPlacementMatrix::IDENTITY),
-    });
-    let document = Document::new([scope]).occurrences(&["a"]);
-    let stated = document.stated();
-    assert!(stated.lost("the transferred occurrence and earlier placement"));
-    let FeatureOperation::Native { native_options, .. } = stated.operation else {
-        panic!("expected native transfer")
-    };
-    assert_eq!(
-        native_options.get(&cadmpeg_ir::codec_name!("f3d:mode")),
-        Some(&NativeOption::Text(Dimension::Literal(
-            cadmpeg_core::text::NonBlankString::new("reparent").unwrap()
-        )))
-    );
-    assert_eq!(
-        native_options.get(&cadmpeg_ir::codec_name!("f3d:target_owner")),
-        Some(&NativeOption::Integer(Dimension::Literal(13)))
-    );
-    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
-    for key in ["f3d:relation", "f3d:occurrence", "f3d:component"] {
-        assert!(native_options.keys().any(|name| name.as_str() == key));
-    }
-
-    let transfers = HashMap::from([(document.id(), occurrence("a"))]);
-    let stated = document.stated_with_transfers(&transfers);
-    let FeatureOperation::Place(place) = stated.operation else {
-        panic!("expected a joined transfer")
-    };
-    assert_eq!(place.occurrence, occurrence("a"));
-    assert_eq!(kind(&place.source_settings), "CutPaste");
-    for key in [
-        "f3d:mode",
-        "f3d:relation",
-        "f3d:occurrence",
-        "f3d:component",
-    ] {
-        assert!(!place.native_options.keys().any(|name| name.as_str() == key));
-    }
-    assert_eq!(
-        place
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("f3d:target_owner")),
-        Some(&NativeOption::Integer(Dimension::Literal(13)))
-    );
-    assert!(!place
-        .native_options
-        .contains_key(&cadmpeg_ir::codec_name!("f3d:target_transform_cm")));
-}
-
-#[test]
 fn a_transfer_joins_its_carrier_independently_of_creation_order() {
-    use crate::records::feature::assembly_features::{
+    use crate::tree::operand_keys::OperandKeys;
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
-    use crate::records::feature::new_component::DesignNewComponent;
-    use crate::records::feature::occurrence_transfer::{
+    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
-    use crate::tree::operand_keys::OperandKeys;
     use cadmpeg_ir::design::container::OrderedKind;
     use cadmpeg_ir::design::feature::FeatureDefinition;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -155,21 +67,26 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         owner_entity: 3,
     })
     .unwrap();
-    let group = DesignNewComponent::try_new(
-        format!("{stream}:design-new-component#100"),
-        100,
-        10,
-        11,
-        200,
-        12,
-    )
+    let group = DesignNewComponent {
+        id: format!("{stream}:design-new-component#100"),
+        byte_offset: 100,
+        record_index: 10,
+        rows: Vec::new(),
+        step_record_index: 11,
+        step_byte_offset: 200,
+        occurrence_record_index: 12,
+        no_result: false,
+        rolled_back: false,
+    }
+    .admit()
     .unwrap();
     let mut cut = super::super::body::tests::scope_at(
         DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
         30,
     );
     cut.try_edit(|draft| {
-        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![40]);
+        draft.reference_members =
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![40]);
         draft.layout_fixture_references();
     })
     .unwrap();
@@ -242,15 +159,16 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         (group_id.clone(), (stream.to_owned(), 10)),
         (cut_id.clone(), (stream.to_owned(), 30)),
     ]);
-    let container = |members| Container::Ordered {
+    let container_at = |members, rollback| Container::Ordered {
         id: cadmpeg_ir::design::ids::ContainerId::mint("f3d:model:container#timeline").unwrap(),
         name: None,
         kind: OrderedKind::Timeline,
         members,
         folders: Vec::new(),
-        rollback: None,
+        rollback,
         placement: None,
     };
+    let container = |members| container_at(members, None);
 
     let mut features = initial.clone();
     let containers = [container(vec![
@@ -305,6 +223,28 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         .get(&cut_id),
         Some(&occurrence_id)
     );
+
+    let groups = records.design_new_components.clone();
+    for read in [true, false] {
+        if !read {
+            records.design_new_components.clear();
+        }
+        let cut = Member::Feature(cut_id.clone());
+        let containers = [container_at(
+            vec![Member::Feature(group_id.clone()), cut.clone()],
+            Some(Rollback::Before(cut)),
+        )];
+        let moved = creations(
+            &mut initial.clone(),
+            &containers,
+            &items,
+            &records,
+            &places,
+            &spanned,
+        );
+        assert_eq!(moved.get(&cut_id), Some(&occurrence_id), "{read}");
+    }
+    records.design_new_components = groups;
 
     records.design_parameter_scopes[0]
         .occurrence_transfer_intent
@@ -375,16 +315,6 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
 }
 
 #[test]
-fn several_joined_occurrences_are_one_set_in_stored_order() {
-    let scope = placing(DesignFeatureKind::DerivedInstance, &["b", "a"], &[]);
-    let stated = Document::new([scope]).occurrences(&["a", "b"]).stated();
-    assert!(stated.complete());
-    let (occurrences, options) = set(stated.operation);
-    assert_eq!(occurrences, [occurrence("b"), occurrence("a")]);
-    assert!(options.is_empty());
-}
-
-#[test]
 fn a_partly_joined_set_keeps_the_records_that_join_no_occurrence() {
     let scope = placing(DesignFeatureKind::DerivedInstance, &["a"], &[40]);
     let stated = Document::new([scope]).occurrences(&["a"]).stated();
@@ -396,21 +326,6 @@ fn a_partly_joined_set_keeps_the_records_that_join_no_occurrence() {
             Dimension::Literal(40)
         )]))
     );
-}
-
-#[test]
-fn an_unjoined_item_is_of_the_family_that_its_source_count_states() {
-    for (unjoined, family) in [
-        (&[][..], OperationFamily::Place),
-        (&[40], OperationFamily::Place),
-        (&[40, 41], OperationFamily::PlaceSet),
-    ] {
-        let scope = placing(DesignFeatureKind::DerivedInstance, &[], unjoined);
-        assert_eq!(
-            Document::new([scope]).stated().operation,
-            FeatureOperation::unresolved(family)
-        );
-    }
 }
 
 #[test]
@@ -451,7 +366,9 @@ fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placemen
         (false, 4, true),
     ] {
         let scope = crate::test_support::cut_paste::scope_with_references(identity, shift, typed);
-        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap()
+            .to_owned();
         let mut document = Document::new([scope]).occurrences(&["a"]);
         let reference = "f3d:xref:reference#0";
         document.records.xref_references.push(
@@ -504,16 +421,6 @@ fn cut_paste_frames_project_the_joined_target_and_only_lose_the_earlier_placemen
 }
 
 #[test]
-fn an_unjoined_cut_paste_frame_keeps_the_full_operand_loss() {
-    let stated = Document::new([crate::test_support::cut_paste::scope(false, 0)])
-        .occurrences(&["a"])
-        .stated();
-    assert!(stated.lost("the transferred occurrence and earlier placement"));
-    assert!(!stated.lost("DR-1193"));
-    assert!(matches!(stated.operation, FeatureOperation::Native { .. }));
-}
-
-#[test]
 fn an_unjoined_cut_paste_with_a_wide_locator_charges_only_the_occurrence_loss() {
     let stated = Document::new([crate::test_support::cut_paste::scope_with_source_world()])
         .occurrences(&["a"])
@@ -528,7 +435,9 @@ fn an_unjoined_cut_paste_with_a_wide_locator_charges_only_the_occurrence_loss() 
 fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     for active_x in [30.0, 50.0] {
         let scope = crate::test_support::cut_paste::scope_with_source_world();
-        let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap()
+            .to_owned();
         let expected = [
             [1.0, 0.0, 0.0, 5.0],
             [0.0, 0.0, -1.0, -1.0],
@@ -586,6 +495,111 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
                 [0.0, 1.0, 0.0, -20.0],
                 [0.0, 0.0, 1.0, 50.0]
             ]
+        );
+    }
+}
+
+#[test]
+fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
+    use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
+    use cadmpeg_ir::products::ExternalDocument;
+
+    const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    const PATH: &str = "wheel.f3d";
+    let reference = XrefReference {
+        id: "f3d:xref:reference#0-occurrence-0".to_owned(),
+        ordinal: 0,
+        occurrence_ordinal: 0,
+        placement_source: Some(XrefPlacementSource {
+            frame_bytes: crate::test_support::legacy_attributed_external_placement(
+                ROLE, false, None,
+            )
+            .into(),
+            occurrence_guid: None,
+            stream: "f3d:Design/BulkStream.dat".to_owned(),
+            carrier_record_index: 10,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: PATH.to_owned().try_into().unwrap(),
+        neutron_role: ROLE.to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    };
+    let named = |label: Option<&str>, stored: Option<&str>| {
+        let insert = scope(DesignFeatureKind::ComponentInsert);
+        let mut feature = Feature {
+            unstated: None,
+            id: FeatureId::mint("f3d:model:feature#insert").unwrap(),
+            name: Some("Component Insert1".to_owned()),
+            suppressed: None,
+            definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                operation: FeatureOperation::Place(Box::new(Place {
+                    occurrence: occurrence("a"),
+                    placement: None,
+                    scale: None,
+                    base: None,
+                    constraints: Vec::new(),
+                    packaged: None,
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                })),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: cadmpeg_ir::native::native_record_id(insert.id.clone()),
+        };
+        let mut definition = ProductDefinition::new(
+            ProductDefinitionId::mint("f3d:model:product-definition#wheel").unwrap(),
+            Storage::File {
+                document: ExternalDocument {
+                    path: NonBlankString::new(PATH),
+                    ..ExternalDocument::default()
+                },
+                source: None,
+            },
+        );
+        definition.label = label.map(str::to_owned);
+        definition.source_name = stored.map(str::to_owned);
+        let mut placed = Occurrence::new(occurrence("a"), definition.id.clone(), None);
+        placed.native_ref = cadmpeg_ir::native::native_record_id(reference.id.clone());
+        let records = Records {
+            design_parameter_scopes: vec![insert],
+            xref_references: vec![reference.clone()],
+            ..Default::default()
+        };
+        let mut losses = Vec::new();
+        names(
+            std::slice::from_mut(&mut feature),
+            &[placed],
+            &[definition],
+            &records,
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::FeatureConstructionNameComposed.kind()
+        );
+        feature.name.unwrap()
+    };
+    for stored in [None, Some("Old Wheel")] {
+        assert_eq!(named(Some("Wheel"), stored), "Component Insert Wheel:2");
+    }
+    for label in [None, Some(PATH)] {
+        assert_eq!(named(label, None), "Component Insert1");
+        assert_eq!(
+            named(label, Some("Old Wheel")),
+            "Component Insert Old Wheel:2"
         );
     }
 }

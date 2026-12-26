@@ -2,31 +2,34 @@
 //! Resolution of a symmetric `Extrude` span's measurement convention (`Total`
 //! vs `PerSide`) from unambiguous stored input and after evaluation states.
 
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use serde::de::DeserializeOwned;
 
-use super::history::{ContainerOrder, History};
+use super::state_view::StateChains;
 use crate::design::construction::Construction;
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::dimension::Dimension;
-use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ConfigurationId, FeatureId};
+use crate::design::ops::shared::Span;
 use crate::design::ops::sketch::SketchPlane;
 use crate::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use crate::design::options::{Boolean, SymmetricMeasure};
 use crate::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{NativeOwner, PickTarget, Picks};
+use crate::design::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
 use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId, SurfaceId};
+use crate::ids::{BodyId, FaceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::topology::Face;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, UnitVector3};
 use crate::CadIr;
@@ -35,11 +38,7 @@ use cadmpeg_core::decode::ResourceLimits;
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
 
-/// Minimum linear cap-plane match tolerance (mm) used even when document
-/// tolerances are narrower.
 const MIN_CAP_LINEAR_TOLERANCE_MM: f64 = 1.0e-6;
-/// Minimum sine-of-angle tolerance used to classify cap planes as parallel to
-/// the extrusion axis under finite affine transforms.
 const MIN_CAP_ANGULAR_SIN_TOLERANCE: f64 = 1.0e-9;
 
 fn cap_match_tolerances(ir: &CadIr) -> (f64, f64) {
@@ -104,103 +103,13 @@ impl CadIr {
         limits: &ResourceLimits,
         start_policy: SymmetricStartPolicy,
     ) -> Option<SymmetricMeasure> {
-        let def = self.feature_definition_in(feature, configuration).ok()?;
-        let FeatureOperation::Extrude(extrude) = &def.operation else {
-            return None;
-        };
-        let Some(crate::design::ops::shared::Span::Symmetric {
-            amount: Some(amount_dim),
-            measure,
-            limit: None,
-        }) = &extrude.span
-        else {
-            if let Some(crate::design::ops::shared::Span::Symmetric {
-                measure: Some(explicit),
-                ..
-            }) = &extrude.span
-            {
-                return Some(*explicit);
+        match symmetric_span(self, feature, configuration)? {
+            SymmetricSpan::Stated(measure) => Some(measure),
+            SymmetricSpan::Unmeasured { extrude, amount } => {
+                let mut states = StateSources::new(self, limits);
+                let query = states.query(feature, configuration, extrude, amount, start_policy)?;
+                states.measure(&query)
             }
-            return None;
-        };
-        if let Some(explicit) = *measure {
-            return Some(explicit);
-        }
-
-        // Stateless / suppressed features do not have meaningful geometric cap proofs.
-        if self.is_stateless(feature, configuration).ok()? {
-            return None;
-        }
-
-        let ctx = resolve_feature_context(self, feature)?;
-        if ctx.scope.unstated.is_some() {
-            return None;
-        }
-
-        let amount = self.eval_length_in(amount_dim, &ctx.scope.definition, configuration)?;
-        if !amount.is_finite() || amount <= 0.0 {
-            return None;
-        }
-
-        let after_topo = resolve_unique_state_at(
-            self,
-            ctx.scope,
-            configuration,
-            &Position::After(Member::Feature(feature.clone())),
-            limits,
-        )?;
-        let before_topo = resolve_input_state(
-            self,
-            &ctx.history,
-            ctx.scope,
-            &ctx.path,
-            configuration,
-            limits,
-            start_policy,
-        )?;
-
-        let (origin_point, axis) =
-            resolve_extrude_origin_and_axis(self, ctx.scope, extrude, &before_topo, configuration)?;
-
-        let (linear_tol, angular_sin_tol) = cap_match_tolerances(self);
-
-        let before_index =
-            TopologyPlaneIndex::new(&before_topo, axis, origin_point, angular_sin_tol);
-        let after_index = TopologyPlaneIndex::new(&after_topo, axis, origin_point, angular_sin_tol);
-
-        let before_faces: HashSet<&FaceId> =
-            before_topo.faces.iter().map(|face| &face.id).collect();
-        let new_caps: Vec<(f64, Option<&BodyId>)> = after_topo
-            .faces
-            .iter()
-            .filter(|face| !before_faces.contains(&face.id))
-            .filter_map(|face| after_index.plane_offset(&face.id))
-            .collect();
-
-        if new_caps.is_empty() {
-            return None;
-        }
-
-        let allows_split_faces = matches!(extrude.output.boolean, Some(Boolean::Apply { .. }));
-        let matches_total = candidate_matches(
-            amount * 0.5,
-            &new_caps,
-            &before_index,
-            allows_split_faces,
-            linear_tol,
-        );
-        let matches_per_side = candidate_matches(
-            amount,
-            &new_caps,
-            &before_index,
-            allows_split_faces,
-            linear_tol,
-        );
-
-        match (matches_total, matches_per_side) {
-            (true, false) => Some(SymmetricMeasure::Total),
-            (false, true) => Some(SymmetricMeasure::PerSide),
-            _ => None,
         }
     }
 
@@ -218,8 +127,6 @@ impl CadIr {
         resolve_batch(self, requests, limits)
     }
 
-    /// Reads a dimension of a feature in `feature_scope`. A parameter of another
-    /// scope takes its active value when the configuration does not state one.
     fn eval_dimension_in<T: Clone + DeserializeOwned>(
         &self,
         dim: &Dimension<T>,
@@ -248,243 +155,6 @@ impl CadIr {
     }
 }
 
-struct FeatureContext<'a> {
-    history: History,
-    path: Vec<super::history::Step>,
-    scope: &'a DesignScope,
-}
-
-fn resolve_feature_context<'a>(ir: &'a CadIr, feature: &FeatureId) -> Option<FeatureContext<'a>> {
-    let target = Member::Feature(feature.clone());
-    // Reject if the feature is omitted from containers or placed more than once.
-    let mut placement_count = 0usize;
-    let mut rolled_back = false;
-    for container in &ir.design.containers {
-        match container {
-            Container::Ordered {
-                members, rollback, ..
-            } => {
-                let matches: Vec<usize> = members
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, member)| (*member == target).then_some(i))
-                    .collect();
-                placement_count += matches.len();
-                if let (Some(&idx), Some(Rollback::Before(mark))) = (matches.first(), rollback) {
-                    let mark_idx = members.iter().position(|member| member == mark)?;
-                    if idx >= mark_idx {
-                        rolled_back = true;
-                    }
-                }
-            }
-            Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-                if members.contains(&target) {
-                    placement_count += 1;
-                }
-            }
-        }
-    }
-    if placement_count != 1 || rolled_back {
-        return None;
-    }
-
-    let history = History::new(&ir.design);
-    let path = history.path(&target)?.to_vec();
-    if path.is_empty()
-        || !path
-            .iter()
-            .all(|step| step.order == ContainerOrder::Ordered)
-    {
-        return None;
-    }
-    let root_container = &path.first()?.container;
-    let mut matching_scopes = ir
-        .design
-        .scopes
-        .iter()
-        .filter(|scope| scope.roots.iter().any(|root| root == root_container));
-    let scope = matching_scopes.next()?;
-    if matching_scopes.next().is_some() {
-        return None;
-    }
-    Some(FeatureContext {
-        history,
-        path,
-        scope,
-    })
-}
-
-fn resolve_input_state(
-    ir: &CadIr,
-    history: &History,
-    scope: &DesignScope,
-    path: &[super::history::Step],
-    configuration: Option<&ConfigurationId>,
-    limits: &ResourceLimits,
-    start_policy: SymmetricStartPolicy,
-) -> Option<Topology> {
-    let mut depth = path.len();
-    while depth > 0 {
-        let step = &path[depth - 1];
-        let (ContainerOrder::Ordered, members) = history.members(step.container.as_str())? else {
-            return None;
-        };
-        for member in members.get(..step.index)?.iter().rev() {
-            let pos = Position::After(member.clone());
-            match try_unique_state_at(ir, scope, configuration, &pos, limits) {
-                StateLookup::Found(topo) => return Some(*topo),
-                StateLookup::Invalid => return None,
-                StateLookup::Absent => match member {
-                    Member::Feature(prev_id) => {
-                        if ir.is_stateless(prev_id, configuration).ok()? {
-                            continue;
-                        }
-                        return None;
-                    }
-                    Member::Container(_) => {
-                        if container_subtree_stateless(ir, history, member, configuration)? {
-                            continue;
-                        }
-                        return None;
-                    }
-                },
-            }
-        }
-        if depth == 1 {
-            let start_pos = Position::Start(step.container.clone());
-            return match try_unique_state_at(ir, scope, configuration, &start_pos, limits) {
-                StateLookup::Found(topo) => Some(*topo),
-                StateLookup::Invalid => None,
-                StateLookup::Absent => {
-                    if start_policy == SymmetricStartPolicy::VerifiedEmptyStart {
-                        Some(Topology::default())
-                    } else {
-                        None
-                    }
-                }
-            };
-        }
-        depth -= 1;
-    }
-    None
-}
-
-fn container_subtree_stateless(
-    ir: &CadIr,
-    history: &History,
-    member: &Member,
-    configuration: Option<&ConfigurationId>,
-) -> Option<bool> {
-    for inner in history.members_under(member) {
-        if let Member::Feature(fid) = inner {
-            if !ir.is_stateless(&fid, configuration).ok()? {
-                return Some(false);
-            }
-        }
-    }
-    Some(true)
-}
-
-enum StateLookup {
-    Found(Box<Topology>),
-    Absent,
-    Invalid,
-}
-
-fn resolve_unique_state_at(
-    ir: &CadIr,
-    scope: &DesignScope,
-    configuration: Option<&ConfigurationId>,
-    pos: &Position,
-    limits: &ResourceLimits,
-) -> Option<Topology> {
-    match try_unique_state_at(ir, scope, configuration, pos, limits) {
-        StateLookup::Found(topo) => Some(*topo),
-        StateLookup::Absent | StateLookup::Invalid => None,
-    }
-}
-
-fn try_unique_state_at(
-    ir: &CadIr,
-    scope: &DesignScope,
-    configuration: Option<&ConfigurationId>,
-    pos: &Position,
-    limits: &ResourceLimits,
-) -> StateLookup {
-    let matches: Vec<_> = ir
-        .design
-        .evaluations
-        .iter()
-        .filter(|eval| {
-            eval.scope == scope.definition
-                && eval.configuration.as_ref() == configuration
-                && matches!(&eval.of, Evaluated::State(eval_pos) if eval_pos == pos)
-        })
-        .collect();
-    if matches.len() > 1 {
-        return StateLookup::Invalid;
-    }
-    if let Some(eval) = matches.first() {
-        if !evaluation_chain_is_current(ir, &eval.id, limits) {
-            return StateLookup::Invalid;
-        }
-        return match ir.resolved_evaluation_state(&eval.id, limits) {
-            Ok(resolved) => StateLookup::Found(Box::new(resolved.records().clone())),
-            Err(_) => StateLookup::Invalid,
-        };
-    }
-
-    // Fall back to `scope.current` only for the scope's active configuration.
-    if configuration != scope.active_configuration.as_ref() {
-        return StateLookup::Absent;
-    }
-    let current_count = scope
-        .current
-        .iter()
-        .filter(|current| &current.at == pos)
-        .count();
-    if current_count > 1 {
-        return StateLookup::Invalid;
-    }
-    if current_count == 1 {
-        return match ir.resolved_current_state_view(&scope.definition, pos) {
-            Ok(view) => StateLookup::Found(Box::new(view.records().clone())),
-            Err(_) => StateLookup::Invalid,
-        };
-    }
-    StateLookup::Absent
-}
-
-fn evaluation_chain_is_current(
-    ir: &CadIr,
-    start: &crate::design::ids::EvaluationId,
-    limits: &ResourceLimits,
-) -> bool {
-    let mut cur = Some(start);
-    let mut steps = 0u64;
-    let mut seen = HashSet::new();
-    while let Some(id) = cur {
-        if !seen.insert(id) || steps > limits.max_state_chain_depth {
-            return false;
-        }
-        steps += 1;
-        let Some(eval) = ir.design.evaluations.iter().find(|e| &e.id == id) else {
-            return false;
-        };
-        if eval.status != EvaluationStatus::Current {
-            return false;
-        }
-        let Some(content) = &eval.content else {
-            return false;
-        };
-        cur = match &content.base {
-            StateBase::Evaluation(next) => Some(next),
-            StateBase::Empty | StateBase::Current(_) => None,
-        };
-    }
-    true
-}
-
 fn construction_value<'a, K: crate::design::construction::ConstructionKind>(
     construction: &'a Construction<K>,
     scope: &DesignScope,
@@ -498,20 +168,7 @@ fn construction_value<'a, K: crate::design::construction::ConstructionKind>(
     }
 }
 
-fn resolve_extrude_origin_and_axis(
-    ir: &CadIr,
-    scope: &DesignScope,
-    extrude: &Extrude,
-    before_topo: &Topology,
-    configuration: Option<&ConfigurationId>,
-) -> Option<(FinitePoint3, UnitVector3)> {
-    let before_index = TopologyPlaneIndex::raw(before_topo);
-    resolve_extrude_origin_and_axis_with(ir, scope, extrude, configuration, |face_id| {
-        before_index.face_plane(face_id)
-    })
-}
-
-fn resolve_extrude_origin_and_axis_with<'a>(
+fn resolve_extrude_origin_and_axis<'a>(
     ir: &CadIr,
     scope: &DesignScope,
     extrude: &Extrude,
@@ -668,8 +325,6 @@ fn same_plane(
         .is_some_and(|distance| distance.abs() <= linear_tol)
 }
 
-/// The signed distance from `plane` to `other` along the normal of `plane`,
-/// or `None` where the planes are not parallel.
 fn signed_plane_offset(
     plane: (FinitePoint3, UnitVector3),
     other: (FinitePoint3, UnitVector3),
@@ -681,114 +336,6 @@ fn signed_plane_offset(
         angular_sin_tol,
     )?;
     distance.is_finite().then_some(distance)
-}
-
-struct TopologyPlaneIndex<'a> {
-    faces: HashMap<&'a FaceId, &'a Face>,
-    surfaces: HashMap<&'a SurfaceId, &'a crate::geometry::Surface>,
-    shell_to_body: HashMap<&'a ShellId, &'a BodyId>,
-    body_transforms: HashMap<&'a BodyId, Transform>,
-    parallel_offsets_all: Vec<f64>,
-    parallel_offsets_by_body: HashMap<&'a BodyId, Vec<f64>>,
-    face_parallel_offset: HashMap<&'a FaceId, (f64, Option<&'a BodyId>)>,
-}
-
-impl<'a> TopologyPlaneIndex<'a> {
-    fn raw(topo: &'a Topology) -> Self {
-        let faces = topo.faces.iter().map(|f| (&f.id, f)).collect();
-        let surfaces = topo.surfaces.iter().map(|s| (&s.id, s)).collect();
-        let body_transforms = topo
-            .bodies
-            .iter()
-            .filter_map(|b| b.transform.map(|t| (&b.id, t)))
-            .collect();
-        let region_to_body: HashMap<&RegionId, &BodyId> =
-            topo.regions.iter().map(|r| (&r.id, &r.body)).collect();
-        let shell_to_body = topo
-            .shells
-            .iter()
-            .filter_map(|sh| region_to_body.get(&sh.region).map(|&bid| (&sh.id, bid)))
-            .collect();
-        Self {
-            faces,
-            surfaces,
-            shell_to_body,
-            body_transforms,
-            parallel_offsets_all: Vec::new(),
-            parallel_offsets_by_body: HashMap::new(),
-            face_parallel_offset: HashMap::new(),
-        }
-    }
-
-    fn new(
-        topo: &'a Topology,
-        axis: UnitVector3,
-        ref_origin: FinitePoint3,
-        angular_sin_tol: f64,
-    ) -> Self {
-        let mut index = Self::raw(topo);
-        for face in &topo.faces {
-            if let Some((f_orig, f_norm, body_id)) = index.face_plane(&face.id) {
-                if let Some(d) =
-                    signed_plane_offset((ref_origin, axis), (f_orig, f_norm), angular_sin_tol)
-                {
-                    index.face_parallel_offset.insert(&face.id, (d, body_id));
-                    index.parallel_offsets_all.push(d);
-                    if let Some(bid) = body_id {
-                        index
-                            .parallel_offsets_by_body
-                            .entry(bid)
-                            .or_default()
-                            .push(d);
-                    }
-                }
-            }
-        }
-        index
-    }
-
-    fn face_plane(
-        &self,
-        face_id: &FaceId,
-    ) -> Option<(FinitePoint3, UnitVector3, Option<&'a BodyId>)> {
-        let face = self.faces.get(face_id)?;
-        let surface = self.surfaces.get(&face.surface)?;
-        let solved = match &surface.geometry {
-            SurfaceGeometry::Solved(sg) => sg,
-            SurfaceGeometry::Procedural {
-                cache: Some(sg), ..
-            } => sg,
-            SurfaceGeometry::Procedural { cache: None, .. } => return None,
-        };
-        let (local_plane, surf_tx) = leaf_plane(solved)?;
-        let body_id = self.shell_to_body.get(&face.shell).copied();
-        let local_normal = UnitVector3::new(*local_plane.frame().axis().as_raw())?;
-        let combined_tx = match (
-            body_id.and_then(|bid| self.body_transforms.get(bid)),
-            surf_tx,
-        ) {
-            (Some(&btx), Some(stx)) => btx.compose(stx).ok()?,
-            (Some(&btx), None) => btx,
-            (None, Some(stx)) => stx,
-            (None, None) => {
-                return Some((local_plane.origin(), local_normal, body_id));
-            }
-        };
-        let origin = combined_tx.apply_point(local_plane.origin().into())?;
-        let normal = combined_tx.apply_normal(*local_plane.frame().axis().as_raw())?;
-        Some((origin, normal, body_id))
-    }
-
-    fn plane_offset(&self, face_id: &FaceId) -> Option<(f64, Option<&'a BodyId>)> {
-        self.face_parallel_offset.get(face_id).copied()
-    }
-
-    fn has_plane_near(&self, offset: f64, body_id: Option<&BodyId>, linear_tol: f64) -> bool {
-        let list = body_id
-            .and_then(|bid| self.parallel_offsets_by_body.get(bid))
-            .unwrap_or(&self.parallel_offsets_all);
-        list.iter().any(|&d| (d - offset).abs() <= linear_tol)
-    }
 }
 
 fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<Transform>)> {
@@ -809,72 +356,12 @@ fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<T
     }
 }
 
-fn candidate_matches(
-    half_span: f64,
-    new_caps: &[(f64, Option<&BodyId>)],
-    before_index: &TopologyPlaneIndex<'_>,
-    allows_split_faces: bool,
-    linear_tol: f64,
-) -> bool {
-    let mut saw_pos = false;
-    let mut saw_neg = false;
-    for &(d, body_id) in new_caps {
-        let near_pos = (d - half_span).abs() <= linear_tol;
-        let near_neg = (d + half_span).abs() <= linear_tol;
-        if near_pos {
-            saw_pos = true;
-        }
-        if near_neg {
-            saw_neg = true;
-        }
-        if !near_pos && !near_neg {
-            // For a Boolean join/cut/intersect, existing planar target faces split
-            // by the tool retain their plane offset on the modified body. Any
-            // new parallel face on a plane not already in the input state (or on
-            // a NewBody extrusion) is an off-center/conflicting cap.
-            if !allows_split_faces || !before_index.has_plane_near(d, body_id, linear_tol) {
-                return false;
-            }
-        }
-    }
-    saw_pos && saw_neg
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum BatchRoot {
-    Empty,
-    Current {
-        scope_idx: usize,
-        current_idx: usize,
-    },
-}
+type CurrentPlace = (usize, usize);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum StateSource {
-    Root(BatchRoot),
+    Root(Option<CurrentPlace>),
     Eval(usize),
-}
-
-#[derive(Clone, Copy)]
-enum ChainInfo {
-    Valid {
-        depth: u64,
-        root: BatchRoot,
-        parent: Option<usize>,
-    },
-    Invalid,
-}
-
-#[derive(Clone, Copy)]
-enum StateEvalMatch {
-    Unique(usize),
-    Duplicate,
-}
-
-#[derive(Default, Clone, Copy)]
-struct PlacementStatus {
-    count: usize,
-    rolled_back: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1206,401 +693,303 @@ enum ChainDirection {
     Backward,
 }
 
-struct PendingBatchQuery<'a> {
-    req_idx: usize,
+struct SymmetricQuery<'a> {
     scope: &'a DesignScope,
     configuration: Option<&'a ConfigurationId>,
     extrude: &'a Extrude,
     amount: f64,
-    before_source: StateSource,
-    after_source: StateSource,
+    before: StateSource,
+    after: StateSource,
+}
+
+struct ChainedQuery<'a> {
+    req_idx: usize,
+    query: SymmetricQuery<'a>,
+    root: Option<CurrentPlace>,
     direction: ChainDirection,
     origin_axis: Option<(FinitePoint3, UnitVector3)>,
-}
-
-struct BatchContext<'a> {
-    ir: &'a CadIr,
-    history: History,
-    placements: FastMap<&'a str, PlacementStatus>,
-    root_scope_by_container: FastMap<&'a str, Option<&'a DesignScope>>,
-    eval_by_id: FastMap<&'a str, usize>,
-    eval_at_state: FastMap<(&'a str, Option<&'a str>, &'a Position), StateEvalMatch>,
-    scope_index: FastMap<&'a str, usize>,
-    chains: Vec<Option<ChainInfo>>,
-}
-
-impl<'a> BatchContext<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        let mut placements: FastMap<&'a str, PlacementStatus> = FastMap::default();
-        for container in &ir.design.containers {
-            match container {
-                Container::Ordered {
-                    members, rollback, ..
-                } => {
-                    let mark_idx = match rollback {
-                        Some(Rollback::Before(mark)) => {
-                            Some(members.iter().position(|m| m == mark))
-                        }
-                        Some(Rollback::End) | None => None,
-                    };
-                    let mut seen_in_container: FastSet<&'a str> = FastSet::default();
-                    for (idx, member) in members.iter().enumerate() {
-                        if let Member::Feature(fid) = member {
-                            let status = placements.entry(fid.as_str()).or_default();
-                            status.count += 1;
-                            if seen_in_container.insert(fid.as_str()) {
-                                match mark_idx {
-                                    Some(None) => status.rolled_back = true,
-                                    Some(Some(mark_pos)) if idx >= mark_pos => {
-                                        status.rolled_back = true;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
-                }
-                Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-                    let mut seen_in_container: FastSet<&'a str> = FastSet::default();
-                    for member in members {
-                        if let Member::Feature(fid) = member {
-                            if seen_in_container.insert(fid.as_str()) {
-                                placements.entry(fid.as_str()).or_default().count += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let history = History::new(&ir.design);
-        let mut root_scope_by_container: FastMap<&'a str, Option<&'a DesignScope>> =
-            FastMap::default();
-        let mut scope_index =
-            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        for (idx, scope) in ir.design.scopes.iter().enumerate() {
-            scope_index.insert(scope.definition.as_str(), idx);
-            for root in &scope.roots {
-                match root_scope_by_container.entry(root.as_str()) {
-                    std::collections::hash_map::Entry::Vacant(v) => {
-                        v.insert(Some(scope));
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut o) => {
-                        o.insert(None);
-                    }
-                }
-            }
-        }
-        let mut eval_by_id = FastMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
-        let mut eval_at_state = FastMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
-        for (idx, eval) in ir.design.evaluations.iter().enumerate() {
-            eval_by_id.entry(eval.id.as_str()).or_insert(idx);
-            if let Evaluated::State(pos) = &eval.of {
-                let key = (
-                    eval.scope.as_str(),
-                    eval.configuration.as_ref().map(ConfigurationId::as_str),
-                    pos,
-                );
-                match eval_at_state.entry(key) {
-                    std::collections::hash_map::Entry::Vacant(v) => {
-                        v.insert(StateEvalMatch::Unique(idx));
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut o) => {
-                        o.insert(StateEvalMatch::Duplicate);
-                    }
-                }
-            }
-        }
-        let chains = vec![None; ir.design.evaluations.len()];
-        Self {
-            ir,
-            history,
-            placements,
-            root_scope_by_container,
-            eval_by_id,
-            eval_at_state,
-            scope_index,
-            chains,
-        }
-    }
-
-    fn feature_context(
-        &self,
-        feature: &FeatureId,
-    ) -> Option<(Vec<super::history::Step>, &'a DesignScope)> {
-        let status = self.placements.get(feature.as_str())?;
-        if status.count != 1 || status.rolled_back {
-            return None;
-        }
-        let target = Member::Feature(feature.clone());
-        let path = self.history.path(&target)?.to_vec();
-        if path.is_empty()
-            || !path
-                .iter()
-                .all(|step| step.order == ContainerOrder::Ordered)
-        {
-            return None;
-        }
-        let root_container = path.first()?.container.as_str();
-        let scope = (*self.root_scope_by_container.get(root_container)?)?;
-        Some((path, scope))
-    }
-
-    fn chain_info(&mut self, start_idx: usize) -> ChainInfo {
-        enum Outcome {
-            Valid(BatchRoot),
-            Invalid,
-            FromDone(ChainInfo),
-        }
-        if let Some(info) = self.chains[start_idx] {
-            return info;
-        }
-        let mut path = Vec::new();
-        let mut in_path = FastSet::default();
-        let mut cur = start_idx;
-        let outcome = loop {
-            if let Some(done) = self.chains[cur] {
-                break Outcome::FromDone(done);
-            }
-            if !in_path.insert(cur) {
-                break Outcome::Invalid;
-            }
-            path.push(cur);
-            let eval = &self.ir.design.evaluations[cur];
-            if eval.status != EvaluationStatus::Current {
-                break Outcome::Invalid;
-            }
-            let Some(content) = &eval.content else {
-                break Outcome::Invalid;
-            };
-            match &content.base {
-                StateBase::Empty => break Outcome::Valid(BatchRoot::Empty),
-                StateBase::Current(at) => {
-                    let Some(&scope_idx) = self.scope_index.get(eval.scope.as_str()) else {
-                        break Outcome::Invalid;
-                    };
-                    let Some(current_idx) = self.ir.design.scopes[scope_idx]
-                        .current
-                        .iter()
-                        .position(|c| &c.at == at)
-                    else {
-                        break Outcome::Invalid;
-                    };
-                    break Outcome::Valid(BatchRoot::Current {
-                        scope_idx,
-                        current_idx,
-                    });
-                }
-                StateBase::Evaluation(next_id) => {
-                    let Some(&next_idx) = self.eval_by_id.get(next_id.as_str()) else {
-                        break Outcome::Invalid;
-                    };
-                    cur = next_idx;
-                }
-            }
-        };
-
-        let n = path.len();
-        match outcome {
-            Outcome::Invalid => {
-                for idx in path {
-                    self.chains[idx] = Some(ChainInfo::Invalid);
-                }
-            }
-            Outcome::Valid(root) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let depth = cadmpeg_core::decode::u64_from_index(n - i);
-                    let parent = path.get(i + 1).copied();
-                    self.chains[idx] = Some(ChainInfo::Valid {
-                        depth,
-                        root,
-                        parent,
-                    });
-                }
-            }
-            Outcome::FromDone(ChainInfo::Invalid) => {
-                for idx in path {
-                    self.chains[idx] = Some(ChainInfo::Invalid);
-                }
-            }
-            Outcome::FromDone(ChainInfo::Valid { depth, root, .. }) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let dist = cadmpeg_core::decode::u64_from_index(n - i);
-                    let parent = Some(path.get(i + 1).copied().unwrap_or(cur));
-                    self.chains[idx] = Some(ChainInfo::Valid {
-                        depth: dist + depth,
-                        root,
-                        parent,
-                    });
-                }
-            }
-        }
-        self.chains[start_idx].unwrap_or(ChainInfo::Invalid)
-    }
-
-    fn try_state_source(
-        &mut self,
-        scope: &'a DesignScope,
-        configuration: Option<&ConfigurationId>,
-        pos: &Position,
-        limits: &ResourceLimits,
-    ) -> StateSourceLookup {
-        let key = (
-            scope.definition.as_str(),
-            configuration.map(ConfigurationId::as_str),
-            pos,
-        );
-        if let Some(&matched) = self.eval_at_state.get(&key) {
-            return match matched {
-                StateEvalMatch::Duplicate => StateSourceLookup::Invalid,
-                StateEvalMatch::Unique(eval_idx) => match self.chain_info(eval_idx) {
-                    ChainInfo::Valid { depth, .. } if depth <= limits.max_state_chain_depth => {
-                        StateSourceLookup::Found(StateSource::Eval(eval_idx))
-                    }
-                    _ => StateSourceLookup::Invalid,
-                },
-            };
-        }
-        if configuration != scope.active_configuration.as_ref() {
-            return StateSourceLookup::Absent;
-        }
-        let mut found_idx = None;
-        let mut count = 0_usize;
-        for (idx, current) in scope.current.iter().enumerate() {
-            if &current.at == pos {
-                found_idx = Some(idx);
-                count += 1;
-                if count > 1 {
-                    return StateSourceLookup::Invalid;
-                }
-            }
-        }
-        if let (Some(current_idx), Some(&scope_idx)) =
-            (found_idx, self.scope_index.get(scope.definition.as_str()))
-        {
-            return StateSourceLookup::Found(StateSource::Root(BatchRoot::Current {
-                scope_idx,
-                current_idx,
-            }));
-        }
-        StateSourceLookup::Absent
-    }
-
-    fn resolve_input_source(
-        &mut self,
-        scope: &'a DesignScope,
-        path: &[super::history::Step],
-        configuration: Option<&ConfigurationId>,
-        limits: &ResourceLimits,
-        start_policy: SymmetricStartPolicy,
-    ) -> Option<StateSource> {
-        let mut depth = path.len();
-        while depth > 0 {
-            let step = &path[depth - 1];
-            let (ContainerOrder::Ordered, members) =
-                self.history.members(step.container.as_str())?
-            else {
-                return None;
-            };
-            let prefix_len = members.get(..step.index)?.len();
-            for member_idx in (0..prefix_len).rev() {
-                let (ContainerOrder::Ordered, members) =
-                    self.history.members(step.container.as_str())?
-                else {
-                    return None;
-                };
-                let member = &members[member_idx];
-                let pos = Position::After(member.clone());
-                match self.try_state_source(scope, configuration, &pos, limits) {
-                    StateSourceLookup::Found(source) => return Some(source),
-                    StateSourceLookup::Invalid => return None,
-                    StateSourceLookup::Absent => {
-                        let (ContainerOrder::Ordered, members) =
-                            self.history.members(step.container.as_str())?
-                        else {
-                            return None;
-                        };
-                        let member = &members[member_idx];
-                        match member {
-                            Member::Feature(prev_id) => {
-                                if self.ir.is_stateless(prev_id, configuration).ok()? {
-                                    continue;
-                                }
-                                return None;
-                            }
-                            Member::Container(_) => {
-                                if container_subtree_stateless(
-                                    self.ir,
-                                    &self.history,
-                                    member,
-                                    configuration,
-                                )? {
-                                    continue;
-                                }
-                                return None;
-                            }
-                        }
-                    }
-                }
-            }
-            if depth == 1 {
-                let start_pos = Position::Start(step.container.clone());
-                return match self.try_state_source(scope, configuration, &start_pos, limits) {
-                    StateSourceLookup::Found(source) => Some(source),
-                    StateSourceLookup::Invalid => None,
-                    StateSourceLookup::Absent => {
-                        if start_policy == SymmetricStartPolicy::VerifiedEmptyStart {
-                            Some(StateSource::Root(BatchRoot::Empty))
-                        } else {
-                            None
-                        }
-                    }
-                };
-            }
-            depth -= 1;
-        }
-        None
-    }
-
-    fn is_ancestor(&self, before: StateSource, after: StateSource) -> bool {
-        match (before, after) {
-            (StateSource::Root(rb), StateSource::Root(ra)) => rb == ra,
-            (StateSource::Root(rb), StateSource::Eval(ea)) => {
-                matches!(self.chains[ea], Some(ChainInfo::Valid { root, .. }) if root == rb)
-            }
-            (StateSource::Eval(_), StateSource::Root(_)) => false,
-            (StateSource::Eval(eb), StateSource::Eval(ea)) => {
-                let Some(ChainInfo::Valid { depth: db, .. }) = self.chains[eb] else {
-                    return false;
-                };
-                let mut cur = Some(ea);
-                while let Some(node) = cur {
-                    if node == eb {
-                        return true;
-                    }
-                    let Some(ChainInfo::Valid { depth, parent, .. }) = self.chains[node] else {
-                        return false;
-                    };
-                    if depth <= db {
-                        return false;
-                    }
-                    cur = parent;
-                }
-                false
-            }
-        }
-    }
 }
 
 enum StateSourceLookup {
     Found(StateSource),
     Absent,
     Invalid,
+}
+
+struct StateSources<'a> {
+    ir: &'a CadIr,
+    limits: &'a ResourceLimits,
+    timelines: Vec<ScopeTimeline<'a>>,
+    places: FastMap<&'a str, Option<(usize, usize)>>,
+    evaluations: FastMap<(&'a str, Option<&'a str>, &'a Position), Option<usize>>,
+    chains: StateChains<'a, CurrentPlace>,
+}
+
+impl<'a> StateSources<'a> {
+    fn new(ir: &'a CadIr, limits: &'a ResourceLimits) -> Self {
+        let design = &ir.design;
+        let index = Timelines::new(design);
+        let timelines: Vec<_> = design.scopes.iter().map(|scope| index.of(scope)).collect();
+        let mut places =
+            FastMap::with_capacity_and_hasher(design.features.len(), FastBuildHasher::default());
+        for (scope, timeline) in timelines.iter().enumerate() {
+            for (at, entry) in timeline.features.iter().enumerate() {
+                places
+                    .entry(entry.feature.as_str())
+                    .and_modify(|place| *place = None)
+                    .or_insert(Some((scope, at)));
+            }
+            for problem in &timeline.problems {
+                if let TimelineProblem::RepeatedFeature(feature) = problem {
+                    places.insert(feature.as_str(), None);
+                }
+            }
+        }
+        let mut evaluations =
+            FastMap::with_capacity_and_hasher(design.evaluations.len(), FastBuildHasher::default());
+        for (at, evaluation) in design.evaluations.iter().enumerate() {
+            if let Evaluated::State(position) = &evaluation.of {
+                let state = (
+                    evaluation.scope.as_str(),
+                    evaluation
+                        .configuration
+                        .as_ref()
+                        .map(ConfigurationId::as_str),
+                    position,
+                );
+                match evaluations.entry(state) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(Some(at));
+                    }
+                    Entry::Occupied(mut entry) => {
+                        entry.insert(None);
+                    }
+                }
+            }
+        }
+        let chains = StateChains::new(
+            &design.evaluations,
+            design.scopes.iter().enumerate().flat_map(|(at, scope)| {
+                let states = scope.current.iter().enumerate();
+                states.map(move |(state, current)| (&scope.definition, &current.at, (at, state)))
+            }),
+        );
+        Self {
+            ir,
+            limits,
+            timelines,
+            places,
+            evaluations,
+            chains,
+        }
+    }
+
+    fn query(
+        &mut self,
+        feature: &FeatureId,
+        configuration: Option<&'a ConfigurationId>,
+        extrude: &'a Extrude,
+        amount: &Dimension<crate::scalar::Length>,
+        start_policy: SymmetricStartPolicy,
+    ) -> Option<SymmetricQuery<'a>> {
+        if self.ir.is_stateless(feature, configuration).ok()? {
+            return None;
+        }
+        let (scope_idx, at) = (*self.places.get(feature.as_str())?)?;
+        let timeline = &self.timelines[scope_idx];
+        let entry = timeline.features[at];
+        if entry.rolled_back
+            || !timeline
+                .around(&entry)
+                .all(|(container, _)| matches!(container, Container::Ordered { .. }))
+        {
+            return None;
+        }
+        let scope = &self.ir.design.scopes[scope_idx];
+        if scope.unstated.is_some() {
+            return None;
+        }
+        let amount = self
+            .ir
+            .eval_length_in(amount, &scope.definition, configuration)?;
+        if !amount.is_finite() || amount <= 0.0 {
+            return None;
+        }
+        let position = Position::After(Member::Feature(feature.clone()));
+        let StateSourceLookup::Found(after) = self.at(scope_idx, configuration, &position) else {
+            return None;
+        };
+        let before = self.entering(scope_idx, &entry, configuration, start_policy)?;
+        (before != after).then_some(SymmetricQuery {
+            scope,
+            configuration,
+            extrude,
+            amount,
+            before,
+            after,
+        })
+    }
+
+    fn at(
+        &mut self,
+        scope_idx: usize,
+        configuration: Option<&ConfigurationId>,
+        position: &Position,
+    ) -> StateSourceLookup {
+        let scope = &self.ir.design.scopes[scope_idx];
+        let state = (
+            scope.definition.as_str(),
+            configuration.map(ConfigurationId::as_str),
+            position,
+        );
+        if let Some(&evaluation) = self.evaluations.get(&state) {
+            return match evaluation {
+                Some(at)
+                    if self.chains.is_current(at) && self.chains.root(at, self.limits).is_ok() =>
+                {
+                    StateSourceLookup::Found(StateSource::Eval(at))
+                }
+                _ => StateSourceLookup::Invalid,
+            };
+        }
+        if configuration != scope.active_configuration.as_ref() {
+            return StateSourceLookup::Absent;
+        }
+        let mut states = scope
+            .current
+            .iter()
+            .enumerate()
+            .filter(|(_, state)| &state.at == position);
+        match (states.next(), states.next()) {
+            (None, _) => StateSourceLookup::Absent,
+            (Some((state, _)), None) => {
+                StateSourceLookup::Found(StateSource::Root(Some((scope_idx, state))))
+            }
+            (Some(_), Some(_)) => StateSourceLookup::Invalid,
+        }
+    }
+
+    fn entering(
+        &mut self,
+        scope_idx: usize,
+        entry: &TimelineFeature<'a>,
+        configuration: Option<&ConfigurationId>,
+        start_policy: SymmetricStartPolicy,
+    ) -> Option<StateSource> {
+        let ir = self.ir;
+        let around: Vec<_> = self.timelines[scope_idx].around(entry).collect();
+        for &(container, index) in &around {
+            let Container::Ordered { members, .. } = container else {
+                return None;
+            };
+            for member in members.get(..index)?.iter().rev() {
+                match self.at(scope_idx, configuration, &Position::After(member.clone())) {
+                    StateSourceLookup::Found(source) => return Some(source),
+                    StateSourceLookup::Invalid => return None,
+                    StateSourceLookup::Absent => {}
+                }
+                let stateless = match member {
+                    Member::Feature(feature) => ir.is_stateless(feature, configuration).ok()?,
+                    Member::Container(inner) => {
+                        for held in self.timelines[scope_idx].under(inner) {
+                            if !ir.is_stateless(held.feature, configuration).ok()? {
+                                return None;
+                            }
+                        }
+                        true
+                    }
+                };
+                if !stateless {
+                    return None;
+                }
+            }
+        }
+        let (root, _) = around.last()?;
+        match self.at(
+            scope_idx,
+            configuration,
+            &Position::Start(root.id().clone()),
+        ) {
+            StateSourceLookup::Found(source) => Some(source),
+            StateSourceLookup::Invalid => None,
+            StateSourceLookup::Absent => (start_policy == SymmetricStartPolicy::VerifiedEmptyStart)
+                .then_some(StateSource::Root(None)),
+        }
+    }
+
+    fn root(&mut self, source: StateSource) -> Option<CurrentPlace> {
+        match source {
+            StateSource::Root(root) => root,
+            StateSource::Eval(at) => self.chains.root(at, self.limits).ok()?.1,
+        }
+    }
+
+    fn is_ancestor(&mut self, state: StateSource, later: StateSource) -> bool {
+        match (state, later) {
+            (StateSource::Root(root), _) => self.root(later) == root,
+            (StateSource::Eval(_), StateSource::Root(_)) => false,
+            (StateSource::Eval(state), StateSource::Eval(later)) => {
+                let depth = self.chains.walk(state).depth;
+                let mut next = Some(later);
+                while let Some(at) = next {
+                    if at == state {
+                        return true;
+                    }
+                    let chain = self.chains.walk(at);
+                    if chain.depth <= depth {
+                        return false;
+                    }
+                    next = chain.base;
+                }
+                false
+            }
+        }
+    }
+
+    fn records(&self, source: StateSource) -> Option<Cow<'a, Topology>> {
+        let ir = self.ir;
+        match source {
+            StateSource::Root(None) => Some(Cow::Owned(Topology::default())),
+            StateSource::Root(Some((scope, state))) => {
+                let scope = &ir.design.scopes[scope];
+                let (records, _) = ir
+                    .extent_parts(&scope.definition, &scope.current[state])
+                    .ok()?;
+                Some(records)
+            }
+            StateSource::Eval(at) => {
+                let id = &ir.design.evaluations[at].id;
+                let state = ir.resolved_evaluation_state(id, self.limits).ok()?;
+                Some(Cow::Owned(state.into_records()))
+            }
+        }
+    }
+
+    fn measure(&self, query: &SymmetricQuery<'a>) -> Option<SymmetricMeasure> {
+        let after_topo = self.records(query.after)?;
+        let before_topo = self.records(query.before)?;
+        let before = PlaneTopoState::from_topology(&before_topo);
+        let after = PlaneTopoState::from_topology(&after_topo);
+        let (origin_point, axis) = resolve_extrude_origin_and_axis(
+            self.ir,
+            query.scope,
+            query.extrude,
+            query.configuration,
+            |face_id| before.face_plane(face_id.as_str()),
+        )?;
+        let (linear_tol, angular_sin_tol) = cap_match_tolerances(self.ir);
+        let new_caps: Vec<(f64, Option<&BodyId>)> = after
+            .faces
+            .keys()
+            .filter(|face_id| !before.faces.contains_key(*face_id))
+            .filter_map(|face_id| {
+                after.face_plane_offset(face_id, axis, origin_point, angular_sin_tol)
+            })
+            .collect();
+        match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
+            before.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)
+        })
+    }
 }
 
 fn resolve_batch<'a>(
@@ -1617,89 +1006,37 @@ fn resolve_batch<'a>(
         return results;
     }
 
-    let mut ctx = BatchContext::new(ir);
+    let mut states = StateSources::new(ir, limits);
     let mut queries = Vec::new();
-    let mut fallback_indices = Vec::new();
 
     for (req_idx, &(feature, configuration, start_policy)) in requests.iter().enumerate() {
-        let Ok(def) = ir.feature_definition_in(feature, configuration) else {
-            continue;
+        let (extrude, amount) = match symmetric_span(ir, feature, configuration) {
+            None => continue,
+            Some(SymmetricSpan::Stated(measure)) => {
+                results[req_idx] = Some(measure);
+                continue;
+            }
+            Some(SymmetricSpan::Unmeasured { extrude, amount }) => (extrude, amount),
         };
-        let FeatureOperation::Extrude(extrude) = &def.operation else {
-            continue;
-        };
-        let Some(SpanSymmetricMatch {
-            amount_dim,
-            explicit,
-        }) = match_symmetric_span(extrude)
+        let Some(query) = states.query(feature, configuration, extrude, amount, start_policy)
         else {
             continue;
         };
-        if let Some(measure) = explicit {
-            results[req_idx] = Some(measure);
-            continue;
-        }
-        let Some(amount_dim) = amount_dim else {
-            continue;
-        };
-        if ir.is_stateless(feature, configuration).unwrap_or(true) {
-            continue;
-        }
-        let Some((path, scope)) = ctx.feature_context(feature) else {
-            continue;
-        };
-        if scope.unstated.is_some() {
-            continue;
-        }
-        let Some(amount) = ir.eval_length_in(amount_dim, &scope.definition, configuration) else {
-            continue;
-        };
-        if !amount.is_finite() || amount <= 0.0 {
-            continue;
-        }
-        let after_pos = Position::After(Member::Feature(feature.clone()));
-        let StateSourceLookup::Found(after_source) =
-            ctx.try_state_source(scope, configuration, &after_pos, limits)
-        else {
-            continue;
-        };
-        let Some(before_source) =
-            ctx.resolve_input_source(scope, &path, configuration, limits, start_policy)
-        else {
-            continue;
-        };
-        if before_source == after_source {
-            continue;
-        }
-        let direction = if ctx.is_ancestor(before_source, after_source) {
+        let direction = if states.is_ancestor(query.before, query.after) {
             ChainDirection::Forward
-        } else if ctx.is_ancestor(after_source, before_source) {
+        } else if states.is_ancestor(query.after, query.before) {
             ChainDirection::Backward
         } else {
-            fallback_indices.push(req_idx);
+            results[req_idx] = states.measure(&query);
             continue;
         };
-        queries.push(PendingBatchQuery {
+        queries.push(ChainedQuery {
             req_idx,
-            scope,
-            configuration,
-            extrude,
-            amount,
-            before_source,
-            after_source,
+            root: states.root(query.before),
+            query,
             direction,
             origin_axis: None,
         });
-    }
-
-    for req_idx in fallback_indices {
-        let (feature, configuration, start_policy) = requests[req_idx];
-        results[req_idx] = ir.resolve_symmetric_extrude_measure_with_policy(
-            feature,
-            configuration,
-            limits,
-            start_policy,
-        );
     }
 
     if queries.is_empty() {
@@ -1707,128 +1044,76 @@ fn resolve_batch<'a>(
     }
 
     let mut needed_evals = FastSet::default();
-    let mut root_children: FastMap<BatchRoot, Vec<usize>> = FastMap::default();
+    let mut root_children: FastMap<Option<CurrentPlace>, Vec<usize>> = FastMap::default();
     let mut eval_children: FastMap<usize, Vec<usize>> = FastMap::default();
     let mut at_forward_before: FastMap<StateSource, Vec<usize>> = FastMap::default();
     let mut at_forward_after: FastMap<StateSource, Vec<usize>> = FastMap::default();
     let mut at_backward_before: FastMap<StateSource, Vec<usize>> = FastMap::default();
 
-    for (q_idx, query) in queries.iter().enumerate() {
-        match query.direction {
+    for (q_idx, chained) in queries.iter().enumerate() {
+        let query = &chained.query;
+        match chained.direction {
             ChainDirection::Forward => {
                 at_forward_before
-                    .entry(query.before_source)
+                    .entry(query.before)
                     .or_default()
                     .push(q_idx);
-                at_forward_after
-                    .entry(query.after_source)
-                    .or_default()
-                    .push(q_idx);
+                at_forward_after.entry(query.after).or_default().push(q_idx);
             }
             ChainDirection::Backward => {
                 at_backward_before
-                    .entry(query.before_source)
+                    .entry(query.before)
                     .or_default()
                     .push(q_idx);
             }
         }
-        for source in [query.before_source, query.after_source] {
+        for source in [query.before, query.after] {
             if let StateSource::Eval(mut cur) = source {
                 while needed_evals.insert(cur) {
-                    let Some(ChainInfo::Valid { root, parent, .. }) = ctx.chains[cur] else {
+                    let Some(base) = states.chains.walk(cur).base else {
+                        root_children.entry(chained.root).or_default().push(cur);
                         break;
                     };
-                    match parent {
-                        Some(p) => {
-                            eval_children.entry(p).or_default().push(cur);
-                            cur = p;
-                        }
-                        None => {
-                            root_children.entry(root).or_default().push(cur);
-                            break;
-                        }
-                    }
+                    eval_children.entry(base).or_default().push(cur);
+                    cur = base;
                 }
             }
         }
     }
 
-    let mut roots: Vec<BatchRoot> = root_children.keys().copied().collect();
-    for query in &queries {
-        if let StateSource::Root(r) = query.before_source {
-            if !root_children.contains_key(&r) {
-                roots.push(r);
-            }
-        }
-    }
-    roots.sort_by_key(|r| match r {
-        BatchRoot::Empty => (0, 0, 0),
-        BatchRoot::Current {
-            scope_idx,
-            current_idx,
-        } => (1, *scope_idx, *current_idx),
-    });
-    roots.dedup();
+    let mut roots: Vec<_> = root_children.into_iter().collect();
+    roots.sort_unstable_by_key(|(root, _)| *root);
 
     let (linear_tol, angular_sin_tol) = cap_match_tolerances(ir);
     let mut eval_dfs_depth: FastMap<usize, usize> = FastMap::default();
 
-    for root in roots {
+    for (root, top_children) in roots {
         enum DfsStep {
             Enter(usize),
             Exit,
         }
-        let owned_topo;
-        let mut state = match root {
-            BatchRoot::Empty => PlaneTopoState::default(),
-            BatchRoot::Current {
-                scope_idx,
-                current_idx,
-            } => {
-                let scope = &ir.design.scopes[scope_idx];
-                let current = &scope.current[current_idx];
-                let Ok((records, _)) = ir.extent_parts(&scope.definition, current) else {
-                    continue;
-                };
-                match records {
-                    std::borrow::Cow::Borrowed(topo) => PlaneTopoState::from_topology(topo),
-                    std::borrow::Cow::Owned(topo) => {
-                        owned_topo = topo;
-                        PlaneTopoState::from_topology(&owned_topo)
-                    }
-                }
-            }
+        let Some(root_topo) = states.records(StateSource::Root(root)) else {
+            continue;
         };
+        let mut state = PlaneTopoState::from_topology(&root_topo);
 
         if state.has_dup_faces {
-            fallback_under_root(
-                ir,
-                requests,
-                limits,
-                &queries,
-                &ctx.chains,
-                root,
-                &mut results,
-            );
+            measure_under_root(&states, &queries, root, &mut results);
             continue;
         }
 
         if let Some(q_indices) = at_forward_before.get(&StateSource::Root(root)) {
             for &q_idx in q_indices {
-                let query = &mut queries[q_idx];
-                query.origin_axis = resolve_extrude_origin_and_axis_with(
+                let chained = &mut queries[q_idx];
+                chained.origin_axis = resolve_extrude_origin_and_axis(
                     ir,
-                    query.scope,
-                    query.extrude,
-                    query.configuration,
+                    chained.query.scope,
+                    chained.query.extrude,
+                    chained.query.configuration,
                     |face_id| state.face_plane(face_id.as_str()),
                 );
             }
         }
-
-        let Some(top_children) = root_children.get(&root) else {
-            continue;
-        };
 
         let mut dfs_stack: Vec<DfsStep> = top_children
             .iter()
@@ -1869,12 +1154,12 @@ fn resolve_batch<'a>(
                     let source = StateSource::Eval(eval_idx);
                     if let Some(q_indices) = at_forward_before.get(&source) {
                         for &q_idx in q_indices {
-                            let query = &mut queries[q_idx];
-                            query.origin_axis = resolve_extrude_origin_and_axis_with(
+                            let chained = &mut queries[q_idx];
+                            chained.origin_axis = resolve_extrude_origin_and_axis(
                                 ir,
-                                query.scope,
-                                query.extrude,
-                                query.configuration,
+                                chained.query.scope,
+                                chained.query.extrude,
+                                chained.query.configuration,
                                 |face_id| state.face_plane(face_id.as_str()),
                             );
                         }
@@ -1882,11 +1167,16 @@ fn resolve_batch<'a>(
 
                     if let Some(q_indices) = at_forward_after.get(&source) {
                         for &q_idx in q_indices {
-                            let query = &queries[q_idx];
-                            let Some((origin_point, axis)) = query.origin_axis else {
+                            let ChainedQuery {
+                                req_idx,
+                                query,
+                                origin_axis: Some((origin_point, axis)),
+                                ..
+                            } = &queries[q_idx]
+                            else {
                                 continue;
                             };
-                            let b_depth = match query.before_source {
+                            let b_depth = match query.before {
                                 StateSource::Root(_) => 0,
                                 StateSource::Eval(b_idx) => {
                                     let Some(&d) = eval_dfs_depth.get(&b_idx) else {
@@ -1899,8 +1189,8 @@ fn resolve_batch<'a>(
                                 &EvalAfterInput {
                                     ir,
                                     query,
-                                    origin_point,
-                                    axis,
+                                    origin_point: *origin_point,
+                                    axis: *axis,
                                     linear_tol,
                                     angular_sin_tol,
                                 },
@@ -1908,15 +1198,15 @@ fn resolve_batch<'a>(
                                 &dfs_path[b_depth..],
                                 &mut undo_stack[b_depth..],
                             ) {
-                                results[query.req_idx] = Some(measured);
+                                results[*req_idx] = Some(measured);
                             }
                         }
                     }
 
                     if let Some(q_indices) = at_backward_before.get(&source) {
                         for &q_idx in q_indices {
-                            let query = &queries[q_idx];
-                            let Some((origin_point, axis)) = resolve_extrude_origin_and_axis_with(
+                            let ChainedQuery { req_idx, query, .. } = &queries[q_idx];
+                            let Some((origin_point, axis)) = resolve_extrude_origin_and_axis(
                                 ir,
                                 query.scope,
                                 query.extrude,
@@ -1925,7 +1215,7 @@ fn resolve_batch<'a>(
                             ) else {
                                 continue;
                             };
-                            let a_depth = match query.after_source {
+                            let a_depth = match query.after {
                                 StateSource::Root(_) => 0,
                                 StateSource::Eval(a_idx) => {
                                     let Some(&d) = eval_dfs_depth.get(&a_idx) else {
@@ -1947,7 +1237,7 @@ fn resolve_batch<'a>(
                                 &dfs_path[a_depth..],
                                 &mut undo_stack[a_depth..],
                             ) {
-                                results[query.req_idx] = Some(measured);
+                                results[*req_idx] = Some(measured);
                             }
                         }
                     }
@@ -1962,78 +1252,58 @@ fn resolve_batch<'a>(
         }
 
         if dup_fallback_roots {
-            fallback_under_root(
-                ir,
-                requests,
-                limits,
-                &queries,
-                &ctx.chains,
-                root,
-                &mut results,
-            );
+            measure_under_root(&states, &queries, root, &mut results);
         }
     }
 
     results
 }
 
-struct SpanSymmetricMatch<'a> {
-    amount_dim: Option<&'a Dimension<crate::scalar::Length>>,
-    explicit: Option<SymmetricMeasure>,
+enum SymmetricSpan<'a> {
+    Stated(SymmetricMeasure),
+    Unmeasured {
+        extrude: &'a Extrude,
+        amount: &'a Dimension<crate::scalar::Length>,
+    },
 }
 
-fn match_symmetric_span(extrude: &Extrude) -> Option<SpanSymmetricMatch<'_>> {
-    match &extrude.span {
-        Some(crate::design::ops::shared::Span::Symmetric {
-            amount: Some(amount_dim),
+fn symmetric_span<'a>(
+    ir: &'a CadIr,
+    feature: &FeatureId,
+    configuration: Option<&ConfigurationId>,
+) -> Option<SymmetricSpan<'a>> {
+    let definition = ir.feature_definition_in(feature, configuration).ok()?;
+    let FeatureOperation::Extrude(extrude) = &definition.operation else {
+        return None;
+    };
+    match extrude.span.as_ref()? {
+        Span::Symmetric {
+            measure: Some(measure),
+            ..
+        } => Some(SymmetricSpan::Stated(*measure)),
+        Span::Symmetric {
+            amount: Some(amount),
             measure: None,
             limit: None,
-        }) => Some(SpanSymmetricMatch {
-            amount_dim: Some(amount_dim),
-            explicit: None,
-        }),
-        Some(crate::design::ops::shared::Span::Symmetric {
-            measure: Some(explicit),
-            ..
-        }) => Some(SpanSymmetricMatch {
-            amount_dim: None,
-            explicit: Some(*explicit),
-        }),
+        } => Some(SymmetricSpan::Unmeasured { extrude, amount }),
         _ => None,
     }
 }
 
-fn fallback_under_root(
-    ir: &CadIr,
-    requests: &[(&FeatureId, Option<&ConfigurationId>, SymmetricStartPolicy)],
-    limits: &ResourceLimits,
-    queries: &[PendingBatchQuery<'_>],
-    chains: &[Option<ChainInfo>],
-    root: BatchRoot,
+fn measure_under_root(
+    states: &StateSources<'_>,
+    queries: &[ChainedQuery<'_>],
+    root: Option<CurrentPlace>,
     results: &mut [Option<SymmetricMeasure>],
 ) {
-    for query in queries {
-        let belongs = match query.after_source {
-            StateSource::Root(r) => r == root,
-            StateSource::Eval(idx) => {
-                matches!(chains[idx], Some(ChainInfo::Valid { root: r, .. }) if r == root)
-            }
-        };
-        if belongs {
-            let (feature, configuration, start_policy) = requests[query.req_idx];
-            results[query.req_idx] = ir.resolve_symmetric_extrude_measure_with_policy(
-                feature,
-                configuration,
-                limits,
-                start_policy,
-            );
-        }
+    for chained in queries.iter().filter(|chained| chained.root == root) {
+        results[chained.req_idx] = states.measure(&chained.query);
     }
 }
 
 struct EvalAfterInput<'a, 'b> {
     ir: &'a CadIr,
-    query: &'b PendingBatchQuery<'a>,
+    query: &'b SymmetricQuery<'a>,
     origin_point: FinitePoint3,
     axis: UnitVector3,
     linear_tol: f64,
@@ -2041,7 +1311,7 @@ struct EvalAfterInput<'a, 'b> {
 }
 
 fn match_new_caps_against_before<'a>(
-    query: &PendingBatchQuery<'a>,
+    query: &SymmetricQuery<'_>,
     new_caps: &[(f64, Option<&'a BodyId>)],
     linear_tol: f64,
     check_before: impl FnOnce(&[(f64, Option<&'a BodyId>)]) -> Vec<bool>,
@@ -2187,7 +1457,6 @@ fn evaluate_before_on_backward_incremental<'a>(
         return None;
     }
 
-    // Temporarily roll back to `after_topo` to evaluate `new_caps`, then restore `before_topo`.
     for idx in (0..undo_slice.len()).rev() {
         let undo = std::mem::take(&mut undo_slice[idx]);
         state.rollback(undo);

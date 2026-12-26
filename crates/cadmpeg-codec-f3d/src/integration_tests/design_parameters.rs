@@ -5,8 +5,6 @@ use super::decode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::zip_fixture::design_stream_archive;
 
-/// A document whose `Design1` stream holds `frame`, which a `CommonData` entry
-/// registers for the record `record_index`.
 pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u8> {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
@@ -26,8 +24,6 @@ pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u
     )
 }
 
-/// The compact frame of user parameter `d87`, which names record `target` and no
-/// owner.
 pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
@@ -49,10 +45,9 @@ pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
 }
 
 /// A compact null-owner parameter frame decodes through the full decode as a
-/// parameter without an owner binding, and its set trailer byte 3 reports the
-/// uninterpreted-flag loss.
+/// parameter without an owner, which its trailer byte 3 states.
 #[test]
-fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
+fn a_compact_parameter_with_the_fourth_flag_has_no_owner() {
     let decoded = decode(parameter_design_archive(&compact_null_owner_frame(19), 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
@@ -60,20 +55,19 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
     };
     assert_eq!(parameter.name(), "d87");
     assert_eq!(parameter.owner_record_index(), None);
+    assert!(parameter.flags().detached);
     let losses = &decoded.report().losses;
-    assert!(losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted.kind()
-    }));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterOwnerUnstored.kind()));
+    for code in [
+        crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted,
+        crate::loss::F3dLossCode::ParameterOwnerUnstored,
+    ] {
+        assert!(losses.iter().all(|loss| loss.code != code.kind()));
+    }
     assert!(!losses
         .iter()
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A discriminated parameter frame that sets the header flag decodes through
-/// the full decode and reports the uninterpreted header flag.
 #[test]
 fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     let mut frame = crate::design::test_support::parameter_record(
@@ -104,20 +98,15 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A wide parameter frame that sets the header flag, or the first or the
-/// fourth flag byte of its trailer, decodes through the full decode and reports
-/// the flag.
 #[test]
 fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     use crate::loss::F3dLossCode::{
         ParameterHeaderFlagUninterpreted as Header, ParameterTrailerFlagUninterpreted as Trailer,
     };
     let first = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-    let fourth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
     for (kind, owner, header_flag, trailer, code) in [
         ("Thickness", None, 1, [0; 11], Header),
         ("TangencyWeight", Some(0x5d), 0, first, Trailer),
-        ("Linear Dimension-2", None, 0, fourth, Trailer),
     ] {
         let mut frame =
             crate::design::test_support::parameter_record(owner, "1", kind, None, "d4", 1.0);
@@ -149,9 +138,6 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     }
 }
 
-/// A discriminated parameter frame whose ten-byte trailer sets the second
-/// flag byte decodes through the full decode as driven and reports the
-/// driven-flag reading.
 #[test]
 fn ten_byte_trailer_driven_flag_reports_its_reading() {
     let mut frame = crate::design::test_support::parameter_record(
@@ -356,9 +342,6 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
     }
 }
 
-/// A commented document parameter keeps its comment through a source-less
-/// write in the comment discriminated form, a decode, a second write and a
-/// second decode.
 #[test]
 fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -382,25 +365,25 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     }
 
     let mut source = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 700,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::User {
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                 source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                family_discriminator: Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             },
             expression: "12 mm".into(),
             expression_offset: 36,
             source_kind_offset: 70,
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 110,
             }),
@@ -411,7 +394,7 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
         },
     )
     .unwrap()
-    .with_comment(Some(crate::records::identity::RecordedValue {
+    .with_comment(Some(cadmpeg_f3d_native::records::identity::RecordedValue {
         value: COMMENT.into(),
         offset: 30,
     }))

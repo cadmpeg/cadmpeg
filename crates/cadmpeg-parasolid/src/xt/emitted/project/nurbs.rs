@@ -4,8 +4,9 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{sameness::ParameterRelation, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::{
@@ -15,21 +16,10 @@ use super::{
 
 pub(crate) mod inverse;
 
-/// Weight tolerance within which two NURBS weights count as equal.
 pub(crate) const EPS_NURBS_WEIGHT: f64 = 1.0e-12;
 
-/// Relative pole roundoff factor for representation equality.
 const NURBS_POLE_ROUNDOFF_FACTOR: f64 = 256.0 * f64::EPSILON;
 
-/// The boundary isocurve of one NURBS curve on `surface`.
-///
-/// The curve equals the surface's isocurve at one fixed parameter of
-/// `fixed_axis` within the coordinate tolerance, and the isocurve's active knot
-/// range supplies the varying parameter.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_boundary_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -111,8 +101,6 @@ pub(crate) fn nurbs_boundary_pcurve(
     Ok(isoparametric_line_pcurve(fixed_axis, fixed))
 }
 
-/// The line pcurve of the isocurve at `fixed` on `fixed_axis` whose varying
-/// coordinate is the edge curve parameter.
 pub(crate) fn isoparametric_line_pcurve(
     fixed_axis: SurfaceParameterAxis,
     fixed: f64,
@@ -133,16 +121,6 @@ pub(crate) fn isoparametric_line_pcurve(
     }
 }
 
-/// The strict isocurve of one NURBS curve on `surface`.
-///
-/// The curve states the surface's isocurve on either axis with the surface's
-/// degree, knot vector, and poles; an axis that is a linear ruled direction or
-/// a boundary knot vector falls back to
-/// [`nurbs_boundary_pcurve`].
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_strict_isocurve_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -309,8 +287,6 @@ pub(crate) fn nurbs_strict_isocurve_pcurve(
     ]))
 }
 
-/// The active parameter domain of one knot vector: its `degree`-th to
-/// `count`-th knot, when the vector states a nonempty interval.
 #[must_use]
 pub(crate) fn nurbs_active_domain(knots: &[f64], degree: u32, count: usize) -> Option<[f64; 2]> {
     let degree = usize::try_from(degree).ok()?;
@@ -321,75 +297,31 @@ pub(crate) fn nurbs_active_domain(knots: &[f64], degree: u32, count: usize) -> O
     (domain[0] < domain[1]).then_some(domain)
 }
 
-fn nurbs_roundoff_equal(left: f64, right: f64, scale: f64) -> bool {
-    left.is_finite()
-        && right.is_finite()
-        && (left - right).abs()
-            <= NURBS_POLE_ROUNDOFF_FACTOR
-                * 1.0_f64.max(scale.abs()).max(left.abs()).max(right.abs())
-}
-
-/// Whether two NURBS curves state the same representation within the pole
-/// roundoff factor.
 #[must_use]
 pub(crate) fn nurbs_representation_matches(
     expected: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     actual: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
 ) -> bool {
-    if expected.degree() != actual.degree()
-        || expected.periodic() != actual.periodic()
-        || expected.knots().len() != actual.knots().len()
-        || expected.pole_count() != actual.pole_count()
-    {
-        return false;
-    }
-    let mut scale = 1.0_f64;
-    for index in 0..expected.pole_count() {
-        let (Some(expected_point), Some(actual_point)) = (
-            expected.pole_rows().point_at(index),
-            actual.pole_rows().point_at(index),
-        ) else {
-            return false;
-        };
-        for value in [
-            expected_point.x,
-            expected_point.y,
-            expected_point.z,
-            actual_point.x,
-            actual_point.y,
-            actual_point.z,
-        ] {
-            scale = scale.max(value.abs());
-        }
-        if let Some(weight) = expected.pole_rows().weight_at(index) {
-            scale = scale.max(weight.abs());
-        }
-        if let Some(weight) = actual.pole_rows().weight_at(index) {
-            scale = scale.max(weight.abs());
-        }
-    }
-    expected
-        .knots()
-        .iter()
-        .zip(actual.knots().iter())
-        .all(|(left, right)| nurbs_roundoff_equal(*left, *right, scale))
-        && (0..expected.pole_count()).all(|index| {
-            let (Some(left), Some(right)) = (
-                expected.pole_rows().point_at(index),
-                actual.pole_rows().point_at(index),
-            ) else {
-                return false;
-            };
-            nurbs_roundoff_equal(left.x, right.x, scale)
-                && nurbs_roundoff_equal(left.y, right.y, scale)
-                && nurbs_roundoff_equal(left.z, right.z, scale)
-                && match (
-                    expected.pole_rows().weight_at(index),
-                    actual.pole_rows().weight_at(index),
-                ) {
-                    (None, None) => true,
-                    (Some(left), Some(right)) => nurbs_roundoff_equal(left, right, scale),
-                    _ => false,
-                }
-        })
+    let largest = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
+        (0..curve.pole_count())
+            .filter_map(|index| curve.pole_rows().point_at(index))
+            .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
+            .fold(1.0_f64, f64::max)
+    };
+    let tolerance = NURBS_POLE_ROUNDOFF_FACTOR * largest(expected).max(largest(actual));
+    expected.is_same_curve(
+        actual,
+        Sense::Forward,
+        ParameterRelation::Equal,
+        NURBS_POLE_ROUNDOFF_FACTOR,
+        |expected, actual| {
+            [
+                expected.x - actual.x,
+                expected.y - actual.y,
+                expected.z - actual.z,
+            ]
+            .into_iter()
+            .all(|difference| difference.abs() <= tolerance)
+        },
+    )
 }

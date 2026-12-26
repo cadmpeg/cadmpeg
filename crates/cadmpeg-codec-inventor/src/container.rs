@@ -6,7 +6,7 @@ use cadmpeg_core::ContainerEntry;
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
+    CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -24,7 +24,6 @@ use crate::rse::{
 pub(crate) mod streams;
 use streams::stream_part;
 
-/// One parsed Inventor compound container.
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
@@ -41,8 +40,8 @@ impl<'a> InventorContainer<'a> {
             snapshot.entry("RSeStorage"),
             Some(CompoundEntry::Storage(_))
         ) {
-            return Err(CodecError::Malformed(
-                "Inventor document has no RSeStorage storage".into(),
+            return Err(CodecError::WrongFormat(
+                "not an Inventor document: the compound file has no RSeStorage storage".into(),
             ));
         }
         let mut streams = StreamLedger::default();
@@ -165,24 +164,13 @@ impl<'a> InventorContainer<'a> {
     }
 }
 
-/// One loss per noncanonical encoding the compound reader admitted. The
-/// give-up of a stream in `given_up` charges its broken chain.
 pub(crate) fn deviation_losses(
     snapshot: &CompoundSnapshot<'_>,
     given_up: &[CompoundStreamId],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if given_up.contains(id))
-        })
-        .map(|deviation| {
-            let message = match deviation.stream().and_then(|id| snapshot.stream_by_id(id)) {
-                Some(stream) => format!("{}: {}", stream.path(), deviation.description()),
-                None => deviation.description().to_owned(),
-            };
-            crate::loss::InventorLossCode::ContainerNoncanonical.note(message)
-        })
+        .deviation_notes(|id| given_up.contains(&id))
+        .map(|note| crate::loss::InventorLossCode::ContainerNoncanonical.note(note))
         .collect()
 }
 
@@ -209,8 +197,6 @@ pub(crate) fn has_inventor_evidence(paths: &CompoundPaths) -> bool {
         })
 }
 
-/// The role of `entry`. A stream in a band storage takes a segment or
-/// revision-table role only when its band is one of `segment_bands`.
 fn classify(entry: &CompoundEntry, segment_bands: &[StorageBand]) -> ContainerRole {
     let path = entry.path();
     if path.eq_ignore_ascii_case("RSeStorage") {

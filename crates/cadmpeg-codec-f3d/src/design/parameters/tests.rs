@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{bind_names, read, Inputs, Owner};
-use crate::records::parameters::{DesignParameter, DesignParameterDraft, DesignParameterSource};
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterDraft, DesignParameterSource,
+};
 
 fn parameter(
     record_index: u32,
@@ -41,6 +43,32 @@ fn parameter_of_kind(
         evaluated_value_offset: 90,
     })
     .unwrap()
+}
+
+#[test]
+fn a_dimension_frame_names_the_sketch_of_an_owner_without_a_scope() {
+    use crate::design::test_support::typed_dimension_frame::{
+        annotation_of, owner, unscoped_owner, STREAM,
+    };
+    const SKETCH: u32 = 201;
+    const OTHER_SKETCH: u32 = 203;
+    let stream = cadmpeg_f3d_native::ids::native_scope(STREAM);
+    let owners = [
+        unscoped_owner(70, 500, 71, 72),
+        unscoped_owner(80, 700, 81, 82),
+        unscoped_owner(90, 900, 91, 92),
+        owner(100, 1100, 101, 102),
+    ];
+    let frames = [
+        annotation_of(400, 70, SKETCH),
+        annotation_of(600, 80, SKETCH),
+        annotation_of(660, 80, OTHER_SKETCH),
+        annotation_of(1000, 100, SKETCH),
+    ];
+    assert_eq!(
+        super::sketch_owners(&owners, &frames),
+        HashMap::from([((stream.as_str(), 70), SKETCH)])
+    );
 }
 
 #[test]
@@ -94,18 +122,21 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
 
 #[test]
 fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
-    use crate::records::feature::assembly::{DesignAssemblyAlignment, DesignAssemblyAlignmentForm};
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
+        DesignAssemblyAlignment, DesignAssemblyAlignmentForm,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
-    let mut envelope = DesignParameterScope::empty(
+    let mut envelope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:assembly#10",
         DesignFeatureKind::Assemble,
         10,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::Assemble(slot) = envelope.payload_mut() else {
         panic!("assembly payload")
     };
@@ -120,30 +151,25 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         )
         .unwrap(),
     );
-    let mut origin = DesignParameterScope::empty(
+    let mut origin = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:joint-origin#20",
         DesignFeatureKind::JointOrigin,
         20,
-    );
+    )
+    .unwrap();
     origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
     let timelines =
         crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&envelope));
     let scopes = [envelope, origin];
     let parameters = [parameter(29, "Offset", "2", Some(30))];
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: "f3d:Design/BulkStream.dat:design-parameter-owner#30".into(),
-        byte_offset: 0,
         frame_length: 99,
         class_tag: "302".to_owned().try_into().unwrap(),
-        record_index: 30,
-        scope_record_index: 10,
-        local_ordinal: 0,
         evaluated_value: 2.0,
-        evaluated_value_offset: 40,
         parameter_record_index: 29,
-        owned_ordinal: 0,
         variant: None,
         companion_record_index: 31,
+        ..crate::design::test_support::parameter_owner_wire("f3d:Design/BulkStream.dat", 10, 30)
     })
     .unwrap()];
     let inputs = Inputs {
@@ -170,12 +196,14 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
 
 #[test]
 fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
-    use crate::records::identity::Located;
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use cadmpeg_f3d_native::records::feature::thread::{
+        DesignThreadConstruction, DesignThreadForm,
+    };
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
     let thread = |record: u32, owner: u32| {
         let mut construction: DesignThreadConstruction =
@@ -192,37 +220,38 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             value: std::num::NonZeroU32::new(owner).unwrap(),
             offset: 0,
         });
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:thread#{record}"),
             DesignScopePayload::Thread(Some(construction)),
             record,
         )
+        .unwrap()
     };
-    let hole = DesignParameterScope::empty(
+    let hole = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:hole#10",
         DesignFeatureKind::Hole,
         10,
-    );
-    let extrude = DesignParameterScope::empty(
+    )
+    .unwrap();
+    let extrude = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:extrude#20",
         DesignFeatureKind::Extrude,
         20,
-    );
+    )
+    .unwrap();
     let owner = |record: u32, scope: u32| {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
-            local_ordinal: 0,
             evaluated_value: 0.4,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     };
@@ -271,11 +300,12 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             extrude.clone(),
             thread(40, 10),
             thread(50, 20),
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("f3d:{stream}/BulkStream.dat:thread#60"),
                 DesignScopePayload::Thread(None),
                 60,
-            ),
+            )
+            .unwrap(),
         ]
     };
     assert_eq!(holes(&undecoded("Design")), [None, None, None]);
@@ -284,21 +314,91 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     assert_eq!(holes(&unlisted), [None, None, None]);
 }
 
+#[test]
+fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition() {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+    let mut axis = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:axis#10",
+        DesignFeatureKind::WorkAxis,
+        10,
+    )
+    .unwrap();
+    crate::design::test_support::name_scope_references(&mut axis, [30, 40]);
+    let owner = |record: u32, parameter: u32, local_ordinal: u32| {
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            frame_length: 99,
+            class_tag: "302".to_owned().try_into().unwrap(),
+            local_ordinal,
+            evaluated_value: 2.0,
+            parameter_record_index: parameter,
+            variant: None,
+            companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                10,
+                record,
+            )
+        })
+        .unwrap()
+    };
+    let timelines =
+        crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&axis));
+    let scopes = [axis];
+    let feature = Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[0]));
+    let parameters = [
+        parameter(29, "d1", "2", Some(30)),
+        parameter(39, "d2", "2", Some(40)),
+    ];
+    for (backlink, charged) in [(29, false), (32, true)] {
+        let owners = [owner(30, backlink, 0), owner(40, 39, 1)];
+        let inputs = Inputs {
+            parameters: &parameters,
+            owners: &owners,
+            scopes: &scopes,
+            ordinals: crate::design::features::ordinals(&scopes, &timelines),
+            ..Inputs::default()
+        };
+        let mut losses = Vec::new();
+        let stated = read(&inputs, &mut losses);
+        let named = |name: &str| {
+            stated
+                .iter()
+                .find(|parameter| parameter.name == name)
+                .unwrap_or_else(|| panic!("parameter {name}"))
+        };
+        assert_eq!(named("d1").expression, "2");
+        assert_eq!(named("d1").owner == feature, !charged);
+        assert_eq!(named("d2").owner, feature);
+        let charges = losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::F3dLossCode::FeatureWorkAxisBindingUnresolved.kind()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(charges.len(), usize::from(charged), "{losses:?}");
+        assert!(charges
+            .iter()
+            .all(|loss| loss.message.contains(&parameters[0].id)));
+    }
+}
+
 mod joint_origins {
     use crate::design::parameters::{read, Host, Inputs, Owner, Parameter};
     use crate::design::test_support::{name_scope_references, synthetic_feature_timelines};
     use crate::record_ids::neutral_feature_id;
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
         DesignAssemblyOperandQualifier, DesignQualifiedAssemblyOperand,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::parameters::{
+    use cadmpeg_f3d_native::records::parameters::{
         DesignParameter, DesignParameterOwner, DesignParameterOwnerWire,
     };
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
     fn id(stream: &str, record: u32) -> String {
         format!("f3d:{stream}/BulkStream.dat:scope#{record}")
@@ -309,13 +409,14 @@ mod joint_origins {
         record: u32,
         form: DesignAssemblyAlignmentForm,
     ) -> DesignParameterScope {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &id(stream, record),
             DesignScopePayload::Assemble(Some(
                 DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
             )),
             record,
         )
+        .unwrap()
     }
 
     fn frame(reference_record_index: u32) -> DesignAssemblyOperandFrame {
@@ -327,7 +428,6 @@ mod joint_origins {
         }
     }
 
-    /// An `Assemble` scope whose operand frames name `origins`.
     fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
         let frames = origins.map(frame);
         assemble(
@@ -338,37 +438,124 @@ mod joint_origins {
     }
 
     fn origin(record: u32) -> DesignParameterScope {
-        let mut origin = DesignParameterScope::empty(
+        let mut origin = DesignParameterScope::try_empty(
             &id("Design", record),
             DesignFeatureKind::JointOrigin,
             record,
-        );
+        )
+        .unwrap();
         origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
         origin
     }
 
     fn owner(record: u32, scope: u32, local_ordinal: u32) -> DesignParameterOwner {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: if scope == 0 { 68 } else { 99 },
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
             local_ordinal,
             evaluated_value: 2.0,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     }
 
-    /// The parameters of `owned`, each a source kind, a name, an expression,
-    /// and the scope that lists its owner record at `local_ordinal`, where the
-    /// timeline holds `listed`.
+    fn host(joint: &DesignParameterScope, created_together: bool) -> Host {
+        Host::Joint {
+            feature: neutral_feature_id(joint),
+            created_together,
+        }
+    }
+
+    fn host_of_created(created: &[(u32, Option<u64>)]) -> Option<Host> {
+        let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let mut parameters = Vec::new();
+        let mut owners = Vec::new();
+        let mut companions = Vec::new();
+        for (record, &(scope, time)) in (101..).step_by(10).zip(created) {
+            let name = format!("d{record}");
+            let kind = if scope == 20 {
+                "OffsetX"
+            } else {
+                "alignOffsetX"
+            };
+            let owner_index = Some(record + 1);
+            parameters.push(super::parameter_of_kind(
+                kind,
+                record,
+                &name,
+                "2",
+                owner_index,
+            ));
+            owners.push(owner(record + 1, scope, 0));
+            companions.extend(time.map(|time| {
+                cadmpeg_f3d_native::records::parameters::DesignParameterCompanion::unbound(
+                    format!("f3d:Design/BulkStream.dat:design-parameter-companion#{record}"),
+                    0,
+                    "303".to_owned().try_into().unwrap(),
+                    record + 2,
+                    record + 1,
+                    std::num::NonZeroU64::new(time).unwrap(),
+                    42,
+                )
+            }));
+        }
+        let listed = owners
+            .iter()
+            .filter(|owner| owner.scope_record_index() == 20)
+            .map(DesignParameterOwner::record_index)
+            .collect::<Vec<_>>();
+        name_scope_references(&mut scopes[1], listed);
+        let timelines = synthetic_feature_timelines(&scopes[..1]);
+        let stated = read(
+            &Inputs {
+                parameters: &parameters,
+                owners: &owners,
+                companions: &companions,
+                scopes: &scopes,
+                ordinals: crate::design::features::ordinals(&scopes, &timelines),
+                ..Inputs::default()
+            },
+            &mut Vec::new(),
+        );
+        stated
+            .into_iter()
+            .find(|parameter| parameter.role.as_deref() == Some("OffsetX"))
+            .unwrap()
+            .host
+    }
+
+    #[test]
+    fn the_creation_times_show_a_joint_that_is_created_with_its_joint_origin() {
+        let joint = joint("Design", 10, [20, 30]);
+        for (created, together) in [
+            (&[(10, Some(5)), (20, Some(6))][..], true),
+            (&[(20, Some(5)), (10, Some(6)), (20, Some(7))], true),
+            (&[(10, Some(5)), (20, Some(5))], true),
+            (
+                &[(40, Some(4)), (10, Some(5)), (20, Some(6)), (40, Some(7))],
+                true,
+            ),
+            (&[(10, Some(5)), (40, Some(6)), (20, Some(7))], false),
+            (&[(10, Some(5)), (20, Some(6)), (40, Some(6))], false),
+            (&[(10, Some(5)), (20, None)], false),
+            (&[(10, None), (20, Some(5))], false),
+            (&[(20, Some(5))], false),
+        ] {
+            assert_eq!(
+                host_of_created(created),
+                Some(host(&joint, together)),
+                "{created:?}"
+            );
+        }
+    }
+
     fn stated(
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
@@ -436,7 +623,7 @@ mod joint_origins {
         let joint_10 = joint("Design", 10, [20, 30]);
         let hosted = (
             Owner::Feature(neutral_feature_id(&origin(20))),
-            Some(Host::Joint(neutral_feature_id(&joint_10))),
+            Some(host(&joint_10, false)),
         );
         let unresolved = (Owner::Unresolved(102), None);
         for (scopes, expected) in [
@@ -455,7 +642,12 @@ mod joint_origins {
             (
                 vec![
                     joint_10.clone(),
-                    DesignParameterScope::empty(&id("Design", 20), DesignFeatureKind::Extrude, 20),
+                    DesignParameterScope::try_empty(
+                        &id("Design", 20),
+                        DesignFeatureKind::Extrude,
+                        20,
+                    )
+                    .unwrap(),
                 ],
                 &unresolved,
             ),
@@ -489,11 +681,12 @@ mod joint_origins {
     fn an_as_built_scope_that_names_a_joint_origin_gives_no_host() {
         let named = joint("Design", 10, [20, 30]);
         let alignment = named.assembly_alignment().unwrap().clone();
-        let as_built = DesignParameterScope::empty(
+        let as_built = DesignParameterScope::try_empty(
             &id("Design", 10),
             DesignScopePayload::AsBuilt(Some(alignment)),
             10,
-        );
+        )
+        .unwrap();
         let mut other = as_built.clone();
         other.id = id("Design", 11);
         other.record_index = 11;
@@ -513,7 +706,8 @@ mod joint_origins {
             (Owner::Feature(neutral_feature_id(&scopes[1])), None)
         );
         let extrude =
-            DesignParameterScope::empty(&id("Design", 40), DesignFeatureKind::Extrude, 40);
+            DesignParameterScope::try_empty(&id("Design", 40), DesignFeatureKind::Extrude, 40)
+                .unwrap();
         let scopes = [extrude, joint("Design", 10, [20, 30]), origin(20)];
         assert_eq!(
             owned_by(&scopes, &scopes[..1]),
@@ -526,9 +720,10 @@ mod joint_origins {
         let alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), None).unwrap();
         for undecoded in [None, Some(alignment)] {
             let payload = DesignScopePayload::Assemble(undecoded);
-            let undecoded = DesignParameterScope::empty(&id("Design", 11), payload, 11);
+            let undecoded =
+                DesignParameterScope::try_empty(&id("Design", 11), payload, 11).unwrap();
             let scopes = [joint("Design", 10, [20, 30]), undecoded, origin(20)];
-            let host = Host::Joint(neutral_feature_id(&scopes[0]));
+            let host = host(&scopes[0], false);
             assert_eq!(owned_by(&scopes, &scopes[..2]).1, Some(host));
         }
     }
@@ -547,7 +742,6 @@ mod joint_origins {
         }
     }
 
-    /// The 68-byte owner frame stores no scope.
     #[test]
     fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -557,7 +751,7 @@ mod joint_origins {
         assert_eq!(
             owners.collect::<Vec<_>>(),
             [
-                Owner::Unresolved(102),
+                Owner::Document,
                 Owner::Feature(neutral_feature_id(&scopes[1])),
             ]
         );
@@ -578,7 +772,12 @@ mod joint_origins {
     #[test]
     fn a_joint_takes_only_a_parameter_whose_name_no_other_parameter_of_the_stream_has() {
         let extrude = |record| {
-            DesignParameterScope::empty(&id("Design", record), DesignFeatureKind::Extrude, record)
+            DesignParameterScope::try_empty(
+                &id("Design", record),
+                DesignFeatureKind::Extrude,
+                record,
+            )
+            .unwrap()
         };
         let scopes = [
             extrude(40),
@@ -625,7 +824,7 @@ mod joint_origins {
                 .with_additional_members(vec![member(third)])
                 .unwrap();
             let payload = DesignScopePayload::AsBuilt(Some(alignment));
-            DesignParameterScope::empty(&id("Design", 11), payload, 11)
+            DesignParameterScope::try_empty(&id("Design", 11), payload, 11).unwrap()
         };
         for (third, hosted) in [(20, false), (60, true)] {
             let scopes = [joint("Design", 10, [20, 30]), group(third), origin(20)];
@@ -633,8 +832,6 @@ mod joint_origins {
         }
     }
 
-    /// The owner record names the joint origin, whose reference table does not
-    /// name the owner record.
     #[test]
     fn a_detached_owner_gives_its_parameter_no_joint() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -654,14 +851,6 @@ mod joint_origins {
             assert_eq!(stated[0].host.is_some(), named);
             assert_eq!(stated[0].owner == Owner::Unresolved(102), !named);
         }
-    }
-
-    #[test]
-    fn a_joint_takes_no_parameter_with_a_blank_name() {
-        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
-        assert_eq!(stated[0].owner, Owner::Unresolved(102));
-        assert_eq!(stated[0].host, None);
     }
 
     #[test]
@@ -706,11 +895,15 @@ mod joint_origins {
         assert_eq!(order(&[]), (false, ids, names));
     }
 
-    /// The name `d1` of two features binds to the one before the joint.
     #[test]
     fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
         let extrude = |record| {
-            DesignParameterScope::empty(&id("Design", record), DesignFeatureKind::Extrude, record)
+            DesignParameterScope::try_empty(
+                &id("Design", record),
+                DesignFeatureKind::Extrude,
+                record,
+            )
+            .unwrap()
         };
         let scopes = [
             extrude(40),

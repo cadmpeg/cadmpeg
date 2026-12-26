@@ -429,18 +429,7 @@ pub fn resolved_length(ir: &CadIr, amount: &Dimension<Length>) -> f64 {
 pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
     Selection {
         at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target,
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .expect("one pick"),
-        ),
+        picks: Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
         native: None,
     }
 }
@@ -613,4 +602,47 @@ pub fn cube_with_extrusion() -> CadIr {
     let mut ir = cube_with_sketches(10.0, 10.0);
     push_extrusion(&mut ir, "Boss", "Rectangle", Boolean::NewBody, 10.0);
     ir
+}
+
+/// Returns the first design parameter in `ir` whose name equals `name`.
+///
+/// # Panics
+///
+/// Panics if no parameter in `ir` has that name.
+#[track_caller]
+#[must_use]
+pub fn parameter_named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|stated| stated.as_str() == name)
+        })
+        .unwrap_or_else(|| panic!("missing parameter {name}"))
+}
+
+/// Returns the first design configuration in `ir` whose name equals `name`.
+///
+/// # Panics
+///
+/// Panics if no configuration in `ir` has that name.
+#[track_caller]
+#[must_use]
+pub fn configuration_named<'a>(
+    ir: &'a CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::configuration::DesignConfiguration {
+    ir.design
+        .configurations
+        .iter()
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
+        .unwrap_or_else(|| panic!("missing configuration {name}"))
 }

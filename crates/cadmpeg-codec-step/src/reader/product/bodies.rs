@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct product ownership across representation and assembly boundaries.
 
-use super::super::{named_parameter, topology::TopologyData, ValueExt};
+use super::super::topology::representation_bodies::{visit_representation, RepresentationLink};
+use super::super::topology::TopologyData;
+use super::super::{named_parameter, ValueExt};
 use crate::parse::Exchange;
-use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct RepresentationOwnership<'a, 'ctx> {
+pub(super) struct RepresentationOwnership<'a> {
     exchange: &'a Exchange,
     topology: &'a TopologyData,
-    ctx: &'a DecodeContext<'ctx>,
     owners: BTreeMap<u64, BTreeSet<u64>>,
     children: BTreeMap<u64, BTreeSet<u64>>,
 }
 
-impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
+impl<'a> RepresentationOwnership<'a> {
     pub(super) fn build(
         exchange: &'a Exchange,
         topology: &'a TopologyData,
         shapes: &BTreeMap<u64, u64>,
         definitions: &BTreeMap<u64, u64>,
-        ctx: &'a DecodeContext<'ctx>,
-    ) -> RepresentationOwnership<'a, 'ctx> {
+    ) -> RepresentationOwnership<'a> {
         let mut owners = BTreeMap::<u64, BTreeSet<u64>>::new();
         for (definition, representations) in super::definition_representations(exchange, shapes) {
             if !definitions.contains_key(&definition) {
@@ -45,7 +46,6 @@ impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
         Self {
             exchange,
             topology,
-            ctx,
             owners,
             children,
         }
@@ -55,84 +55,76 @@ impl<'a, 'ctx> RepresentationOwnership<'a, 'ctx> {
         &self,
         definition: u64,
         representation: u64,
-    ) -> Result<Vec<BodyId>, CodecError> {
-        let ctx = self.ctx;
+        ctx: &DecodeContext<'_>,
+    ) -> Result<BTreeSet<BodyId>, CodecError> {
         let mut descendants = None;
-        let mut visited = BTreeSet::new();
         let mut bodies = BTreeSet::new();
-        let mut pending = ctx.alloc_filled(1, representation, "step ownership pending")?;
+        let mut visited = BTreeSet::new();
+        let mut pending = vec![representation];
         while let Some(current) = pending.pop() {
             if !visited.insert(current) {
                 continue;
             }
-            if let Some(direct) = self.topology.body_by_root.get(&current) {
-                for body in direct {
+            visit_representation(
+                current,
+                self.exchange,
+                self.topology,
+                ctx,
+                |body| {
                     if !bodies.contains(body) {
                         bodies.insert(body.clone());
                     }
-                }
-            }
-            if let Some(items) = self
-                .exchange
-                .records()
-                .get(current)
-                .and_then(super::super::topology::representation_item_values)
-            {
-                for item in items.iter().filter_map(ValueExt::reference) {
-                    if self.topology.body_by_root.contains_key(&item) {
-                        pending.push(item);
-                    } else if let Some(mapped) =
-                        self.exchange.records().get(item).and_then(|record| {
-                            super::super::topology::mapped_representation(record, self.exchange)
-                        })
-                    {
-                        // A mapped child with an assembly usage is placed by that occurrence.
-                        if descendants.is_none() {
-                            let mut reachable = BTreeSet::new();
-                            let mut pending =
-                                ctx.alloc_filled(1, definition, "step ownership pending")?;
-                            while let Some(parent) = pending.pop() {
-                                if !reachable.insert(parent) {
-                                    continue;
+                },
+                |link| {
+                    let (next, follows) = match link {
+                        RepresentationLink::Mapped(next) => {
+                            let follows = match self.owners.get(&next) {
+                                None => true,
+                                Some(owners) => {
+                                    let below = match descendants.take() {
+                                        Some(below) => below,
+                                        None => self.descendants(definition, ctx)?,
+                                    };
+                                    owners.is_disjoint(descendants.insert(below))
                                 }
-                                for &child in self.children.get(&parent).into_iter().flatten() {
-                                    pending.push(child);
-                                }
-                            }
-                            reachable.remove(&definition);
-                            descendants = Some(reachable);
+                            };
+                            (next, follows)
                         }
-                        let placed_by_child = self.owners.get(&mapped).is_some_and(|owners| {
-                            owners.iter().any(|owner| {
-                                descendants.as_ref().is_some_and(|set| set.contains(owner))
-                            })
-                        });
-                        if !placed_by_child {
-                            pending.push(mapped);
-                        }
+                        RepresentationLink::Related(next) => (
+                            next,
+                            self.owners
+                                .get(&next)
+                                .is_none_or(|owners| owners.contains(&definition)),
+                        ),
+                    };
+                    if follows {
+                        pending.push(next);
                     }
-                }
-            }
-            for &related in self
-                .topology
-                .shape_representation_relationships
-                .get(&current)
-                .into_iter()
-                .flatten()
-            {
-                // Links within one definition may lead from a placement-only shape
-                // to a geometric representation. A different definition owns its own bodies.
-                let foreign = self
-                    .owners
-                    .get(&related)
-                    .is_some_and(|owners| !owners.contains(&definition));
-                if !foreign {
-                    pending.push(related);
-                }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(bodies)
+    }
+
+    fn descendants(
+        &self,
+        definition: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<BTreeSet<u64>, CodecError> {
+        let mut reachable = BTreeSet::new();
+        let mut pending = vec![definition];
+        while let Some(parent) = pending.pop() {
+            if reachable.insert(parent) {
+                let children = self.children.get(&parent);
+                ctx.charge_entities(
+                    u64_from_index(1 + children.map_or(0, BTreeSet::len)),
+                    "STEP definitions below a definition",
+                )?;
+                pending.extend(children.into_iter().flatten());
             }
         }
-        let mut output = Vec::new();
-        output.extend(bodies);
-        Ok(output)
+        reachable.remove(&definition);
+        Ok(reachable)
     }
 }

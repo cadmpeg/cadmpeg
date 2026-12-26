@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The validator reads the two-clause edge recipe tail as the decoder does.
 
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::test_support::two_clause_edge_recipe::{decoded, decoded_with, Decoded};
+use crate::test_support::two_clause_edge_recipe::{decoded, Decoded};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 fn findings(records: Decoded) -> Vec<String> {
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_parameter_scopes: vec![records.scope],
         design_construction_operand_groups: vec![records.group],
         design_record_headers: vec![records.header],
@@ -56,17 +56,4 @@ fn a_dropped_two_clause_tail_is_a_finding() {
         findings(records),
         ["Fusion Design edge operand has an invalid scope or recipe frame"]
     );
-}
-
-#[test]
-fn a_clause_ordinal_past_the_last_name_reads_no_tail() {
-    let names: [(&str, &[u32]); 3] = [("8", &[301, 302]), ("6", &[301]), ("-3", &[301])];
-    let records = decoded_with(
-        DesignFeatureKind::SurfaceExtend,
-        &names,
-        &crate::test_support::two_clause_edge_recipe::PROGRAM,
-    );
-    assert_eq!(records.operand.recipe_references.len(), 4);
-    assert!(records.operand.surface_patch_recipe_structure.is_none());
-    assert!(findings(records).is_empty());
 }

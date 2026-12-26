@@ -11,7 +11,6 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 
 use crate::native::named_value::StoredValue;
 
-/// The type of a named value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ValueType {
     Length,
@@ -27,7 +26,6 @@ pub(super) enum ValueType {
 }
 
 impl ValueType {
-    /// The type that a record class or a relation signature names.
     pub(super) fn of_name(name: &str) -> Option<Self> {
         Some(match name {
             "LENGTH" => Self::Length,
@@ -44,13 +42,10 @@ impl ValueType {
         })
     }
 
-    /// Whether the unit of the stored number is an assumption (open item
-    /// DI-4565C).
     pub(super) const fn assumes_unit(self) -> bool {
         matches!(self, Self::Area | Self::Volume | Self::Mass | Self::Density)
     }
 
-    /// Whether the value type names a numeric physical or dimensionless quantity.
     pub(super) const fn is_quantity(self) -> bool {
         !matches!(self, Self::Integer | Self::Boolean | Self::Text)
     }
@@ -70,7 +65,6 @@ impl ValueType {
         })
     }
 
-    /// The unit in which a record stores a number of this type.
     const fn stored_unit(self) -> &'static [(UnitSymbol, i8)] {
         match self {
             Self::Length => &[(UnitSymbol::Mm, 1)],
@@ -83,8 +77,6 @@ impl ValueType {
         }
     }
 
-    /// The literal of `stored` in its stored unit, and its canonical value.
-    /// `None` where the type cannot hold the stored form.
     pub(super) fn literal(
         self,
         stored: StoredValue<'_>,

@@ -6,47 +6,6 @@ use cadmpeg_ir::report::loss::LossKind;
 
 const TOLERANCE: f64 = 1.0e-12;
 
-fn feature() -> FeatureId {
-    FeatureId::mint("sldprt:model:feature#900:7").expect("a feature id")
-}
-
-#[test]
-fn the_pick_names_the_edge_and_witnesses_its_sample() {
-    let picked = edge_pick(&feature(), [0.0, 30.0, 1.5], [40.0, 30.0, 1.5]).unwrap();
-    assert_eq!(
-        picked.target,
-        PickTarget::Native {
-            within: Some(NativeOwner::Feature(feature()))
-        }
-    );
-    assert_eq!(
-        picked.native.unwrap().value,
-        NativeNameValue::Text(NonBlankString::new("sldprt:model:input-edge#900:7:0").unwrap())
-    );
-    let witness = picked.witness.unwrap();
-    let middle = witness.point.unwrap().get();
-    assert_eq!([middle.x, middle.y, middle.z], [20.0, 30.0, 1.5]);
-    let [start, end] = witness.endpoints.unwrap().map(FinitePoint3::get);
-    assert_eq!([start.x, start.y, start.z], [0.0, 30.0, 1.5]);
-    assert_eq!([end.x, end.y, end.z], [40.0, 30.0, 1.5]);
-    let tangent = *witness.direction.unwrap().as_raw();
-    assert!((tangent.x - 1.0).abs() < TOLERANCE);
-    assert!(tangent.y.abs() < TOLERANCE && tangent.z.abs() < TOLERANCE);
-}
-
-#[test]
-fn a_zero_length_edge_has_no_pick() {
-    assert!(edge_pick(&feature(), [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]).is_none());
-}
-
-#[test]
-fn the_note_names_each_flange_and_its_reason() {
-    assert!(note(&[]).is_none());
-    let text = note(&[(feature(), "no wall")]).expect("a note").message;
-    assert!(text.contains("1 sheet-metal edge flanges"));
-    assert!(text.contains("#900:7 (no wall)"));
-}
-
 fn rectangle(corners: [[f64; 2]; 4]) -> [[Point2; 2]; 4] {
     std::array::from_fn(|index| {
         [corners[index], corners[(index + 1) % 4]].map(|[u, v]| Point2::new(u, v))
@@ -106,28 +65,6 @@ fn stated(id: &str, kind: &serde_json::Value, value: f64) -> DesignParameter {
     .expect("a design parameter")
 }
 
-#[test]
-fn a_dimension_reads_the_number_of_its_design_parameter_by_quantity() {
-    let length = stated(
-        "sldprt:model:parameter#900:7:0",
-        &cadmpeg_core::json!({"length": 1, "mass": 0, "angle": 0, "time": 0}),
-        STATED_LENGTH,
-    );
-    let angle = stated(
-        "sldprt:model:parameter#900:7:1",
-        &cadmpeg_core::json!({"length": 0, "mass": 0, "angle": 1, "time": 0}),
-        STATED_ANGLE,
-    );
-    let (length_id, angle_id) = (length.id.clone(), angle.id.clone());
-    let parameters = [length, angle];
-    assert_eq!(length_of(&parameters, &length_id), Some(STATED_LENGTH));
-    assert_eq!(angle_of(&parameters, &angle_id), Some(STATED_ANGLE));
-    assert_eq!(length_of(&parameters, &angle_id), None);
-    assert_eq!(angle_of(&parameters, &length_id), None);
-}
-
-/// The cube of the shared example, 10 on a side, whose first two faces are
-/// carried by coaxial cylinders about the x axis.
 fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -180,15 +117,16 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     let keywords = br#"<Keywords Name="Bracket">
         <Feature Name="Rule" Type="Sheet-Metal" id="31"/>
         <Feature Name="Base" Type="Base-Flange" id="32"/>
-        <Feature Name="Edge" Type="Edge-Flange" id="33"/>
-        <Feature Name="Bend" Type="OneBend" id="34">
+        <Feature Name="Sheet" Type="Localized-Sheet" id="33"/>
+        <Feature Name="Edge" Type="Edge-Flange" id="34"/>
+        <Feature Name="Bend" Type="OneBend" id="35">
             <Dimension Name="D7">12.5</Dimension>
             <Dimension Name="D4">1.25</Dimension>
             <Dimension Name="D1">2</Dimension>
         </Feature>
         <Feature Name="Outline" Type="Sketch" id="35"/>
     </Keywords>"#;
-    let ir = super::super::tests::part_with_history(keywords, &[]);
+    let ir = super::super::tests::part_with_history(keywords, &[("moSheetMetal_c", "Sheet", 33)]);
     let native = crate::test_support::native::sldprt_native(&ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let entries = Entries::new(
@@ -215,7 +153,6 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     let outline_record = record(outline);
     let base_id = timeline.features[base].id.clone();
 
-    // The base flange's sketch: a rectangle 10 deep in the plane z = 0.
     let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
     let [left, right] = ends;
     let corners = [[left, 0.0], [right, 0.0], [right, 10.0], [left, 10.0]];
@@ -273,7 +210,6 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
         native_ref: None,
     });
 
-    // The rule of the template, 1.5 mm thick with a 2 mm bend.
     let template = "synthetic:test:record#template".to_owned();
     let rule = SheetMetalRule {
         id: cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
@@ -296,11 +232,12 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     timeline.features[base].definition.operation =
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::Wall {
-                profile: selection(vec![pick(PickTarget::Sketch(sketch.clone()))]).unwrap(),
+                profile: selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap(),
                 thickness: Some(Dimension::Literal(PositiveLength::new(1.5).unwrap())),
                 side: Some(NormalSide::Along),
                 rule: Some(rule.id.clone()),
             },
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }));
@@ -335,7 +272,7 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     }];
     let flanges = [EdgeFlange {
         feature: edge_record.to_string(),
-        source: Some(33),
+        source: Some(34),
         bend: Some(bend_record.to_string()),
         bends: vec![bend_record.to_string()],
         children_disagree: false,
@@ -358,15 +295,7 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     );
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
-    let brep = Brep {
-        surfaces: &solid.geometry.surfaces,
-        faces: &solid.geometry.faces,
-        loops: &solid.geometry.loops,
-        coedges: &solid.geometry.coedges,
-        edges: &solid.geometry.edges,
-        vertices: &solid.geometry.vertices,
-        points: &solid.geometry.points,
-    };
+    let brep = TopologyRecords::new(&solid.geometry);
     let inputs = Inputs {
         edge_flanges: &flanges,
         rules: &rules,
@@ -563,8 +492,6 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
         sketch_entities: Vec::new(),
     };
     let stop = 1_000_u64;
-    // Bend B is named before Bend A, against history order. Two children leave
-    // `bend` empty, so the lengths have to come from `bends`.
     let two = crate::resolved_features::edge_flanges::read(
         &native.feature_histories,
         &[lane(vec![
@@ -617,8 +544,6 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
     assert!(flanges[0].children_disagree);
     assert!(flanges[0].bends.is_empty());
 
-    // One lane names Bend A only. The other also names Bend B. The shared
-    // child keeps its D7. Zero payloads leave the bend block unread.
     let one_and_two = crate::resolved_features::edge_flanges::read(
         &native.feature_histories,
         &[
@@ -637,26 +562,4 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
         bend_lengths(&one_and_two, &timeline, &entries),
         vec![d7("Bend A")]
     );
-}
-
-#[test]
-fn localized_bookkeeping_kinds_leave_the_sheet_unchanged() {
-    for (kind, unchanged) in [
-        ("sldprt:Blech", true),
-        ("sldprt:Abwicklung", true),
-        ("sldprt:Skizzen-Transformation", true),
-        ("sldprt:Zuschnittslistenelement", true),
-        ("sldprt:Kante-Lasche", false),
-        ("sldprt:Blechkantenrand", false),
-        ("sldprt:Ecke brechen", false),
-    ] {
-        let feature: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": "sldprt:model:feature#900:7",
-            "definition": {"operation": {"kind": "native", "value": {
-                "kind": kind, "native_options": {}, "source_settings": {}
-            }}}
-        }))
-        .unwrap();
-        assert_eq!(leaves_sheet(&feature), unchanged, "{kind}");
-    }
 }

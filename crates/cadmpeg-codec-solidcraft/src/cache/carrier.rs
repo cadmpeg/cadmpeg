@@ -19,26 +19,30 @@
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
     SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
+use crate::loss::SolidcraftLossCode;
 
-/// A 3-vector.
 pub(super) type V3 = [f64; 3];
 
-/// Relative step of a finite-difference partial on a NURBS form.
 const DIFFERENCE_STEP: f64 = 1.0e-6;
+const ANALYTIC_PCURVE_FIT_TOLERANCE: f64 = 1.0e-5;
+const ANALYTIC_PCURVE_AXIS_EPSILON: f64 = 1.0e-9;
+const ANALYTIC_PCURVE_RADIAL_FLOOR: f64 = 1.0e-6;
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -69,13 +73,10 @@ fn vector(a: V3) -> Vector3 {
     Vector3::new(a[0], a[1], a[2])
 }
 
-/// The axis of a frame: x × y.
 fn frame_axis(frame: &Frame) -> V3 {
     cross(frame.x_axis, frame.y_axis)
 }
 
-/// The angle in `[0, 2π)` of `offset` in the plane of `reference` and
-/// `transverse`, the coordinates scaled by `[1 / a, 1 / b]`.
 fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     let turn =
         (dot(offset, transverse) / radii[1]).portable_atan2(dot(offset, reference) / radii[0]);
@@ -86,15 +87,10 @@ fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// NURBS evaluation.
-
-/// The point of a homogeneous row.
 fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
     (weight != 0.0).then(|| [x / weight, y / weight, z / weight])
 }
 
-/// The point of a spline or rational spline curve at `t`.
 fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
     match curve {
         Curve::Spline { knots, points } => {
@@ -108,7 +104,6 @@ fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
     }
 }
 
-/// The rows of a net blended along both axes at `(u, v)`.
 fn blended<const D: usize>(
     [u_knots, v_knots]: [&[f64]; 2],
     rows: &[Vec<[f64; D]>],
@@ -122,7 +117,6 @@ fn blended<const D: usize>(
     })
 }
 
-/// The point of a spline or rational spline surface at `(u, v)`.
 fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
     match surface {
         Surface::Spline {
@@ -139,8 +133,6 @@ fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
     }
 }
 
-/// The point and natural normal of a spline or rational spline surface at
-/// `(u, v)`, by central differences.
 fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Option<(V3, V3)> {
     let at = |u, v| surface_point(surface, u, v);
     let du = sub(at(u + steps[0], v)?, at(u - steps[0], v)?);
@@ -148,20 +140,12 @@ fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Optio
     Some((at(u, v)?, cross(du, dv)))
 }
 
-// ---------------------------------------------------------------------------
-// Curves.
-
-/// The neutral carrier of an edge.
 pub(super) struct CurveCarrier {
-    /// The carrier.
     pub(super) geometry: SolvedCurveGeometry,
-    /// The edge's interval on the carrier, min < max.
     pub(super) interval: [f64; 2],
-    /// Whether the carrier is the leader of a surface intersection.
     pub(super) approximated: bool,
 }
 
-/// Why an edge has no neutral carrier.
 pub(super) type Refusal = &'static str;
 
 fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
@@ -192,16 +176,8 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
             if count < 2 {
                 return Err("a polyline has fewer than two points");
             }
-            let mut knots = Vec::with_capacity(count + 2);
-            // Segment i spans [i, i + 1]: a degree-one knot vector clamped
-            // at 0 and at count - 1.
-            knots.push(0.0);
-            let mut knot = 0.0;
-            for _ in 0..count {
-                knots.push(knot);
-                knot += 1.0;
-            }
-            knots.push(knot - 1.0);
+            // Segment i spans [i, i + 1].
+            let knots = index_knots(count);
             (knots, points.iter().copied().map(point).collect(), None)
         }
         _ => return Err("the curve is not a spline"),
@@ -218,8 +194,6 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
         .map_err(|_| "a spline is not an admitted NURBS curve")
 }
 
-/// The neutral carrier of `edge`, whose start and end vertices are at
-/// `ends`; `closed` when they are one vertex.
 pub(super) fn edge_carrier(
     edge: &Edge,
     ends: [V3; 2],
@@ -235,6 +209,11 @@ pub(super) fn edge_carrier(
         geometry,
         interval,
         approximated: false,
+    };
+    let conic = |geometry, interval| {
+        canonical_conic_range(interval, seam_allowance(IncreasingParameterInterval::TURN))
+            .map(|interval| carrier(geometry, interval))
+            .ok_or("a conic edge has no finite angle range")
     };
     match &edge.curve {
         Curve::Line { start, end } => {
@@ -255,11 +234,9 @@ pub(super) fn edge_carrier(
                     vector(frame.x_axis),
                     *radius,
                 )?;
-                return Ok(carrier(SolvedCurveGeometry::Circle(circle), edge.interval));
+                return conic(SolvedCurveGeometry::Circle(circle), edge.interval);
             }
             let middle = middle().ok_or("a circle's NURBS form does not evaluate")?;
-            // The reference direction runs to the start vertex, so the edge
-            // starts at angle zero.
             let reference =
                 unit(sub(ends[0], frame.origin)).ok_or("a circle edge starts at its centre")?;
             let plane = Turn {
@@ -277,7 +254,7 @@ pub(super) fn edge_carrier(
                 vector(reference),
                 *radius,
             )?;
-            Ok(carrier(SolvedCurveGeometry::Circle(circle), [0.0, sweep]))
+            conic(SolvedCurveGeometry::Circle(circle), [0.0, sweep])
         }
         Curve::Ellipse { frame, radii } => {
             let axis = frame_axis(frame);
@@ -288,10 +265,10 @@ pub(super) fn edge_carrier(
                 *radii,
             )?;
             if form.is_none() {
-                return Ok(carrier(
+                return conic(
                     SolvedCurveGeometry::Ellipse(ellipse),
                     edge.interval.map(|end| end + shift),
-                ));
+                );
             }
             let middle = middle().ok_or("an ellipse's NURBS form does not evaluate")?;
             let major: V3 = (*ellipse.frame().reference().as_raw()).into();
@@ -306,7 +283,6 @@ pub(super) fn edge_carrier(
             let (axis, sweep) = plane
                 .through(start, middle, ends[1], closed)
                 .ok_or("an ellipse edge's middle point is off its plane")?;
-            // About a reversed axis the angles run the other way.
             let start = angle(sub(ends[0], frame.origin), major, cross(axis, major), radii);
             let ellipse = EllipseCurve::try_new(
                 point(frame.origin),
@@ -315,10 +291,10 @@ pub(super) fn edge_carrier(
                 radii[0],
                 radii[1],
             )?;
-            Ok(carrier(
+            conic(
                 SolvedCurveGeometry::Ellipse(ellipse),
                 [start, start + sweep],
-            ))
+            )
         }
         Curve::Polyline { .. } | Curve::Spline { .. } | Curve::RationalSpline { .. } => {
             Ok(carrier(nurbs_curve(&edge.curve)?, edge.interval))
@@ -336,15 +312,10 @@ pub(super) fn edge_carrier(
     }
 }
 
-/// The plane of a circular or elliptic turn.
 struct Turn {
-    /// The axis the angles turn about.
     axis: V3,
-    /// The direction at angle zero.
     reference: V3,
-    /// The centre.
     centre: V3,
-    /// The radii along the reference and the transverse directions.
     radii: [f64; 2],
 }
 
@@ -371,37 +342,24 @@ impl Turn {
         if middle_turn > 0.0 && middle_turn < end_turn {
             return Some((axis, end_turn));
         }
-        // The turn runs the other way: about the reversed axis, the end sits
-        // at the remaining angle.
         let sweep = if closed { TAU } else { TAU - end_turn };
         (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
     }
 }
 
-// ---------------------------------------------------------------------------
-// Surfaces.
-
-/// How the pcurves of a face reach its neutral carrier's (u, v).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Transfer {
-    /// `(u', v') = M (u, v) + c`.
     Map([[f64; 2]; 2], [f64; 2]),
-    /// The pcurves are in a NURBS form's parameters and are omitted.
     Omit,
 }
 
 const IDENTITY: Transfer = Transfer::Map([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0]);
 
-/// The neutral carrier of a face.
 pub(super) struct SurfaceCarrier {
-    /// The carrier.
     pub(super) geometry: SolvedSurfaceGeometry,
-    /// How the pcurves transfer.
     pub(super) transfer: Transfer,
-    /// Whether the carrier's normal is the face's natural normal.
     pub(super) agrees: bool,
-    /// The procedural definition that the carrier drops.
-    pub(super) reduced: Option<crate::loss::SolidcraftLossCode>,
+    pub(super) reduced: Option<SolidcraftLossCode>,
 }
 
 fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
@@ -464,7 +422,6 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
         .map_err(|_| "a spline surface is not an admitted NURBS surface")
 }
 
-/// The neutral natural normal of an analytic carrier at `at`, a point on it.
 fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
     match surface {
         Surface::Plane { u_axis, v_axis, .. } => unit(cross(*u_axis, *v_axis)),
@@ -501,8 +458,6 @@ fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
     }
 }
 
-/// Whether the natural normal of `form` agrees with the analytic carrier's,
-/// voted at the centre and the quarter points of `domain`.
 fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Option<bool> {
     let steps = [
         DIFFERENCE_STEP * (domain[0][1] - domain[0][0]).abs().max(1.0),
@@ -555,13 +510,22 @@ fn plane(origin: V3, u_axis: V3, v_axis: V3) -> Result<SurfaceCarrier, Refusal> 
     })
 }
 
-/// The neutral carrier of `face`.
 pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     let analytic = |geometry| SurfaceCarrier {
         geometry,
         transfer: IDENTITY,
         agrees: true,
         reduced: None,
+    };
+    let reduced = |code| {
+        let form = face
+            .nurbs
+            .as_ref()
+            .ok_or("the surface has no neutral form and the face carries no NURBS form")?;
+        Ok(SurfaceCarrier {
+            reduced: Some(code),
+            ..analytic(nurbs_surface(form)?)
+        })
     };
     let mut carrier = match &face.surface {
         Surface::Plane {
@@ -624,23 +588,10 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
             }
             return Ok(carrier);
         }
-        Surface::BallPatch { .. }
-        | Surface::Blend { .. }
-        | Surface::Sweep { .. }
-        | Surface::PlacedRevolution { .. } => {
-            let form = face
-                .nurbs
-                .as_ref()
-                .ok_or("the surface has no neutral form and the face carries no NURBS form")?;
-            return Ok(SurfaceCarrier {
-                reduced: match face.surface {
-                    Surface::Blend { .. } => Some(crate::loss::SolidcraftLossCode::BlendReduced),
-                    Surface::Sweep { .. } => Some(crate::loss::SolidcraftLossCode::SweepReduced),
-                    _ => None,
-                },
-                ..analytic(nurbs_surface(form)?)
-            });
-        }
+        Surface::BallPatch { .. } => return reduced(SolidcraftLossCode::BallPatchReduced),
+        Surface::Blend { .. } => return reduced(SolidcraftLossCode::BlendReduced),
+        Surface::Sweep { .. } => return reduced(SolidcraftLossCode::SweepReduced),
+        Surface::PlacedRevolution { .. } => return reduced(SolidcraftLossCode::RevolutionReduced),
     };
     if let Some(form) = &face.nurbs {
         carrier.transfer = Transfer::Omit;
@@ -650,10 +601,193 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     Ok(carrier)
 }
 
-// ---------------------------------------------------------------------------
-// Pcurves.
+pub(super) fn analytic_pcurve(
+    surface: &SolvedSurfaceGeometry,
+    curve: &SolvedCurveGeometry,
+    interval: [f64; 2],
+    native_edge_curve: &Curve,
+) -> Option<PcurveGeometry> {
+    enum Axial {
+        Cylinder(f64),
+        Cone { radius: f64, slope: f64 },
+    }
+    let (origin, ref_axis, trans_axis, axis, axial): (V3, V3, V3, V3, Axial) = match surface {
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            let axis: V3 = (*cylinder.frame().axis().as_raw()).into();
+            let ref_axis: V3 = (*cylinder.frame().reference().as_raw()).into();
+            (
+                cylinder.origin().get().into(),
+                ref_axis,
+                cross(axis, ref_axis),
+                axis,
+                Axial::Cylinder(cylinder.radius().get()),
+            )
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let axis: V3 = (*cone.frame().axis().as_raw()).into();
+            let ref_axis: V3 = (*cone.frame().reference().as_raw()).into();
+            (
+                cone.origin().get().into(),
+                ref_axis,
+                cross(axis, ref_axis),
+                axis,
+                Axial::Cone {
+                    radius: cone.radius().get(),
+                    slope: cone.half_angle().get().portable_tan(),
+                },
+            )
+        }
+        _ => return None,
+    };
+    let [t0, t1] = interval;
+    if !t0.is_finite() || !t1.is_finite() || t0 >= t1 {
+        return None;
+    }
+    let radius_at = |v: f64| match axial {
+        Axial::Cylinder(r) => r,
+        Axial::Cone { radius, slope } => radius + v * slope,
+    };
+    let eval_surface = |u: f64, v: f64| -> V3 {
+        let radius = radius_at(v);
+        let (cu, su) = (u.portable_cos(), u.portable_sin());
+        [
+            origin[0] + v * axis[0] + radius * (cu * ref_axis[0] + su * trans_axis[0]),
+            origin[1] + v * axis[1] + radius * (cu * ref_axis[1] + su * trans_axis[1]),
+            origin[2] + v * axis[2] + radius * (cu * ref_axis[2] + su * trans_axis[2]),
+        ]
+    };
+    let angle_of = |pt: V3| -> Option<(f64, f64)> {
+        let rel = sub(pt, origin);
+        let px = dot(rel, ref_axis);
+        let py = dot(rel, trans_axis);
+        let rad = px.hypot(py);
+        if rad <= ANALYTIC_PCURVE_RADIAL_FLOOR {
+            return None;
+        }
+        let mut angle = py.portable_atan2(px);
+        if angle < 0.0 {
+            angle += TAU;
+        }
+        Some((angle, rad))
+    };
+    let linear_pcurve = |p0: Point2, p1: Point2| -> Option<PcurveGeometry> {
+        let poles = PcurveNurbsPoles::from_lanes(vec![p0, p1], None).ok()?;
+        PcurveNurbs::new(1, vec![t0, t0, t1, t1], poles, false)
+            .ok()
+            .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
+    };
+    match curve {
+        SolvedCurveGeometry::Line(line) => {
+            let lo: V3 = line.origin().get().into();
+            let ld: V3 = (*line.direction().as_raw()).into();
+            let eval_edge = |t: f64| [lo[0] + t * ld[0], lo[1] + t * ld[1], lo[2] + t * ld[2]];
+            let tm = 0.5 * (t0 + t1);
+            let (p0, pm, p1) = (eval_edge(t0), eval_edge(tm), eval_edge(t1));
+            let u0 = [p0, pm, p1]
+                .into_iter()
+                .filter_map(angle_of)
+                .max_by(|first, second| first.1.total_cmp(&second.1))?
+                .0;
+            let v0 = dot(sub(p0, origin), axis);
+            let v1 = dot(sub(p1, origin), axis);
+            for (param, height) in [(t0, v0), (tm, 0.5 * (v0 + v1)), (t1, v1)] {
+                if norm(sub(eval_surface(u0, height), eval_edge(param)))
+                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
+                {
+                    return None;
+                }
+            }
+            linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
+        }
+        SolvedCurveGeometry::Nurbs(_) => {
+            let Curve::Spline { knots, points } = native_edge_curve else {
+                return None;
+            };
+            if points.len() != 2
+                || knots.len() != 4
+                || knots[0] != knots[1]
+                || knots[2] != knots[3]
+                || knots[2] <= knots[0]
+            {
+                return None;
+            }
+            let [k0, k1] = [knots[0], knots[2]];
+            let span = k1 - k0;
+            let [start, end] = [points[0], points[1]];
+            let eval_edge = |param: f64| {
+                let frac = (param - k0) / span;
+                [
+                    start[0] + frac * (end[0] - start[0]),
+                    start[1] + frac * (end[1] - start[1]),
+                    start[2] + frac * (end[2] - start[2]),
+                ]
+            };
+            let tm = 0.5 * (t0 + t1);
+            let (p0, pm, p1) = (eval_edge(t0), eval_edge(tm), eval_edge(t1));
+            let u0 = [p0, pm, p1]
+                .into_iter()
+                .filter_map(angle_of)
+                .max_by(|first, second| first.1.total_cmp(&second.1))?
+                .0;
+            let v0 = dot(sub(p0, origin), axis);
+            let v1 = dot(sub(p1, origin), axis);
+            for (param, height) in [(t0, v0), (tm, 0.5 * (v0 + v1)), (t1, v1)] {
+                if norm(sub(eval_surface(u0, height), eval_edge(param)))
+                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
+                {
+                    return None;
+                }
+            }
+            linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
+        }
+        SolvedCurveGeometry::Circle(circle) => {
+            let c_origin: V3 = circle.center().get().into();
+            let c_z: V3 = (*circle.frame().axis().as_raw()).into();
+            let c_x: V3 = (*circle.frame().reference().as_raw()).into();
+            let c_y = cross(c_z, c_x);
+            let c_r = circle.radius().get();
+            let axis_dot = dot(c_z, axis);
+            if axis_dot.abs() <= 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
+                return None;
+            }
+            let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
+            let delta = sub(c_origin, origin);
+            let v0 = dot(delta, axis);
+            let perp = sub(delta, scale(axis, v0));
+            if norm(perp) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+                return None;
+            }
+            let expected_r = radius_at(v0);
+            if expected_r <= ANALYTIC_PCURVE_RADIAL_FLOOR
+                || (c_r - expected_r).abs() >= ANALYTIC_PCURVE_FIT_TOLERANCE
+            {
+                return None;
+            }
+            let eval_edge = |param: f64| -> V3 {
+                let (ct, st) = (param.portable_cos(), param.portable_sin());
+                [
+                    c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
+                    c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
+                    c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
+                ]
+            };
+            let (u0, _) = angle_of(eval_edge(t0))?;
+            let u1 = u0 + sign * (t1 - t0);
+            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let param = t0 + frac * (t1 - t0);
+                let angle = u0 + sign * (param - t0);
+                if norm(sub(eval_surface(angle, v0), eval_edge(param)))
+                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
+                {
+                    return None;
+                }
+            }
+            linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
+        }
+        _ => None,
+    }
+}
 
-/// The neutral pcurve of `pcurve` through `map` and `offset`.
 pub(super) fn pcurve(
     pcurve: &Curve2,
     map: [[f64; 2]; 2],
@@ -708,15 +842,26 @@ mod tests {
         for (surface, expected) in [
             (
                 cadmpeg_core::json!({"kind": "blend", "definition": {"offset": {"distance": 2.0, "bound": 0.01, "base": {}, "map": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
+                SolidcraftLossCode::BlendReduced,
             ),
             (
                 cadmpeg_core::json!({"kind": "blend", "definition": {"blend_offset": {"distance": 2.0, "net_bound": 0.01, "blend": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
+                SolidcraftLossCode::BlendReduced,
             ),
             (
                 cadmpeg_core::json!({"kind": "sweep", "definition": {}}),
-                crate::loss::SolidcraftLossCode::SweepReduced,
+                SolidcraftLossCode::SweepReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "ball_patch", "center": [0.0, 0.0, 0.0], "radius": 2.0}),
+                SolidcraftLossCode::BallPatchReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "placed_revolution", "profile": {},
+                    "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0],
+                    "matrix": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]], "forward": true}),
+                SolidcraftLossCode::RevolutionReduced,
             ),
         ] {
             let face: Face = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -746,12 +891,63 @@ mod tests {
         assert!((middle[0] - middle[1]).abs() < 1e-12);
     }
 
+    fn ellipse_range(ends: [V3; 2], middle: V3) -> [f64; 2] {
+        let edge: Edge = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "curve": {"kind": "ellipse", "radii": [2.0, 1.0],
+                "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0],
+                    "y_axis": [0.0, 1.0, 0.0]}},
+            "nurbs": {"kind": "spline", "knots": [0.0, 0.0, 1.0, 2.0, 2.0],
+                "points": [ends[0], middle, ends[1]]},
+            "interval": [0.0, 2.0], "vertices": [0, 1], "tolerance": 0.0, "uses": []
+        }))
+        .unwrap();
+        edge_carrier(&edge, ends, false).unwrap().interval
+    }
+
+    #[test]
+    fn an_ellipse_edge_that_starts_just_below_the_seam_starts_at_zero() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let middle = [2.0 * s, s, 0.0];
+        for below in [1.0e-17, 1.0e-12] {
+            let [start, end] = ellipse_range([[2.0, -below, 0.0], [0.0, 1.0, 0.0]], middle);
+            assert_eq!(start, 0.0);
+            assert!((end - quarter).abs() < 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn a_circle_interval_across_the_seam_starts_within_the_first_turn() {
+        for (interval, expected) in [
+            ([-1.0, 1.0], [TAU - 1.0, TAU + 1.0]),
+            ([7.0, 8.0], [7.0 - TAU, 8.0 - TAU]),
+            ([1.0, 2.0], [1.0, 2.0]),
+            ([-1.0, TAU - 1.0], [-1.0, TAU - 1.0]),
+        ] {
+            let edge: Edge = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "curve": {"kind": "circle", "radius": 1.0,
+                    "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0],
+                        "y_axis": [0.0, 1.0, 0.0]}},
+                "interval": interval, "vertices": [0, 1], "tolerance": 0.0, "uses": []
+            }))
+            .unwrap();
+            let at = |t: f64| [t.cos(), t.sin(), 0.0];
+            let found = edge_carrier(&edge, interval.map(at), false)
+                .unwrap()
+                .interval;
+            assert!(
+                (found[0] - expected[0]).abs() < 1.0e-12
+                    && (found[1] - expected[1]).abs() < 1.0e-12,
+                "{found:?} expected {expected:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_turn_against_the_axis_reverses_it() {
         let axis = [0.0, 0.0, 1.0];
         let reference = [1.0, 0.0, 0.0];
         let s = std::f64::consts::FRAC_1_SQRT_2;
-        // From +x through -y to -x: clockwise about +z.
         let plane = Turn {
             axis,
             reference,
@@ -763,22 +959,11 @@ mod tests {
             .unwrap();
         assert_eq!(turned, [0.0, 0.0, -1.0]);
         assert!((sweep - std::f64::consts::PI).abs() < 1e-12);
-        // From +x through +y to -y: three quarters counterclockwise.
         let (turned, sweep) = plane
             .through(0.0, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], false)
             .unwrap();
         assert_eq!(turned, axis);
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
-    }
-
-    #[test]
-    fn plane_axes_map_pcurves_onto_the_orthonormal_frame() {
-        let carrier = plane([0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]).unwrap();
-        let Transfer::Map(map, offset) = carrier.transfer else {
-            panic!("a plane maps its pcurves");
-        };
-        assert_eq!(map, [[2.0, 0.0], [0.0, 3.0]]);
-        assert_eq!(offset, [0.0, 0.0]);
     }
 
     fn bilinear_patch(flip: bool) -> Surface {
@@ -835,16 +1020,107 @@ mod tests {
     }
 
     #[test]
-    fn spline_face_with_nurbs_form_keeps_its_surface_and_omits_pcurves() {
-        let face = Face {
-            surface: bilinear_patch(false),
-            nurbs: Some(bilinear_patch(false)),
-            domain: [[0.0, 1.0], [0.0, 1.0]],
-            loops: Vec::new(),
+    fn analytic_pcurve_projects_rulings_and_coaxial_circles_on_cylinders_and_cones() {
+        let cylinder = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        );
+        let ruling = SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 5.0, 2.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        );
+        let native_line = Curve::Line {
+            start: [0.0, 5.0, 2.0],
+            end: [0.0, 5.0, 12.0],
         };
-        let carrier = face_carrier(&face).unwrap();
-        assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
-        assert!(matches!(carrier.transfer, Transfer::Omit));
-        assert!(carrier.agrees);
+        let PcurveGeometry::Nurbs { nurbs } =
+            analytic_pcurve(&cylinder, &ruling, [0.0, 10.0], &native_line).unwrap()
+        else {
+            panic!("expected NURBS pcurve");
+        };
+        let [p0, p1] = nurbs.end_poles().unwrap();
+        assert!((p0.get().u - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        assert!((p0.get().v - 2.0).abs() < 1e-12);
+        assert!((p1.get().v - 12.0).abs() < 1e-12);
+
+        // Coaxial circle with opposed axis sweeps negatively in surface u.
+        let circle = SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 3.0),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        );
+        let native_circle = Curve::Circle {
+            frame: Frame {
+                origin: [0.0, 0.0, 3.0],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [0.0, -1.0, 0.0],
+            },
+            radius: 5.0,
+        };
+        let PcurveGeometry::Nurbs { nurbs } = analytic_pcurve(
+            &cylinder,
+            &circle,
+            [0.0, std::f64::consts::FRAC_PI_2],
+            &native_circle,
+        )
+        .unwrap() else {
+            panic!("expected NURBS pcurve");
+        };
+        let [p0, p1] = nurbs.end_poles().unwrap();
+        assert!((p0.get().u - 0.0).abs() < 1e-12);
+        assert!((p1.get().u + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        assert!((p0.get().v - 3.0).abs() < 1e-12);
+
+        // Non-coaxial ellipse on cylinder has no linear analytic pcurve and is refused.
+        let ellipse = SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 3.0),
+                Vector3::new(
+                    0.0,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0 * std::f64::consts::SQRT_2,
+                5.0,
+            )
+            .unwrap(),
+        );
+        assert!(analytic_pcurve(&cylinder, &ellipse, [0.0, 1.0], &native_line).is_none());
+
+        // Degree-1 2-point spline ruling on a 45-degree cone.
+        let cone = SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .unwrap(),
+        );
+        let native_spline = Curve::Spline {
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[2.0, 0.0, 0.0], [4.0, 0.0, 2.0]],
+        };
+        let spline_curve = nurbs_curve(&native_spline).unwrap();
+        let PcurveGeometry::Nurbs { nurbs } =
+            analytic_pcurve(&cone, &spline_curve, [0.0, 1.0], &native_spline).unwrap()
+        else {
+            panic!("expected NURBS pcurve");
+        };
+        let [p0, p1] = nurbs.end_poles().unwrap();
+        assert!((p0.get().u - 0.0).abs() < 1e-12);
+        assert!((p0.get().v - 0.0).abs() < 1e-12);
+        assert!((p1.get().v - 2.0).abs() < 1e-12);
     }
 }

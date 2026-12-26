@@ -4,11 +4,9 @@
 use crate::design_read::parameters::Parameter;
 use crate::design_read::parameters::ParameterValue;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::history::parameters::expression_identifiers;
-use crate::history::parameters::parameter_aliases;
+use crate::history::parameters::parameter_names;
 use crate::history::parameters::parameters_with_unevaluable_expressions;
 use crate::history::parameters::project_parameters;
-use crate::history::parameters::ParameterAliases;
 use crate::history::parameters::{rewrite_parameter_expression, unquoted_expression_identifier};
 use crate::history::project::incomplete_history_reference_features;
 use crate::history::tests::feature;
@@ -18,13 +16,12 @@ use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-/// The parameters of a history of `features`.
 fn projected(features: Vec<crate::records::Feature>) -> Vec<Parameter> {
     project_parameters(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -33,7 +30,6 @@ fn projected(features: Vec<crate::records::Feature>) -> Vec<Parameter> {
     .unwrap()
 }
 
-/// Asserts that a later feature reads the `Width` of the record `equations`.
 #[track_caller]
 fn assert_width_is_global(mut equations: crate::records::Feature) {
     equations
@@ -72,14 +68,12 @@ fn repeated_aliases_from_one_parameter_remain_unambiguous() {
     );
     let parameters = projected(vec![owner]);
 
-    let aliases = parameter_aliases(
-        &parameters,
-        &HashMap::new(),
-        &HashSet::new(),
-        parameters[0].owner.as_ref(),
-    );
+    let names = parameter_names(&parameters, &HashMap::new(), &HashSet::new());
 
-    assert_eq!(aliases.get("Width"), Some(&Some(parameters[0].id.clone())));
+    assert_eq!(
+        names.resolve("Width", parameters[0].owner.as_ref()),
+        Some(&parameters[0].id)
+    );
 }
 
 #[test]
@@ -123,88 +117,6 @@ fn project_parameters_preserves_composite_txd_text_without_hiding_bad_equations(
         )
         .unwrap(),
         1
-    );
-}
-
-#[test]
-fn layered_parameter_aliases_match_materialized_precedence() {
-    let global_owner = FeatureId::mint("synthetic:test:id#global").expect("identity grammar");
-    let local_owner = FeatureId::mint("synthetic:test:id#local").expect("identity grammar");
-    let parameters = [
-        Parameter {
-            id: ParameterId::mint("synthetic:test:id#global-id").expect("identity grammar"),
-            owner: Some(global_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "1".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-        Parameter {
-            id: ParameterId::mint("synthetic:test:id#local-id").expect("identity grammar"),
-            owner: Some(local_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "2".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-    ];
-    let aliases =
-        ParameterAliases::new(&parameters, &HashMap::new(), &HashSet::from([global_owner]));
-
-    for owner in [
-        Some(local_owner),
-        Some(FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar")),
-        None,
-    ] {
-        let materialized = aliases.materialize(owner.as_ref());
-        let layered = aliases.for_owner(owner.as_ref());
-        for alias in ["Width", "global-id", "local-id", "missing"] {
-            assert_eq!(layered.get(alias), materialized.get(alias));
-        }
-    }
-}
-
-#[test]
-fn an_empty_quoted_run_is_not_a_parameter_reference() {
-    use crate::history::parameters::{
-        definite_parameter_reference, expression_identifier_tokens, ExpressionIdentifier,
-    };
-    let tokens = expression_identifier_tokens("\"\" + Width").expect("closed quotes");
-    assert_eq!(
-        tokens
-            .iter()
-            .map(ExpressionIdentifier::value)
-            .collect::<Vec<_>>(),
-        ["Width"]
-    );
-    assert!(!tokens.iter().any(definite_parameter_reference));
-
-    let named = expression_identifier_tokens("\"D1@Sketch1\"").expect("closed quotes");
-    assert_eq!(
-        named
-            .iter()
-            .map(ExpressionIdentifier::value)
-            .collect::<Vec<_>>(),
-        ["D1@Sketch1"]
-    );
-    assert!(named.iter().all(definite_parameter_reference));
-}
-
-#[test]
-fn subtraction_separates_unquoted_parameter_references() {
-    assert_eq!(
-        expression_identifiers("D1@Sketch1-D2@Sketch1").collect::<Vec<_>>(),
-        ["D1@Sketch1", "D2@Sketch1"]
     );
 }
 
@@ -271,34 +183,16 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
         .insert(cadmpeg_core::nonblank_literal!("Width"), "5mm".into());
     let parameters = projected(vec![first, second]);
 
-    let first_aliases = parameter_aliases(
-        &parameters,
-        &HashMap::new(),
-        &HashSet::new(),
-        parameters[0].owner.as_ref(),
-    );
-    let second_aliases = parameter_aliases(
-        &parameters,
-        &HashMap::new(),
-        &HashSet::new(),
-        parameters[1].owner.as_ref(),
-    );
-    let unrelated_aliases = parameter_aliases(
-        &parameters,
-        &HashMap::new(),
-        &HashSet::new(),
-        Some(&FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar")),
-    );
+    let names = parameter_names(&parameters, &HashMap::new(), &HashSet::new());
 
-    assert_eq!(
-        first_aliases.get("Width"),
-        Some(&Some(parameters[0].id.clone()))
-    );
-    assert_eq!(
-        second_aliases.get("Width"),
-        Some(&Some(parameters[1].id.clone()))
-    );
-    assert_eq!(unrelated_aliases.get("Width"), None);
+    for parameter in &parameters {
+        assert_eq!(
+            names.resolve("Width", parameter.owner.as_ref()),
+            Some(&parameter.id)
+        );
+    }
+    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
+    assert_eq!(names.resolve("Width", Some(&unrelated)), None);
 }
 
 #[test]

@@ -15,7 +15,6 @@ use super::operation::ReadOperation;
 use super::{NamedProperty, PropertyRecord};
 use crate::loss::FreecadLossCode;
 
-/// The boolean tolerance `FuzzyTolerance` stores.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadFuzzy {
     KernelDefault,
@@ -23,32 +22,23 @@ pub(super) enum ReadFuzzy {
     Explicit(PositiveLength),
 }
 
-/// One design object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFeature {
     pub(super) id: FeatureId,
     pub(super) object: String,
-    /// The class of the object.
     pub(super) kind: String,
-    /// The object's `Label`.
     pub(super) name: Option<String>,
-    /// The place of the object in dependency order.
     pub(super) ordinal: u64,
     pub(super) suppressed: Option<bool>,
-    /// `Refine`, where it is stored.
     pub(super) refine: Option<bool>,
-    /// `FuzzyTolerance`, where it is stored.
     pub(super) fuzzy: Option<ReadFuzzy>,
     pub(super) operation: ReadOperation,
-    /// The scalar state properties, by name.
     pub(super) state: BTreeMap<NonBlankString, String>,
-    /// The bodies of the object's shape.
     pub(super) outputs: Vec<BodyId>,
     pub(super) dependencies: Vec<FeatureId>,
 }
 
 impl ReadFeature {
-    /// The loss of a feature kept native, or in a cycle of dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
         if !cyclic {
             if let Some((code, what, reason)) = self.operation.refusal() {
@@ -56,6 +46,17 @@ impl ReadFeature {
                     code,
                     format!(
                         "FCStd design object {:?} is a sheet metal {what} that remains native: {reason}",
+                        self.object
+                    ),
+                    Some(&self.object),
+                ));
+            }
+            if let ReadOperation::Clone(read) = &self.operation {
+                let reason = *read.copy.as_ref().err()?;
+                return Some(super::document_loss(
+                    FreecadLossCode::FeatureCloneNotTransferred,
+                    format!(
+                        "FCStd design object {:?} is a Draft clone that remains native: {reason}",
                         self.object
                     ),
                     Some(&self.object),
@@ -89,15 +90,12 @@ impl ReadFeature {
     }
 }
 
-/// The shape-cleanup controls an object stores.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct ReadCleanup {
     pub(super) refine: Option<bool>,
     pub(super) fuzzy: Option<ReadFuzzy>,
 }
 
-/// The controls of `properties`. `None` where one is stored in a form that
-/// holds no value.
 pub(super) fn read_cleanup(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

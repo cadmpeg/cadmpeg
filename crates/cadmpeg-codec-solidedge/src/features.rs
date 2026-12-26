@@ -12,18 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
@@ -34,15 +32,10 @@ use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The class of a feature stored as a part function.
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a feature stored as a mirror copy or pattern.
 pub(crate) const GROUP_CLASS: &str = "CLSID_JMGroup";
-/// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
-/// The class of a feature that creates a construction body.
 pub(crate) const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
-/// The class of the object that owns the part's features.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 
 /// The navigator's class GUID in the GUID byte order of the type table:
@@ -50,43 +43,25 @@ const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 const NAVIGATOR_GUID: [u8; 16] = [
     0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
 ];
-/// The bytes of each constant block of the navigator, before and after the
-/// navigator name.
 const BLOCK_BEFORE_NAME: usize = 147;
 const BLOCK_AFTER_NAME: usize = 68;
-/// The navigator name with its length word's count: the name and one zero
-/// byte.
 const NAVIGATOR_NAME: &[u8] = b"JMFeatureNavigatorPartModified\0";
-/// The name of the second function record of a navigator, with its zero byte, and
-/// the bytes between the two names without the count word.
 const SOLVER_NAME: &[u8] = b"SEPartSolveFunction\0";
 const BLOCK_BEFORE_SOLVER: usize = 115;
-/// The bytes before the section count.
 const WORDS_BEFORE_SECTIONS: usize = 8;
-/// The entries that are the three base reference planes.
 const BASE_PLANES: usize = 3;
-/// The most sections of a navigator: synchronous, ordered and flat pattern.
 const SECTIONS_MAX: usize = 3;
 /// The function of a cutout in a sheet-metal part, which the decoder reads as a
 /// cutout by assumption (§6.1).
 pub(crate) const SHEET_CUTOUT_FUNCTION: &str = "JMSheetMetalCutoutFunction";
-/// The function of the feature that holds the synchronous edits.
 const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
-/// The class of a derived sketch region listed with link word 1.
 const REGION_PROFILE_CLASS: &str = "CLSID_SERegionProfile";
-/// The class of a profile set named in a navigator tail.
 const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
-/// The result of reading the feature navigator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Navigator {
-    /// No cluster-0 object is a part feature navigator.
     Absent,
-    /// A navigator object exists and does not parse, or names an object the
-    /// cluster does not hold.
     Unread,
-    /// The navigator's last-feature identifier and the features in
-    /// feature-tree order.
     Features {
         last: u32,
         listed: Vec<Listed>,
@@ -97,13 +72,10 @@ pub(crate) enum Navigator {
     },
 }
 
-/// One listed feature: its object and what its class states of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
     pub(crate) object: u32,
     pub(crate) kind: Kind,
-    /// Whether the feature is suppressed; `None` for a class that states no
-    /// state word and for an unreadable one.
     pub(crate) suppressed: Option<bool>,
 }
 
@@ -111,14 +83,11 @@ pub(crate) struct Listed {
 const SUPPRESSED_BIT: u32 = 0x10;
 /// The stream that names the feature-tree items (§4.3).
 const NAMES_STREAM: &str = "PartsLiteData";
-/// The most name code units a name record can state, with its zero.
 const NAME_UNITS_MAX: usize = 256;
 
 /// The length of the opaque block after the final state word (§4.1).
 const OPAQUE_TAIL: usize = 32;
-/// The length of a navigator tail holding a duplicated profile-set identifier.
 const PROFILE_SET_TAIL: usize = 8;
-/// The length of that tail followed by one trailing word.
 const PROFILE_SET_TAIL_WITH_WORD: usize = 12;
 
 /// One counted section of the navigator (§4.1).
@@ -126,18 +95,15 @@ struct Section {
     kind: u32,
     owner: u32,
     last: u32,
-    /// Each pair of a link word and an object identifier.
     entries: Vec<(u32, u32)>,
 }
 
-/// The kind words of a section.
 mod section_kind {
     pub(super) const FLAT: u32 = 0;
     pub(super) const ORDERED: u32 = 1;
     pub(super) const SYNCHRONOUS: u32 = 2;
 }
 
-/// The sections of the navigator.
 struct Entries {
     sections: Vec<Section>,
     /// Length of an unread trailing block after the final word (§4.1).
@@ -146,53 +112,62 @@ struct Entries {
     tail_profile_set: Option<u32>,
 }
 
-/// The feature list that the sections of a navigator state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list. In a
-    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
-    /// The number of entries of the flat-pattern section.
     flat: usize,
-    /// Whether the synchronous section states no body.
     empty_synchronous: bool,
-    /// Where `last` names a section object that is not an item: the number of
-    /// items before it in build order.
     built: Option<usize>,
 }
 
-/// What a feature object states of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A part function and its function name; `None` where the stored block
-    /// does not read.
     Function(Option<String>),
-    /// A construction object and its function name; `None` where the object
-    /// does not hold exactly one.
     Construction(Option<String>),
-    /// A mirror copy or pattern.
     Group,
-    /// A feature-tree folder and its member object identifiers; `None` where
-    /// the member list does not read.
     Folder(Option<Vec<u32>>),
-    /// An object of another class.
     Other(String),
-    /// A listed object that the cluster does not hold or whose class the
-    /// type table does not name.
     Unreadable,
 }
 
-/// The navigator of `cluster`, with the kind of each feature it lists.
+/// The position and kind of each listed object, for lookups by identifier.
+pub(crate) struct ListedIndex<'a>(BTreeMap<u32, (usize, &'a Kind)>);
+
+impl<'a> ListedIndex<'a> {
+    pub(crate) fn from_listed(listed: &'a [Listed]) -> Self {
+        let mut entries = BTreeMap::new();
+        for (position, entry) in listed.iter().enumerate() {
+            entries
+                .entry(entry.object)
+                .or_insert((position, &entry.kind));
+        }
+        Self(entries)
+    }
+
+    pub(crate) fn contains(&self, object: u32) -> bool {
+        self.0.contains_key(&object)
+    }
+
+    pub(crate) fn kind(&self, object: u32) -> Option<&'a Kind> {
+        self.0.get(&object).map(|&(_, kind)| kind)
+    }
+
+    /// Whether the list names `object` before it names `other`, or names
+    /// `object` only.
+    pub(crate) fn lists_before(&self, object: u32, other: u32) -> bool {
+        self.0
+            .get(&object)
+            .is_some_and(|(at, _)| self.0.get(&other).is_none_or(|(other_at, _)| at < other_at))
+    }
+}
+
 #[cfg(test)]
 fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     read_navigator(cluster, types).0
 }
 
-/// Read the navigator or predecessor chain of `cluster`, returning whether
-/// the result came from the predecessor chain and any chain-order error when
-/// unread.
 fn read_navigator(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -391,13 +366,13 @@ fn follow_constructions(
     }
 }
 
-/// The counted `JM` function names of `bytes`, each without its zero byte and
-/// with the offset after it (§4.2).
+/// The counted `JM` or `SE` function names of `bytes`, each without its zero
+/// byte and with the offset after it (§4.2).
 fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
     bytes
         .windows(2)
         .enumerate()
-        .filter(|(_, window)| *window == b"JM")
+        .filter(|(_, window)| matches!(*window, b"JM" | b"SE"))
         .filter_map(|(start, _)| {
             let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
             let end = start.checked_add(usize::try_from(count).ok()?)?;
@@ -407,7 +382,7 @@ fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
 }
 
 /// The function name of a construction object and the offset after it,
-/// including the zero byte: its only counted `JM` name (§4.2).
+/// including the zero byte: its only counted `JM` or `SE` name (§4.2).
 pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
     let mut names = counted_names(bytes);
     let (name, end) = names.next()?;
@@ -427,7 +402,6 @@ fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
     )
 }
 
-/// The assumptions of a feature order read from the predecessor chain.
 fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed]) -> String {
     let mut text =
         "feature order uses the predecessor chain and unique mirror or pattern carriers".to_owned();
@@ -585,14 +559,29 @@ fn ordered_chain(predecessors: &BTreeMap<u32, u32>) -> Result<Vec<u32>, &'static
     Ok(order)
 }
 
-/// Whether the cluster holds an object of a feature class.
+fn is_template_owner(object: &Object<'_>) -> bool {
+    const SYNC_COORSYS: &[u8] = b"SYNC_COORSYS\0";
+    const SECTION_VIEWS: &[u8] = b"SECTIONVIEWMANAGER\0";
+    let Some(end) = View::u32_le_at(object.bytes, 12)
+        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|length| 16usize.checked_add(length))
+    else {
+        return false;
+    };
+    matches!(
+        object.bytes.get(16..end),
+        Some(SYNC_COORSYS | SECTION_VIEWS)
+    )
+}
+
 pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> bool {
-    cluster.objects().any(|object| {
-        matches!(
-            types.class_name(object.form, object.flags),
-            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS | "PartObject" | "JMPartOwner")
-        )
-    })
+    cluster
+        .objects()
+        .any(|object| match types.class_name(object.form, object.flags) {
+            Some(PART_CLASS | GROUP_CLASS | "PartObject") => true,
+            Some(OWNER_CLASS | "JMPartOwner") => !is_template_owner(&object),
+            _ => false,
+        })
 }
 
 /// The next little-endian `u32` of `bytes` at `*at`, advancing past it.
@@ -602,7 +591,6 @@ fn word(bytes: &[u8], at: &mut usize) -> Option<u32> {
     Some(value)
 }
 
-/// Skip a `u32` count and that many `u32` identifiers.
 fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     let count = usize::try_from(word(bytes, at)?).ok()?;
     let size = count.checked_mul(4)?;
@@ -613,7 +601,6 @@ fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     Some(())
 }
 
-/// Skip `count` bytes.
 fn skip(bytes: &[u8], at: &mut usize, count: usize) -> Option<()> {
     let end = at.checked_add(count)?;
     if end > bytes.len() {
@@ -656,7 +643,6 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     Some(at)
 }
 
-/// Whether the counted name `name` stands at `*at`; advances past it.
 fn counted_name(bytes: &[u8], at: &mut usize, name: &[u8]) -> bool {
     let mut end = *at;
     let counted = word(bytes, &mut end)
@@ -671,7 +657,6 @@ fn counted_name(bytes: &[u8], at: &mut usize, name: &[u8]) -> bool {
     counted
 }
 
-/// `count` sections at `at` that end with the final word and an accepted tail.
 fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     let mut sections = Vec::new();
     for _ in 0..count {
@@ -719,7 +704,6 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     })
 }
 
-/// Verify duplicated profile-set tails and single-section `link = 1` entries.
 fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
     if entries.tail_profile_set.is_some_and(|profile_set| {
         cluster
@@ -761,7 +745,6 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
         .then(|| sections(bytes, at, count))
         .flatten()
         .filter(|read| {
-            // Each section has a known kind, and no kind occurs twice.
             let mut kinds = BTreeSet::new();
             read.sections.iter().all(|section| {
                 matches!(
@@ -786,16 +769,12 @@ fn owns_no_body(cluster: &Cluster<'_>, types: &TypeTable, owner: u32) -> bool {
         == Some(0)
 }
 
-/// The feature-tree items of the sections in build order: the synchronous
-/// section, then the ordered section, without the base planes and the link
-/// entries. The flat-pattern section stands apart.
 fn section_list(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     mut sections: Vec<Section>,
 ) -> SectionList {
     let mut list = SectionList::default();
-    // Each object apart from the items, with the number of items before it.
     let mut skipped = Vec::new();
     let mut planes = BASE_PLANES;
     if let [section] = sections.as_mut_slice() {
@@ -876,8 +855,6 @@ fn unread_form(cluster: &Cluster<'_>) -> String {
     "unresolved or duplicate entry form".to_owned()
 }
 
-/// The kind of each listed object. An identifier listed twice makes the list
-/// unreadable; an object that does not read is `Kind::Unreadable`.
 fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<Vec<Listed>> {
     let mut seen = BTreeSet::new();
     let mut features = Vec::new();
@@ -969,9 +946,6 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
-/// Each `CLSID_JMPart` feature of `listed` whose function name `wanted`
-/// admits: its object identifier, that name, the object and the offset after
-/// the name.
 pub(crate) fn part_functions<'c, 'a>(
     cluster: &'c Cluster<'a>,
     types: &'c TypeTable,
@@ -994,9 +968,6 @@ pub(crate) fn part_functions<'c, 'a>(
     })
 }
 
-/// The operation family of a function name. The families are the decoder's
-/// reading of each function: a protrusion and a cutout extrude, a thin wall
-/// shells, and a base tab and a flange are sheet-metal features.
 fn function_family(function: &str) -> Option<OperationFamily> {
     Some(match function {
         "JMProtrusionFunction" | "JMCutoutFunction" | SHEET_CUTOUT_FUNCTION => {
@@ -1007,6 +978,8 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMHelixProtrusionFunction" | "JMHelixCutoutFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" | "JMLoftedCutoutFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
+        "JMMultibodyBooleanFunction" => OperationFamily::Combine,
+        "JMRibAssocFunction" => OperationFamily::Rib,
         "JMAddDraftAssocFuntionEx" => OperationFamily::Draft,
         "SEMoveFaceAssocFunction" => OperationFamily::MoveFaces,
         "JMHoleFunction" => OperationFamily::Hole,
@@ -1027,7 +1000,6 @@ fn function_family(function: &str) -> Option<OperationFamily> {
     })
 }
 
-/// The operation of a listed feature, and the name that no family covers.
 fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
@@ -1045,9 +1017,16 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
             Some(OperationFamily::Curve)
         }
         Kind::Construction(Some(function))
-            if function == crate::spatial_sketch::CURVE_BY_TABLE_FUNCTION =>
+            if function == crate::spatial_sketch::CURVE_BY_TABLE_FUNCTION
+                || function == "SEDerivedCurveAssocFunction" =>
         {
             Some(OperationFamily::Curve)
+        }
+        Kind::Construction(Some(function)) if function == "SEFaceOffsetAssocFunction" => {
+            Some(OperationFamily::Offset)
+        }
+        Kind::Construction(Some(function)) if function == "JMCopySurfaceAssocFunc" => {
+            Some(OperationFamily::Extract)
         }
         Kind::Construction(Some(function))
             if function == crate::spatial_sketch::SKETCH_3D_FUNCTION =>
@@ -1083,7 +1062,6 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
-/// Map each feature identifier in `features` to its slice index.
 pub(crate) fn feature_indices(features: &[Feature]) -> BTreeMap<FeatureId, usize> {
     features
         .iter()
@@ -1099,15 +1077,12 @@ pub(crate) fn container_id() -> ContainerId {
     ))
 }
 
-/// The features of a timeline and the folders over them.
 struct Timeline {
     features: Vec<Feature>,
     folders: Vec<Folder>,
     objects: Vec<u32>,
 }
 
-/// The index run of a folder's members among the timeline features: every
-/// member is a timeline feature and the indices are consecutive ascending.
 fn folder_run(members: &[u32], index: &BTreeMap<u32, u32>, name: Option<String>) -> Option<Folder> {
     let mut first = None;
     let mut previous: Option<u32> = None;
@@ -1129,9 +1104,6 @@ fn folder_run(members: &[u32], index: &BTreeMap<u32, u32>, name: Option<String>)
     })
 }
 
-/// The features of `listed` in order, the folders over them, and a loss for
-/// each kind no family covers, each folder that does not state a run of
-/// features and each feature with no readable suppression state.
 fn timeline(
     listed: &[Listed],
     names: &BTreeMap<u32, String>,
@@ -1301,85 +1273,76 @@ fn object_positions(objects: &[u32]) -> BTreeMap<u32, usize> {
         .collect()
 }
 
-/// The rollback position after the first `built` listed items: before the next
-/// timeline member.
-fn rollback_after(
+fn members_built(
     built: usize,
     positions: &BTreeMap<u32, usize>,
     listed: &[Listed],
-    members: &[Member],
-) -> Rollback {
+    members: usize,
+) -> usize {
     listed
         .iter()
         .skip(built)
         .find_map(|entry| positions.get(&entry.object).copied())
-        .and_then(|next| members.get(next))
-        .map_or(Rollback::End, |next| Rollback::Before(next.clone()))
+        .unwrap_or(members)
 }
 
-/// The rollback position that the navigator's last-feature identifier states
-/// over the timeline `members`. An unreadable listed object uses the next
-/// decoded member and adds `feature.rollback-unread`. An absent identifier
-/// states no position and adds the same loss.
-fn rollback(
+fn members_through(
     last: u32,
     positions: &BTreeMap<u32, usize>,
     listed: &[Listed],
-    members: &[Member],
+    members: usize,
     losses: &mut Vec<LossNote>,
-) -> Option<Rollback> {
-    match positions.get(&last).copied() {
-        Some(at) => match at.checked_add(1).and_then(|next| members.get(next)) {
-            Some(next) => Some(Rollback::Before(next.clone())),
-            None => Some(Rollback::End),
-        },
-        None => {
-            if let Some(at) = listed
-                .iter()
-                .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
-            {
-                losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-                    "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
-                )));
-                return Some(
-                    listed[at + 1..]
-                        .iter()
-                        .find_map(|entry| positions.get(&entry.object).copied())
-                        .map_or(Rollback::End, |next| {
-                            Rollback::Before(members[next].clone())
-                        }),
-                );
-            }
-            losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-                "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
-                 states no rollback position"
-            )));
-            None
-        }
+) -> Option<usize> {
+    if let Some(at) = positions.get(&last) {
+        return Some(at + 1);
+    }
+    if let Some(at) = listed
+        .iter()
+        .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
+    {
+        losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+            "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
+        )));
+        return Some(members_built(at + 1, positions, listed, members));
+    }
+    losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+        "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
+         states no rollback position"
+    )));
+    None
+}
+
+/// The position of the only feature that can change a body, when the timeline
+/// is built to its end. A suppressed feature changes none.
+pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
+    let mut rollbacks = ir
+        .design
+        .containers
+        .iter()
+        .filter_map(|container| match container {
+            Container::Ordered { rollback, .. } => Some(rollback),
+            _ => None,
+        })
+        .peekable();
+    rollbacks.peek()?;
+    if !rollbacks.all(|rollback| *rollback == Some(Rollback::End)) {
+        return None;
+    }
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| !feature.is_stateless());
+    match (changing.next(), changing.next()) {
+        (Some((position, _)), None) => Some(position),
+        _ => None,
     }
 }
 
-/// The position of the document's current state: the timeline's rollback
-/// position. A timeline with no rollback position has none.
-fn current_position(
-    container: &ContainerId,
-    rollback: Option<&Rollback>,
-    members: &[Member],
-) -> Option<Position> {
-    let end = match rollback? {
-        Rollback::End => members.len(),
-        Rollback::Before(next) => members.iter().position(|member| member == next)?,
-    };
-    Some(
-        match end.checked_sub(1).and_then(|last| members.get(last)) {
-            Some(member) => Position::After(member.clone()),
-            None => Position::Start(container.clone()),
-        },
-    )
-}
-
 /// Give each current state of the document the bodies of the root
-/// definition: the stored bodies are the state at the rollback position.
+/// definition: the stored bodies are the state at the rollback position. The
+/// other bodies of the root scope are unproduced (§5.5 of CADIR).
 pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     let Some(root) = ir
         .model
@@ -1389,33 +1352,33 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     else {
         return;
     };
+    let definition = root.id.clone();
     let bodies = root.bodies.clone();
-    let embedded = ir
-        .model
-        .product_definitions
+    for current in ir
+        .design
+        .scopes
+        .iter_mut()
+        .flat_map(|scope| &mut scope.current)
+    {
+        current.bodies.clone_from(&bodies);
+    }
+    let scopes = &ir.design.scopes;
+    let Some(index) = scopes
         .iter()
-        .filter(|definition| matches!(definition.storage, Storage::Embedded))
-        .flat_map(|definition| &definition.bodies);
-    let unproduced: Vec<_> = root
-        .instance_bodies
-        .iter()
-        .flat_map(|instance| &instance.bodies)
-        .chain(embedded)
-        .cloned()
-        .collect();
-    for scope in &mut ir.design.scopes {
-        // No listed feature of the assembly produces the body of an embedded
-        // document.
-        if scope.definition == root.id {
-            scope.unproduced.extend(unproduced.iter().cloned());
-        }
-        for current in &mut scope.current {
-            current.bodies.clone_from(&bodies);
+        .position(|scope| scope.definition == definition)
+    else {
+        return;
+    };
+    let mut unproduced = ir.unproduced_bodies(&scopes[index]);
+    if scopes[index].unstated.is_some() {
+        for body in &bodies {
+            unproduced.remove(body);
         }
     }
+    ir.design.scopes[index].unproduced = unproduced;
+    ir.separate_unproduced_bodies();
 }
 
-/// Preserve assembly copy definitions independently of the part navigator.
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1423,10 +1386,13 @@ fn assembly_copies(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let already_projected: BTreeSet<FeatureId> =
+        ir.design.features.iter().map(|f| f.id.clone()).collect();
     let listed: Vec<_> = cluster
         .objects()
         .filter(|object| {
             types.class_name(object.form, object.flags) == Some("CLSID_JAssemblyCopyFeature")
+                && !already_projected.contains(&feature_id(object.id))
         })
         .map(|object| Listed {
             object: object.id,
@@ -1476,35 +1442,7 @@ fn assembly_copies(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         cadmpeg_ir::identity_key!("assembly-copies"),
     ));
-    ir.design.containers.push(Container::Unordered {
-        id: id.clone(),
-        name: None,
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| &scope.definition == definition)
-    {
-        scope.roots.push(id);
-    } else {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: vec![id],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
-    }
-    ir.design.features.extend(features);
+    ir.add_scope_group(definition, id, features);
     losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
 }
 
@@ -1526,8 +1464,6 @@ fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     ))
 }
 
-/// Whether the cluster holds an object of an older operand class that the
-/// decoder reads with an assumed layout, and `read` accepts that layout's class.
 pub(crate) fn holds_assumed_class(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1540,7 +1476,6 @@ pub(crate) fn holds_assumed_class(
     })
 }
 
-/// Charge `feature.legacy-operands-assumed` once for the document.
 pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
         "older class names use the corresponding profile, curve, axis, pattern, dimension, \
@@ -1551,8 +1486,6 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Carrier part identifier of a `JMGroupDummyFastPatternFunction` wrapper
-/// when it names a `CLSID_JMPart` object in `cluster`.
 pub(super) fn dummy_fast_carrier(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1698,11 +1631,6 @@ fn expand_hole_groups(
     (last, built, listed)
 }
 
-/// Read the feature order of the document and state it as one timeline on
-/// `definition`. A stream that does not parse adds `feature.storage-unread`.
-/// A document with feature objects and no navigator adds
-/// `feature.navigator-absent`; one with no feature objects, such as an
-/// assembly, adds nothing. Features state their family and no operands.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
@@ -1832,21 +1760,12 @@ pub(crate) fn project<'a>(
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
     let positions = object_positions(&objects);
-    let rollback = match built {
-        Some(built) => Some(rollback_after(built, &positions, &listed, &members)),
-        None => rollback(last, &positions, &listed, &members, losses),
+    let built = match built {
+        Some(built) => Some(members_built(built, &positions, &listed, members.len())),
+        None => members_through(last, &positions, &listed, members.len(), losses),
     };
     let id = container_id();
-    let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
-    let unstated = current
-        .is_none()
-        .then_some(cadmpeg_ir::topology::Unstated::Members);
+    let (rollback, at) = Rollback::built_through(&id, &members, built);
     let container = Container::Ordered {
         id: id.clone(),
         name: None,
@@ -1856,27 +1775,15 @@ pub(crate) fn project<'a>(
         rollback,
         placement: None,
     };
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition == *definition)
-    {
-        scope.roots.push(id);
-        scope.current.extend(current);
-        scope.unstated = unstated;
-    } else {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: vec![id],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: current.into_iter().collect(),
-            unproduced: BTreeSet::new(),
-            unstated,
-        });
-    }
+    let scope = ir.scope_entry(definition);
+    scope.roots.push(id);
+    scope.current.push(CurrentState {
+        at,
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
     let targets_at_end = matches!(
         container,
         Container::Ordered {

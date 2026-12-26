@@ -2,44 +2,39 @@
 //! Bind the tools of a `Combine` that belong to another component than its
 //! target.
 
-use super::binding_histories::BindingHistories;
 use super::body_recipe_operands::{
-    bind_body_recipe_operand_history_candidates, body_link_length_assumed,
+    bind_body_recipe_operand_history_candidates, body_link_length_assumed, recipe_identity,
+    recipes_by_id, LastBodyLinks,
 };
-use super::face_resolution::historical_brep_source;
+use super::brep_source::{historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
-use super::selection::history_of_blob;
 use super::{finalized_documents, projection_was_finalized};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::{
-    ConstructionRecipe, ConstructionRecipeKind, DesignComponentNamingSpace,
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignComponentBody,
 };
-use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignComponentBody};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-/// Bind each body operand to a body of the state before its feature, then the
-/// tools of each `Combine`. Each loss comes with the position of its operand.
 pub(crate) fn bind_body_operands(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
-) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
+) -> Vec<(usize, LossNote)> {
     let mut losses = inferred_history_losses(operands, recipes, scopes, histories);
     losses.extend(bind_body_recipe_operand_history_candidates(
-        operands,
-        recipes,
-        scopes,
-        BindingHistories::Shared(histories),
-    )?);
+        operands, recipes, scopes, histories,
+    ));
     bind_combine_tools(
         operands,
         recipes,
@@ -48,20 +43,9 @@ pub(crate) fn bind_body_operands(
         histories,
         &mut losses,
     );
-    Ok(losses)
+    losses
 }
 
-/// Take from each `Combine` tool the body slot that the tool cannot select.
-///
-/// The context of a body operand names the component that holds its body. A
-/// tool of another component than the target selects no slot of the history of
-/// the `Combine`; it selects the body of the one history of its component
-/// whose last design link the recipe of the tool stores. No tool selects the
-/// slot of the target. The records can hold several documents of an archive;
-/// a tool selects bodies of its own document.
-///
-/// `losses` holds the losses of the earlier binding, each with the position of
-/// its operand. Those of a tool that loses its slot here are removed.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -84,15 +68,17 @@ pub(crate) fn bind_combine_tools(
     for (position, operand) in operands.iter().enumerate() {
         positions
             .entry((
-                crate::ids::native_stream(&operand.id),
+                cadmpeg_f3d_native::ids::native_stream(&operand.id),
                 operand.scope_record_index,
                 operand.record_index(),
             ))
             .and_modify(|held| *held = None)
             .or_insert(Some(position));
     }
-    let mut links = FastMap::default();
+    let recipes = recipes_by_id(recipes);
+    let links = std::cell::OnceCell::new();
     let mut separated = Vec::new();
+    let mut elsewhere = Vec::new();
     let mut charged = Vec::new();
     for scope in scopes {
         if is_finalized(&scope.id) {
@@ -101,7 +87,7 @@ pub(crate) fn bind_combine_tools(
         let Some(combine) = scope.combine_operation() else {
             continue;
         };
-        let stream = crate::ids::native_stream(&scope.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id);
         let find = |record: u32| {
             let position = positions
                 .get(&(stream, scope.record_index, record))
@@ -125,21 +111,24 @@ pub(crate) fn bind_combine_tools(
                     .is_some_and(|target| target.record_index != tool.record_index)
             });
             if let Some(other) = other {
-                let body = recipe_design_link(operand, recipes).and_then(|link| {
-                    let history = other.history(document_prefix(&operand.id), histories)?;
-                    let (slot, length_assumed) = links
-                        .entry(history.id.as_str())
-                        .or_insert_with(|| last_design_links(history))
-                        .get(&link)
-                        .copied()
-                        .flatten()?;
-                    let brep_source = historical_brep_source(&history.id)?.to_owned();
-                    if length_assumed {
-                        charged.push((position, body_link_length_assumed(&operand.id)));
-                    }
-                    Some(DesignComponentBody { brep_source, slot })
-                });
+                let body = other
+                    .history(document_prefix(&operand.id), histories)
+                    .and_then(|history| {
+                        let linked = links
+                            .get_or_init(|| LastBodyLinks::new(histories))
+                            .select_in(history, operand, &recipes)?;
+                        let brep_source =
+                            historical_brep_source(&histories[history].id)?.to_owned();
+                        if linked.length_assumed {
+                            charged.push((position, body_link_length_assumed(&operand.id)));
+                        }
+                        Some(DesignComponentBody {
+                            brep_source,
+                            slot: linked.body,
+                        })
+                    });
                 separated.push((position, body));
+                elsewhere.push(position);
             } else if let Some(slot) = operand.resolved_body_slot {
                 if Some(slot) == target.resolved_body_slot {
                     separated.push((position, None));
@@ -158,6 +147,8 @@ pub(crate) fn bind_combine_tools(
             }
         }
     }
+    let copies = copies_of_tools(operands, &elsewhere, &recipes);
+    separated.extend(copies.into_iter().map(|position| (position, None)));
     let cleared = separated
         .iter()
         .map(|(position, _)| *position)
@@ -177,9 +168,47 @@ pub(crate) fn bind_combine_tools(
     }
 }
 
-/// The loss of each tool whose bound body belongs to a component that the
-/// design places several times. The context of the tool names the component,
-/// and the pick states the body without the occurrence.
+/// The operands that hold no state and took their body from one of `tools` by its
+/// recipe. The tools are bodies of another component than the history that gave
+/// these operands their body. An operand of that recipe that holds a state keeps its
+/// body, and so do the operands that share it.
+fn copies_of_tools(
+    operands: &[DesignBodyRecipeOperand],
+    tools: &[usize],
+    recipes: &FastMap<&str, Option<&ConstructionRecipe>>,
+) -> BTreeSet<usize> {
+    let tools_by_recipe = tools
+        .iter()
+        .filter_map(|&position| {
+            let tool = operands.get(position)?;
+            tool.resolved_body_slot?;
+            recipe_identity(tool, recipes)
+        })
+        .collect::<HashSet<_>>();
+    if tools_by_recipe.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut stated = HashSet::new();
+    let mut copies = Vec::new();
+    for (position, operand) in operands.iter().enumerate() {
+        if operand.resolved_body_slot.is_none() || tools.contains(&position) {
+            continue;
+        }
+        let Some(identity) =
+            recipe_identity(operand, recipes).filter(|held| tools_by_recipe.contains(held))
+        else {
+            continue;
+        };
+        if operand.resolved_body_state_id.is_some() {
+            stated.insert(identity);
+        } else {
+            copies.push((position, identity));
+        }
+    }
+    copies.retain(|(_, identity)| !stated.contains(identity));
+    copies.into_iter().map(|(position, _)| position).collect()
+}
+
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -191,17 +220,15 @@ pub(crate) fn tool_occurrence_losses(
         .filter(|operand| operand.component_body.is_some())
         .filter(|operand| {
             component(operand, naming_spaces).is_some_and(|component| {
-                let stream = crate::ids::native_stream(&operand.id);
+                let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
                 let placed = carriers
                     .iter()
                     .filter(|carrier| {
-                        carrier.component_record_index == component.record_index
-                            && crate::ids::native_stream(&carrier.id) == stream
+                        carrier.component_record_index == component.definition_record_index
+                            && cadmpeg_f3d_native::ids::native_stream(&carrier.id) == stream
                     })
                     .map(|carrier| carrier.id.as_str())
                     .collect::<BTreeSet<_>>();
-                // An occurrence below a component that is placed several times
-                // has one carrier and several expanded instances.
                 let instances = occurrences
                     .iter()
                     .filter_map(|occurrence| occurrence.native_ref.as_ref())
@@ -219,25 +246,21 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that the context of a body operand names.
-struct OperandComponent<'a> {
+pub(super) struct OperandComponent<'a> {
     record_index: u64,
+    definition_record_index: u64,
     blob_names: &'a [String],
 }
 
 impl OperandComponent<'_> {
-    /// The history of the component in the document with the prefix
-    /// `document`, when it has exactly one.
-    fn history<'h>(&self, document: &str, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
+    pub(super) fn history(&self, document: &str, histories: &[AsmHistory]) -> Option<usize> {
         let [blob] = self.blob_names else {
             return None;
         };
-        let mut matching = histories
-            .iter()
-            .filter(|history| document_prefix(&history.id) == document)
-            .filter(|history| history_of_blob(history, blob));
-        let history = matching.next()?;
-        matching.next().is_none().then_some(history)
+        sole(histories.iter().enumerate().filter(|(_, history)| {
+            document_prefix(&history.id) == document && is_history_of_blob(&history.id, blob)
+        }))
+        .map(|(position, _)| position)
     }
 }
 
@@ -245,65 +268,31 @@ fn component<'a>(
     operand: &DesignBodyRecipeOperand,
     naming_spaces: &'a [DesignComponentNamingSpace],
 ) -> Option<OperandComponent<'a>> {
-    let stream = crate::ids::native_stream(&operand.id);
+    component_of_context(
+        cadmpeg_f3d_native::ids::native_stream(&operand.id),
+        operand.context_id.as_str(),
+        naming_spaces,
+    )
+}
+
+pub(super) fn component_of_context<'a>(
+    stream: Option<&str>,
+    context: &str,
+    naming_spaces: &'a [DesignComponentNamingSpace],
+) -> Option<OperandComponent<'a>> {
     let mut matching = naming_spaces
         .iter()
-        .filter(|space| crate::ids::native_stream(&space.id) == stream)
+        .filter(|space| cadmpeg_f3d_native::ids::native_stream(&space.id) == stream)
         .filter_map(|space| Some((space.component_record_index, space.body_context.as_ref()?)))
-        .filter(|(_, context)| {
-            context
-                .uuid
-                .as_str()
-                .eq_ignore_ascii_case(operand.context_id.as_str())
-        });
+        .filter(|(_, held)| held.uuid.as_str().eq_ignore_ascii_case(context));
     let (record_index, context) = matching.next()?;
     matching
         .all(|(other, _)| other == record_index)
         .then_some(OperandComponent {
             record_index,
+            definition_record_index: context.definition_record_index,
             blob_names: &context.blob_names,
         })
-}
-
-/// The Design id and the selector that the body recipe of `operand` stores.
-fn recipe_design_link(
-    operand: &DesignBodyRecipeOperand,
-    recipes: &[ConstructionRecipe],
-) -> Option<(String, i64)> {
-    let mut matching = recipes
-        .iter()
-        .filter(|recipe| recipe.id == operand.recipe_id);
-    let recipe = matching.next()?;
-    if matching.next().is_some() || recipe.kind != ConstructionRecipeKind::Body {
-        return None;
-    }
-    let design = recipe.design.as_ref()?;
-    Some((
-        design.id.value.clone(),
-        i64::from(design.selector.as_ref()?.value),
-    ))
-}
-
-/// The one body of `history` that has each design link as its last link in
-/// some state, or `None` where several bodies have it, and whether a group of
-/// that link states another length than that of its Design id.
-fn last_design_links(history: &AsmHistory) -> FastMap<(String, i64), Option<(i64, bool)>> {
-    let mut links = FastMap::<(String, i64), Option<(i64, bool)>>::default();
-    for link in history
-        .states()
-        .iter()
-        .filter_map(|state| state.transition.as_ref())
-        .flat_map(|transition| &transition.rows.body_design_links.set)
-    {
-        links
-            .entry((link.design_id.clone(), link.design_reference))
-            .and_modify(|held| match held {
-                Some((body, assumed)) if *body == link.body => *assumed |= link.length_assumed,
-                _ => *held = None,
-            })
-            .or_insert(Some((link.body, link.length_assumed)));
-    }
-    links
 }
 
 #[cfg(test)]

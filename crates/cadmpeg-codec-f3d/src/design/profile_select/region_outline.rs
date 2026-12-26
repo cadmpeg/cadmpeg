@@ -3,13 +3,10 @@
 
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::SketchEntityUse;
-use crate::records::topology::entity_selection::DesignProfileCurveLoop;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::HashMap;
 
-/// The uses around `regions` in region order. Two uses of one piece in
-/// opposite directions divide two regions, and both go away. `None` when a
-/// region has whole loops.
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<&SketchProfileBoundaryUse>> {
@@ -35,9 +32,6 @@ pub(super) fn outline_uses(
     Some(remaining.into_iter().flatten().collect())
 }
 
-/// Whether two sets of trimmed regions have one outline. The points that
-/// divide a curve of the outline are free. `false` when a set has whole loops
-/// or an outline that covers a part of a curve twice.
 pub(super) fn boundaries_agree(
     regions: &[SketchProfileRegion],
     others: &[SketchProfileRegion],
@@ -48,8 +42,6 @@ pub(super) fn boundaries_agree(
     }
 }
 
-/// The outline of `regions` by curve, direction and parameter, with the pieces
-/// of one curve that meet joined. `None` when two of its pieces overlap.
 fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryUse>> {
     let bounds = |use_: &SketchProfileBoundaryUse| {
         let [start, end] = use_.parameter_range.endpoints();
@@ -93,9 +85,6 @@ fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryU
     Some(joined)
 }
 
-/// Whether `regions` is one region and each stored ring is one whole boundary
-/// of it: the exterior ring its outer boundary, another ring one of its holes.
-/// A whole boundary has one piece for each member of the ring.
 pub(super) fn rings_are_boundaries(
     stored: &[DesignProfileCurveLoop],
     rings: &[Vec<SketchEntityUse>],

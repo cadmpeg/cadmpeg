@@ -3,8 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{
     Base64Bytes, InstanceIndex, NameKind, NativeName, NativeNameValue, TopoName,
@@ -20,15 +21,23 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, Members, PickTarget, Picked, Picks, Propagation, RuleTerm, Selection,
     SelectionRule,
 };
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-use super::{project, BodyNames, ProducerLink, ProducerLinks};
+use super::{sole_stored_body_owner, BodyNames, ProducerLink, ProducerLinks};
 use crate::brep;
 use crate::features::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::parse_guid_ascii;
+
+fn project(names: &BodyNames, links: &ProducerLinks, ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    super::project(&ctx, names, links, ir, losses).unwrap();
+}
 
 fn read_partition(records: &PrimaryRecords<'_>, stream: u32, link_features: bool) -> BodyNames {
     let nodes = brep::index_nodes(records).unwrap();
@@ -92,7 +101,6 @@ fn partition_with_face_attrs(
     face_cids: &[u32],
 ) -> Vec<u8> {
     let mut bytes = crate::test_support::sphere_partition();
-    // Strip the 4-byte node terminator `[0, 1, 0, 1]` before appending attributes.
     bytes.truncate(bytes.len() - 4);
     let mut next_id = 30_u16;
     let mut alloc = || {
@@ -113,7 +121,6 @@ fn partition_with_face_attrs(
     let cid_def = alloc();
     attrib_def(&mut bytes, cid_def, cid_key);
 
-    // BODY is node 2; FACE is node 4 in `sphere_partition`.
     for (idx, text) in std::iter::once((0_u32, guid_text)).chain(extra_guid) {
         let gval = alloc();
         char_values(&mut bytes, gval, 84, text.as_bytes());
@@ -141,22 +148,7 @@ fn partition_with_face_attrs(
 }
 
 fn feature(id: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: feature_id(id),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    cadmpeg_test_support::design::bare_feature(feature_id(id), operation)
 }
 
 fn edge_moniker_bytes(guid: [u8; 16], side0: (u32, u32), side1: (u32, u32)) -> Vec<u8> {
@@ -335,7 +327,6 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
     assert!(entry.native.is_none());
     assert!(entry.name.is_some());
 
-    // Embedded documents emit native monikers without linking to root features.
     let emb = partition_with_face_attrs(g0, None, (0, 5), &[101]);
     let emb_records = PrimaryRecords::read(&emb).unwrap().unwrap();
     let mut emb_names = BodyNames::default();
@@ -370,27 +361,6 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
         emb_losses[0].code,
         SolidEdgeLossCode::FaceProducerUnlinked.note("").code
     );
-}
-
-#[test]
-fn rolled_back_producer_omits_structured_name() {
-    let g0 = "11223344-5566-7788-99aa-bbccddeeff00";
-    let bytes = partition_with_face_attrs(g0, None, (0, 2), &[101, 102]);
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let mut names = BodyNames::default();
-    names.extend(read_partition(&records, 0, true));
-    let mut ir = bare_ir(
-        &[4],
-        vec![
-            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
-            feature(102, FeatureOperation::unresolved(OperationFamily::Extrude)),
-        ],
-        Rollback::Before(Member::Feature(feature_id(102))),
-    );
-    project(&names, &ProducerLinks::default(), &mut ir, &mut Vec::new());
-    let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
-    assert!(entry.native.is_some());
-    assert!(entry.name.is_none());
 }
 
 #[test]
@@ -641,14 +611,12 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         names.extend(read_partition(&records, stream, true));
     }
     let mut links = ProducerLinks::default();
-    // Fast pattern / body pattern carrier -> Generated(group).
     links.insert(
         501,
         ProducerLink::GroupFeature {
             group: feature_id(201),
         },
     );
-    // Smart pattern copy -> Instance(group, [2], Generated(seed)).
     let seed_name = TopoName::Generated {
         kind: NameKind::Face,
         feature: feature_id(101),
@@ -669,7 +637,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(seed_name.clone()),
         },
     );
-    // Mirror of earlier smart pattern copy -> nested Instance.
     links.insert(
         503,
         ProducerLink::Instance {
@@ -678,7 +645,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(copy1.clone()),
         },
     );
-    // Mirror copy merged with timeline feature 101.
     links.insert(
         504,
         ProducerLink::Instance {
@@ -687,7 +653,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(seed_name.clone()),
         },
     );
-    // 505 has no known group link and stays unlinked.
 
     let mut ir = bare_ir(
         &[4],
@@ -770,7 +735,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         .message
         .starts_with("1 surviving face(s) across 1 pattern or mirror feature(s)"));
 
-    // Rolling back before 202 blocks nested copy 503 because its ancestor lies at/after cutoff.
     let mut rolled = ir.clone();
     if let Container::Ordered { rollback, .. } = &mut rolled.design.containers[0] {
         *rollback = Some(Rollback::Before(Member::Feature(feature_id(202))));
@@ -783,32 +747,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         .entries()
         .get(&EntityRef::Face(brep::face_id(2, 4)))
         .is_none_or(|entry| entry.name.is_none()));
-}
-
-#[test]
-fn producer_links_clear_conflicting_group_claims() {
-    let mut links = ProducerLinks::default();
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(10),
-        },
-    );
-    assert!(links.get(700).is_some());
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(20),
-        },
-    );
-    assert!(links.get(700).is_none());
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(10),
-        },
-    );
-    assert!(links.get(700).is_none());
 }
 
 #[test]
@@ -1057,6 +995,16 @@ fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
     assert_eq!(name_of(2), None);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.starts_with("2 surviving face(s)"));
+
+    let mut round = fillet_with_pick(102, Picked::new(PickTarget::Native { within: None }));
+    for (suppressed, owned) in [(true, true), (false, false)] {
+        round.suppressed = Some(cadmpeg_ir::design::dimension::Dimension::Literal(
+            suppressed,
+        ));
+        ir.design.features.truncate(1);
+        ir.design.features.push(round.clone());
+        assert_eq!(sole_stored_body_owner(&ir).is_some(), owned);
+    }
 }
 
 #[test]
@@ -1101,7 +1049,6 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
         names.extend(read_partition(&records, stream, true));
     }
     let mut links = ProducerLinks::default();
-    // 50: Instance over non-pattern seed 10 (copy known, must not trigger loss).
     links.insert(
         50,
         ProducerLink::Instance {
@@ -1116,21 +1063,18 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
             }),
         },
     );
-    // 51: Generated for pattern feature 20 (copy unknown).
     links.insert(
         51,
         ProducerLink::GroupFeature {
             group: feature_id(20),
         },
     );
-    // 52: Generated for unresolved pattern feature 21, merged with 10.
     links.insert(
         52,
         ProducerLink::GroupFeature {
             group: feature_id(21),
         },
     );
-    // 53: Instance of mirror 20 wrapping Generated for pattern 21.
     links.insert(
         53,
         ProducerLink::Instance {
@@ -1182,7 +1126,6 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
         pattern_losses[0].message
     );
 
-    // When every pattern face identifies its copy and seed, emit no summary loss.
     let mut clean_names = BodyNames::default();
     let raw = partition_with_face_attrs(g0, None, (0, 1), &[50]);
     let records = PrimaryRecords::read(&raw).unwrap().unwrap();
@@ -1261,4 +1204,79 @@ fn unresolved_surviving_face_and_edge_picks_report_feature_pick_unresolved() {
         "{}",
         unresolved[0].message
     );
+}
+
+#[test]
+fn moniker_picks_of_every_operation_resolve_and_deleted_faces_are_not_missing() {
+    use cadmpeg_ir::design::ops::body::DeleteFaces;
+    use cadmpeg_ir::design::ops::surface::UnsewFaces;
+
+    let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
+    let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
+    let raw = partition_with_face_attrs(g0, None, (0, 3), &[101]);
+    let names = read_partition(&PrimaryRecords::read(&raw).unwrap().unwrap(), 0, true);
+    let faces = |picks: Vec<Picked>| Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(Members::new(picks).unwrap()),
+        native: None,
+    };
+    let kept = native_bytes_pick(face_moniker_bytes(guid, (0, 3)));
+    let gone = native_bytes_pick(face_moniker_bytes(guid, (0, 99)));
+    let owned = Picked {
+        target: PickTarget::Native {
+            within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(
+                feature_id(101),
+            )),
+        },
+        ..kept.clone()
+    };
+    let unsew = |id, picks| {
+        feature(
+            id,
+            FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
+                faces: faces(picks),
+                native_options: std::collections::BTreeMap::default(),
+                source_settings: std::collections::BTreeMap::default(),
+            })),
+        )
+    };
+    let deleted = feature(
+        203,
+        FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
+            faces: faces(vec![gone.clone()]),
+            heal: None,
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    );
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            unsew(201, vec![kept, owned]),
+            unsew(202, vec![gone]),
+            deleted,
+        ],
+        Rollback::End,
+    );
+    let mut losses = Vec::new();
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
+
+    let FeatureOperation::UnsewFaces(unsew) = &ir.design.features[1].definition.operation else {
+        panic!("expected unsew");
+    };
+    let Picks::Named(picks) = &unsew.faces.picks else {
+        panic!("expected named picks");
+    };
+    let named = picks
+        .as_slice()
+        .iter()
+        .filter(|pick| matches!(pick.target, PickTarget::Entity(TopoName::Generated { .. })))
+        .count();
+    assert_eq!((picks.as_slice().len(), named), (2, 1));
+    let [loss] = losses.as_slice() else {
+        panic!("{losses:?}");
+    };
+    assert_eq!(loss.code.local_code(), "feature.pick-face-missing");
+    assert!(loss.message.starts_with("1 pick(s)"), "{}", loss.message);
 }

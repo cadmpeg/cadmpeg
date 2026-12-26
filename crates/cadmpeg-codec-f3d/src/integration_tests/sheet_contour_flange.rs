@@ -3,16 +3,12 @@
 //! contour flange of the current scope version.
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::feature::sheet_metal::contour::{
-    DesignContourExtent, DesignContourFlangeOperation,
-};
-use crate::records::feature::sheet_metal::DesignFlangeSide;
-use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::sheet_metal_fixture::{
     f3d_with_contour_flange, ContourFlange, AGAINST_OWNER, ALONG_OWNER, PROFILE_GROUP,
@@ -20,12 +16,15 @@ use crate::test_support::sheet_metal_fixture::{
 use crate::test_support::sheet_metal_rule::Rule;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
+    DesignContourExtent, DesignContourFlangeOperation,
+};
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
 
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
 const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";
 
-/// The native operation of `flange`, the options of its feature, and the codes
-/// of the losses.
 fn decode(
     version: u32,
     flange: ContourFlange,
@@ -107,43 +106,100 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
     }
 }
 
-/// The sketch of each flange has the normal -z. A box beside the flange spans
-/// z = 0 to 10 mm.
+fn end(ir: &Value, limit: &Value) -> f64 {
+    match limit["kind"].as_str() {
+        Some("at_origin") => 0.0,
+        Some("amount") => scalar(ir, &limit["value"]),
+        _ => panic!("another limit: {limit}"),
+    }
+}
+
+fn stated(bytes: &'static [u8]) -> (Arc<cadmpeg_ir::codec::DecodeResult>, Value, Value) {
+    let result = super::corpus_decode(bytes);
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let ir = wire(result.ir());
+    let sheet = operation(feature(&ir, "ContourFlange1"), "sheet_metal").clone();
+    assert_eq!(sheet["kind"]["kind"], "contour_flange", "{sheet}");
+    (result, ir, sheet)
+}
+
+#[test]
+fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
+    for (bytes, side) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/contour_flange_side_two.f3d")[..],
+            Some("left"),
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/contour_flange_second_curve_first.f3d")[..],
+            None,
+        ),
+    ] {
+        let (_, ir, sheet) = stated(bytes);
+        let flange = &sheet["kind"]["value"];
+        let profile = picks(&flange["profile"]);
+        assert_eq!(profile.len(), 2, "{sheet}");
+        for pick in profile {
+            assert_eq!(pick["target"]["kind"], "sketch_entity", "{sheet}");
+        }
+        assert_eq!(flange["thickness"]["kind"], "one_side", "{sheet}");
+        let thickness = &flange["thickness"]["value"];
+        assert!(
+            (scalar(&ir, &thickness["value"]) - 2.5).abs() < 1e-9,
+            "{sheet}"
+        );
+        assert_eq!(thickness["side"]["kind"].as_str(), side, "{sheet}");
+        let stored = &sheet["native_options"]["f3d:contour_flange_side"];
+        assert_eq!(stored.is_object(), side.is_none(), "{sheet}");
+        assert!(flange["bend"]["radius"].is_null(), "{sheet}");
+        assert_eq!(flange["bend"]["radius_side"], "inside", "{sheet}");
+        let rule = rows(&ir["design"]["sheet_metal_rules"])
+            .iter()
+            .find(|rule| rule["id"] == flange["rule"])
+            .unwrap_or_else(|| panic!("the rule of {sheet}"));
+        for value in [&rule["thickness"], &rule["bend"]["radius"]] {
+            assert!((scalar(&ir, value) - 2.5).abs() < 1e-9, "{rule}");
+        }
+        let extent = &flange["extent"];
+        assert!((end(&ir, &extent["end"]) - 25.0).abs() < 1e-9, "{sheet}");
+        assert_eq!(extent["start"]["kind"], "at_origin", "{sheet}");
+    }
+}
+
 #[test]
 fn a_contour_flange_travels_along_the_normal_of_its_sketch() {
     for (bytes, along, against, span) in [
         (
             &include_bytes!("../../../../corpus/f3d/contour_flange_negative.f3d")[..],
-            -25.0,
-            None,
+            0.0,
+            25.0,
             [0.0, 25.0],
         ),
         (
             &include_bytes!("../../../../corpus/f3d/contour_flange_two_sides.f3d")[..],
             25.0,
-            Some(10.0),
+            10.0,
             [-25.0, 10.0],
         ),
     ] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the corpus file");
+        let (result, ir, sheet) = stated(bytes);
         let native = f3d_native(result.ir());
         let mut placements = native.design_sketch_placements.iter();
         assert!(placements.any(|placement| (placement.transform()[2][2] + 1.0).abs() < 1e-9));
 
-        let ir = wire(result.ir());
-        let options = &operation(feature(&ir, "ContourFlange1"), "sheet_metal")["native_options"];
-        let direction = &options["f3d:contour_flange_direction"]["value"]["value"];
-        assert_eq!(direction, "profile_normal", "{options}");
-        let distance = scalar(&ir, &options["f3d:contour_flange_distance"]["value"]);
-        assert!((distance - along).abs() < 1e-9, "{distance}");
-        let second = &options["f3d:contour_flange_against_distance"];
-        assert_eq!(second.is_object(), against.is_some(), "{options}");
-        if let Some(against) = against {
-            let distance = scalar(&ir, &second["value"]);
-            assert!((distance - against).abs() < 1e-9, "{distance}");
+        let extent = &sheet["kind"]["value"]["extent"];
+        assert_eq!(extent["kind"], "between", "{sheet}");
+        for (limit, expected) in [("end", along), ("start", against)] {
+            let distance = end(&ir, &extent[limit]);
+            assert!((distance - expected).abs() < 1e-9, "{limit}: {sheet}");
         }
+        let thickness = &sheet["kind"]["value"]["thickness"]["value"];
+        assert_eq!(thickness["side"]["kind"], "right", "{sheet}");
+        assert!(
+            (scalar(&ir, &thickness["value"]) - 2.5).abs() < 1e-9,
+            "{sheet}"
+        );
         let mut codes = result.report().losses.iter().map(|loss| &loss.code);
         assert!(!codes.any(|code| code.to_string().ends_with(VECTOR_ASSUMED)));
 

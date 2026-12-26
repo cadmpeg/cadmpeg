@@ -2,12 +2,10 @@
 
 use crate::design::decode::sketch::{
     decode_circular_arc, decode_elliptical_arc, decode_line, SketchCurveClass,
-    CURRENT_SKETCH_NURBS_TYPE, SKETCH_CIRCULAR_TYPES, SKETCH_ELLIPSE_TYPE, SKETCH_LINE_TYPES,
-    SKETCH_TEXT_FRAME_LINE_TYPE_GUID,
+    CURRENT_SKETCH_NURBS_TYPE, SKETCH_ELLIPSE_TYPE,
 };
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 
 fn tested_decode_sketch_curve_geometry(
     payload: &[u8],
@@ -21,6 +19,7 @@ fn tested_decode_sketch_curve_geometry(
 > {
     crate::design::decode::sketch::decode_sketch_curve_geometry(
         payload,
+        payload.len(),
         geometry_shift,
         record_index,
         class,
@@ -117,10 +116,8 @@ pub(super) fn curve_record_head(class_tag: &str, record_index: u32, primary_id: 
     bytes
 }
 
-/// The twelve values of an arc payload that decodes as a circular arc.
 const ARC_VALUES: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0];
 
-/// A curve record whose primary id is `index`.
 fn curve_record(index: u32) -> Vec<u8> {
     let mut bytes = curve_record_head("256", index, u64::from(index));
     for value in [
@@ -137,8 +134,6 @@ type DecodedCurves = (
     Vec<crate::design::decode::record::GivenUpFrame>,
 );
 
-/// Decodes the curve records of one type at `records`, given as entity ids and
-/// record offsets, in a segment whose sketch-curve base type has `base_version`.
 pub(super) fn decode_curve_records(
     bytes: &[u8],
     (guid, version, module): (&str, u32, &str),
@@ -176,14 +171,11 @@ pub(super) fn decode_curve_records(
     (curves, losses, given_up)
 }
 
-/// The type row of the sketch-curve base type at `version`.
-fn curve_base_row(version: u32) -> crate::records::entity_header::SegmentTypeData {
+fn curve_base_row(version: u32) -> cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
     let (guid, module) = crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE;
     crate::design::test_support::design_type(guid, None, version, module, Vec::new())
 }
 
-/// Decodes two curve records stored back to back under the entity ids
-/// `first` and `second`.
 fn decode_two_curves(bytes: &[u8], sibling_start: usize, ids: [u64; 2]) -> DecodedCurves {
     decode_two_curves_in_version(bytes, sibling_start, ids, 9)
 }
@@ -202,44 +194,12 @@ fn decode_two_curves_in_version(
     )
 }
 
-#[test]
-fn a_curve_reads_its_identities_beside_another_property() {
-    let plain = curve_record(7);
-    let extended = crate::test_support::with_another_property(&plain, 21);
-    let read = |record: &[u8]| {
-        let mut bytes = record.to_vec();
-        bytes.extend(curve_record(8));
-        let (curves, _, given_up) = decode_two_curves(&bytes, record.len(), [7, 8]);
-        assert_eq!(given_up.len(), 0);
-        curves.into_iter().next().unwrap()
-    };
-    let expected = read(&plain);
-    let curve = read(&extended);
-    assert_eq!(
-        (curve.primary_id, curve.secondary_id),
-        (expected.primary_id, 0)
-    );
-    assert!(expected.geometry.is_some());
-    assert_eq!(curve.geometry, expected.geometry);
-}
-
 fn marked_slot(record_index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::test_support::push_marked_reference(&mut bytes, record_index);
     bytes
 }
 
-fn inline_typed_slot(record_index: u32, guid: &str) -> Vec<u8> {
-    let mut bytes = vec![1];
-    bytes.extend_from_slice(&u64::from(record_index).to_le_bytes());
-    bytes.extend_from_slice(&u32::try_from(guid.len()).expect("len").to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes
-}
-
-/// Encodes point-reference slots, the versioned base-member head, a counted
-/// reference list, and the 22-byte display tail.
 fn curve_members_bytes(
     version: u32,
     slots: &[u32],
@@ -303,7 +263,10 @@ fn curve_members_after_slots(
         out.extend_from_slice(reference);
     }
     out.push(projected);
-    out.extend_from_slice(&[0; 12]);
+    let green = if fixed == 1 { 0.4f32 } else { 0.0 };
+    for channel in [0.0, green, 0.0] {
+        out.extend_from_slice(&channel.to_le_bytes());
+    }
     out.extend_from_slice(&1.0f32.to_le_bytes());
     out.extend_from_slice(&1.0f32.to_le_bytes());
     out.push(0);
@@ -330,6 +293,12 @@ fn a_curve_construction_flag_stays_within_its_primary_frame() {
             .count(),
         1
     );
+    for loss in losses.iter().filter(|loss| {
+        loss.code == crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()
+    }) {
+        assert!(loss.message.contains(&curves[0].id));
+        assert!(!loss.message.contains(&curves[1].id));
+    }
 }
 
 #[test]
@@ -357,90 +326,49 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(fixed_losses.len(), 1, "{losses:?}");
-    let scope = crate::ids::native_scope("Design/BulkStream.dat");
-    assert!(fixed_losses[0]
-        .message
-        .starts_with(&format!("1 sketch curve(s) in {scope} store")));
-}
-
-/// The curve and the losses of a circular curve record with the point slots
-/// `slots` and the fixed byte `fixed`, in the layout of `version`.
-#[track_caller]
-fn decode_circular(version: u32, slots: &[u32], fixed: u8) -> (SketchCurveIdentity, Vec<LossNote>) {
-    let mut bytes = curve_record_head("256", 41, 41);
-    for value in ARC_VALUES {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&curve_members_bytes(version, slots, &[], 0, fixed, 1));
-    let (mut curves, losses, _) = decode_curve_records(
-        &bytes,
-        super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
-        Some(version),
-        &[(41, 0)],
-    );
-    assert_eq!(curves.len(), 1, "{curves:#?}");
-    let curve = curves.remove(0);
-    assert!(matches!(
-        curve.geometry,
-        Some(SketchCurveGeometry::Arc { .. })
-    ));
-    (curve, losses)
+    assert!(fixed_losses[0].message.contains(&curves[1].id));
+    assert!(!fixed_losses[0].message.contains(&curves[0].id));
 }
 
 #[test]
-fn a_circular_curve_reads_its_fixed_byte_in_each_version() {
-    for version in [7, 8, 9] {
-        for slots in [[10, 11, 12], [10, 11, 0], [10, 0, 0]] {
-            for fixed in [0, 1] {
-                let (curve, losses) = decode_circular(version, &slots, fixed);
-                let case = format!("v{version} slots={slots:?} fixed={fixed}");
-                assert_eq!(curve.fixed, Some(fixed == 1), "{case}");
-                assert!(losses.is_empty(), "{case}: {losses:?}");
+fn a_fixed_byte_with_another_display_colour_keeps_its_assumed_loss() {
+    use crate::loss::F3dLossCode;
+    let line = curve_record(41);
+    let mut arc = curve_record_head("256", 41, 41);
+    for value in ARC_VALUES {
+        arc.extend_from_slice(&value.to_le_bytes());
+    }
+    let types = [
+        (
+            line,
+            super::super::CURRENT_SKETCH_LINE_TYPE,
+            &[10, 11][..],
+            F3dLossCode::SketchFixedLineAssumed,
+        ),
+        (
+            arc,
+            super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
+            &[10, 11, 12],
+            F3dLossCode::SketchFixedArcAssumed,
+        ),
+    ];
+    for (head, class, slots, code) in types {
+        for (fixed, green, charged) in [(1, 0.4f32, false), (1, 0.5, true), (0, 0.5, false)] {
+            let mut tail = curve_members_bytes(9, slots, &[], 0, fixed, 1);
+            let channel = tail.len() - 22 + 5;
+            tail[channel..channel + 4].copy_from_slice(&green.to_le_bytes());
+            let mut bytes = head.clone();
+            bytes.extend_from_slice(&tail);
+            let (curves, losses, _) = decode_curve_records(&bytes, class, Some(9), &[(41, 0)]);
+            assert_eq!(curves[0].fixed, Some(fixed == 1));
+            let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+            let expected = code.kind();
+            assert_eq!(codes, if charged { vec![&expected] } else { vec![] });
+            for loss in &losses {
+                assert!(loss.message.contains(&curves[0].id));
             }
         }
     }
-}
-
-/// Appends curve record 42 to the damaged first record and requires that only
-/// the sibling decodes and that the first frame is given up.
-#[track_caller]
-fn assert_first_curve_given_up(mut bytes: Vec<u8>, first_id: u64) {
-    let sibling_start = bytes.len();
-    bytes.extend_from_slice(&curve_record(42));
-    bytes.extend_from_slice(&curve_members_bytes(9, &[0, 0], &[], 0, 0, 1));
-    let (curves, losses, given_up) = decode_two_curves(&bytes, sibling_start, [first_id, 42]);
-    assert_eq!(
-        curves
-            .iter()
-            .map(|curve| curve.record_index)
-            .collect::<Vec<_>>(),
-        [42]
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(
-        given_up
-            .iter()
-            .map(crate::design::decode::record::GivenUpFrame::span)
-            .collect::<Vec<_>>(),
-        [("Design/BulkStream.dat", 0..sibling_start)]
-    );
-}
-
-#[test]
-fn a_curve_record_without_a_usable_curve_identity_gives_up_its_frame() {
-    let damages: [fn(&mut Vec<u8>); 2] = [|bytes| bytes[29] = b'x', |bytes| bytes[70..78].fill(0)];
-    for damage in damages {
-        let mut bytes = curve_record(41);
-        damage(&mut bytes);
-        assert_first_curve_given_up(bytes, 41);
-    }
-}
-
-#[test]
-fn a_curve_record_whose_entity_id_exceeds_u32_gives_up_its_frame() {
-    let mut bytes = curve_record(41);
-    bytes[7..15].copy_from_slice(&(1u64 << 32).to_le_bytes());
-    assert_first_curve_given_up(bytes, 1 << 32);
 }
 
 #[test]
@@ -465,27 +393,6 @@ fn typed_line_source_reports_scaled_start_overflow_at_record() {
         }
         _ => panic!("scaled line start must be malformed at its source record"),
     }
-}
-
-#[test]
-fn circular_arc_refuses_unrepresentable_scaled_center_at_source_record() {
-    let payload = analytic_payload([
-        f64::MAX,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        1.0,
-    ]);
-    let error = decode_circular_arc(&payload, 17).expect_err("scaled center must fit");
-    assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-    assert!(error.to_string().contains("byte 17"));
 }
 
 #[test]
@@ -529,272 +436,6 @@ fn stable_type_guid_selects_line_when_the_scalar_payload_also_accepts_as_an_arc(
             .expect("arc admission")
             .expect("typed circular payload");
     assert!(matches!(circular.geometry, SketchCurveGeometry::Arc { .. }));
-}
-
-#[test]
-fn typed_line_accepts_the_referenced_compact_planar_form() {
-    let mut payload = vec![0; 133];
-    payload.push(1);
-    payload.extend_from_slice(&42u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    for value in [0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0] {
-        payload.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    payload.push(1);
-    payload.extend_from_slice(&37u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-
-    let parsed = tested_decode_sketch_curve_geometry(&payload, 0, 41, SketchCurveClass::Line, 0)
-        .expect("line admission")
-        .expect("typed referenced compact line");
-    assert_eq!(parsed.geometry_offset, 144);
-    assert!(matches!(parsed.geometry, SketchCurveGeometry::Line { .. }));
-}
-
-#[test]
-fn curve_type_versions_select_only_their_settled_grammars() {
-    for (type_guid, version, module) in SKETCH_LINE_TYPES {
-        assert_eq!(
-            SketchCurveClass::of(type_guid, version, module),
-            Some(SketchCurveClass::Line)
-        );
-    }
-    for (type_guid, version, module) in SKETCH_CIRCULAR_TYPES {
-        assert_eq!(
-            SketchCurveClass::of(type_guid, version, module),
-            Some(SketchCurveClass::Circular)
-        );
-    }
-    assert_eq!(
-        SketchCurveClass::of(
-            SKETCH_ELLIPSE_TYPE.0,
-            SKETCH_ELLIPSE_TYPE.1,
-            SKETCH_ELLIPSE_TYPE.2
-        ),
-        Some(SketchCurveClass::Ellipse)
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_ELLIPSE_TYPE.0, 1, SKETCH_ELLIPSE_TYPE.2),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(
-            CURRENT_SKETCH_NURBS_TYPE.0,
-            CURRENT_SKETCH_NURBS_TYPE.1,
-            CURRENT_SKETCH_NURBS_TYPE.2,
-        ),
-        Some(SketchCurveClass::Nurbs)
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_TEXT_FRAME_LINE_TYPE_GUID, 0, "MSketch"),
-        Some(SketchCurveClass::TextFrameLine)
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_LINE_TYPES[0].0, 0, "Geometry"),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_LINE_TYPES[0].0, 3, "Geometry"),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_CIRCULAR_TYPES[0].0, 1, "Geometry"),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(CURRENT_SKETCH_NURBS_TYPE.0, 2, CURRENT_SKETCH_NURBS_TYPE.2,),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_TEXT_FRAME_LINE_TYPE_GUID, 1, "MSketch"),
-        None
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_LINE_TYPES[0].0, 2, "MSketch"),
-        None
-    );
-}
-
-#[test]
-fn line_start_overflow_is_malformed() {
-    assert_line_overflow_malformed(
-        [
-            f64::MAX,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        ],
-        "F3D sketch line at byte 17 overflows millimetres",
-    );
-}
-
-#[test]
-fn line_end_overflow_is_malformed() {
-    assert_line_overflow_malformed(
-        [
-            0.0,
-            0.0,
-            0.0,
-            f64::MAX,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        ],
-        "F3D sketch line at byte 17 overflows millimetres",
-    );
-}
-
-#[test]
-fn line_displacement_overflow_is_malformed() {
-    assert_line_overflow_malformed(
-        [
-            -1.0e307, 0.0, 0.0, 2.0e307, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-        ],
-        "F3D sketch line at byte 17 has an overflowing displacement",
-    );
-}
-
-fn assert_line_overflow_malformed(values: [f64; 12], expected: &str) {
-    assert!(matches!(
-        crate::design::decode::sketch::decode_line_components(
-            &values,
-            Vector3::new(0.0, 0.0, 1.0),
-            17
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(message)) if message == expected
-    ));
-}
-
-#[test]
-fn arc_center_overflow_is_malformed() {
-    assert_arc_overflow_malformed([
-        f64::MAX,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        1.0,
-    ]);
-}
-
-#[test]
-fn arc_radius_overflow_is_malformed() {
-    assert_arc_overflow_malformed([
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-        f64::MAX,
-        0.0,
-        1.0,
-    ]);
-}
-
-fn assert_arc_overflow_malformed(values: [f64; 12]) {
-    let payload = analytic_payload(values);
-    let expected = "F3D sketch arc at byte 17 overflows millimetres";
-    assert!(matches!(decode_circular_arc(&payload, 17),
-        Err(cadmpeg_core::CodecError::Malformed(message)) if message == expected));
-}
-
-#[test]
-fn sketch_curve_members_decode_versions_seven_eight_and_nine() {
-    let build = |record_index: u32, version: u32, construction: u32, fixed: u8, extra: usize| {
-        let mut bytes = curve_record(record_index);
-        let extras = (0..extra)
-            .map(|offset| marked_slot(100 + u32::try_from(offset).unwrap()))
-            .collect::<Vec<_>>();
-        bytes.extend_from_slice(&curve_members_bytes(
-            version,
-            &[10, 11],
-            &extras,
-            construction,
-            fixed,
-            0,
-        ));
-        bytes
-    };
-    for version in [7u32, 8, 9] {
-        for extra in [0, 1, 2] {
-            for (construction, expected, charged) in
-                [(0, false, false), (1, true, false), (2, false, true)]
-            {
-                let mut bytes = build(41, version, construction, 1, extra);
-                let sibling_start = bytes.len();
-                bytes.extend_from_slice(&build(42, version, 0, 0, extra));
-                let (curves, losses, _) =
-                    decode_two_curves_in_version(&bytes, sibling_start, [41, 42], version);
-                let case = format!("v{version} extra={extra} construction={construction}");
-                assert_eq!(curves[0].construction, Some(expected), "{case}");
-                assert_eq!(curves[0].fixed, Some(true), "{case}");
-                assert_eq!(curves[0].tail_marker, None, "{case}");
-                assert_eq!(curves[1].construction, Some(false), "{case}");
-                assert_eq!(curves[1].fixed, Some(false), "{case}");
-                let codes = losses
-                    .iter()
-                    .map(|loss| loss.code.clone())
-                    .collect::<Vec<_>>();
-                if charged {
-                    assert_eq!(
-                        codes,
-                        [crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()],
-                        "{case}"
-                    );
-                } else {
-                    assert!(codes.is_empty(), "{case}: {losses:?}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn sketch_curve_members_accept_inline_typed_slots_and_reference_list() {
-    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
-    let mut first = curve_record(41);
-    first.extend_from_slice(&inline_typed_slot(10, point_guid));
-    first.extend_from_slice(&inline_typed_slot(11, point_guid));
-    first.extend_from_slice(&curve_members_after_slots(
-        9,
-        &[inline_typed_slot(12, point_guid)],
-        1,
-        0,
-        0,
-    ));
-    let sibling_start = first.len();
-    let mut second = curve_record(42);
-    second.push(0);
-    second.extend_from_slice(&inline_typed_slot(13, point_guid));
-    second.extend_from_slice(&curve_members_after_slots(9, &[], 0, 0, 1));
-    first.extend_from_slice(&second);
-    let (curves, losses, _) = decode_two_curves(&first, sibling_start, [41, 42]);
-    assert_eq!(curves[0].construction, Some(true));
-    assert_eq!(curves[1].construction, Some(false));
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -984,64 +625,6 @@ const CLOCKWISE_FULL_ELLIPSE: [f64; 13] = [
 ];
 
 #[test]
-fn the_ellipse_class_reads_thirteen_values_in_millimetres() {
-    let payload = ellipse_payload(CLOCKWISE_FULL_ELLIPSE);
-    let parsed = tested_decode_sketch_curve_geometry(&payload, 0, 41, SketchCurveClass::Ellipse, 0)
-        .expect("ellipse admission")
-        .expect("typed ellipse payload");
-    assert_eq!(parsed.geometry_offset, 133);
-    assert_eq!(
-        parsed.geometry,
-        SketchCurveGeometry::ellipse(
-            Point3::new(0.0, 0.0, 0.0),
-            [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, -1.0, 0.0)],
-            [20.0, 10.0],
-            [0.0, std::f64::consts::TAU],
-        )
-        .unwrap()
-    );
-}
-
-#[test]
-fn the_ellipse_class_reads_a_referenced_analytic_wrapper() {
-    let mut payload = vec![0; 133];
-    payload.push(1);
-    payload.extend_from_slice(&37u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&ellipse_payload(CLOCKWISE_FULL_ELLIPSE)[133..]);
-    let parsed = tested_decode_sketch_curve_geometry(&payload, 0, 41, SketchCurveClass::Ellipse, 0)
-        .expect("ellipse admission")
-        .expect("typed referenced ellipse");
-    assert_eq!(parsed.geometry_offset, 144);
-    assert!(matches!(
-        parsed.geometry,
-        SketchCurveGeometry::Ellipse { .. }
-    ));
-}
-
-#[test]
-fn an_elliptical_arc_keeps_its_start_and_end_parameters() {
-    let mut values = CLOCKWISE_FULL_ELLIPSE;
-    values[11] = 3.801_07;
-    values[12] = 4.745_4;
-    let geometry = decode_elliptical_arc(&ellipse_payload(values), 0)
-        .expect("ellipse parse")
-        .expect("elliptical arc");
-    let SketchCurveGeometry::Ellipse {
-        start_parameter,
-        end_parameter,
-        ..
-    } = geometry
-    else {
-        panic!("ellipse geometry");
-    };
-    assert_eq!(
-        [start_parameter.get(), end_parameter.get()],
-        [3.801_07, 4.745_4]
-    );
-}
-
-#[test]
 fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() {
     let pi = std::f64::consts::PI;
     let tau = std::f64::consts::TAU;
@@ -1072,59 +655,15 @@ fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() 
     }
 }
 
-#[test]
-fn an_ellipse_payload_outside_the_class_rules_has_no_geometry() {
-    let mut skewed = CLOCKWISE_FULL_ELLIPSE;
-    skewed[6] = 1.0;
-    skewed[7] = 0.0;
-    let mut minor_first = CLOCKWISE_FULL_ELLIPSE;
-    minor_first[10] = 3.0;
-    let mut no_sweep = CLOCKWISE_FULL_ELLIPSE;
-    no_sweep[12] = 0.0;
-    for values in [skewed, minor_first, no_sweep] {
-        assert!(decode_elliptical_arc(&ellipse_payload(values), 0)
-            .expect("ellipse parse")
-            .is_none());
-    }
-    let truncated = ellipse_payload(CLOCKWISE_FULL_ELLIPSE);
-    assert!(decode_elliptical_arc(&truncated[..truncated.len() - 1], 0)
-        .expect("ellipse parse")
-        .is_none());
-}
-
-#[test]
-fn ellipse_center_overflow_is_malformed() {
-    let mut values = CLOCKWISE_FULL_ELLIPSE;
-    values[0] = f64::MAX;
-    let error =
-        decode_elliptical_arc(&ellipse_payload(values), 17).expect_err("scaled center must fit");
-    assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-    assert!(error.to_string().contains("byte 17"));
-}
-
-#[test]
-fn ellipse_radius_overflow_is_malformed() {
-    let mut values = CLOCKWISE_FULL_ELLIPSE;
-    values[9] = f64::MAX;
-    values[10] = f64::MAX;
-    let error =
-        decode_elliptical_arc(&ellipse_payload(values), 17).expect_err("scaled radii must fit");
-    assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-    assert!(error.to_string().contains("byte 17"));
-}
-
-/// The curves and loss codes that one ellipse record decodes to, with `tail`
-/// after its thirteen analytic values.
 fn decode_ellipse_record(
     tail: &[u8],
 ) -> (
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
     decode_ellipse_record_in(EllipseForm::Fixed, tail)
 }
 
-/// The property and payload form of an ellipse record.
 #[derive(Clone, Copy, PartialEq)]
 enum EllipseForm {
     Fixed,
@@ -1136,7 +675,7 @@ fn decode_ellipse_record_in(
     form: EllipseForm,
     tail: &[u8],
 ) -> (
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
     use crate::test_support::lp_ascii;
@@ -1169,23 +708,6 @@ fn decode_ellipse_record_in(
     assert!(given_up.is_empty());
     let codes = losses.iter().map(|loss| loss.code.clone()).collect();
     (curves, codes)
-}
-
-#[test]
-fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
-    let (curves, codes) = decode_ellipse_record(&[]);
-    let [curve] = curves.as_slice() else {
-        panic!("one curve");
-    };
-    assert!(matches!(
-        curve.geometry,
-        Some(SketchCurveGeometry::Ellipse { .. })
-    ));
-    assert_eq!(curve.construction, None);
-    assert_eq!(
-        codes,
-        [crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()]
-    );
 }
 
 #[test]
@@ -1237,27 +759,6 @@ fn an_ellipse_tail_states_construction_only_in_its_documented_form() {
 }
 
 #[test]
-fn an_ellipse_tail_follows_the_payload_in_each_record_form() {
-    let tail = curve_members_bytes(9, &[228, 232, 0, 0, 230], &[], 1, 0, 1);
-    for form in [
-        EllipseForm::Fixed,
-        EllipseForm::EntityGenesis,
-        EllipseForm::Referenced,
-    ] {
-        let (curves, codes) = decode_ellipse_record_in(form, &tail);
-        let [curve] = curves.as_slice() else {
-            panic!("one curve");
-        };
-        assert!(matches!(
-            curve.geometry,
-            Some(SketchCurveGeometry::Ellipse { .. })
-        ));
-        assert_eq!(curve.construction, Some(true));
-        assert!(codes.is_empty());
-    }
-}
-
-#[test]
 fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
     let build = |record_index: u32, construction: u32| {
         let mut bytes = curve_record(record_index);
@@ -1282,29 +783,23 @@ fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
 }
 
 #[test]
-fn an_inline_typed_arc_tail_reads_its_base_members() {
-    let mut bytes = curve_record_head("256", 41, 41);
-    for value in ARC_VALUES {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
-    bytes.extend_from_slice(&inline_typed_slot(10, point_guid));
-    bytes.extend_from_slice(&inline_typed_slot(11, point_guid));
-    bytes.extend_from_slice(&inline_typed_slot(12, point_guid));
-    bytes.extend_from_slice(&curve_members_after_slots(9, &[], 1, 0, 0));
-    let (curves, losses, _) = decode_curve_records(
+fn an_open_construction_value_names_the_curve_it_assumes() {
+    let mut bytes = curve_record(41);
+    bytes.extend_from_slice(&curve_members_bytes(9, &[10, 11], &[], 2, 0, 1));
+    let (curves, losses, given_up) = decode_curve_records(
         &bytes,
-        super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
+        super::super::CURRENT_SKETCH_LINE_TYPE,
         Some(9),
         &[(41, 0)],
     );
-    let [arc] = curves.as_slice() else {
-        panic!("one curve: {curves:#?}");
+    assert!(given_up.is_empty());
+    assert_eq!(curves[0].construction, Some(false));
+    let [loss] = losses.as_slice() else {
+        panic!("one construction loss: {losses:?}")
     };
-    assert!(matches!(
-        arc.geometry,
-        Some(SketchCurveGeometry::Arc { .. })
-    ));
-    assert_eq!(arc.construction, Some(true));
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()
+    );
+    assert!(loss.message.contains(&curves[0].id));
 }

@@ -32,8 +32,9 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Law, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout,
-    PatternRun, RadialDimension, RunSides, Spacing, ToolDisposition,
+    PatternRun, RadialDimension, RunSides, Spacing, Span, ToolDisposition,
 };
+use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{
     Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, Loft, LoftShape,
     ScalingLaw, Section, SectionForm, SectionPlacement, SectionShape, SpineLimits, Sweep,
@@ -43,47 +44,37 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
+    Anchor, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroReal, PositiveReal, SlopeAngle};
+use cadmpeg_ir::scalar::{
+    FiniteReal, InteriorAngle, NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
+};
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
+use super::bind;
 use super::expr::{Kind, Scope};
 use super::make;
 use super::names;
 use super::sketch::{self, Frame, V3};
 use super::SketchUse;
 
-/// How far a draft pull direction may stray from the neutral plane normal
-/// and still count as its pull frame.
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
-/// How small the sine between a coil axis and +x may be before the axis
-/// counts as along x, whose start direction is then perpendicular.
 const COIL_AXIS_ALONG_X: f64 = 1.0e-6;
 
-/// The model state an operation reads.
 pub(super) struct Inputs<'i> {
-    /// The parameter scope.
     pub(super) scope: &'i Scope,
-    /// The frames of the construction planes, by feature id.
     pub(super) planes: &'i BTreeMap<u64, Frame>,
-    /// The resolved sketches, by feature id.
     pub(super) sketches: &'i BTreeMap<u64, SketchUse>,
-    /// Face-name flags of the extrudes decoded so far, with timeline order.
     pub(super) faces: super::names::FaceCatalog<'i>,
-    /// Count parameters stored as integers.
     pub(super) integers: &'i BTreeSet<String>,
-    /// Replay class of each feature decoded so far.
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
-    /// The feature that creates each body name.
-    pub(super) bodies: &'i BTreeMap<String, u64>,
+    /// The names of the bodies that the features so far make.
+    pub(super) bodies: &'i super::bind::BodyNames,
 }
 
-/// The selection of picked edges or faces: the picks and their persistent
-/// names, kept as the source's own text.
 fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
     record: &Value,
     picks: &str,
@@ -95,16 +86,6 @@ fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
     }
     let source = json!({"picks": points, "names": record.get(names).unwrap_or(&Value::Null)});
     make::unread(source.to_string())
-}
-
-/// The selection of named bodies.
-fn bodies<O: cadmpeg_ir::design::selection::MemberOrder>(names: &Value) -> Option<Selection<O>> {
-    let names = match names {
-        Value::String(name) => vec![Value::String(name.clone())],
-        Value::Array(names) if !names.is_empty() => names.clone(),
-        _ => return None,
-    };
-    make::unread(Value::Array(names).to_string())
 }
 
 fn length(scope: &Scope, value: Option<&Value>) -> Option<f64> {
@@ -119,8 +100,30 @@ fn unit(vector: V3) -> Option<V3> {
 }
 
 impl Inputs<'_> {
-    /// The operation of a feature record of `kind`; `None` for a kind
-    /// without neutral semantics or inputs that do not resolve.
+    /// The selection of named bodies, by the features that make them where the
+    /// names say which.
+    fn bodies<O: cadmpeg_ir::design::selection::MemberOrder>(
+        &self,
+        names: &Value,
+    ) -> Option<Selection<O>> {
+        let names = match names {
+            Value::String(_) => std::slice::from_ref(names),
+            Value::Array(names) if !names.is_empty() => names,
+            _ => return None,
+        };
+        make::named_bodies(names, self.bodies)
+            .or_else(|| make::unread(Value::Array(names.to_vec()).to_string()))
+    }
+
+    fn positive(&self, value: Option<&Value>) -> Option<Dimension<PositiveLength>> {
+        bind::positive_length(self.scope, value?)
+    }
+
+    fn interior_angle(&self, value: &Value) -> Option<Dimension<InteriorAngle>> {
+        let literal = InteriorAngle::new(self.scope.eval_json(value, Kind::Angle)?)?;
+        Some(bind::angle_link(self.scope, value).unwrap_or(Dimension::Literal(literal)))
+    }
+
     pub(super) fn operation(&self, kind: &str, record: &Value) -> Option<FeatureOperation> {
         match kind {
             "fillet" => self.fillet(record),
@@ -128,14 +131,14 @@ impl Inputs<'_> {
             "shell" => self.shell(record),
             "move" => self.motion(record),
             "remove" => Some(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 retain: Some(Retention::DeleteSelected),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             }))),
             "combine" => Some(FeatureOperation::Combine(Box::new(Combine {
-                target: Some(bodies(record.get("target")?)?),
-                tools: bodies(record.get("tools")?)?,
+                target: Some(self.bodies(record.get("target")?)?),
+                tools: self.bodies(record.get("tools")?)?,
                 op: Some(make::boolean_op(record)?),
                 tools_after: Some(
                     if record.get("keep_tools").and_then(Value::as_bool) == Some(true) {
@@ -154,7 +157,7 @@ impl Inputs<'_> {
             "sweep" => self.sweep(record),
             "coil" => self.coil(record),
             "hole" => self.hole(record),
-            "split_body" => self.split(bodies(record.get("body")?)?, record),
+            "split_body" => self.split(self.bodies(record.get("body")?)?, record),
             "split_face" => self.split(
                 record
                     .get("face_names")
@@ -184,18 +187,18 @@ impl Inputs<'_> {
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             }))),
+            "construction_axis" => self.construction_axis(record),
+            "sheet_contour" => self.sheet_contour(record),
             _ => None,
         }
     }
 
     fn offset_face(&self, record: &Value) -> Option<FeatureOperation> {
-        let distance = self
-            .scope
-            .eval_json(record.get("distance")?, Kind::Length)?;
+        let distance = bind::signed_length(self.scope, record.get("distance")?)?;
         Some(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
                 faces: picked(record, "faces", "face_names")?,
-                distance: Some(make::length(distance)?),
+                distance: Some(distance),
             }],
             result: OffsetResult::Move {},
             join: None,
@@ -205,37 +208,24 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A simple, drilled or counterbored hole at a fixed position and
-    /// direction. Points, thread, countersink, and reference fields stay native.
     fn hole(&self, record: &Value) -> Option<FeatureOperation> {
         let position = sketch::point(record.get("position"), self.scope)?;
         let direction = sketch::numbers3(record.get("direction"))?;
-        let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
+        let diameter = self.positive(record.get("diameter"))?;
         let treatment = record.get("hole")?;
         let (head, bottom) = match treatment.get("type")?.as_str()? {
             "simple" => (None, None),
-            "drilled" => {
-                let tip = self
-                    .scope
-                    .eval_json(treatment.get("tip_angle")?, Kind::Angle)?;
-                (
-                    None,
-                    Some(HoleBottom::DrillPoint {
-                        angle: Some(Dimension::Literal(InteriorAngle::new(tip)?)),
-                        depth_to: None,
-                    }),
-                )
-            }
+            "drilled" => (
+                None,
+                Some(HoleBottom::DrillPoint {
+                    angle: Some(self.interior_angle(treatment.get("tip_angle")?)?),
+                    depth_to: None,
+                }),
+            ),
             "counterbore" => (
                 Some(HoleHead::Counterbore {
-                    diameter: Some(make::positive(length(
-                        self.scope,
-                        treatment.get("cb_diameter"),
-                    )?)?),
-                    depth: Some(make::positive(length(
-                        self.scope,
-                        treatment.get("cb_depth"),
-                    )?)?),
+                    diameter: Some(self.positive(treatment.get("cb_diameter"))?),
+                    depth: Some(self.positive(treatment.get("cb_depth"))?),
                 }),
                 None,
             ),
@@ -243,7 +233,10 @@ impl Inputs<'_> {
         };
         let extent = match record.get("depth") {
             None | Some(Value::Null) => Limit::ThroughAll,
-            depth => Limit::Amount(make::length(length(self.scope, depth)?)?),
+            Some(depth) => {
+                length(self.scope, Some(depth))?;
+                Limit::Amount(bind::signed_length(self.scope, depth)?)
+            }
         };
         Some(FeatureOperation::Hole(Box::new(Hole {
             positions: HolePositions::Placed(vec![make::point(position)?]),
@@ -268,8 +261,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// The resolved plane of `reference`, with one live input when the writer
-    /// would emit that reference unchanged.
     fn built_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
         let frame = sketch::plane(reference, self.scope, self.planes, 0)?;
         let mut plane = make::plane(&frame)?;
@@ -279,17 +270,102 @@ impl Inputs<'_> {
         Some(plane)
     }
 
-    /// The plane a split or mirror can name. A resolved-only frame has no
-    /// input, so the split stays native and the mirror keeps the frame.
+    fn construction_axis(&self, record: &Value) -> Option<FeatureOperation> {
+        let def = record.get("def")?;
+        let line = sketch::construction_axis(def, self.scope, self.planes)?;
+        let mut axis = make::axis(line.origin, line.direction)?;
+        if def.get("type").and_then(Value::as_str) == Some("two_planes") {
+            let a = def
+                .get("a")
+                .and_then(sketch::plane_operand)
+                .and_then(|plane| self.plane_input(plane));
+            let b = def
+                .get("b")
+                .and_then(sketch::plane_operand)
+                .and_then(|plane| self.plane_input(plane));
+            if let (Some(a), Some(b)) = (a, b) {
+                axis.inputs = vec![a, b];
+            }
+        }
+        Some(FeatureOperation::Datum(Box::new(Datum {
+            element: DatumElement::Axis(axis),
+            link: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })))
+    }
+
+    fn sheet_contour(&self, record: &Value) -> Option<FeatureOperation> {
+        const KNOWN: &[&str] = &[
+            "id",
+            "name",
+            "type",
+            "suppressed",
+            "component",
+            "param_names",
+            "body_names",
+            "participants",
+            "targets",
+            "sketch",
+            "curves",
+            "distance",
+            "thickness",
+            "bend_radius",
+        ];
+        if record
+            .as_object()?
+            .iter()
+            .any(|(key, value)| !value.is_null() && !KNOWN.contains(&key.as_str()))
+        {
+            return None;
+        }
+        let sketch = record.get("sketch")?.as_u64()?;
+        let profile = self.chain(sketch, record.get("curves")?)?;
+        let distance_expr = record.get("distance")?;
+        let distance = length(self.scope, Some(distance_expr))?;
+        let amount = bind::length_link(self.scope, distance_expr, distance)
+            .or_else(|| make::length(distance))?;
+        let thickness = match record.get("thickness").filter(|value| !value.is_null()) {
+            None => None,
+            Some(value) => Some(Thickness::OneSide {
+                value: Some(self.positive(Some(value))?),
+                side: None,
+            }),
+        };
+        let radius = match record.get("bend_radius").filter(|value| !value.is_null()) {
+            None => None,
+            Some(value) => {
+                let evaluated = self.scope.eval_json(value, Kind::Length)?;
+                let literal = make::non_negative(evaluated)?;
+                Some(bind::length_link(self.scope, value, evaluated).unwrap_or(literal))
+            }
+        };
+        Some(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::ContourFlange {
+                profile,
+                edges: None,
+                width: None,
+                extent: Some(Span::one_side(Limit::Amount(amount))),
+                thickness,
+                bend: BendSpec {
+                    radius,
+                    radius_side: None,
+                    relief: None,
+                },
+                vertex_bends: Vec::new(),
+                rule: None,
+            },
+            allowance: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })))
+    }
+
     fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
         let plane = self.built_plane(reference)?;
         (!plane.inputs.is_empty()).then_some(plane)
     }
 
-    /// One input the plane writer reproduces: an XY, XZ, or YZ origin or a
-    /// datum, that plane flipped, or an offset of either. A flip about Y
-    /// reverses X, and the written flip reverses Y, so it stays resolved.
-    /// A named view and a deeper plane stay resolved for the same reason.
     fn plane_input(&self, reference: &Value) -> Option<ConstructionInput> {
         match reference.get("type")?.as_str()? {
             "origin" => origin_input(reference.get("name")?.as_str()?),
@@ -320,8 +396,7 @@ impl Inputs<'_> {
                     return None;
                 }
                 let distance = reference.get("distance")?;
-                let length = super::bind::signed_length(self.scope, distance)
-                    .or_else(|| make::length(self.scope.eval_json(distance, Kind::Length)?))?;
+                let length = bind::signed_length(self.scope, distance)?;
                 input.role = Some(InputRole {
                     subject: Subject::Whole,
                     relation: Relation::Offset,
@@ -333,8 +408,6 @@ impl Inputs<'_> {
         }
     }
 
-    /// A split by a construction plane. A tool given by faces or a point has
-    /// no neutral form here and stays native.
     fn split(&self, targets: Selection<Unordered>, record: &Value) -> Option<FeatureOperation> {
         let tool = self.datum_plane(record.get("plane")?)?;
         Some(FeatureOperation::Split(Box::new(Split {
@@ -349,9 +422,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A taper of faces about an XY, XZ or YZ origin plane. A neutral plane
-    /// object has no neutral form here and stays native, as does a draft
-    /// whose angle does not evaluate.
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
         let faces = picked(record, "faces", "face_names")?;
         let name = record.get("neutral")?.as_str()?.to_ascii_uppercase();
@@ -365,7 +435,6 @@ impl Inputs<'_> {
             pull => {
                 let direction = unit(sketch::numbers3(pull)?)?;
                 let offset = cross(normal, direction);
-                // A pull off the plane normal has no neutral pull frame.
                 if sketch::dot(offset, offset).sqrt() > DRAFT_PULL_PARALLEL {
                     return None;
                 }
@@ -375,8 +444,11 @@ impl Inputs<'_> {
         let angle = match record.get("angle") {
             None | Some(Value::Null) => None,
             Some(angle) => {
-                let angle = self.scope.eval_json(angle, Kind::Angle)?;
-                Some(DraftAngle::One(Dimension::Literal(SlopeAngle::new(angle)?)))
+                let literal = SlopeAngle::new(self.scope.eval_json(angle, Kind::Angle)?)?;
+                Some(DraftAngle::One(
+                    bind::signed_link(self.scope, angle, Kind::Angle)
+                        .unwrap_or(Dimension::Literal(literal)),
+                ))
             }
         };
         Some(FeatureOperation::Draft(Box::new(Draft {
@@ -394,9 +466,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A cosmetic thread on a cylindrical face. The standard is metric only
-    /// when the designation is an M size; the diameter, pitch, modeled
-    /// state and extent are not in the record and stay unset.
     fn thread(record: &Value) -> Option<FeatureOperation> {
         let selection = json!({
             "face": [record.get("face")?],
@@ -441,7 +510,7 @@ impl Inputs<'_> {
     }
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        let radius = make::positive(length(self.scope, record.get("radius"))?)?;
+        let radius = self.positive(record.get("radius"))?;
         let size = match record.get("style").and_then(|style| {
             style
                 .as_str()
@@ -469,19 +538,17 @@ impl Inputs<'_> {
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
-        let distance = make::positive(length(self.scope, record.get("distance"))?)?;
+        let distance = self.positive(record.get("distance"))?;
         let second = record.get("distance2").filter(|value| !value.is_null());
         let angle = record.get("angle").filter(|value| !value.is_null());
         let size = match (second, angle) {
             (Some(second), _) => ChamferSize::Distances {
                 first: Some(distance),
-                second: Some(make::positive(length(self.scope, Some(second))?)?),
+                second: Some(self.positive(Some(second))?),
             },
             (None, Some(angle)) => ChamferSize::DistanceAngle {
                 distance: Some(distance),
-                angle: Some(Dimension::Literal(InteriorAngle::new(
-                    self.scope.eval_json(angle, Kind::Angle)?,
-                )?)),
+                angle: Some(self.interior_angle(angle)?),
             },
             (None, None) => ChamferSize::Distance(distance),
         };
@@ -512,13 +579,10 @@ impl Inputs<'_> {
             None => make::selection(Vec::new())?,
         };
         Some(FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: record.get("body").and_then(bodies),
+            bodies: record.get("body").and_then(|name| self.bodies(name)),
             removed,
             thickness: Some(Thickness::OneSide {
-                value: Some(make::positive(length(
-                    self.scope,
-                    record.get("thickness"),
-                )?)?),
+                value: Some(self.positive(record.get("thickness"))?),
                 side,
             }),
             faces: Vec::new(),
@@ -534,14 +598,10 @@ impl Inputs<'_> {
         let [x, y, z] = translation.as_slice() else {
             return None;
         };
-        let along = |value: &Value| {
-            self.scope
-                .eval_json(value, Kind::Length)
-                .and_then(make::length)
-        };
+        let along = |value: &Value| bind::signed_length(self.scope, value);
         let mut steps = Vec::new();
         if let Some(angle) = record.get("angle").filter(|value| !value.is_null()) {
-            let angle = self.scope.eval_json(angle, Kind::Angle)?;
+            let angle = bind::signed_angle(self.scope, angle)?;
             if record
                 .get("rotate_about")
                 .is_some_and(|about| !about.is_null())
@@ -555,7 +615,7 @@ impl Inputs<'_> {
             };
             steps.push(TransformStep::Rotate {
                 axis: make::axis(origin, direction)?,
-                angle: Some(make::angle(angle)?),
+                angle: Some(angle),
             });
         }
         steps.push(TransformStep::Components {
@@ -572,7 +632,7 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 transformation: Transformation {
                     steps,
                     resolved: None,
@@ -586,10 +646,11 @@ impl Inputs<'_> {
 
     fn scale(&self, record: &Value) -> Option<FeatureOperation> {
         let factor = |value: &Value| {
-            self.scope
-                .eval_json(value, Kind::Unitless)
-                .and_then(NonZeroReal::new)
-                .map(Dimension::Literal)
+            let literal = NonZeroReal::new(self.scope.eval_json(value, Kind::Unitless)?)?;
+            Some(
+                bind::signed_link(self.scope, value, Kind::Unitless)
+                    .unwrap_or(Dimension::Literal(literal)),
+            )
         };
         let factors = match record.get("factors").and_then(Value::as_array) {
             Some(factors) => {
@@ -606,7 +667,7 @@ impl Inputs<'_> {
         let origin = sketch::numbers3(record.get("origin")).unwrap_or([0.0; 3]);
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: bodies(record.get("bodies")?)?,
+                bodies: self.bodies(record.get("bodies")?)?,
                 transformation: Transformation {
                     steps: vec![TransformStep::Scale {
                         center: Some(Locus::Point(Box::new(make::point(origin)?))),
@@ -621,14 +682,13 @@ impl Inputs<'_> {
         )))
     }
 
-    /// The seeds of a pattern or mirror: its features, or its bodies.
     fn seeds(&self, record: &Value) -> Option<PatternSeeds> {
         if let Some(names) = record
             .get("bodies")
             .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
         {
             return Some(PatternSeeds::Bodies {
-                bodies: bodies(names)?,
+                bodies: self.bodies(names)?,
                 join: None,
             });
         }
@@ -674,8 +734,6 @@ impl Inputs<'_> {
         self.patterned(record, layout)
     }
 
-    /// One direction of a rectangular pattern: its direction, count,
-    /// spacing, and whether it spreads to both sides.
     fn run(
         &self,
         pattern: &Value,
@@ -697,10 +755,8 @@ impl Inputs<'_> {
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
-        // A negative spacing is carried by the direction. Binding the name
-        // would keep that flip and also emit the negative expression.
         let pitch = if spacing >= 0.0 {
-            super::bind::length_link(self.scope, spacing_expr, spacing)
+            bind::length_link(self.scope, spacing_expr, spacing)
                 .or_else(|| make::length(spacing))?
         } else {
             make::length(signed.abs())?
@@ -709,7 +765,7 @@ impl Inputs<'_> {
             direction: make::direction(direction)?,
             run: PatternRun::new(
                 Spacing::Pitch {
-                    count: Some(super::bind::count_dimension(
+                    count: Some(bind::count_dimension(
                         self.scope,
                         count_expr,
                         self.integers,
@@ -743,22 +799,15 @@ impl Inputs<'_> {
         }))
     }
 
-    /// A circular pattern about the stored axis. A pattern about a model
-    /// face or edge (`axis_ref`) or a construction axis (`axis_feature`)
-    /// keeps `origin` and `axis` as they were when it was made, and that frame
-    /// is the axis here, as a face plane takes the frame it had when picked.
-    /// The reference stays in the retained document.
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
         let origin = sketch::point(pattern.get("origin"), self.scope)?;
         let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
-        let count = super::bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
+        let count = bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
         let angle = pattern.get("angle")?;
         let total = self.scope.eval_json(angle, Kind::Angle)?;
         let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
             None | Some("right") => (false, RunSides::One),
             Some("left") => (true, RunSides::One),
-            // The copies alternate about the seed, the first on the positive
-            // side.
             Some("center") => (
                 false,
                 RunSides::Symmetric {
@@ -772,12 +821,10 @@ impl Inputs<'_> {
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
-        // The axis carries the sign of a negative angle, so its span is the
-        // literal magnitude and binds no parameter.
         let span = if total < 0.0 {
             make::angle(-total)?
         } else {
-            super::bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
+            bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
         };
         Some(PatternLayout::Circular(CircularLayout {
             axis: make::axis(origin, axis)?,
@@ -793,7 +840,6 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The chain of `curves` of the sketch `sketch`, as a path.
     fn chain(&self, sketch: u64, curves: &Value) -> Option<Selection<Ordered>> {
         let entities = &self.sketches.get(&sketch)?.entities;
         let mut chain = Vec::new();
@@ -810,13 +856,10 @@ impl Inputs<'_> {
         make::named(chain)
     }
 
-    /// The sketch curves of a path in the sketch `path_sketch`.
     fn path_curves(&self, record: &Value) -> Option<Selection<Ordered>> {
         self.chain(record.get("path_sketch")?.as_u64()?, record.get("path")?)
     }
 
-    /// A pattern along a path that translates its copies. A copy that turns
-    /// with the path, or a reversed path, has no neutral form.
     fn path(&self, pattern: &Value) -> Option<PatternLayout> {
         if ["flip", "orient"]
             .iter()
@@ -827,9 +870,9 @@ impl Inputs<'_> {
         let count_expr = pattern.get("count")?;
         let spacing_expr = pattern.get("spacing")?;
         let distance = length(self.scope, Some(spacing_expr))?;
-        let distance = super::bind::length_link(self.scope, spacing_expr, distance)
+        let distance = bind::length_link(self.scope, spacing_expr, distance)
             .or_else(|| make::length(distance))?;
-        let count = Some(super::bind::count_dimension(
+        let count = Some(bind::count_dimension(
             self.scope,
             count_expr,
             self.integers,
@@ -870,16 +913,12 @@ impl Inputs<'_> {
         )
     }
 
-    /// The profile section of the sketch that `record` names.
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
         let sketch = record.get("sketch")?.as_u64()?;
         self.sketches.contains_key(&sketch).then_some(())?;
         profile(record, sketch)
     }
 
-    /// A sweep with the orientation, twist, and end scale of the source.
-    /// Guide rails, an orientation held by a direction, and a thin wall have
-    /// no neutral form here and stay native.
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {
         let unsupported = ["guide", "taper", "thin"]
             .iter()
@@ -950,13 +989,11 @@ impl Inputs<'_> {
         }
         let axis = make::unit3(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
         let base = sketch::point(record.get("base"), self.scope)?;
-        let size = make::positive(length(self.scope, record.get("section_size"))?)?;
-        let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
-        let pitch = length(self.scope, record.get("pitch"))?;
-        let turns = self
-            .scope
-            .eval_json(record.get("turns")?, Kind::Unitless)
-            .filter(|turns| *turns > 0.0)?;
+        let size = self.positive(record.get("section_size"))?;
+        let diameter = self.positive(record.get("diameter"))?;
+        let pitch = self.positive(record.get("pitch"))?;
+        let turns_expr = record.get("turns")?;
+        let turns = PositiveReal::new(self.scope.eval_json(turns_expr, Kind::Unitless)?)?;
         let start = match record.get("start_angle") {
             None | Some(Value::Null) => 0.0,
             Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
@@ -989,7 +1026,6 @@ impl Inputs<'_> {
             Hand::Right
         };
         let output = make::output(record, self.bodies);
-        // The helix starts on the frame's x axis.
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
@@ -1008,8 +1044,11 @@ impl Inputs<'_> {
                 }),
                 shape: HelixShape::Helix {
                     law: Some(HelixLaw::PitchTurns {
-                        pitch: Some(make::positive(pitch)?),
-                        turns: Some(Dimension::Literal(PositiveReal::new(turns)?)),
+                        pitch: Some(pitch),
+                        turns: Some(
+                            bind::signed_link(self.scope, turns_expr, Kind::Unitless)
+                                .unwrap_or(Dimension::Literal(turns)),
+                        ),
                     }),
                     taper: None,
                 },
@@ -1029,8 +1068,6 @@ impl Inputs<'_> {
                     .get(*field)
                     .is_some_and(|value| !value.is_null() && value != &json!([]))
             });
-        // Rails reshape the sections evenly unless the source asks for the
-        // fit across the rails, which has no neutral form.
         let scale_fit = record
             .get("rail_fit")
             .is_none_or(|fit| fit.is_null() || fit.as_str() == Some("scale"));
@@ -1120,13 +1157,10 @@ fn open_coincident(input: &ConstructionInput) -> bool {
         })
 }
 
-/// `all` takes every face, including the inside of a nested loop.
 pub(super) fn loop_nesting(record: &Value) -> Option<LoopNesting> {
     (record.get("profiles")?.get("type")?.as_str()? == "all").then_some(LoopNesting::EveryLevel)
 }
 
-/// The profile of an operation on the sketch of `sketch`: the whole sketch,
-/// or the source's own choice of its regions.
 pub(super) fn profile(record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
     let id = make::sketch_id(&sketch.to_string());
     let chosen = record.get("profiles").filter(|profiles| {
@@ -1138,7 +1172,7 @@ pub(super) fn profile(record: &Value, sketch: u64) -> Option<Selection<Ordered>>
     let Some(chosen) = chosen else {
         return make::named(vec![PickTarget::Sketch(id)]);
     };
-    let mut pick = make::picked(PickTarget::Native {
+    let mut pick = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Sketch(id)),
     });
     pick.native = make::native_name(&chosen.to_string());

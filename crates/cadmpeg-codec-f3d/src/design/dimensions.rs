@@ -1,21 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project dimension constraint relations.
 
-use crate::bytes::property_block::PropertyBlock;
 use crate::design::constraints::scalar_close;
-use crate::design::geometry::{angle_in_sweep, point_on_sketch_curve, sketch_entity_endpoints};
+use crate::design::curve_offset::{
+    curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
+};
+use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
-    NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry, SketchLocus,
+    AngleSweep, NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
     SketchNativeOperand, SketchOffsetPair, SpatialSketchConstraint,
     SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
 };
-use crate::ids::native_stream;
+use crate::design::solved_relation::{
+    coordinate_resolution, midpoint_relation, points_close, spatial_relation, tangent,
+    MidpointCarrier,
+};
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_radial as radial_measurement;
+use crate::layout::sketch_item_dimension_frame_tangent as tangent_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
-use crate::records::{
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::{
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
         DesignDimensionRecipeRecord,
@@ -23,32 +34,42 @@ use crate::records::{
     parameters::{
         DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
     },
-    sketch_geometry::{SketchCurveIdentity, SketchPoint},
+    sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchPoint},
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation, SketchRelationOperand},
 };
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{
+    ParameterId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::topology::Sense;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-/// Kind stem of an angular dimension.
+pub(super) mod measure;
+
+use measure::{
+    angle_matches, angle_tolerance, linear_measurement_matches, separated_by, separation,
+};
+
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
 
-/// The text-frame style byte of a driven dimension.
+/// Native property that holds which side of a circular curve a dimension
+/// measures to.
+const TANGENT_SIDE: &str = "tangent_side";
+const TANGENT_DIMENSION_KIND: &str = "Tangent Dimension";
+
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 
-/// Native property that holds a dimension's instance name.
 const DIMENSION_INSTANCE_NAME: &str = "instance_name";
 
-/// The instance name of a dimension whose `source_kind` carries an instance number.
 fn dimension_instance_properties(parameter: &DesignParameter) -> BTreeMap<String, String> {
     let instance_name = parameter.source_kind_str();
     if parameter.dimension_kind().as_str() == instance_name {
@@ -57,7 +78,6 @@ fn dimension_instance_properties(parameter: &DesignParameter) -> BTreeMap<String
     BTreeMap::from([(DIMENSION_INSTANCE_NAME.to_owned(), instance_name.to_owned())])
 }
 
-/// A sketch constraint governed by a dimension parameter.
 fn dimension_constraint(
     id: cadmpeg_ir::design::ids::SketchConstraintId,
     sketch: cadmpeg_ir::design::ids::SketchId,
@@ -85,55 +105,22 @@ fn dimension_entity_ids_distinct(entities: &[&crate::design::sketches::SketchEnt
     true
 }
 
-const EPS_DIMENSIONS_OWNER_SCOPED_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_OWNER_SCOPED_LINE_LENGTH_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_UNIQUE_POINT_CLASS_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_LINE_LENGTH_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SPATIAL_COUNTED_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SPATIAL_POINT_LINE_DISTANCE_MATCHES_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_RADIAL_DIMENSION_DEFINITION_AT_TOLERANCE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_LOCUS_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_ANNOTATION_ELLIPSE_RADIUS_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_MIDPOINT_CONSTRAINT_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_RECIPE_LINEAR_DIMENSION_CANDIDATES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_PARALLEL_LINE_DISTANCE_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_PARALLEL_LINE_DISTANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_POINT_LINE_SEPARATION_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_LINEAR_MEASUREMENT_MATCHES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_LINE_ANGLE_MATCHES_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_OFFSET_CONSTRAINT_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_OFFSET_SOURCE_REVERSED_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9: f64 = 1.0e-9;
 
-const PRESENTATION_MIN_LINE_LENGTH: f64 = 1.0e-12;
-
-/// Record slices shared by every dimension-constraint projection: the sketch
-/// placements, parameter and companion tables, the locus/group/annotation
-/// dimension records, and the sketch geometry the loci reference.
 pub(crate) struct DimensionConstraintInputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) parameters: &'a [DesignParameter],
@@ -221,15 +208,9 @@ pub(crate) fn container_only_dimension_companions<'a>(
     container_only
 }
 
-/// Project dimensional parameter companions into parameter-backed sketch
-/// constraints. Solved linear measurements use the source kernel's absolute
-/// resolution. Two-locus dimensions have neutral semantics; aggregate and
-/// role-dependent forms remain explicit native constraints.
-/// Also returns the typed-reference frames whose relation is not the companion
-/// relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
 ) -> (
@@ -245,43 +226,28 @@ pub(crate) fn project_dimension_constraints(
     )
 }
 
-/// The typed-reference dimension frames whose relation is not the companion
-/// relation of their parameter, by identity.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypedFrameConflicts {
-    /// The companion relation is kept.
     pub(crate) kept: Vec<String>,
-    /// The relation of the frame replaces the companion relation.
     pub(crate) replaced: Vec<ReplacedMeasures>,
 }
 
-/// The repeated measures that the relation of a typed-reference frame replaces.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReplacedMeasures {
-    /// The identity of the frame.
     pub(crate) frame: String,
-    /// The repeated measures of the parameter of the frame.
     pub(crate) measures: Rc<[RepeatedMeasure]>,
 }
 
-/// A constraint that a search of the solved sketch for the length of its
-/// parameter fills with several members.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RepeatedMeasure {
-    /// The identity of the constraint.
     pub(crate) constraint: String,
-    /// The members of the constraint.
     pub(crate) members: MeasuredMembers,
 }
 
-/// The number of members of a repeated measure, by what measures the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeasuredMembers {
-    /// The length of each line.
     Lines(usize),
-    /// The distance of each pair.
     Pairs(usize),
-    /// The distance of the two parallel carriers that hold the lines.
     CarrierLines(usize),
 }
 
@@ -300,13 +266,9 @@ impl std::fmt::Display for MeasuredMembers {
     }
 }
 
-/// Project the dimension constraints of `inputs`. The plain frames project as
-/// in a document whose typed-reference frames are not read. The constraints of
-/// the typed frames are then merged ([`merge_typed_frame_constraints`]).
-/// `spatial` holds the planar identities of the spatial sketches.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
 ) -> (
@@ -391,18 +353,198 @@ fn project_read_dimension_constraints(
     )
 }
 
-/// The typed-reference frames of a merge, by identity.
+/// The parameter of an angle, its two lines ordered by identity, and its sweep
+/// from the first of these lines to the second. `None` for another definition.
+fn angle_statement(
+    definition: &SketchConstraintDefinition,
+) -> Option<(&ParameterId, [&SketchEntityId; 2], Option<AngleSweep>)> {
+    let SketchConstraintDefinition::Angle {
+        first,
+        second,
+        sweep,
+        parameter,
+    } = definition
+    else {
+        return None;
+    };
+    if first.as_str() <= second.as_str() {
+        return Some((parameter, [first, second], *sweep));
+    }
+    let exchanged = sweep.map(|sweep| AngleSweep {
+        clockwise: !sweep.clockwise,
+        ..sweep
+    });
+    Some((parameter, [second, first], exchanged))
+}
+
+/// Whether two definitions are equal, or are one angle with its lines in either
+/// order.
+fn same_statement(a: &SketchConstraintDefinition, b: &SketchConstraintDefinition) -> bool {
+    a == b || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+}
+
+/// The definitions of the angles of `constraints`.
+fn angle_definitions<'a>(
+    constraints: impl IntoIterator<Item = &'a crate::design::sketches::SketchConstraint>,
+) -> Vec<SketchConstraintDefinition> {
+    constraints
+        .into_iter()
+        .map(|constraint| &constraint.definition)
+        .filter(|definition| angle_statement(definition).is_some())
+        .cloned()
+        .collect()
+}
+
+/// Give each angle of `constraints` that has no sector the definition of the
+/// angle in `stated` that has one, of the same parameter and the same lines.
+/// Angles in `stated` that name different sectors give none.
+fn settle_angle_sectors(
+    constraints: &mut [crate::design::sketches::SketchConstraint],
+    stated: &[SketchConstraintDefinition],
+) {
+    for constraint in constraints {
+        let Some((parameter, lines, None)) = angle_statement(&constraint.definition) else {
+            continue;
+        };
+        let mut sectors = stated.iter().filter(|definition| {
+            angle_statement(definition).is_some_and(|(of, between, sweep)| {
+                of == parameter && between == lines && sweep.is_some()
+            })
+        });
+        let Some(sector) = sectors.next() else {
+            continue;
+        };
+        if sectors.all(|other| same_statement(other, sector)) {
+            constraint.definition = sector.clone();
+        }
+    }
+}
+
+/// Remove the sector of each angle of `constraints` for which another angle of
+/// the same parameter and the same lines names a different sector.
+fn withhold_opposed_sectors(constraints: &mut [crate::design::sketches::SketchConstraint]) {
+    let mut sectors = HashMap::<_, Vec<AngleSweep>>::new();
+    for constraint in constraints.iter() {
+        if let Some((parameter, lines, Some(sweep))) = angle_statement(&constraint.definition) {
+            sectors
+                .entry((parameter.clone(), lines.map(Clone::clone)))
+                .or_default()
+                .push(sweep);
+        }
+    }
+    sectors.retain(|_, sweeps| sweeps.iter().any(|sweep| Some(sweep) != sweeps.first()));
+    for constraint in constraints {
+        let opposed =
+            angle_statement(&constraint.definition).is_some_and(|(parameter, lines, _)| {
+                sectors.contains_key(&(parameter.clone(), lines.map(Clone::clone)))
+            });
+        if let (true, SketchConstraintDefinition::Angle { sweep, .. }) =
+            (opposed, &mut constraint.definition)
+        {
+            *sweep = None;
+        }
+    }
+}
+
+/// The parameters whose value an angular frame of `inputs` that `selects`
+/// accepts measures.
+fn angle_frame_parameters(
+    inputs: &DimensionConstraintInputs<'_>,
+    selects: impl Fn(&DesignDimensionAnnotationFrame) -> bool,
+) -> HashSet<ParameterId> {
+    let framed = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND) && selects(frame))
+        .filter_map(|frame| {
+            Some((
+                native_stream(&frame.id)?,
+                frame.governing_companion_record_index,
+            ))
+        })
+        .collect::<HashSet<_>>();
+    if framed.is_empty() {
+        return HashSet::new();
+    }
+    let owned = inputs
+        .owners
+        .iter()
+        .filter_map(|owner| {
+            let scope = native_stream(owner.id())?;
+            framed
+                .contains(&(scope, owner.companion_record_index()))
+                .then(|| (scope, owner.parameter_record_index()))
+        })
+        .collect::<HashSet<_>>();
+    inputs
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            native_stream(&parameter.id)
+                .is_some_and(|scope| owned.contains(&(scope, parameter.record_index)))
+        })
+        .map(crate::record_ids::neutral_parameter_id)
+        .collect()
+}
+
+/// The parameters whose angle in `constraints` has a sector and is measured by
+/// a frame of `inputs` that stores the quadrant `3`, whose meaning is assumed.
+pub(crate) fn angles_of_assumed_quadrant(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |frame| {
+        View::u32_le_at(frame.annotation_bytes(), angular_measurement::QUADRANT)
+            == Some(ASSUMED_QUADRANT)
+    });
+    constraints
+        .iter()
+        .filter_map(|constraint| angle_statement(&constraint.definition))
+        .filter(|(parameter, _, sweep)| sweep.is_some() && measured.contains(*parameter))
+        .map(|(parameter, ..)| parameter.clone())
+        .collect()
+}
+
+/// The parameters that a frame of `inputs` measures as the angle of two lines
+/// and whose angle in `constraints` has no sector. Two parallel lines have no
+/// sector.
+pub(crate) fn angles_without_sector(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |_| true);
+    if measured.is_empty() {
+        return BTreeSet::new();
+    }
+    let geometry = inputs
+        .entities
+        .iter()
+        .map(|entity| (entity.id(), &entity.geometry))
+        .collect::<HashMap<_, _>>();
+    let parallel = |lines: [&SketchEntityId; 2]| {
+        let [first, second] = lines.map(|line| geometry.get(line)?.straight());
+        first
+            .zip(second)
+            .is_some_and(|(first, second)| first.sine(second) <= EPS_ANGULAR_FRAME_DIRECTION)
+    };
+    constraints
+        .iter()
+        .filter_map(|constraint| match angle_statement(&constraint.definition) {
+            Some((parameter, lines, None)) if measured.contains(parameter) && !parallel(lines) => {
+                Some(parameter.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
-    /// The frames that name one member at most.
     searched: HashSet<&'a str>,
-    /// The frames that name a member that their container does not own.
     foreign: HashSet<&'a str>,
 }
 
-/// The members of a repeated measure ([`RepeatedMeasure`]). `None` for another
-/// definition.
 fn repeated_measure_members(
     definition: &crate::design::sketches::SketchConstraintDefinition,
 ) -> Option<MeasuredMembers> {
@@ -420,17 +562,6 @@ fn repeated_measure_members(
     }
 }
 
-/// Add to `constraints` the constraint of each frame of `typed` in `read` whose
-/// parameters have no constraint in `constraints` other than native ones and
-/// repeated measures, which it replaces. These constraints replace no repeated
-/// measure by themselves: an offset of a frame of `searched`, which names one
-/// curve and not the other, a constraint in another sketch than the repeated
-/// measure or in a sketch of `spatial`, and a constraint of a frame of
-/// `foreign`. Typed constraints that share an identity and differ, these
-/// included, are not added. A kept constraint with no driving state takes the
-/// driving state that `read` gives its parameter. Also returns the typed frames
-/// whose constraint differs from every kept constraint of its parameter, and
-/// those whose constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
@@ -466,6 +597,13 @@ fn merge_typed_frame_constraints(
                 });
         }
     }
+    let stated = angle_definitions(read.iter().filter(|constraint| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|native_ref| typed.ids.contains(native_ref))
+    }));
+    settle_angle_sectors(&mut constraints, &stated);
     let repeated = repeated
         .into_iter()
         .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
@@ -507,12 +645,16 @@ fn merge_typed_frame_constraints(
         if kept_definitions.is_empty() {
             added.push(constraint);
         } else if !kept_definitions
-            .iter()
-            .any(|definitions| definitions.contains(&constraint.definition))
+            .into_iter()
+            .flatten()
+            .any(|definition| same_statement(definition, &constraint.definition))
         {
             kept.insert(frame.to_owned());
         }
     }
+    withhold_opposed_sectors(&mut added);
+    let stated = angle_definitions(&added);
+    settle_angle_sectors(&mut added, &stated);
     let measures = |constraint: &SketchConstraint| {
         constraint_parameters(&constraint.definition)
             .find_map(|parameter| repeated.get(parameter))
@@ -556,7 +698,7 @@ fn merge_typed_frame_constraints(
     added.retain(|constraint| {
         let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
-                .all(|definition| *definition == constraint.definition)
+                .all(|definition| same_statement(definition, &constraint.definition))
         });
         let holds = agrees && replacing.contains(&constraint.id);
         if let (Some(measures), Some(frame)) = (measures(constraint), constraint.native_ref.clone())
@@ -609,8 +751,6 @@ fn retain_planar_dimension_constraints(
     constraints
 }
 
-/// The planar identities of the placements that give a sketch of
-/// `spatial_sketches`.
 fn planar_ids_of_spatial_sketches(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
@@ -639,7 +779,7 @@ fn planar_ids_of_spatial_sketches(
 
 fn project_all_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     linear_tolerance: f64,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -665,11 +805,8 @@ fn project_all_dimension_constraints(
         let Some(scope) = native_stream(&placement.id) else {
             continue;
         };
-        if let Ok(suffix) = u32::try_from(placement.entity_id.suffix()) {
-            sketches.insert(
-                (scope, suffix),
-                crate::record_ids::neutral_sketch_id(placement),
-            );
+        if let Some(owner) = placement.owner_key() {
+            sketches.insert(owner, crate::record_ids::neutral_sketch_id(placement));
         }
         if let Some(scope_record_index) = placement.scope_record_index {
             sketches_by_scope.insert(
@@ -939,6 +1076,7 @@ fn project_all_dimension_constraints(
             return Some(Definition::Angle {
                 first: entities[0].id().clone(),
                 second: entities[1].id().clone(),
+                sweep: None,
                 parameter,
             });
         }
@@ -948,6 +1086,7 @@ fn project_all_dimension_constraints(
             return Some(Definition::Angle {
                 first,
                 second,
+                sweep: None,
                 parameter,
             });
         }
@@ -1025,7 +1164,7 @@ fn project_all_dimension_constraints(
                         secondary_ids.insert(locus.geometry_record_index, secondary_id);
                     }
                 }
-                let CountedOffset { pairs, distance } = exact_counted_offset(
+                let CurveOffset { pairs, distance } = exact_counted_offset(
                     &group.loci,
                     &entities_by_record,
                     &secondary_ids,
@@ -1235,7 +1374,10 @@ fn project_all_dimension_constraints(
             let definition = definition.consistent()?;
             let native_ref = group.id.clone();
             Some(dimension_constraint(
-                crate::ids::neutral_sketch_constraint_id(&group.id, group.record_index),
+                cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                    &group.id,
+                    group.record_index,
+                ),
                 sketch,
                 definition,
                 driving(parameter),
@@ -1281,7 +1423,8 @@ fn project_all_dimension_constraints(
         let Some(sketch) = sketch_for_geometry(scope, &indices) else {
             continue;
         };
-        let constraint_id = crate::ids::neutral_dimension_constraint_id(&parameter_id, "pair");
+        let constraint_id =
+            cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(&parameter_id, "pair");
         let copied = parameter_id.clone();
         let definition = exact_definition(scope, parameter, &indices, pair.kind_mask(), copied);
         let definition = if let Some(definition) = definition {
@@ -1331,15 +1474,38 @@ fn project_all_dimension_constraints(
                 }
             }
             let sketch = sketches.get(&(scope, frame.owner_reference))?.clone();
-            let constraint_id =
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "annotation");
+            let constraint_id = cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                &parameter_id,
+                "annotation",
+            );
             let copied = parameter_id.clone();
             let measured = MeasuredParameter {
                 parameter,
                 id: &parameter_id,
                 value: effective_value(scope, parameter),
             };
-            let exact = exact_definition(scope, parameter, &indices, frame.kind_mask(), copied)
+            let tangent = annotation_tangent_members(frame, scope, &projected, parameter);
+            let side = tangent.and_then(|[first, second]| {
+                tangent_side(
+                    &first.geometry,
+                    &second.geometry,
+                    measured.value * MM_PER_CM,
+                    linear_tolerance,
+                )
+            });
+            let exact = tangent
+                .filter(|_| side == Some(TangentSide::Near))
+                .and_then(|members| near_tangent_definition(members, &parameter_id))
+                .or_else(|| {
+                    annotation_angle_definition(
+                        frame,
+                        scope,
+                        &projected,
+                        measured,
+                        linear_tolerance,
+                    )
+                })
+                .or_else(|| exact_definition(scope, parameter, &indices, frame.kind_mask(), copied))
                 .or_else(|| {
                     annotation_offset_dimension_definition(
                         frame,
@@ -1434,10 +1600,14 @@ fn project_all_dimension_constraints(
                         entity_ids.push(entity.id().clone());
                     }
                 }
+                let mut native_properties = dimension_instance_properties(parameter);
+                if side == Some(TangentSide::Far) {
+                    native_properties.insert(TANGENT_SIDE.to_owned(), "far".to_owned());
+                }
                 Definition::Native {
                     native_kind: parameter.dimension_kind(),
                     native_state: None,
-                    native_properties: dimension_instance_properties(parameter),
+                    native_properties,
                     entities: entity_ids,
                     parameter: Some(parameter_id),
                     operands,
@@ -1464,8 +1634,10 @@ fn project_all_dimension_constraints(
                 parameter_for(scope, pair.governing_companion_record_index)?;
             let indices = [pair.loci()[1].geometry_index()];
             let sketch = sketch_for_geometry(scope, &indices)?;
-            let constraint_id =
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "null-pair");
+            let constraint_id = cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                &parameter_id,
+                "null-pair",
+            );
             if design_dimension_unit(parameter) {
                 if let Some(entity) = projected.get(&(scope, pair.loci()[1].geometry_index())) {
                     let copied = parameter_id.clone();
@@ -1533,6 +1705,8 @@ fn project_all_dimension_constraints(
     for projected in combined {
         constraints.push(projected);
     }
+    let stated = angle_definitions(&constraints);
+    settle_angle_sectors(&mut constraints, &stated);
     let mut companions_by_key = HashMap::new();
     for companion in companions {
         if let Some(scope) = native_stream(companion.id()) {
@@ -1569,7 +1743,7 @@ fn project_all_dimension_constraints(
             continue;
         };
         let constraint_id =
-            crate::ids::neutral_dimension_constraint_id(&parameter_id, "recipe-group");
+            cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(&parameter_id, "recipe-group");
         let Some(sketch) = sketches_by_scope.get(&(scope, owner.scope_record_index())) else {
             continue;
         };
@@ -1844,7 +2018,10 @@ fn project_all_dimension_constraints(
             let definition = definition.consistent()?;
             let native_ref = companion.id().to_owned();
             Some(dimension_constraint(
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "companion-payload"),
+                cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                    &parameter_id,
+                    "companion-payload",
+                ),
                 sketch,
                 definition,
                 driving(parameter),
@@ -1859,13 +2036,10 @@ fn project_all_dimension_constraints(
     constraints
 }
 
-/// A dimension parameter and the value that its geometry must measure.
 #[derive(Clone, Copy)]
 pub(super) struct MeasuredParameter<'a> {
     pub(super) parameter: &'a DesignParameter,
     pub(super) id: &'a cadmpeg_ir::design::ids::ParameterId,
-    /// In the unit of the evaluated value: the measured value that a frame of a
-    /// driven dimension stores, else the evaluated value.
     pub(super) value: f64,
 }
 
@@ -1873,17 +2047,12 @@ pub(super) struct MeasuredParameter<'a> {
 /// dimensions").
 #[derive(Default)]
 pub(crate) struct FrameReading {
-    /// Whether a frame stores the text-frame style byte of a driven
-    /// dimension.
     pub(crate) driven: bool,
-    /// The measured value the first frame stores, in canonical units.
     pub(crate) measured: Option<f64>,
 }
 
-/// What the dimension frames of each parameter store, by stream and record
-/// index.
 pub(crate) fn frame_readings<'a>(
-    presentation_frames: &'a [crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
     owners: &[DesignParameterOwner],
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
@@ -1929,15 +2098,15 @@ pub(crate) fn frame_readings<'a>(
     readings
 }
 
-/// The measured value of a dimension frame, where `bytes` start with the
-/// measurement of the kind of `parameter`'s dimension, in canonical units.
-/// A diameter frame stores the radius, and its owner the diameter.
 fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
     let (at, scale) = match parameter.dimension_kind().as_str() {
         "Linear Dimension" => (linear_measurement::VALUE, MM_PER_CM),
         "Angular Dimension" => (angular_measurement::ANGLE, 1.0),
         "Radial Dimension" => (radial_measurement::RADIUS, MM_PER_CM),
         "Diameter Dimension" => (radial_measurement::RADIUS, 2.0 * MM_PER_CM),
+        TANGENT_DIMENSION_KIND if is_tangent_measurement(bytes) => {
+            (tangent_measurement::VALUE, MM_PER_CM)
+        }
         _ => return None,
     };
     View::f64_le_at(bytes, at)
@@ -1945,18 +2114,27 @@ fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
         .map(|value| value * scale)
 }
 
-/// The bytes after the property block that starts `bytes`.
+/// A tangent dimension can also own a presentation frame of another type; the
+/// fixed prefix values tell its own frame.
+fn is_tangent_measurement(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, tangent_measurement::PREFIX_COUNT)
+        == Some(tangent_measurement::PREFIX_COUNT_VALUE)
+        && View::u32_le_at(bytes, tangent_measurement::PREFIX_COUNT_2)
+            == Some(tangent_measurement::PREFIX_COUNT_2_VALUE)
+        && bytes.get(tangent_measurement::ZERO) == Some(&tangent_measurement::ZERO_VALUE)
+        && bytes.get(tangent_measurement::MARKER) == Some(&tangent_measurement::MARKER_VALUE)
+}
+
 fn after_properties(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(PropertyBlock::read(bytes, 0)?.end()..)
 }
 
-/// The style byte of a dimension frame's text frame, where `bytes` start
-/// with the measurement of the kind of `parameter`'s dimension.
 fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
     let at = match parameter.dimension_kind().as_str() {
         "Linear Dimension" => linear_measurement::LEN,
         "Angular Dimension" => angular_measurement::LEN,
         "Diameter Dimension" | "Radial Dimension" => radial_measurement::LEN,
+        TANGENT_DIMENSION_KIND if is_tangent_measurement(bytes) => tangent_measurement::LEN,
         _ => return None,
     };
     let style = *bytes.get(at + text_frame::STYLE_BYTE)?;
@@ -1966,14 +2144,10 @@ fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
     .then_some(style)
 }
 
-/// Resolve one direct presentation carrier only when its selected geometry
-/// measures the parameter value. Presentation operands are authoritative for
-/// selection, while the geometric check prevents a presentation record from
-/// assigning a nearby entity with the same source sketch.
-/// The definition of the one presentation frame among `frames` whose operand
-/// measurement equals the parameter.
 fn governing_presentation_definition<'a>(
-    frames: impl Iterator<Item = &'a crate::records::dimensions::DesignDimensionPresentationFrame>,
+    frames: impl Iterator<
+        Item = &'a cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame,
+    >,
     scope: &str,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     parameter: MeasuredParameter<'_>,
@@ -1988,7 +2162,7 @@ fn governing_presentation_definition<'a>(
 
 fn presentation_dimension_definition(
     scope: &str,
-    frame: &crate::records::dimensions::DesignDimensionPresentationFrame,
+    frame: &cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     MeasuredParameter {
         parameter,
@@ -2037,26 +2211,34 @@ fn presentation_dimension_definition(
             if !parameter.source_kind_str().starts_with("Linear Dimension") {
                 return None;
             }
-            let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = &entity.geometry else {
-                return None;
-            };
-            let measured = (end.u - start.u).hypot(end.v - start.v);
+            let measured = entity.geometry.straight()?.length?;
             linear_measurement_matches(measured, evaluated_mm, linear_tolerance).then(|| {
                 Definition::DistanceLoci {
-                    first: crate::design::sketches::SketchLocus::Start(entity.id().clone()),
-                    second: crate::design::sketches::SketchLocus::End(entity.id().clone()),
+                    first: cadmpeg_ir::design::stated_relation::SketchLocus::Start(
+                        entity.id().clone(),
+                    ),
+                    second: cadmpeg_ir::design::stated_relation::SketchLocus::End(
+                        entity.id().clone(),
+                    ),
                     parameter: parameter_id.clone(),
                 }
             })
         }),
         [first, second] if parameter.source_kind_str().starts_with("Tangent Dimension") => {
-            tangent_entity_distance_definition(
-                first,
-                second,
+            match tangent_side(
+                &first.geometry,
+                &second.geometry,
                 evaluated_mm,
-                parameter_id,
                 linear_tolerance,
-            )
+            )? {
+                TangentSide::Near => near_tangent_definition([*first, *second], parameter_id),
+                TangentSide::Far => Some(far_tangent_definition(
+                    &frame.operands,
+                    [*first, *second],
+                    parameter,
+                    parameter_id,
+                )),
+            }
         }
         [first, second] if parameter.source_kind_str().starts_with("Linear Dimension") => {
             linear_dimension_definition(
@@ -2072,6 +2254,7 @@ fn presentation_dimension_definition(
                 Definition::Angle {
                     first: first.id().clone(),
                     second: second.id().clone(),
+                    sweep: None,
                     parameter: parameter_id.clone(),
                 }
             })
@@ -2100,93 +2283,137 @@ fn tangent_radius_dimension_definition(
     })
 }
 
-fn tangent_entity_distance_definition(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
-    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
-    linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+/// Which side of a circular curve a tangent dimension measures to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TangentSide {
+    /// The smallest boundary distance of the two members.
+    Near,
+    /// Another boundary distance.
+    Far,
+}
 
-    let circle_geometry = |entity: &crate::design::sketches::SketchEntity| match &entity.geometry {
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some((*center, radius.get())),
-        _ => None,
-    };
-    let candidates = match (&first.geometry, &second.geometry) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-            ),
-        ) => {
-            let line = (*start, *end);
-            let circle = (*center, radius.get());
-            let direction = Point2::new(line.1.u - line.0.u, line.1.v - line.0.v);
-            let length = direction.u.hypot(direction.v);
-            if length <= PRESENTATION_MIN_LINE_LENGTH {
-                return None;
-            }
-            let offset = Point2::new(circle.0.u - line.0.u, circle.0.v - line.0.v);
-            let center_distance = (offset.u * direction.v - offset.v * direction.u).abs() / length;
-            vec![
-                center_distance + circle.1,
-                (center_distance - circle.1).abs(),
-            ]
+/// The side whose boundary distance between two solved members is `value_mm`:
+/// a line and a circular curve, or two circular curves. Members of which two
+/// boundary distances equal the value have no side.
+fn tangent_side(
+    first: &SketchGeometry,
+    second: &SketchGeometry,
+    value_mm: f64,
+    linear_tolerance: f64,
+) -> Option<TangentSide> {
+    let shape = |geometry: &SketchGeometry| Shape::of_planar(geometry.curve()?);
+    let (near, far) = match (shape(first)?, shape(second)?) {
+        (Shape::Line(line), Shape::Circle { center, radius, .. })
+        | (Shape::Circle { center, radius, .. }, Shape::Line(line)) => {
+            let to_center = separation(Shape::Line(line), Shape::Point(center))?;
+            ((to_center - radius).abs(), vec![to_center + radius])
         }
         (
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-            ),
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
+            Shape::Circle {
+                center: first_center,
+                radius: first_radius,
+                ..
+            },
+            Shape::Circle {
+                center: second_center,
+                radius: second_radius,
+                ..
+            },
         ) => {
-            let line = (*start, *end);
-            let circle = (*center, radius.get());
-            let direction = Point2::new(line.1.u - line.0.u, line.1.v - line.0.v);
-            let length = direction.u.hypot(direction.v);
-            if length <= PRESENTATION_MIN_LINE_LENGTH {
-                return None;
+            let distance = (first_center - second_center).norm();
+            let sum = first_radius + second_radius;
+            let difference = (first_radius - second_radius).abs();
+            if distance <= difference {
+                (
+                    difference - distance,
+                    vec![distance + sum, sum - distance, distance + difference],
+                )
+            } else {
+                (
+                    (distance - sum).abs(),
+                    vec![distance + sum, distance + difference, distance - difference],
+                )
             }
-            let offset = Point2::new(circle.0.u - line.0.u, circle.0.v - line.0.v);
-            let center_distance = (offset.u * direction.v - offset.v * direction.u).abs() / length;
-            vec![
-                center_distance + circle.1,
-                (center_distance - circle.1).abs(),
-            ]
-        }
-        _ if circle_geometry(first).is_some() && circle_geometry(second).is_some() => {
-            let (first_center, first_radius) = circle_geometry(first)?;
-            let (second_center, second_radius) = circle_geometry(second)?;
-            let center_distance =
-                (first_center.u - second_center.u).hypot(first_center.v - second_center.v);
-            vec![
-                center_distance + first_radius + second_radius,
-                (center_distance - first_radius - second_radius).abs(),
-                (center_distance + first_radius - second_radius).abs(),
-                (center_distance - first_radius + second_radius).abs(),
-            ]
         }
         _ => return None,
     };
-    let matches = candidates
-        .into_iter()
-        .filter(|candidate| linear_measurement_matches(*candidate, evaluated_mm, linear_tolerance))
-        .count();
-    if matches != 1 {
-        return None;
+    let matches =
+        |candidate: f64| linear_measurement_matches(candidate, value_mm, linear_tolerance);
+    match (
+        matches(near),
+        far.into_iter().filter(|far| matches(*far)).count(),
+    ) {
+        (true, 0) => Some(TangentSide::Near),
+        (false, 1) => Some(TangentSide::Far),
+        _ => None,
     }
-    Some(Definition::Distance {
-        entities: vec![first.id().clone(), second.id().clone()],
-        parameter: parameter_id.clone(),
+}
+
+fn near_tangent_definition(
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    (first.id() != second.id()).then(|| {
+        crate::design::sketches::SketchConstraintDefinition::Distance {
+            entities: vec![first.id().clone(), second.id().clone()],
+            parameter: parameter_id.clone(),
+        }
     })
 }
 
-/// What a linear dimension between two entities measures, where `evaluated_mm`
-/// is that measurement: a horizontal or vertical distance of two points, a
-/// distance of a point or a line from a line, a radius difference of two
-/// concentric circles, or the distance of two points.
+/// The native form of a tangent dimension that measures to the far side of a
+/// circular curve.
+fn far_tangent_definition(
+    operands: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand],
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    parameter: &DesignParameter,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+) -> crate::design::sketches::SketchConstraintDefinition {
+    let mut native_properties = dimension_instance_properties(parameter);
+    native_properties.insert(TANGENT_SIDE.to_owned(), "far".to_owned());
+    crate::design::sketches::SketchConstraintDefinition::Native {
+        native_kind: parameter.dimension_kind(),
+        native_state: None,
+        native_properties,
+        entities: vec![first.id().clone(), second.id().clone()],
+        parameter: Some(parameter_id.clone()),
+        operands: operands
+            .iter()
+            .zip([first, second])
+            .map(|(operand, entity)| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("curve"),
+                field: Some(NativeOperandField {
+                    name: cadmpeg_core::nonblank_literal!("locus"),
+                    role: Some(operand.role),
+                }),
+                object_index: Some(operand.geometry_record_index.get()),
+                native_ref: entity.native_ref.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The measured members of a tangent annotation frame, in semantic order.
+fn annotation_tangent_members<'a>(
+    frame: &DesignDimensionAnnotationFrame,
+    scope: &str,
+    projected: &HashMap<(&str, u32), &'a crate::design::sketches::SketchEntity>,
+    parameter: &DesignParameter,
+) -> Option<[&'a crate::design::sketches::SketchEntity; 2]> {
+    if frame.kind_mask() != Some(TANGENT_KIND)
+        || parameter.dimension_kind().as_str() != TANGENT_DIMENSION_KIND
+        || !design_dimension_unit(parameter)
+    {
+        return None;
+    }
+    let [first, second] = frame.return_members() else {
+        return None;
+    };
+    let first = projected.get(&(scope, first.get())).copied()?;
+    let second = projected.get(&(scope, second.get())).copied()?;
+    (first.sketch == second.sketch).then_some([first, second])
+}
+
 fn linear_dimension_definition(
     entities: [&crate::design::sketches::SketchEntity; 2],
     evaluated_mm: f64,
@@ -2206,35 +2433,27 @@ fn linear_dimension_definition(
         return Some(definition);
     }
     let [first, second] = entities;
-    if point_line_separation(first, second, evaluated_mm, linear_tolerance)
-        || parallel_line_separation(first, second, evaluated_mm, linear_tolerance)
-        || concentric_circle_separation(first, second, evaluated_mm, linear_tolerance)
-    {
-        return Some(Definition::Distance {
-            entities: vec![first.id().clone(), second.id().clone()],
-            parameter,
-        });
-    }
-    let (
-        SketchGeometry::Curve(PlanarCurve::Point(first_position)),
-        SketchGeometry::Curve(PlanarCurve::Point(second_position)),
-    ) = (&first.geometry, &second.geometry)
-    else {
-        return None;
+    let shapes = (
+        first.geometry.point_or_line(),
+        second.geometry.point_or_line(),
+    );
+    let fits = match shapes {
+        (Some(first), Some(second)) => separated_by(first, second, evaluated_mm, linear_tolerance),
+        _ => concentric_circle_separation(first, second, evaluated_mm, linear_tolerance),
     };
-    let measured =
-        (first_position.u - second_position.u).hypot(first_position.v - second_position.v);
-    linear_measurement_matches(measured, evaluated_mm, linear_tolerance).then(|| {
-        Definition::DistanceLoci {
+    fits.then(|| match shapes {
+        (Some(Shape::Point(_)), Some(Shape::Point(_))) => Definition::DistanceLoci {
             first: SketchLocus::Entity(first.id().clone()),
             second: SketchLocus::Entity(second.id().clone()),
             parameter,
-        }
+        },
+        _ => Definition::Distance {
+            entities: vec![first.id().clone(), second.id().clone()],
+            parameter,
+        },
     })
 }
 
-/// Resolve an angular parameter from the unique two-line point incidence
-/// serialized before the parameter in its owning sketch.
 fn preceding_incident_angular_dimension_definition(
     scope: &str,
     points: &[SketchPoint],
@@ -2316,12 +2535,11 @@ fn preceding_incident_angular_dimension_definition(
     Some(Definition::Angle {
         first: first.id().clone(),
         second: second.id().clone(),
+        sweep: None,
         parameter: parameter_id.clone(),
     })
 }
 
-/// Resolve an angular parameter when exactly one unordered line pair in its
-/// owning sketch has the evaluated supporting-line angle.
 fn owner_scoped_angular_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2335,48 +2553,20 @@ fn owner_scoped_angular_dimension_definition(
     {
         return None;
     }
-    let mut matched = None;
-    for (first_index, first) in entities.iter().enumerate() {
-        if &first.sketch != sketch
-            || !matches!(
-                first.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. })
-            )
-        {
-            continue;
-        }
-        for second in entities.iter().skip(first_index + 1) {
-            if &second.sketch != sketch
-                || !matches!(
-                    second.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. })
-                )
-            {
-                continue;
-            }
-            if !line_angle_matches(
-                &first.geometry,
-                &second.geometry,
-                parameter.evaluated_value().get(),
-            ) {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
+    let expected = parameter.evaluated_value().get();
+    let [first, second] = measure::only_line_pair(
+        &measure::lines(planar_shapes(entities, sketch)),
+        |first, second| angle_matches(first, second, expected, 0.0),
+    )?
+    .map(Clone::clone);
     Some(Definition::Angle {
-        first: first.id().clone(),
-        second: second.id().clone(),
+        first,
+        second,
+        sweep: None,
         parameter: parameter_id.clone(),
     })
 }
 
-/// Bind an angular parameter to the common direction of one exact parallel
-/// relation carried by the same dimension companion.
 fn parallel_group_axis_angle_definition(
     entities: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
@@ -2389,7 +2579,11 @@ fn parallel_group_axis_angle_definition(
     };
     if parameter.dimension_kind().as_str() != ANGULAR_DIMENSION_KIND
         || !design_dimension_unit(parameter)
-        || parallel_line_distance(first, second).is_none()
+        || separation(
+            Shape::Line(first.geometry.straight()?),
+            Shape::Line(second.geometry.straight()?),
+        )
+        .is_none()
     {
         return None;
     }
@@ -2410,8 +2604,6 @@ fn parallel_group_axis_angle_definition(
     })
 }
 
-/// Resolve one or more disjoint owner-scoped concentric-circle separations
-/// controlled by one linear parameter.
 fn concentric_circle_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2479,7 +2671,6 @@ fn concentric_circle_dimension_definition(
     }
 }
 
-/// The length in millimetres that a linear dimension parameter evaluates to.
 fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
     if !parameter.source_kind_str().starts_with("Linear Dimension")
         || !design_dimension_unit(parameter)
@@ -2490,81 +2681,26 @@ fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
     millimetres.is_finite().then_some(millimetres)
 }
 
-/// The item of `items`, or `None` when there is not exactly one.
-fn only_item<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let item = items.next()?;
-    items.next().is_none().then_some(item)
+fn planar_shapes<'a>(
+    entities: &'a [crate::design::sketches::SketchEntity],
+    sketch: &'a SketchId,
+) -> impl Iterator<Item = (&'a SketchEntityId, Shape)> {
+    entities
+        .iter()
+        .filter(move |entity| &entity.sketch == sketch)
+        .filter_map(|entity| Some((entity.id(), entity.geometry.point_or_line()?)))
 }
 
-/// Each pair of `items`, in order of the first member and then the second.
-fn unordered_pairs<T: Copy>(
-    items: impl Iterator<Item = T> + Clone,
-) -> impl Iterator<Item = (T, T)> {
-    items.clone().enumerate().flat_map(move |(ordinal, first)| {
-        items
-            .clone()
-            .skip(ordinal + 1)
-            .map(move |second| (first, second))
-    })
+fn spatial_shapes<'a>(
+    entities: &'a [crate::design::sketches::SpatialSketchEntity],
+    sketch: &'a SpatialSketchId,
+) -> impl Iterator<Item = (&'a SpatialSketchEntityId, Shape)> {
+    entities
+        .iter()
+        .filter(move |entity| &entity.sketch == sketch)
+        .filter_map(|entity| Some((entity.id(), entity.geometry.point_or_line()?)))
 }
 
-/// Group `lines` into carriers of mutually collinear members, and return the
-/// only two carriers, not both of one line, whose span distance `rejects`
-/// does not drop. `None` also when a line joins more than one carrier.
-fn only_line_carrier_pair<T: Copy>(
-    lines: Vec<T>,
-    collinear: impl Fn(T, T) -> bool,
-    span_distance: impl Fn(T, T) -> Option<f64>,
-    rejects: impl Fn(f64) -> bool,
-) -> Option<(Vec<T>, Vec<T>)> {
-    let mut carriers = Vec::<Vec<T>>::new();
-    for line in lines {
-        let matches = carriers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, carrier)| {
-                carrier
-                    .iter()
-                    .all(|member| collinear(*member, line))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        match matches.as_slice() {
-            [] => carriers.push(vec![line]),
-            [index] => carriers[*index].push(line),
-            _ => return None,
-        }
-    }
-    let mut matched = None;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            if carriers[first].len() == 1 && carriers[second].len() == 1 {
-                continue;
-            }
-            let measured = carriers[first].iter().find_map(|first| {
-                carriers[second]
-                    .iter()
-                    .find_map(|second| span_distance(*first, *second))
-            });
-            let Some(measured) = measured else {
-                continue;
-            };
-            if rejects(measured) {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
-    let second = carriers.swap_remove(second);
-    Some((carriers.swap_remove(first), second))
-}
-
-/// Resolve an owner-scoped linear dimension when exactly one point-line pair
-/// has the evaluated perpendicular separation.
 fn unique_point_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2574,38 +2710,19 @@ fn unique_point_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    let evaluated_mm = linear_dimension_length(parameter)?;
-    let points = entities.iter().filter(|entity| {
-        &entity.sketch == sketch
-            && matches!(
-                entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Point(_))
-            )
-    });
-    let lines = || {
-        entities.iter().filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. })
-                )
-        })
-    };
-    let (point, line) = only_item(
-        points
-            .flat_map(|point| lines().map(move |line| (point, line)))
-            .filter(|(point, line)| {
-                point_line_separation(point, line, evaluated_mm, linear_tolerance)
-            }),
+    let expected = linear_dimension_length(parameter)?;
+    let [point, line] = measure::only_point_and_line(
+        &measure::points(planar_shapes(entities, sketch)),
+        &measure::lines(planar_shapes(entities, sketch)),
+        linear_tolerance,
+        |measured| linear_measurement_matches(measured, expected, linear_tolerance),
     )?;
     Some(Definition::Distance {
-        entities: vec![point.id().clone(), line.id().clone()],
+        entities: vec![point.clone(), line.clone()],
         parameter: parameter_id.clone(),
     })
 }
 
-/// Resolve an owner-scoped linear dimension when exactly one parallel-line
-/// pair has the evaluated supporting-line separation.
 fn unique_parallel_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2615,26 +2732,29 @@ fn unique_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    let evaluated_mm = linear_dimension_length(parameter)?;
-    let lines = || {
-        entities.iter().filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. })
-                )
-        })
-    };
-    let (first, second) = only_item(unordered_pairs(lines()).filter(|(first, second)| {
-        parallel_line_separation(first, second, evaluated_mm, linear_tolerance)
-    }))?;
+    let expected = linear_dimension_length(parameter)?;
+    let pair = only_parallel_lines(planar_shapes(entities, sketch), expected, linear_tolerance)?;
     Some(Definition::Distance {
-        entities: vec![first.id().clone(), second.id().clone()],
+        entities: pair.map(Clone::clone).to_vec(),
         parameter: parameter_id.clone(),
     })
 }
 
-/// Resolve an owner-scoped distance between fragmented parallel line carriers.
+fn only_parallel_lines<T: Copy>(
+    shapes: impl Iterator<Item = (T, Shape)>,
+    expected: f64,
+    linear_tolerance: f64,
+) -> Option<[T; 2]> {
+    measure::only_line_pair(&measure::lines(shapes), |first, second| {
+        separated_by(
+            Shape::Line(first),
+            Shape::Line(second),
+            expected,
+            linear_tolerance,
+        )
+    })
+}
+
 fn owner_scoped_parallel_line_set_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2644,44 +2764,19 @@ fn owner_scoped_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let evaluated_mm = linear_dimension_length(parameter)?;
-    let lines = entities
-        .iter()
-        .filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. })
-                )
-        })
-        .collect::<Vec<_>>();
-    let (first, second) = only_line_carrier_pair(
-        lines,
-        |first, second| {
-            parallel_line_distance(first, second)
-                .is_some_and(|distance| distance <= linear_tolerance)
-        },
-        |first, second| parallel_line_span_distance(first, second, linear_tolerance),
-        |measured| {
-            let expected = evaluated_mm.abs();
-            let tolerance = linear_tolerance.max(
-                EPS_DIMENSIONS_OWNER_SCOPED_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
-                    * (1.0 + measured.abs().max(expected.abs())),
-            );
-            (measured - expected).abs() > tolerance
-        },
+    let expected = linear_dimension_length(parameter)?;
+    let [first, second] = measure::only_line_carrier_pair(
+        &measure::lines(planar_shapes(entities, sketch)),
+        linear_tolerance,
+        |measured| linear_measurement_matches(measured, expected, linear_tolerance),
     )?;
     Some(Definition::ParallelLineSetDistance {
-        first: first.iter().map(|entity| entity.id().clone()).collect(),
-        second: second.iter().map(|entity| entity.id().clone()).collect(),
+        first: first.into_iter().cloned().collect(),
+        second: second.into_iter().cloned().collect(),
         parameter: parameter_id.clone(),
     })
 }
 
-/// Resolve the owner-scoped line lengths governed by one linear parameter.
 fn owner_scoped_line_length_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2691,42 +2786,25 @@ fn owner_scoped_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
     let expected = linear_dimension_length(parameter)?;
-    let matches = entities
-        .iter()
-        .filter(|entity| {
-            if &entity.sketch != sketch {
-                return false;
-            }
-            let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = &entity.geometry else {
-                return false;
-            };
-            let measured = (end.u - start.u).hypot(end.v - start.v);
-            let tolerance = linear_tolerance.max(
-                EPS_DIMENSIONS_OWNER_SCOPED_LINE_LENGTH_DIMENSION_DEFINITION_E9
-                    * (1.0 + measured.abs().max(expected.abs())),
-            );
-            (measured - expected.abs()).abs() <= tolerance
-        })
-        .collect::<Vec<_>>();
+    let matches = measure::lines_of_length(
+        &measure::lines(planar_shapes(entities, sketch)),
+        |measured| linear_measurement_matches(measured, expected, linear_tolerance),
+    );
     match matches.as_slice() {
         [] => None,
         [entity] => Some(Definition::DistanceLoci {
-            first: SketchLocus::Start(entity.id().clone()),
-            second: SketchLocus::End(entity.id().clone()),
+            first: SketchLocus::Start((*entity).clone()),
+            second: SketchLocus::End((*entity).clone()),
             parameter: parameter_id.clone(),
         }),
         _ => Some(Definition::RepeatedLength {
-            entities: matches.iter().map(|entity| entity.id().clone()).collect(),
+            entities: matches.into_iter().cloned().collect(),
             parameter: parameter_id.clone(),
         }),
     }
 }
 
-/// Resolve the unique owner-scoped distance between solved point loci.
 fn unique_point_class_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2736,85 +2814,27 @@ fn unique_point_class_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let expected = linear_dimension_length(parameter)?.abs();
-    let points = entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch)
-        .filter_map(|entity| match entity.geometry {
-            SketchGeometry::Curve(PlanarCurve::Point(position)) => Some((entity, position.get())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let coincident = |first: Point2, second: Point2| {
-        let scale = 1.0
-            + first
-                .u
-                .abs()
-                .max(first.v.abs())
-                .max(second.u.abs().max(second.v.abs()));
-        (second.u - first.u).hypot(second.v - first.v)
-            <= linear_tolerance
-                .max(EPS_DIMENSIONS_UNIQUE_POINT_CLASS_DIMENSION_DEFINITION_E9 * scale)
-    };
-    let mut classes = Vec::<Vec<(&crate::design::sketches::SketchEntity, Point2)>>::new();
-    for point in points {
-        let matches = classes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, class)| {
-                class
-                    .iter()
-                    .any(|member| coincident(member.1, point.1))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        let Some((&first, rest)) = matches.split_first() else {
-            let class = vec![point];
-            classes.push(class);
-            continue;
-        };
-        classes[first].push(point);
-        for &index in rest.iter().rev() {
-            let merged = classes.remove(index);
-            for member in merged {
-                classes[first].push(member);
-            }
-        }
-    }
-    let mut matched = None;
-    for first in 0..classes.len() {
-        for second in first + 1..classes.len() {
-            let first_position = classes[first][0].1;
-            let second_position = classes[second][0].1;
-            let du = second_position.u - first_position.u;
-            let dv = second_position.v - first_position.v;
-            let measured = du.hypot(dv);
-            let tolerance = linear_tolerance.max(
-                EPS_DIMENSIONS_UNIQUE_POINT_CLASS_DIMENSION_DEFINITION_E9
-                    * (1.0 + measured.abs().max(expected.abs())),
-            );
-            if (measured - expected).abs() > tolerance {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((classes[first][0].0, classes[second][0].0, du, dv, tolerance));
-        }
-    }
-    let (first, second, du, dv, tolerance) = matched?;
-    let first = SketchLocus::Entity(first.id().clone());
-    let second = SketchLocus::Entity(second.id().clone());
-    Some(if du.abs() <= tolerance {
+    let expected = linear_dimension_length(parameter)?;
+    let places = measure::places(
+        measure::points(planar_shapes(entities, sketch)),
+        linear_tolerance,
+    );
+    let (first, second) = sole(measure::unordered_pairs(places.iter()).filter(
+        |(first, second)| {
+            linear_measurement_matches((second.1 - first.1).norm(), expected, linear_tolerance)
+        },
+    ))?;
+    let across = second.1 - first.1;
+    let tolerance = measure::length_tolerance(across.norm().max(expected.abs()), linear_tolerance);
+    let first = SketchLocus::Entity(first.0.clone());
+    let second = SketchLocus::Entity(second.0.clone());
+    Some(if across.x.abs() <= tolerance {
         Definition::VerticalDistance {
             first,
             second,
             parameter: parameter_id.clone(),
         }
-    } else if dv.abs() <= tolerance {
+    } else if across.y.abs() <= tolerance {
         Definition::HorizontalDistance {
             first,
             second,
@@ -2829,8 +2849,6 @@ fn unique_point_class_dimension_definition(
     })
 }
 
-/// Resolve the owner-scoped circular measurements governed by one radial
-/// parameter.
 fn owner_scoped_radial_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2964,8 +2982,6 @@ pub(crate) fn constraint_parameters(
     parameters.into_iter().flatten()
 }
 
-/// Attach single-locus offset dimensions to uniquely matching typed offset
-/// relations and remove their redundant native annotation constraints.
 pub(crate) fn bind_offset_dimension_parameters(
     constraints: &mut Vec<crate::design::sketches::SketchConstraint>,
     parameters: &[DesignParameter],
@@ -3063,8 +3079,6 @@ pub(crate) fn bind_offset_dimension_parameters(
     });
 }
 
-/// Project dimensions owned by model-space sketches without assigning them
-/// planar relation semantics.
 pub(crate) fn project_spatial_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
@@ -3225,37 +3239,43 @@ pub(crate) fn project_spatial_dimension_constraints(
                         {
                             return None;
                         }
-                        if spatial_point_distance_matches(
-                            &first.geometry,
-                            &second.geometry,
-                            expected,
-                        ) {
-                            Some(SpatialSketchConstraintDefinition::PointDistance {
-                                first: first.id().clone(),
-                                second: second.id().clone(),
-                                parameter: parameter.clone(),
-                            })
-                        } else if spatial_parallel_line_distance_matches(
-                            &first.geometry,
-                            &second.geometry,
-                            expected,
-                        ) {
-                            Some(SpatialSketchConstraintDefinition::ParallelLineDistance {
-                                first: first.id().clone(),
-                                second: second.id().clone(),
-                                parameter: parameter.clone(),
-                            })
-                        } else if let Some([point, line]) =
-                            spatial_point_line_distance_match(first, second, expected)
-                        {
-                            Some(SpatialSketchConstraintDefinition::PointLineDistance {
-                                point: point.id().clone(),
-                                line: line.id().clone(),
-                                parameter: parameter.clone(),
-                            })
-                        } else {
-                            None
+                        let shapes = [first, second].map(|entity| entity.geometry.point_or_line());
+                        let [Some(first_shape), Some(second_shape)] = shapes else {
+                            return None;
+                        };
+                        if !separated_by(first_shape, second_shape, expected, 0.0) {
+                            return None;
                         }
+                        let [first, second] = [first, second].map(|entity| entity.id().clone());
+                        let parameter = parameter.clone();
+                        Some(match (first_shape, second_shape) {
+                            (Shape::Point(_), Shape::Point(_)) => {
+                                SpatialSketchConstraintDefinition::PointDistance {
+                                    first,
+                                    second,
+                                    parameter,
+                                }
+                            }
+                            (Shape::Point(_), _) => {
+                                SpatialSketchConstraintDefinition::PointLineDistance {
+                                    point: first,
+                                    line: second,
+                                    parameter,
+                                }
+                            }
+                            (_, Shape::Point(_)) => {
+                                SpatialSketchConstraintDefinition::PointLineDistance {
+                                    point: second,
+                                    line: first,
+                                    parameter,
+                                }
+                            }
+                            _ => SpatialSketchConstraintDefinition::ParallelLineDistance {
+                                first,
+                                second,
+                                parameter,
+                            },
+                        })
                     });
                     let radial = parameter.as_ref().and_then(|parameter| {
                         let expected = *parameter_lengths.get(parameter)?;
@@ -3385,6 +3405,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 id: constraint.id,
                 sketch,
                 definition,
+                driving: constraint.driving,
                 native_ref: constraint.native_ref,
             })
         })();
@@ -3491,9 +3512,13 @@ pub(crate) fn project_spatial_dimension_constraints(
             continue;
         };
         projected.push(SpatialSketchConstraint {
-            id: crate::ids::neutral_dimension_constraint_id(parameter_id, "companion-payload"),
+            id: cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                parameter_id,
+                "companion-payload",
+            ),
             sketch,
             definition,
+            driving: parameter.driving(),
             native_ref: Some(constraint_native_ref),
         });
     }
@@ -3509,39 +3534,19 @@ fn owner_scoped_spatial_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let expected = linear_dimension_length(parameter)?.abs();
-    let mut matches = Vec::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch)
-        .filter(|entity| {
-            let SpatialSketchGeometry::Line { start, end } = entity.geometry else {
-                return false;
-            };
-            let measured = (end.x - start.x).hypot((end.y - start.y).hypot(end.z - start.z));
-            if !measured.is_finite() {
-                return false;
-            }
-            let tolerance = linear_tolerance.max(
-                EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_LINE_LENGTH_DIMENSION_DEFINITION_E9
-                    * (1.0 + measured.abs().max(expected.abs())),
-            );
-            (measured - expected).abs() <= tolerance
-        })
-    {
-        matches.push(entity.id().clone());
-    }
-    match matches.len() {
-        0 => None,
-        1 => Some(Definition::LineLength {
-            entity: matches.remove(0),
+    let expected = linear_dimension_length(parameter)?;
+    let matches = measure::lines_of_length(
+        &measure::lines(spatial_shapes(entities, sketch)),
+        |measured| linear_measurement_matches(measured, expected, linear_tolerance),
+    );
+    match matches.as_slice() {
+        [] => None,
+        [entity] => Some(Definition::LineLength {
+            entity: (*entity).clone(),
             parameter: parameter_id.clone(),
         }),
         _ => Some(Definition::RepeatedLineLength {
-            entities: matches,
+            entities: matches.into_iter().cloned().collect(),
             parameter: parameter_id.clone(),
         }),
     }
@@ -3555,16 +3560,12 @@ fn unique_spatial_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    let expected = linear_dimension_length(parameter)?.abs();
-    let lines = entities.iter().filter(|entity| {
-        &entity.sketch == sketch && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
-    });
-    let (first, second) = only_item(unordered_pairs(lines).filter(|(first, second)| {
-        spatial_parallel_line_distance_matches(&first.geometry, &second.geometry, expected)
-    }))?;
+    let expected = linear_dimension_length(parameter)?;
+    let [first, second] =
+        only_parallel_lines(spatial_shapes(entities, sketch), expected, 0.0)?.map(Clone::clone);
     Some(Definition::ParallelLineDistance {
-        first: first.id().clone(),
-        second: second.id().clone(),
+        first,
+        second,
         parameter: parameter_id.clone(),
     })
 }
@@ -3603,10 +3604,12 @@ fn owner_scoped_spatial_repeated_profile_line_distance_definition(
                 continue;
             }
             seen_pairs.insert(key);
-            let first = entities_by_id.get(first_id)?;
-            let second = entities_by_id.get(second_id)?;
-            if !spatial_parallel_line_distance_matches(&first.geometry, &second.geometry, expected)
-            {
+            let first = entities_by_id.get(first_id)?.geometry.straight();
+            let second = entities_by_id.get(second_id)?.geometry.straight();
+            let (Some(first), Some(second)) = (first, second) else {
+                continue;
+            };
+            if !separated_by(Shape::Line(first), Shape::Line(second), expected, 0.0) {
                 continue;
             }
             if used_entities.contains(first_id) || used_entities.contains(second_id) {
@@ -3635,40 +3638,15 @@ fn owner_scoped_spatial_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let expected = linear_dimension_length(parameter)?.abs();
-    let lines = entities
-        .iter()
-        .filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
-        })
-        .collect::<Vec<_>>();
-    let (first, second) = only_line_carrier_pair(
-        lines,
-        |first, second| {
-            spatial_parallel_line_distance(&first.geometry, &second.geometry)
-                .is_some_and(|distance| distance <= linear_tolerance)
-        },
-        |first, second| {
-            spatial_parallel_line_span_distance(&first.geometry, &second.geometry, linear_tolerance)
-        },
-        |measured| {
-            if !measured.is_finite() {
-                return true;
-            }
-            let tolerance = linear_tolerance.max(
-                EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
-                    * (1.0 + measured.abs().max(expected.abs())),
-            );
-            (measured - expected).abs() > tolerance
-        },
+    let expected = linear_dimension_length(parameter)?;
+    let [first, second] = measure::only_line_carrier_pair(
+        &measure::lines(spatial_shapes(entities, sketch)),
+        linear_tolerance,
+        |measured| linear_measurement_matches(measured, expected, linear_tolerance),
     )?;
     Some(Definition::ParallelLineSetDistance {
-        first: first.iter().map(|entity| entity.id().clone()).collect(),
-        second: second.iter().map(|entity| entity.id().clone()).collect(),
+        first: first.into_iter().cloned().collect(),
+        second: second.into_iter().cloned().collect(),
         parameter: parameter_id.clone(),
     })
 }
@@ -3702,7 +3680,7 @@ fn spatial_reflection_symmetry(
         return None;
     }
     if !operand_role(owner).is_some_and(|role| {
-        crate::records::sketch_relations::constraint_kinds_iter(u64::from(role))
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(u64::from(role))
             .any(|kind| kind == SketchConstraintKind::Symmetry)
     }) {
         return None;
@@ -3882,8 +3860,8 @@ fn spatial_counted_offset_dimension_definition(
         let result = *spatial_by_record.get(&(scope, result_record))?;
         if source.sketch != *sketch
             || result.sketch != *sketch
-            || !spatial_curve(&source.geometry)
-            || !spatial_curve(&result.geometry)
+            || !source.geometry.is_curve()
+            || !result.geometry.is_curve()
         {
             return None;
         }
@@ -3905,18 +3883,6 @@ fn spatial_counted_offset_dimension_definition(
     })
 }
 
-fn spatial_curve(geometry: &crate::design::sketches::SpatialSketchGeometry) -> bool {
-    matches!(
-        geometry,
-        SpatialSketchGeometry::Line { .. }
-            | SpatialSketchGeometry::Circle { .. }
-            | SpatialSketchGeometry::Arc { .. }
-            | SpatialSketchGeometry::Nurbs { .. }
-    )
-}
-
-/// The radius or diameter dimension of a spatial circle or arc whose measure
-/// is `expected` millimetres.
 fn spatial_radial_dimension_definition(
     entity: &crate::design::sketches::SpatialSketchEntity,
     source_kind: &str,
@@ -3928,6 +3894,19 @@ fn spatial_radial_dimension_definition(
         | SpatialSketchGeometry::Arc { radius, .. } => radius.get(),
         _ => return None,
     };
+    Some(SpatialSketchConstraintDefinition::Radial {
+        entity: entity.id().clone(),
+        measure: radial_measure(source_kind, radius, expected, 0.0)?,
+        parameter: parameter.clone(),
+    })
+}
+
+fn radial_measure(
+    source_kind: &str,
+    radius: f64,
+    expected: f64,
+    linear_tolerance: f64,
+) -> Option<RadialMeasure> {
     let (measure, measured) = if source_kind.starts_with("Radius Dimension")
         || source_kind.starts_with("Radial Dimension")
     {
@@ -3937,157 +3916,37 @@ fn spatial_radial_dimension_definition(
     } else {
         return None;
     };
-    distance_matches(
-        measured,
-        expected,
-        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
-    )
-    .then(|| SpatialSketchConstraintDefinition::Radial {
-        entity: entity.id().clone(),
-        measure,
-        parameter: parameter.clone(),
-    })
+    (expected > 0.0 && linear_measurement_matches(measured, expected, linear_tolerance))
+        .then_some(measure)
 }
 
-/// Whether the finite distance `measured` is the magnitude of `expected` within
-/// `relative` of one plus the larger of the two.
-fn distance_matches(measured: f64, expected: f64, relative: f64) -> bool {
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs() <= relative * scale
-}
-
-fn spatial_point_distance_matches(
-    first: &crate::design::sketches::SpatialSketchGeometry,
-    second: &crate::design::sketches::SpatialSketchGeometry,
-    expected: f64,
+/// Whether two or more circles or arcs of the sketch entity `owner_reference`
+/// have the size that a radial `parameter` states. The companion reading then
+/// relates all of them (DR-1285).
+pub(crate) fn repeats_a_radial_size<'a>(
+    parameter: &DesignParameter,
+    owner_reference: u32,
+    curves: impl Iterator<Item = &'a SketchCurveIdentity>,
 ) -> bool {
-    let (
-        SpatialSketchGeometry::Point { position: first },
-        SpatialSketchGeometry::Point { position: second },
-    ) = (first, second)
-    else {
-        return false;
-    };
-    let measured = first.distance(second.get());
-    distance_matches(
-        measured,
-        expected,
-        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
-    )
-}
-
-fn spatial_parallel_line_distance_matches(
-    first: &crate::design::sketches::SpatialSketchGeometry,
-    second: &crate::design::sketches::SpatialSketchGeometry,
-    expected: f64,
-) -> bool {
-    let Some(measured) = spatial_parallel_line_distance(first, second) else {
-        return false;
-    };
-    distance_matches(
-        measured,
-        expected,
-        EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9,
-    )
-}
-
-/// The point and the line of a point-line pair whose point lies at the
-/// expected distance from the infinite carrier of the line.
-fn spatial_point_line_distance_match<'a>(
-    first: &'a crate::design::sketches::SpatialSketchEntity,
-    second: &'a crate::design::sketches::SpatialSketchEntity,
-    expected: f64,
-) -> Option<[&'a crate::design::sketches::SpatialSketchEntity; 2]> {
-    [[first, second], [second, first]]
-        .into_iter()
-        .find(|[point, line]| {
-            spatial_point_line_distance_matches(&point.geometry, &line.geometry, expected)
+    /// The largest difference of two sizes that one dimension can state, in
+    /// millimetres.
+    const SAME_SIZE: f64 = 1e-3;
+    curves
+        .filter(|curve| curve.owner_reference == Some(owner_reference))
+        .filter(|curve| {
+            let Some(SketchCurveGeometry::Arc { radius, .. }) = &curve.geometry else {
+                return false;
+            };
+            radial_measure(
+                parameter.source_kind_str(),
+                radius.get(),
+                parameter.evaluated_value().get() * MM_PER_CM,
+                SAME_SIZE,
+            )
+            .is_some()
         })
-}
-
-fn spatial_point_line_distance_matches(
-    point: &crate::design::sketches::SpatialSketchGeometry,
-    line: &crate::design::sketches::SpatialSketchGeometry,
-    expected: f64,
-) -> bool {
-    let SpatialSketchGeometry::Point { position } = point else {
-        return false;
-    };
-    let Some([start, end]) = spatial_line_segment(line) else {
-        return false;
-    };
-    let direction = end.vector_from(start);
-    let length = direction.norm();
-    if !(length.is_finite() && length > 0.0) {
-        return false;
-    }
-    let measured = position.get().vector_from(start).cross(direction).norm() / length;
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_POINT_LINE_DISTANCE_MATCHES_E9 * scale
-}
-
-fn spatial_line_segment(
-    geometry: &crate::design::sketches::SpatialSketchGeometry,
-) -> Option<[Point3; 2]> {
-    match geometry {
-        SpatialSketchGeometry::Line { start, end } => Some([start.get(), end.get()]),
-        _ => None,
-    }
-}
-
-fn spatial_parallel_line_distance(
-    first: &crate::design::sketches::SpatialSketchGeometry,
-    second: &crate::design::sketches::SpatialSketchGeometry,
-) -> Option<f64> {
-    spatial_parallel_segment_distance(spatial_line_segment(first)?, spatial_line_segment(second)?)
-}
-
-fn spatial_parallel_segment_distance(
-    [first_start, first_end]: [Point3; 2],
-    [second_start, second_end]: [Point3; 2],
-) -> Option<f64> {
-    let first_direction = first_end.vector_from(first_start);
-    let second_direction = second_end.vector_from(second_start);
-    let first_length = first_direction.norm();
-    let second_length = second_direction.norm();
-    let cross = first_direction.cross(second_direction);
-    if first_length <= EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E12
-        || second_length <= EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E12
-        || cross.norm()
-            > EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E9 * first_length * second_length
-    {
-        return None;
-    }
-    let offset = second_start.vector_from(first_start);
-    let area = offset.cross(first_direction).norm();
-    Some(area / first_length)
-}
-
-fn spatial_parallel_line_span_distance(
-    first: &crate::design::sketches::SpatialSketchGeometry,
-    second: &crate::design::sketches::SpatialSketchGeometry,
-    linear_tolerance: f64,
-) -> Option<f64> {
-    let first_segment = spatial_line_segment(first)?;
-    let second_segment = spatial_line_segment(second)?;
-    let distance = spatial_parallel_segment_distance(first_segment, second_segment)?;
-    let [first_start, first_end] = first_segment;
-    let [second_start, second_end] = second_segment;
-    let direction = first_end.vector_from(first_start);
-    let length = direction.norm();
-    let project = |point: Point3| Vector3::new(point.x, point.y, point.z).dot(direction) / length;
-    let first_interval = [project(first_start), project(first_end)];
-    let second_interval = [project(second_start), project(second_end)];
-    let first_min = first_interval[0].min(first_interval[1]);
-    let first_max = first_interval[0].max(first_interval[1]);
-    let second_min = second_interval[0].min(second_interval[1]);
-    let second_max = second_interval[0].max(second_interval[1]);
-    (first_min.max(second_min) <= first_max.min(second_max) + linear_tolerance).then_some(distance)
+        .nth(1)
+        .is_some()
 }
 
 fn repeated_linear_dimension(
@@ -4150,7 +4009,7 @@ fn repeated_linear_dimension(
 }
 
 fn locus_entity_id(
-    locus: &crate::design::sketches::SketchLocus,
+    locus: &cadmpeg_ir::design::stated_relation::SketchLocus,
 ) -> &cadmpeg_ir::design::ids::SketchEntityId {
     match locus {
         SketchLocus::Entity(entity)
@@ -4179,7 +4038,8 @@ pub(super) fn null_locus_dimension_definition(
     ) {
         return Some(definition);
     }
-    if crate::records::parameters::dimension_kind_stem(source_kind) != ANGULAR_DIMENSION_KIND
+    if cadmpeg_f3d_native::records::parameters::dimension_kind_stem(source_kind)
+        != ANGULAR_DIMENSION_KIND
         || pair.loci()[0].role != 14
         || pair.loci()[1].role != 3
         || !matches!(
@@ -4223,36 +4083,17 @@ fn radial_dimension_definition_at_tolerance(
         ) => radius.get(),
         _ => return None,
     };
-    let is_radius =
-        source_kind.starts_with("Radius Dimension") || source_kind.starts_with("Radial Dimension");
-    let measured = if is_radius {
-        radius
-    } else if source_kind.starts_with("Diameter Dimension") {
-        2.0 * radius
+    let measure = radial_measure(
+        source_kind,
+        radius,
+        evaluated_value * MM_PER_CM,
+        linear_tolerance,
+    )?;
+    let entity = entity.id().clone();
+    Some(if measure == RadialMeasure::Radius {
+        Definition::Radius { entity, parameter }
     } else {
-        return None;
-    };
-    let evaluated = evaluated_value * 10.0;
-    let scale = 1.0 + measured.abs().max(evaluated.abs());
-    let tolerance =
-        linear_tolerance.max(EPS_DIMENSIONS_RADIAL_DIMENSION_DEFINITION_AT_TOLERANCE_E9 * scale);
-    if !evaluated.is_finite()
-        || !tolerance.is_finite()
-        || tolerance < 0.0
-        || (measured - evaluated).abs() > tolerance
-    {
-        return None;
-    }
-    Some(if is_radius {
-        Definition::Radius {
-            entity: entity.id().clone(),
-            parameter,
-        }
-    } else {
-        Definition::Diameter {
-            entity: entity.id().clone(),
-            parameter,
-        }
+        Definition::Diameter { entity, parameter }
     })
 }
 
@@ -4283,8 +4124,6 @@ fn annotation_ellipse_radius_definition(
         || second.geometry_record_index.is_none()
         || !parameter.source_kind_str().starts_with("Linear Dimension")
         || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
     {
         return None;
     }
@@ -4296,12 +4135,7 @@ fn annotation_ellipse_radius_definition(
         return None;
     };
     let measured = if major { major_radius } else { minor_radius }.get();
-    let evaluated = value * MM_PER_CM;
-    let tolerance = linear_tolerance.max(
-        EPS_DIMENSIONS_ANNOTATION_ELLIPSE_RADIUS_DEFINITION_E9
-            * (1.0 + measured.abs().max(evaluated.abs())),
-    );
-    if !evaluated.is_finite() || (measured - evaluated).abs() > tolerance {
+    if value <= 0.0 || !linear_measurement_matches(measured, value * MM_PER_CM, linear_tolerance) {
         return None;
     }
     let entity = entity.id().clone();
@@ -4422,31 +4256,25 @@ fn annotation_offset_dimension_definition(
         return None;
     }
     if one_operand
-        && curve_measures(&source.geometry).into_iter().any(|measure| {
-            (measure - expected.abs()).abs()
-                <= linear_tolerance.max(
-                    EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-                        * (1.0 + measure.max(expected.abs())),
-                )
-        })
+        && curve_measures(&source.geometry)
+            .into_iter()
+            .any(|measure| linear_measurement_matches(measure, expected, linear_tolerance))
     {
         return None;
     }
 
+    let is_offset = |distance: f64| {
+        distance.abs() > EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
+            && linear_measurement_matches(distance, expected, linear_tolerance)
+    };
     let (result, distance) = if let Some(result_record_index) = explicit_result_record_index {
         let result_curve = curve_for_index(result_record_index)?;
         if result_curve.secondary_id == 0 {
             return None;
         }
         let result = projected.get(&(scope, result_record_index))?;
-        let distance = sketch_curve_offset(&source.geometry, &result.geometry)?;
-        let tolerance = linear_tolerance.max(
-            EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-                * (1.0 + distance.abs().max(expected.abs())),
-        );
-        (distance.abs() > EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-            && (distance.abs() - expected.abs()).abs() <= tolerance)
-            .then_some((result, distance))?
+        let distance = line_or_arc_offset(&source.geometry, &result.geometry)?;
+        is_offset(distance).then_some((result, distance))?
     } else {
         let is_candidate = |curve: &SketchCurveIdentity| {
             native_stream(&curve.id) == Some(scope)
@@ -4466,14 +4294,8 @@ fn annotation_offset_dimension_definition(
             .filter(|curve| is_candidate(curve))
             .filter_map(|curve| {
                 let result = projected.get(&(scope, curve.record_index))?;
-                let distance = sketch_curve_offset(&source.geometry, &result.geometry)?;
-                let tolerance = linear_tolerance.max(
-                    EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-                        * (1.0 + distance.abs().max(expected.abs())),
-                );
-                (distance.abs() > EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-                    && (distance.abs() - expected.abs()).abs() <= tolerance)
-                    .then_some((result, distance))
+                let distance = line_or_arc_offset(&source.geometry, &result.geometry)?;
+                is_offset(distance).then_some((result, distance))
             });
         let result = matches.next()?;
         if matches.next().is_some() {
@@ -4498,7 +4320,6 @@ fn annotation_offset_dimension_definition(
 
 const ONE_OPERAND_OFFSET_ROLES: [u32; 3] = [1, 2, 6];
 
-/// Length, chord, and radius values of a line, circle, or arc.
 fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
     use std::f64::consts::TAU;
 
@@ -4525,8 +4346,6 @@ fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
     }
 }
 
-/// Resolve a radial locus group from its selected circular entity or from a
-/// selected center point that uniquely identifies a measured circle or arc.
 fn radial_locus_dimension_definition(
     loci: &[&crate::design::sketches::SketchEntity],
     all_entities: &[crate::design::sketches::SketchEntity],
@@ -4640,9 +4459,6 @@ fn radial_locus_dimension_definition(
     }
 }
 
-/// Identify a point-and-line radial annotation whose point lies on the
-/// line's infinite carrier. The pair locates a virtual sharp corner and does
-/// not itself identify the governed circular entity.
 fn radial_extension_annotation_group(
     loci: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
@@ -4683,8 +4499,6 @@ fn radial_extension_annotation_group(
             * (1.0 + length + relative_u.abs().max(relative_v.abs()))
 }
 
-/// Remove generic relation parses whose exact stream position is owned by a
-/// typed dimension frame.
 pub(crate) fn remove_dimension_frame_relations(
     relations: &mut Vec<SketchRelation>,
     pairs: &[DesignDimensionLocusPair],
@@ -4724,8 +4538,6 @@ pub(crate) struct DimensionLocusInputs<'a> {
     pub(crate) null_pairs: &'a [DesignDimensionLocusPair],
 }
 
-/// Bind geometry referenced only by dimensional companions to the sketch
-/// reached through the parameter scope or the counted frame's explicit owner.
 pub(crate) fn bind_dimension_loci(
     input: DimensionLocusInputs<'_>,
     points: &mut [SketchPoint],
@@ -4742,11 +4554,9 @@ pub(crate) fn bind_dimension_loci(
     } = input;
     let mut placements_by_scope = HashMap::new();
     for placement in placements {
-        if let (Some(scope), Some(record_index), Ok(owner)) = (
-            native_stream(&placement.id),
-            placement.scope_record_index,
-            u32::try_from(placement.entity_id.suffix()),
-        ) {
+        if let Some(((scope, owner), record_index)) =
+            placement.owner_key().zip(placement.scope_record_index)
+        {
             placements_by_scope.insert((scope, record_index), owner);
         }
     }
@@ -5032,7 +4842,7 @@ pub(super) fn exact_atomic_constraint(
         }
         SketchConstraintKind::Parallel => match lines() {
             Some((first, second)) => Some(Definition::Parallel { first, second }),
-            None => midpoint_constraint(entities, MidpointCarrier::Line),
+            None => midpoint_relation(entities, MidpointCarrier::Line, 0.0),
         },
         SketchConstraintKind::Perpendicular => {
             lines().map(|(first, second)| Definition::Perpendicular { first, second })
@@ -5101,7 +4911,9 @@ pub(super) fn exact_atomic_constraint(
         SketchConstraintKind::Curvature => {
             curves().map(|(first, second)| Definition::Curvature { first, second })
         }
-        SketchConstraintKind::Midpoint => midpoint_constraint(entities, MidpointCarrier::LineOrArc),
+        SketchConstraintKind::Midpoint => {
+            midpoint_relation(entities, MidpointCarrier::LineOrArc, 0.0)
+        }
         SketchConstraintKind::Equal => {
             equal_size_entities().map(|(first, second)| Definition::Equal { first, second })
         }
@@ -5140,14 +4952,12 @@ pub(super) fn exact_coincident_loci(
             SketchGeometry::Curve(PlanarCurve::Point(position)) => {
                 loci.push((SketchLocus::Entity(entity.id().clone()), position.get()));
             }
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { center, .. }
-                | PlanarCurve::Arc { center, .. }
-                | PlanarCurve::Ellipse { center, .. },
-            ) => {
-                loci.push((SketchLocus::Center(entity.id().clone()), center.get()));
-            }
-            SketchGeometry::Curve(_) | SketchGeometry::Text(_) => {}
+            SketchGeometry::Curve(curve) => loci.extend(
+                curve
+                    .center()
+                    .map(|center| (SketchLocus::Center(entity.id().clone()), center.get())),
+            ),
+            SketchGeometry::Text(_) => {}
         }
         Ok::<_, CodecError>(loci)
     };
@@ -5197,56 +5007,6 @@ pub(super) fn exact_coincident_loci(
     Ok(unique_solution.map(|loci| Definition::CoincidentLoci { loci }))
 }
 
-/// Bounded curves whose midpoint a relation bit can name.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MidpointCarrier {
-    Line,
-    LineOrArc,
-}
-
-fn midpoint_constraint(
-    entities: &[&crate::design::sketches::SketchEntity],
-    carrier: MidpointCarrier,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
-
-    let [first, second] = entities else {
-        return None;
-    };
-    let (curve, point, position) = match (&first.geometry, &second.geometry) {
-        (_, SketchGeometry::Curve(PlanarCurve::Point(position))) => (*first, *second, position),
-        (SketchGeometry::Curve(PlanarCurve::Point(position)), _) => (*second, *first, position),
-        _ => return None,
-    };
-    let midpoint = match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
-        }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) if carrier == MidpointCarrier::LineOrArc => {
-            let angle = start_angle.get().midpoint(end_angle.get());
-            Point2::new(
-                center.u + radius.get() * angle.cos(),
-                center.v + radius.get() * angle.sin(),
-            )
-        }
-        _ => return None,
-    };
-    if (position.u - midpoint.u).abs() > EPS_DIMENSIONS_MIDPOINT_CONSTRAINT_E9
-        || (position.v - midpoint.v).abs() > EPS_DIMENSIONS_MIDPOINT_CONSTRAINT_E9
-    {
-        return None;
-    }
-    Some(Definition::Midpoint {
-        point: SketchLocus::Entity(point.id().clone()),
-        entity: curve.id().clone(),
-    })
-}
-
 fn indirect_angular_lines(
     scope: &str,
     operands: &[&crate::design::sketches::SketchEntity],
@@ -5287,8 +5047,8 @@ fn indirect_angular_lines(
                 else {
                     return None;
                 };
-                (sketch_points_close(position.get(), start.get())
-                    || sketch_points_close(position.get(), end.get()))
+                (points_close(position.get(), start.get(), 0.0)
+                    || points_close(position.get(), end.get(), 0.0))
                 .then_some(*candidate)
             })
             .filter(|candidate| {
@@ -5317,10 +5077,113 @@ fn indirect_angular_lines(
     Some((first.clone(), second.clone()))
 }
 
-/// The directional distance of a two-point `Linear Dimension*` annotation
-/// frame whose horizontal and vertical point distances both equal the
-/// parameter, selected by the coordinate the two annotation payload points
-/// share.
+/// The angle an angular annotation frame measures between its two lines, in
+/// the semantic order of its members, with the sector its quadrant names.
+fn annotation_angle_definition(
+    frame: &DesignDimensionAnnotationFrame,
+    scope: &str,
+    projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+    MeasuredParameter {
+        parameter,
+        id: parameter_id,
+        value,
+    }: MeasuredParameter<'_>,
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    if frame.kind_mask() != Some(ANGLE_KIND)
+        || parameter.dimension_kind().as_str() != ANGULAR_DIMENSION_KIND
+        || !design_dimension_unit(parameter)
+    {
+        return None;
+    }
+    let [first, second] = frame.return_members() else {
+        return None;
+    };
+    let first = projected.get(&(scope, first.get())).copied()?;
+    let second = projected.get(&(scope, second.get())).copied()?;
+    if first.id() == second.id() || first.sketch != second.sketch {
+        return None;
+    }
+    let sweep = angular_frame_sweep(
+        frame.annotation_bytes(),
+        [&first.geometry, &second.geometry],
+        value,
+        linear_tolerance,
+    )?;
+    Some(crate::design::sketches::SketchConstraintDefinition::Angle {
+        first: first.id().clone(),
+        second: second.id().clone(),
+        sweep: Some(sweep),
+        parameter: parameter_id.clone(),
+    })
+}
+
+/// Largest sine of the angle between a line and the line its two positions in
+/// an angular frame give, and smallest sine of an angle that has a sense.
+const EPS_ANGULAR_FRAME_DIRECTION: f64 = 1.0e-3;
+
+/// The quadrant of an angular frame whose rays follow from the order of the
+/// other three (DR-917).
+const ASSUMED_QUADRANT: u32 = 3;
+
+/// The sweep of the angle that the measurement `bytes` of an angular frame
+/// names between `lines`. The quadrant gives the ray of each line relative to
+/// the direction from its second stored position to its first. The sweep has
+/// a value only when the angle between the two rays is `value`.
+fn angular_frame_sweep(
+    bytes: &[u8],
+    lines: [&SketchGeometry; 2],
+    value: f64,
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::AngleSweep> {
+    let [first, second] = [lines[0].straight()?, lines[1].straight()?];
+    let position = |at: usize| {
+        let position = Point2::new(View::f64_le_at(bytes, at)?, View::f64_le_at(bytes, at + 8)?);
+        position
+            .is_finite()
+            .then(|| Vector3::new(position.u, position.v, 0.0))
+    };
+    let runs_along = |line: Straight, end: usize, start: usize| {
+        let stored = Straight::segment(position(start)?, position(end)?)?;
+        (stored.sine(line) <= EPS_ANGULAR_FRAME_DIRECTION)
+            .then(|| stored.direction.dot(line.direction) > 0.0)
+    };
+    let first_along = runs_along(
+        first,
+        angular_measurement::FIRST_LINE_END,
+        angular_measurement::FIRST_LINE_START,
+    )?;
+    let second_along = runs_along(
+        second,
+        angular_measurement::SECOND_LINE_END,
+        angular_measurement::SECOND_LINE_START,
+    )?;
+    let (first_ray, second_ray) = match View::u32_le_at(bytes, angular_measurement::QUADRANT)? {
+        0 => (true, true),
+        1 => (false, true),
+        2 => (false, false),
+        ASSUMED_QUADRANT => (true, false),
+        _ => return None,
+    };
+    let second_reversed = (first_along == first_ray) != (second_along == second_ray);
+    let swept = Straight {
+        direction: second
+            .direction
+            .scale(if second_reversed { -1.0 } else { 1.0 }),
+        ..second
+    };
+    if first.sine(swept) <= EPS_ANGULAR_FRAME_DIRECTION
+        || (first.angle(swept) - value).abs()
+            > angle_tolerance(first, second, value, linear_tolerance)
+    {
+        return None;
+    }
+    Some(crate::design::sketches::AngleSweep {
+        second_reversed,
+        clockwise: first.direction.cross(swept.direction).z < 0.0,
+    })
+}
+
 fn oriented_annotation_point_dimension(
     frame: &DesignDimensionAnnotationFrame,
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
@@ -5363,8 +5226,10 @@ fn oriented_annotation_point_dimension(
         return None;
     }
     let payload = frame.annotation_bytes().get(..payload_points::LEN)?;
-    let first_point = crate::bytes::f64s_at::<3>(payload, payload_points::FIRST_POINT)?;
-    let second_point = crate::bytes::f64s_at::<3>(payload, payload_points::SECOND_POINT)?;
+    let first_point =
+        cadmpeg_f3d_native::bytes::f64s_at::<3>(payload, payload_points::FIRST_POINT)?;
+    let second_point =
+        cadmpeg_f3d_native::bytes::f64s_at::<3>(payload, payload_points::SECOND_POINT)?;
     if !first_point
         .iter()
         .chain(&second_point)
@@ -5392,10 +5257,6 @@ fn oriented_annotation_point_dimension(
     }
 }
 
-/// The horizontal or vertical distance between two points that measures
-/// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
-/// selects one. An aligned frame whose two points are `evaluated_mm` apart
-/// measures along the two points and has no directional distance.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
@@ -5478,51 +5339,30 @@ fn recipe_linear_dimension_candidates(
         .collect::<Vec<_>>();
     let lines = sketch_entities
         .iter()
-        .copied()
-        .filter(|entity| {
-            matches!(
-                entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. })
-            )
+        .filter_map(|entity| {
+            let line = Shape::Line(entity.geometry.straight()?);
+            Some((*entity, line, line_segment(entity)?))
         })
         .collect::<Vec<_>>();
-    let mut line_pairs = Vec::new();
-    for first in 0..lines.len() {
-        for second in first + 1..lines.len() {
-            if parallel_line_separation(lines[first], lines[second], evaluated_mm, linear_tolerance)
-            {
-                line_pairs.push((lines[first], lines[second]));
-            }
-        }
-    }
-    let same_point = |left: Point2, right: Point2| {
-        let scale = 1.0
-            + left
-                .u
-                .abs()
-                .max(left.v.abs())
-                .max(right.u.abs())
-                .max(right.v.abs());
-        (left.u - right.u).abs() <= EPS_DIMENSIONS_RECIPE_LINEAR_DIMENSION_CANDIDATES_E9 * scale
-            && (left.v - right.v).abs()
-                <= EPS_DIMENSIONS_RECIPE_LINEAR_DIMENSION_CANDIDATES_E9 * scale
+    let line_pairs = measure::unordered_pairs(lines.iter())
+        .filter(|(first, second)| separated_by(first.1, second.1, evaluated_mm, linear_tolerance))
+        .map(|(first, second)| ((first.0, first.2), (second.0, second.2)))
+        .collect::<Vec<_>>();
+    let at_an_end = |position: Point2, ends: [Point2; 2]| {
+        ends.into_iter().any(|end| points_close(position, end, 0.0))
     };
-    let point_on_endpoint =
-        |position: Point2, line: &crate::design::sketches::SketchEntity| match &line.geometry {
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }) => [start.get(), end.get()]
-                .into_iter()
-                .any(|end| same_point(position, end)),
-            _ => false,
-        };
     let mut candidates = Vec::new();
     for first in 0..points.len() {
         for second in first + 1..points.len() {
-            let subsumed_by_line_pair = line_pairs.iter().any(|(first_line, second_line)| {
-                (point_on_endpoint(points[first].1, first_line)
-                    && point_on_endpoint(points[second].1, second_line))
-                    || (point_on_endpoint(points[first].1, second_line)
-                        && point_on_endpoint(points[second].1, first_line))
-            });
+            let subsumed_by_line_pair =
+                line_pairs
+                    .iter()
+                    .any(|((_, first_line), (_, second_line))| {
+                        (at_an_end(points[first].1, *first_line)
+                            && at_an_end(points[second].1, *second_line))
+                            || (at_an_end(points[first].1, *second_line)
+                                && at_an_end(points[second].1, *first_line))
+                    });
             if subsumed_by_line_pair {
                 continue;
             }
@@ -5537,7 +5377,7 @@ fn recipe_linear_dimension_candidates(
             }
         }
     }
-    for (first, second) in line_pairs {
+    for ((first, _), (second, _)) in line_pairs {
         let definition = Definition::Distance {
             entities: vec![first.id().clone(), second.id().clone()],
             parameter: parameter.clone(),
@@ -5579,9 +5419,6 @@ fn recipe_dimension_candidate_entities(
     entities
 }
 
-/// Resolve an ambiguous recipe-backed directional distance through one
-/// detached point on the extension of an axis-aligned bounded line. The other
-/// measured point must be an endpoint of that same line.
 fn recipe_extension_point_dimension(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
     entities: &[crate::design::sketches::SketchEntity],
@@ -5601,7 +5438,7 @@ fn recipe_extension_point_dimension(
     };
     let is_any_line_endpoint = |position: Point2| {
         lines().any(|(_, [start, end])| {
-            sketch_points_close(position, start) || sketch_points_close(position, end)
+            points_close(position, start, 0.0) || points_close(position, end, 0.0)
         })
     };
     let mut matched = None;
@@ -5641,8 +5478,7 @@ fn recipe_extension_point_dimension(
                     {
                         return false;
                     }
-                    if !sketch_points_close(endpoint, start) && !sketch_points_close(endpoint, end)
-                    {
+                    if !points_close(endpoint, start, 0.0) && !points_close(endpoint, end, 0.0) {
                         return false;
                     }
                     let relative_u = detached.u - start.u;
@@ -5696,28 +5532,18 @@ fn recipe_extension_point_dimension(
     })
 }
 
-fn parallel_line_separation(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
-    linear_tolerance: f64,
-) -> bool {
-    let Some(separation) = parallel_line_distance(first, second) else {
-        return false;
-    };
-    linear_measurement_matches(separation, evaluated_mm, linear_tolerance)
-}
-
-/// The linear diameter that measures `expected_mm` from a centreline to a
-/// point or a line of one side: twice the distance of the two.
 fn linear_diameter(
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
     expected_mm: f64,
     parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    let distance =
-        point_line_distance(first, second).or_else(|| parallel_line_distance(first, second))?;
+    let shapes = [first, second].map(|entity| entity.geometry.point_or_line());
+    let distance = match shapes {
+        [Some(Shape::Point(_)), Some(Shape::Point(_))] => return None,
+        [Some(first), Some(second)] => separation(first, second)?,
+        _ => return None,
+    };
     linear_measurement_matches(2.0 * distance, expected_mm, linear_tolerance).then(|| {
         crate::design::sketches::SketchConstraintDefinition::LinearDiameter {
             entities: [first.id().clone(), second.id().clone()],
@@ -5733,171 +5559,26 @@ fn line_segment(geometry: &crate::design::sketches::SketchEntity) -> Option<[Poi
     }
 }
 
-fn parallel_line_distance(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-) -> Option<f64> {
-    parallel_segment_distance(line_segment(first)?, line_segment(second)?)
-}
-
-fn parallel_segment_distance(
-    [first_start, first_end]: [Point2; 2],
-    [second_start, second_end]: [Point2; 2],
-) -> Option<f64> {
-    let first_direction = Point2::new(first_end.u - first_start.u, first_end.v - first_start.v);
-    let second_direction =
-        Point2::new(second_end.u - second_start.u, second_end.v - second_start.v);
-    let first_length = first_direction.u.hypot(first_direction.v);
-    let second_length = second_direction.u.hypot(second_direction.v);
-    if first_length <= EPS_DIMENSIONS_PARALLEL_LINE_DISTANCE_E12
-        || second_length <= EPS_DIMENSIONS_PARALLEL_LINE_DISTANCE_E12
-    {
-        return None;
-    }
-    let cross = first_direction.u * second_direction.v - first_direction.v * second_direction.u;
-    if cross.abs() > EPS_DIMENSIONS_PARALLEL_LINE_DISTANCE_E9 * first_length * second_length {
-        return None;
-    }
-    let offset = Point2::new(
-        second_start.u - first_start.u,
-        second_start.v - first_start.v,
-    );
-    Some((offset.u * first_direction.v - offset.v * first_direction.u).abs() / first_length)
-}
-
-fn parallel_line_span_distance(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    linear_tolerance: f64,
-) -> Option<f64> {
-    let first_segment = line_segment(first)?;
-    let second_segment = line_segment(second)?;
-    let distance = parallel_segment_distance(first_segment, second_segment)?;
-    let [first_start, first_end] = first_segment;
-    let [second_start, second_end] = second_segment;
-    let direction = Point2::new(first_end.u - first_start.u, first_end.v - first_start.v);
-    let length = direction.u.hypot(direction.v);
-    let project = |point: Point2| (point.u * direction.u + point.v * direction.v) / length;
-    let first_interval = [project(first_start), project(first_end)];
-    let second_interval = [project(second_start), project(second_end)];
-    let first_min = first_interval[0].min(first_interval[1]);
-    let first_max = first_interval[0].max(first_interval[1]);
-    let second_min = second_interval[0].min(second_interval[1]);
-    let second_max = second_interval[0].max(second_interval[1]);
-    (first_min.max(second_min) <= first_max.min(second_max) + linear_tolerance).then_some(distance)
-}
-
 fn concentric_circle_separation(
     first: &crate::design::sketches::SketchEntity,
     second: &crate::design::sketches::SketchEntity,
     evaluated_mm: f64,
     linear_tolerance: f64,
 ) -> bool {
-    let circular = |geometry: &SketchGeometry| match geometry {
-        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
-            Some((center.get(), radius.get(), None))
-        }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        }) => Some((center.get(), radius.get(), Some((start.get(), end.get())))),
-        _ => None,
-    };
-    let (
-        Some((first_center, first_radius, first_range)),
-        Some((second_center, second_radius, second_range)),
-    ) = (circular(&first.geometry), circular(&second.geometry))
+    let (Some(first), Some(second)) = (Round::of(&first.geometry), Round::of(&second.geometry))
     else {
         return false;
     };
-    if !evaluated_mm.is_finite() {
+    if !evaluated_mm.is_finite() || !first.shares_an_angle(second) {
         return false;
     }
-    if let (Some((first_start, first_end)), Some((second_start, second_end))) =
-        (first_range, second_range)
-    {
-        let first_sweep = first_end - first_start;
-        let second_sweep = second_end - second_start;
-        if first_sweep.abs() <= EPS_OFFSET_SWEEP || second_sweep.abs() <= EPS_OFFSET_SWEEP {
-            return false;
-        }
-        let angular_overlap = [first_start, first_end].into_iter().any(|angle| {
-            angle_in_sweep(
-                angle,
-                second_start,
-                second_end,
-                EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9,
-            )
-        }) || [second_start, second_end].into_iter().any(|angle| {
-            angle_in_sweep(
-                angle,
-                first_start,
-                first_end,
-                EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9,
-            )
-        });
-        if !angular_overlap {
-            return false;
-        }
-    }
     let center_separation =
-        (first_center.u - second_center.u).hypot(first_center.v - second_center.v);
+        (first.center.u - second.center.u).hypot(first.center.v - second.center.v);
     if !linear_measurement_matches(center_separation, 0.0, linear_tolerance) {
         return false;
     }
-    let measured = (first_radius - second_radius).abs();
+    let measured = (first.radius - second.radius).abs();
     measured > 0.0 && linear_measurement_matches(measured, evaluated_mm, linear_tolerance)
-}
-
-fn point_line_separation(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
-    linear_tolerance: f64,
-) -> bool {
-    point_line_distance(first, second).is_some_and(|measured| {
-        linear_measurement_matches(measured, evaluated_mm, linear_tolerance)
-    })
-}
-
-/// The distance of a point from the carrier of a line, the two in either
-/// order.
-fn point_line_distance(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-) -> Option<f64> {
-    let (point, line) = match (&first.geometry, &second.geometry) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Point(position)),
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-        )
-        | (
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-            SketchGeometry::Curve(PlanarCurve::Point(position)),
-        ) => (*position, (*start, *end)),
-        _ => return None,
-    };
-    let direction = Point2::new(line.1.u - line.0.u, line.1.v - line.0.v);
-    let length = direction.u.hypot(direction.v);
-    let offset = Point2::new(point.u - line.0.u, point.v - line.0.v);
-    (length > EPS_DIMENSIONS_POINT_LINE_SEPARATION_E12)
-        .then(|| (offset.u * direction.v - offset.v * direction.u).abs() / length)
-}
-
-fn linear_measurement_matches(measured: f64, expected: f64, linear_tolerance: f64) -> bool {
-    if !measured.is_finite()
-        || !expected.is_finite()
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
-        return false;
-    }
-    let expected = expected.abs();
-    let scale = 1.0 + measured.abs().max(expected);
-    (measured.abs() - expected).abs()
-        <= linear_tolerance.max(EPS_DIMENSIONS_LINEAR_MEASUREMENT_MATCHES_E9 * scale)
 }
 
 #[cfg(test)]
@@ -5907,7 +5588,7 @@ fn counted_role_relation(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     counted_role_relation_at_tolerance(
         entities,
-        &crate::records::sketch_relations::constraint_kinds_from_state(owner_role).0,
+        &cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(owner_role).0,
         0.0,
     )
 }
@@ -5998,50 +5679,15 @@ fn counted_role_relation_at_tolerance(
             })
         }
         (SketchConstraintKind::Tangent, [first, second])
-            if exact_line_arc_tangency(entities, linear_tolerance)
-                || exact_circular_tangency(entities, linear_tolerance) =>
+            if tangent(first, second, linear_tolerance) =>
         {
             Some(Definition::Tangent {
                 first: first.id().clone(),
                 second: second.id().clone(),
             })
         }
-        (SketchConstraintKind::Midpoint, [first, second]) if first.id() != second.id() => {
-            let (point, line_entity, line) = match (&first.geometry, &second.geometry) {
-                (
-                    SketchGeometry::Curve(PlanarCurve::Point(position)),
-                    SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-                ) => (first, second, (position.get(), start.get(), end.get())),
-                (
-                    SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-                    SketchGeometry::Curve(PlanarCurve::Point(position)),
-                ) => (second, first, (position.get(), start.get(), end.get())),
-                _ => return None,
-            };
-            let (position, start, end) = line;
-            let length = (end.u - start.u).hypot(end.v - start.v);
-            if !length.is_finite() || length <= EPS_CIRCULAR_TANGENCY_LENGTH {
-                return None;
-            }
-            let mid_u = 0.5 * (start.u + end.u);
-            let mid_v = 0.5 * (start.v + end.v);
-            let scale = 1.0
-                + position
-                    .u
-                    .abs()
-                    .max(position.v.abs())
-                    .max(start.u.abs())
-                    .max(start.v.abs())
-                    .max(end.u.abs())
-                    .max(end.v.abs());
-            let tolerance =
-                linear_tolerance.max(EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9 * scale);
-            ((position.u - mid_u).hypot(position.v - mid_v) <= tolerance).then(|| {
-                Definition::Midpoint {
-                    point: SketchLocus::Entity(point.id().clone()),
-                    entity: line_entity.id().clone(),
-                }
-            })
+        (SketchConstraintKind::Midpoint, _) => {
+            midpoint_relation(entities, MidpointCarrier::LineOrArc, linear_tolerance)
         }
         (SketchConstraintKind::Equal, [first, second]) if exact_equal_size(entities) => {
             Some(Definition::Equal {
@@ -6095,207 +5741,6 @@ fn point_on_curve_carrier(
     }
 }
 
-/// The distance from `geometry` that the rounding of its radius and of the
-/// coordinates of `point` can give a point on it.
-fn coordinate_resolution(point: Point2, geometry: &SketchGeometry) -> f64 {
-    let radius = match geometry {
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
-        ) => radius.get(),
-        _ => 0.0,
-    };
-    EPS_COORDINATE_RESOLUTION * (1.0 + point.u.abs().max(point.v.abs()).max(radius))
-}
-
-fn exact_line_arc_tangency(
-    entities: &[&crate::design::sketches::SketchEntity],
-    linear_tolerance: f64,
-) -> bool {
-    let [first, second] = entities else {
-        return false;
-    };
-    if let (
-        SketchGeometry::Curve(PlanarCurve::Line {
-            start: line_start,
-            end: line_end,
-        }),
-        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }),
-    )
-    | (
-        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }),
-        SketchGeometry::Curve(PlanarCurve::Line {
-            start: line_start,
-            end: line_end,
-        }),
-    ) = (&first.geometry, &second.geometry)
-    {
-        let direction = Point2::new(line_end.u - line_start.u, line_end.v - line_start.v);
-        let length = direction.u.hypot(direction.v);
-        if !length.is_finite() || length <= EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E12 {
-            return false;
-        }
-        let offset = Point2::new(center.u - line_start.u, center.v - line_start.v);
-        let distance = (offset.u * direction.v - offset.v * direction.u).abs() / length;
-        let tolerance = linear_tolerance.max(EPS_CIRCULAR_TANGENCY * (1.0 + radius.get().abs()));
-        return distance.is_finite() && (distance - radius.get()).abs() <= tolerance;
-    }
-    let (line_start, line_end, arc_entity, center, radius, arc_start, arc_end) =
-        match (&first.geometry, &second.geometry) {
-            (
-                SketchGeometry::Curve(PlanarCurve::Line {
-                    start: line_start,
-                    end: line_end,
-                }),
-                SketchGeometry::Curve(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
-                }),
-            ) => (
-                *line_start,
-                *line_end,
-                *second,
-                *center,
-                radius.get(),
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-            ),
-            (
-                SketchGeometry::Curve(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
-                }),
-                SketchGeometry::Curve(PlanarCurve::Line {
-                    start: line_start,
-                    end: line_end,
-                }),
-            ) => (
-                *line_start,
-                *line_end,
-                *first,
-                *center,
-                radius.get(),
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-            ),
-            _ => return false,
-        };
-    let line_direction = Point2::new(line_end.u - line_start.u, line_end.v - line_start.v);
-    let line_length = line_direction.u.hypot(line_direction.v);
-    if line_length <= EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E12 {
-        return false;
-    }
-    let endpoint_tangent = [line_start, line_end].into_iter().any(|line_point| {
-        [arc_start, arc_end].into_iter().any(|arc_point| {
-            let scale = 1.0
-                + line_point
-                    .u
-                    .abs()
-                    .max(line_point.v.abs())
-                    .max(arc_point.u.abs())
-                    .max(arc_point.v.abs())
-                    .max(radius);
-            let point_tolerance = linear_tolerance.max(EPS_CIRCULAR_TANGENCY * scale.max(1.0));
-            let radius_direction = Point2::new(arc_point.u - center.u, arc_point.v - center.v);
-            (line_point.u - arc_point.u).abs() <= point_tolerance
-                && (line_point.v - arc_point.v).abs() <= point_tolerance
-                && (line_direction.u * radius_direction.u + line_direction.v * radius_direction.v)
-                    .abs()
-                    <= EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E9 * line_length * radius
-        })
-    });
-    if endpoint_tangent {
-        return true;
-    }
-    let offset = Point2::new(center.u - line_start.u, center.v - line_start.v);
-    let distance = (offset.u * line_direction.v - offset.v * line_direction.u).abs() / line_length;
-    let tolerance = linear_tolerance.max(EPS_CIRCULAR_TANGENCY * (1.0 + radius.abs()));
-    if !distance.is_finite() || (distance - radius).abs() > tolerance {
-        return false;
-    }
-    let param =
-        (offset.u * line_direction.u + offset.v * line_direction.v) / (line_length * line_length);
-    let foot = Point2::new(
-        line_start.u + param * line_direction.u,
-        line_start.v + param * line_direction.v,
-    );
-    point_on_sketch_curve(foot, &arc_entity.geometry, tolerance)
-}
-
-fn exact_circular_tangency(
-    entities: &[&crate::design::sketches::SketchEntity],
-    linear_tolerance: f64,
-) -> bool {
-    let [first, second] = entities else {
-        return false;
-    };
-    if first.id() == second.id() {
-        return false;
-    }
-    let circular = |geometry: &crate::design::sketches::SketchGeometry| match geometry {
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some((*center, radius.get())),
-        _ => None,
-    };
-    let Some((first_center, first_radius)) = circular(&first.geometry) else {
-        return false;
-    };
-    let Some((second_center, second_radius)) = circular(&second.geometry) else {
-        return false;
-    };
-    let center_delta = Point2::new(
-        second_center.u - first_center.u,
-        second_center.v - first_center.v,
-    );
-    let center_distance = center_delta.u.hypot(center_delta.v);
-    if !center_distance.is_finite() || center_distance <= EPS_CIRCULAR_TANGENCY_LENGTH {
-        return false;
-    }
-    let tangent_tolerance =
-        linear_tolerance.max(EPS_CIRCULAR_TANGENCY * (1.0 + first_radius.max(second_radius)));
-    let close = |left: f64, right: f64| (left - right).abs() <= tangent_tolerance;
-    if !close(center_distance, first_radius + second_radius)
-        && !close(center_distance, (first_radius - second_radius).abs())
-    {
-        return false;
-    }
-    let unit = Point2::new(
-        center_delta.u / center_distance,
-        center_delta.v / center_distance,
-    );
-    let candidate_points = [
-        Point2::new(
-            first_center.u + first_radius * unit.u,
-            first_center.v + first_radius * unit.v,
-        ),
-        Point2::new(
-            first_center.u - first_radius * unit.u,
-            first_center.v - first_radius * unit.v,
-        ),
-    ];
-    candidate_points.into_iter().any(|point| {
-        [first, second]
-            .iter()
-            .all(|entity| point_on_sketch_curve(point, &entity.geometry, tangent_tolerance))
-    })
-}
-
 /// The kind mask of a linear diameter (f3d.md §3.1, Sketch dimensions).
 const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
@@ -6306,9 +5751,14 @@ const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
 const ALIGNED_KIND: u64 = 0x4000;
 const HORIZONTAL_KIND: u64 = 0x40_0000;
 const VERTICAL_KIND: u64 = 0x80_0000;
+/// The kind mask of a distance to the boundary of a circular curve (f3d.md
+/// §3.1, Sketch dimensions).
+const TANGENT_KIND: u64 = 0x40_0000_0000;
+/// The kind mask of an angle between two lines (f3d.md §3.1, Sketch
+/// dimensions).
+const ANGLE_KIND: u64 = 0x8000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
-const EPS_COORDINATE_RESOLUTION: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;
 
 fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool {
@@ -6354,7 +5804,6 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
 }
 
 const EPS_CENTERED_RELATION: f64 = 1.0e-9;
-const EPS_OFFSET_SWEEP: f64 = 1.0e-12;
 
 fn exact_centered_entity_relation(
     entities: &[&crate::design::sketches::SketchEntity],
@@ -6377,7 +5826,7 @@ fn exact_centered_entity_relation(
     };
     let (first_center, first_radius) = centered_geometry(first)?;
     let (second_center, second_radius) = centered_geometry(second)?;
-    if !sketch_points_close(first_center, second_center) {
+    if !points_close(first_center, second_center, 0.0) {
         return None;
     }
     if let (Some(first_radius), Some(second_radius)) = (first_radius, second_radius) {
@@ -6395,15 +5844,15 @@ fn exact_centered_entity_relation(
     })
 }
 
-/// The relation of a state-zero counted-locus group: the relation of its
-/// owner role, else the relation of its typed loci.
 fn state_zero_group_relation(
     entities: &[&crate::design::sketches::SketchEntity],
     owner_role: u32,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    let kinds =
-        crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role)).0;
+    let kinds = cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(
+        u64::from(owner_role),
+    )
+    .0;
     counted_role_relation_at_tolerance(entities, &kinds, linear_tolerance)
         .or_else(|| exact_counted_dimension_relation_at_tolerance(entities, linear_tolerance))
 }
@@ -6451,81 +5900,41 @@ fn exact_counted_dimension_relation_at_tolerance(
             entities: vec![first.id().clone(), second.id().clone()],
         });
     }
-    let (
-        SketchGeometry::Curve(PlanarCurve::Line {
-            start: first_start,
-            end: first_end,
-        }),
-        SketchGeometry::Curve(PlanarCurve::Line {
-            start: second_start,
-            end: second_end,
-        }),
-    ) = (&first.geometry, &second.geometry)
-    else {
-        return None;
-    };
-    let first_direction = Point2::new(first_end.u - first_start.u, first_end.v - first_start.v);
-    let second_direction =
-        Point2::new(second_end.u - second_start.u, second_end.v - second_start.v);
-    let first_length = first_direction.u.hypot(first_direction.v);
-    let second_length = second_direction.u.hypot(second_direction.v);
-    if !first_length.is_finite()
-        || !second_length.is_finite()
-        || first_length <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9
+    let (first_line, second_line) = (first.geometry.straight()?, second.geometry.straight()?);
+    let (first_length, second_length) = (first_line.length?, second_line.length?);
+    if first_length <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9
         || second_length <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9
     {
         return None;
     }
-    let first_direction = Point2::new(
-        first_direction.u / first_length,
-        first_direction.v / first_length,
-    );
-    let second_direction = Point2::new(
-        second_direction.u / second_length,
-        second_direction.v / second_length,
-    );
-    let cross = first_direction
-        .u
-        .mul_add(second_direction.v, -first_direction.v * second_direction.u);
-    if cross.abs() <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 {
-        let signed_offset = parallel_line_offset(&first.geometry, &second.geometry)?;
-        return Some(
-            if signed_offset.abs()
-                <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 * (1.0 + first_length)
-            {
-                Definition::Collinear {
-                    first: first.id().clone(),
-                    second: second.id().clone(),
-                }
-            } else {
-                Definition::Parallel {
-                    first: first.id().clone(),
-                    second: second.id().clone(),
-                }
-            },
-        );
+    let (first_id, second_id) = (first.id().clone(), second.id().clone());
+    if first_line.sine(second_line) <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 {
+        let offset = parallel_line_offset(&first.geometry, &second.geometry)?;
+        let on_one_carrier = offset.abs()
+            <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 * (1.0 + first_length);
+        return Some(if on_one_carrier {
+            Definition::Collinear {
+                first: first_id,
+                second: second_id,
+            }
+        } else {
+            Definition::Parallel {
+                first: first_id,
+                second: second_id,
+            }
+        });
     }
-    let dot = first_direction
-        .u
-        .mul_add(second_direction.u, first_direction.v * second_direction.v);
-
-    (dot.abs() <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9).then(|| {
+    let cosine = first_line.direction.dot(second_line.direction);
+    (cosine.abs() <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9).then_some(
         Definition::Perpendicular {
-            first: first.id().clone(),
-            second: second.id().clone(),
-        }
-    })
+            first: first_id,
+            second: second_id,
+        },
+    )
 }
 
-/// Whether `point` lies on the bounded curve or the point of `geometry`, at the
-/// resolution of its coordinates.
 pub(super) fn point_lies_on_sketch_geometry(point: Point2, geometry: &SketchGeometry) -> bool {
     point_on_sketch_curve(point, geometry, coordinate_resolution(point, geometry))
-}
-
-struct CountedOffset {
-    pairs: Vec<crate::design::sketches::SketchOffsetPair>,
-    distance: cadmpeg_ir::scalar::Length,
 }
 
 fn spatial_state_zero_group_relation(
@@ -6534,84 +5943,28 @@ fn spatial_state_zero_group_relation(
     owner_role: u32,
     linear_tolerance: f64,
 ) -> Option<SpatialSketchConstraintDefinition> {
-    use crate::design::sketches::SpatialSketchGeometry as Geometry;
     if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
     let (kinds, unknown) =
-        crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role));
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(u64::from(
+            owner_role,
+        ));
     if unknown != 0 {
         return None;
     }
     let [kind] = kinds.as_slice() else {
         return None;
     };
-    let points_close = |a: cadmpeg_ir::units::FinitePoint3, b: cadmpeg_ir::units::FinitePoint3| {
-        let a = a.get();
-        let b = b.get();
-        let scale = 1.0
-            + a.x
-                .abs()
-                .max(a.y.abs())
-                .max(a.z.abs())
-                .max(b.x.abs())
-                .max(b.y.abs())
-                .max(b.z.abs());
-        let tolerance = linear_tolerance.max(EPS_CIRCULAR_TANGENCY * scale);
-        (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z) <= tolerance
-    };
-    match (kind, &first.geometry, &second.geometry) {
-        (
-            SketchConstraintKind::Coincident,
-            Geometry::Point { position: a },
-            Geometry::Point { position: b },
-        ) if points_close(*a, *b) => Some(SpatialSketchConstraintDefinition::Coincident {
-            first: first.id().clone(),
-            second: second.id().clone(),
-        }),
-        (
-            SketchConstraintKind::Concentric,
-            Geometry::Circle {
-                center: first_center,
-                normal: first_normal,
-                ..
-            }
-            | Geometry::Arc {
-                center: first_center,
-                normal: first_normal,
-                ..
-            },
-            Geometry::Circle {
-                center: second_center,
-                normal: second_normal,
-                ..
-            }
-            | Geometry::Arc {
-                center: second_center,
-                normal: second_normal,
-                ..
-            },
-        ) if points_close(*first_center, *second_center)
-            && first_normal.as_raw().cross(*second_normal.as_raw()).norm()
-                <= EPS_CIRCULAR_TANGENCY =>
-        {
-            Some(SpatialSketchConstraintDefinition::Concentric {
-                first: first.id().clone(),
-                second: second.id().clone(),
-            })
-        }
-        _ => None,
-    }
+    spatial_relation(*kind, first, second, linear_tolerance)
 }
 
 fn exact_counted_offset(
-    loci: &[crate::records::dimensions::DesignDimensionLocus],
+    loci: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus],
     entities: &HashMap<u32, &crate::design::sketches::SketchEntity>,
     secondary_ids: &HashMap<u32, u64>,
     linear_tolerance: f64,
-) -> Option<CountedOffset> {
-    use cadmpeg_ir::scalar::Length;
-
+) -> Option<CurveOffset> {
     if loci.len() != entities.len() || loci.len() < 2 || !loci.len().is_multiple_of(2) {
         return None;
     }
@@ -6641,69 +5994,18 @@ fn exact_counted_offset(
     if source_records.len() != source_count || result_records.len() != source_count {
         return None;
     }
-    let mut used_members = HashSet::new();
-    let mut pairs = Vec::new();
-    let mut canonical_distance: Option<f64> = None;
-    for [source_locus, result_locus] in loci.as_chunks::<2>().0 {
-        let source_record_index = source_locus.returned.value;
-        let result_record_index = result_locus.returned.value;
-        if !source_records.contains(&source_record_index)
-            || !result_records.contains(&result_record_index)
-            || used_members.contains(&source_record_index)
-            || used_members.contains(&result_record_index)
-        {
-            return None;
-        }
-        used_members.insert(source_record_index);
-        used_members.insert(result_record_index);
-        let source = entities.get(&source_record_index)?;
-        let result = entities.get(&result_record_index)?;
-        let distance = match sketch_curve_offset(&source.geometry, &result.geometry) {
-            Some(distance) => distance,
-            None => match (&source.geometry, &result.geometry) {
-                (
-                    SketchGeometry::Curve(PlanarCurve::Nurbs(source)),
-                    SketchGeometry::Curve(PlanarCurve::Nurbs(result)),
-                ) => cadmpeg_ir::eval::fitted_nurbs_offset_frame_distance(
-                    source,
-                    result,
-                    linear_tolerance,
-                )
-                .or_else(|| nurbs_offset_frame_distance_relaxed(source, result, linear_tolerance))?
-                .get(),
-                (
-                    SketchGeometry::Curve(PlanarCurve::Ellipse {
-                        center,
-                        major,
-                        radii,
-                        range: Some(range),
-                    }),
-                    SketchGeometry::Curve(PlanarCurve::Nurbs(result)),
-                ) => ellipse_nurbs_offset_frame_distance(
-                    *center,
-                    *major,
-                    *radii,
-                    *range,
-                    result,
-                    linear_tolerance,
-                )?
-                .get(),
-                _ => return None,
-            },
-        };
-        if distance.abs() <= EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9 {
-            return None;
-        }
-        let source_reversed = offset_source_reversed(distance, &mut canonical_distance)?;
-        pairs.push(SketchOffsetPair {
-            source: source.id().clone(),
-            result: result.id().clone(),
-            source_reversed,
-        });
-    }
-    Some(CountedOffset {
-        pairs,
-        distance: Length::new(canonical_distance?)?,
+    let pairs = loci
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[source, result]| {
+            let [source, result] = [source.returned.value, result.returned.value];
+            (source_records.contains(&source) && result_records.contains(&result)).then_some(())?;
+            Some([*entities.get(&source)?, *entities.get(&result)?])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    offset_of_pairs(pairs, |source, result| {
+        curve_offset(source, result, linear_tolerance)
     })
 }
 
@@ -6722,245 +6024,6 @@ fn offset_parameter_factor(distance: f64, parameter_value: f64) -> Option<f64> {
         })
 }
 
-fn clamped_nurbs_endpoint_frames_with_spans(
-    curve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
-) -> Option<[(Point2, Point2, f64); 2]> {
-    if curve.periodic() {
-        return None;
-    }
-    let knots = curve.knots();
-    let points = curve.pole_rows();
-    let domain =
-        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, points.count())?;
-    let [lower, upper] = domain.endpoints();
-    let degree = cadmpeg_core::decode::index_from_u32(curve.degree());
-    if knots.iter().take(degree + 1).any(|knot| *knot != lower)
-        || knots
-            .iter()
-            .skip(points.count())
-            .take(degree + 1)
-            .any(|knot| *knot != upper)
-    {
-        return None;
-    }
-    if let cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } = points {
-        if points.iter().any(|pole| pole.weight.get() <= 0.0) {
-            return None;
-        }
-    }
-    let start = points
-        .point_at(0)
-        .map(cadmpeg_ir::units::FinitePoint2::get)?;
-    let last = points.count().checked_sub(1)?;
-    let end = points
-        .point_at(last)
-        .map(cadmpeg_ir::units::FinitePoint2::get)?;
-    let mut start_frame = None;
-    for index in 1..points.count() {
-        let point = points.point_at(index)?;
-        let tangent = Point2::new(point.u - start.u, point.v - start.v);
-        let span = tangent.u.hypot(tangent.v);
-        if span > EPS_CIRCULAR_TANGENCY_LENGTH {
-            start_frame = Some((start, tangent, span));
-            break;
-        }
-    }
-    let mut end_frame = None;
-    for index in (0..last).rev() {
-        let point = points.point_at(index)?;
-        let tangent = Point2::new(end.u - point.u, end.v - point.v);
-        let span = tangent.u.hypot(tangent.v);
-        if span > EPS_CIRCULAR_TANGENCY_LENGTH {
-            end_frame = Some((end, tangent, span));
-            break;
-        }
-    }
-    Some([start_frame?, end_frame?])
-}
-
-fn endpoint_frame_offset_candidate(
-    source: [(Point2, Point2, f64); 2],
-    result: [(Point2, Point2, f64); 2],
-    linear_tolerance: f64,
-    max_cross_bound: f64,
-) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    let mut distances = [0.0; 2];
-    for ordinal in 0..2 {
-        let (source_point, source_tangent, source_span) = source[ordinal];
-        let (result_point, result_tangent, result_span) = result[ordinal];
-        let source_unit = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(
-            source_tangent.u,
-            source_tangent.v,
-            0.0,
-        ))?
-        .unit_nonzero()?;
-        let result_unit = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(
-            result_tangent.u,
-            result_tangent.v,
-            0.0,
-        ))?
-        .unit_nonzero()?;
-        let min_span = source_span.min(result_span);
-        let cross_bound = if max_cross_bound > EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9
-            && linear_tolerance > 0.0
-            && min_span > EPS_CIRCULAR_TANGENCY_LENGTH
-        {
-            EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9
-                .max((linear_tolerance / min_span).min(max_cross_bound))
-        } else {
-            EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9
-        };
-        if source_unit.cross(result_unit).norm() > cross_bound {
-            return None;
-        }
-        let du = result_point.u - source_point.u;
-        let dv = result_point.v - source_point.v;
-        let tangential = du * source_unit.x + dv * source_unit.y;
-        let coordinate_scale = 1.0
-            + source_point
-                .u
-                .abs()
-                .max(source_point.v.abs())
-                .max(result_point.u.abs())
-                .max(result_point.v.abs());
-        if tangential.abs()
-            > linear_tolerance.max(EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9 * coordinate_scale)
-        {
-            return None;
-        }
-        distances[ordinal] = -du * source_unit.y + dv * source_unit.x;
-    }
-    let scale = 1.0 + distances[0].abs().max(distances[1].abs());
-    ((distances[0] - distances[1]).abs()
-        <= linear_tolerance.max(EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9 * scale)
-        && distances[0].abs() > linear_tolerance.max(EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9))
-    .then(|| cadmpeg_ir::scalar::FiniteReal::new(0.5 * (distances[0] + distances[1])))
-    .flatten()
-}
-
-fn nurbs_offset_frame_distance_relaxed(
-    source: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
-    result: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
-    linear_tolerance: f64,
-) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    const EPS_QUANTISED_TANGENT_CROSS: f64 = 1.0e-6;
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let source_frames = clamped_nurbs_endpoint_frames_with_spans(source)?;
-    let result_frames = clamped_nurbs_endpoint_frames_with_spans(result)?;
-    let reversed_result = [
-        (
-            result_frames[1].0,
-            Point2::new(-result_frames[1].1.u, -result_frames[1].1.v),
-            result_frames[1].2,
-        ),
-        (
-            result_frames[0].0,
-            Point2::new(-result_frames[0].1.u, -result_frames[0].1.v),
-            result_frames[0].2,
-        ),
-    ];
-    let closed_seam = |frames: [(Point2, Point2, f64); 2]| {
-        let [(p0, t0, _), (p1, t1, _)] = frames;
-        let scale = 1.0 + p0.u.abs().max(p0.v.abs()).max(p1.u.abs()).max(p1.v.abs());
-        let points_close = (p0.u - p1.u).hypot(p0.v - p1.v)
-            <= linear_tolerance.max(EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9 * scale);
-        let u0 = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(t0.u, t0.v, 0.0))
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
-        let u1 = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(t1.u, t1.v, 0.0))
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
-        match (u0, u1) {
-            (Some(u0), Some(u1)) => {
-                points_close
-                    && u0.dot(u1) > 0.0
-                    && u0.cross(u1).norm() <= EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9
-            }
-            _ => false,
-        }
-    };
-    if closed_seam(source_frames) && closed_seam(result_frames) {
-        return endpoint_frame_offset_candidate(
-            source_frames,
-            result_frames,
-            linear_tolerance,
-            EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9,
-        );
-    }
-    let same = endpoint_frame_offset_candidate(
-        source_frames,
-        result_frames,
-        linear_tolerance,
-        EPS_QUANTISED_TANGENT_CROSS,
-    );
-    let reversed = endpoint_frame_offset_candidate(
-        source_frames,
-        reversed_result,
-        linear_tolerance,
-        EPS_QUANTISED_TANGENT_CROSS,
-    );
-    match (same, reversed) {
-        (Some(distance), None) | (None, Some(distance)) => Some(distance),
-        _ => None,
-    }
-}
-
-fn ellipse_nurbs_offset_frame_distance(
-    center: cadmpeg_ir::units::FinitePoint2,
-    major: cadmpeg_ir::units::UnitVector2,
-    radii: [cadmpeg_ir::scalar::PositiveLength; 2],
-    range: [cadmpeg_ir::scalar::Angle; 2],
-    result: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
-    linear_tolerance: f64,
-) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    let center = center.get();
-    let [mu, mv] = major.get();
-    let [a, b] = [radii[0].get(), radii[1].get()];
-    let endpoint = |angle: f64| {
-        let (sin, cos) = angle.sin_cos();
-        let position = Point2::new(
-            center.u + a * cos * mu - b * sin * mv,
-            center.v + a * cos * mv + b * sin * mu,
-        );
-        let tangent = Point2::new(-a * sin * mu - b * cos * mv, -a * sin * mv + b * cos * mu);
-        let span = tangent.u.hypot(tangent.v);
-        (span > EPS_CIRCULAR_TANGENCY_LENGTH).then_some((position, tangent, span))
-    };
-    let source_frames = [endpoint(range[0].get())?, endpoint(range[1].get())?];
-    let result_frames = clamped_nurbs_endpoint_frames_with_spans(result)?;
-    let reversed_result = [
-        (
-            result_frames[1].0,
-            Point2::new(-result_frames[1].1.u, -result_frames[1].1.v),
-            result_frames[1].2,
-        ),
-        (
-            result_frames[0].0,
-            Point2::new(-result_frames[0].1.u, -result_frames[0].1.v),
-            result_frames[0].2,
-        ),
-    ];
-    let same = endpoint_frame_offset_candidate(
-        source_frames,
-        result_frames,
-        linear_tolerance,
-        EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9,
-    );
-    let reversed = endpoint_frame_offset_candidate(
-        source_frames,
-        reversed_result,
-        linear_tolerance,
-        EPS_DIMENSIONS_EXACT_COUNTED_OFFSET_E9,
-    );
-    match (same, reversed) {
-        (Some(distance), None) | (None, Some(distance)) => Some(distance),
-        _ => None,
-    }
-}
-
 fn line_angle_matches(
     first: &crate::design::sketches::SketchGeometry,
     second: &crate::design::sketches::SketchGeometry,
@@ -6975,65 +6038,22 @@ fn line_angle_matches_at_tolerance(
     expected: f64,
     linear_tolerance: f64,
 ) -> bool {
-    let SketchGeometry::Curve(PlanarCurve::Line {
-        start: first_start,
-        end: first_end,
-    }) = first
-    else {
+    let (Some(first), Some(second)) = (first.straight(), second.straight()) else {
         return false;
     };
-    let SketchGeometry::Curve(PlanarCurve::Line {
-        start: second_start,
-        end: second_end,
-    }) = second
-    else {
-        return false;
-    };
-    let first_du = first_end.u - first_start.u;
-    let first_dv = first_end.v - first_start.v;
-    let second_du = second_end.u - second_start.u;
-    let second_dv = second_end.v - second_start.v;
-    let first_len = first_du.hypot(first_dv);
-    let second_len = second_du.hypot(second_dv);
-    let unit = |du, dv| {
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(du, dv, 0.0))
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-    };
-    let Some(first) = unit(first_du, first_dv) else {
-        return false;
-    };
-    let Some(second) = unit(second_du, second_dv) else {
-        return false;
-    };
-    let angle = first.cross(second).norm().atan2(first.dot(second));
-    let supplementary = std::f64::consts::PI - angle;
-    let scale = 1.0 + expected.abs();
-    let min_len = first_len.min(second_len);
-    let endpoint_bound = if linear_tolerance.is_finite()
-        && linear_tolerance > 0.0
-        && min_len.is_finite()
-        && min_len > EPS_CIRCULAR_TANGENCY_LENGTH
-    {
-        (linear_tolerance / min_len).min(1.0e-4)
-    } else {
-        0.0
-    };
-    let tolerance = (scale * EPS_DIMENSIONS_LINE_ANGLE_MATCHES_E9).max(endpoint_bound);
-    (angle - expected).abs() <= tolerance || (supplementary - expected).abs() <= tolerance
+    angle_matches(first, second, expected, linear_tolerance)
 }
 
 pub(super) fn exact_offset_constraint(
     relation: &SketchRelation,
     scope: &str,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
-    use cadmpeg_ir::scalar::Length;
-
     // The second reference run carries the bijection in order. A stored offset
     // relation's sources can be another offset relation's results, so their
-    // secondary identities are not null and only the run order separates the
-    // two sides.
+    // secondary identities can be nonzero, and then only the run order
+    // separates the two sides.
     let ordered_pairs = crate::design::relation_kinds::sole_constraint_kind(relation)
         == Some(SketchConstraintKind::Offset);
     let minimum_return_members = if ordered_pairs { 2 } else { 4 };
@@ -7052,275 +6072,77 @@ pub(super) fn exact_offset_constraint(
     {
         return None;
     }
-    let mut pairs = Vec::new();
-    let mut used_entities = HashSet::new();
-    let mut canonical_distance: Option<f64> = None;
-    for members in relation.return_members().chunks_exact(2) {
-        let (first_record_index, first_secondary_id, second_record_index, second_secondary_id) =
-            match (&members[0].reference, &members[1].reference) {
-                (
-                    crate::records::sketch_relations::SketchRelationReference::Resolved(
-                        SketchRelationOperand::Curve {
-                            record_index: first_record_index,
-                            secondary_id: first_secondary_id,
-                            ..
-                        },
-                    ),
-                    crate::records::sketch_relations::SketchRelationReference::Resolved(
-                        SketchRelationOperand::Curve {
-                            record_index: second_record_index,
-                            secondary_id: second_secondary_id,
-                            ..
-                        },
-                    ),
-                ) => (
-                    *first_record_index,
-                    *first_secondary_id,
-                    *second_record_index,
-                    *second_secondary_id,
-                ),
-                _ => return None,
-            };
-        let (source_record_index, result_record_index) =
-            if ordered_pairs || (first_secondary_id == 0 && second_secondary_id != 0) {
-                (first_record_index, second_record_index)
-            } else {
+    let members = relation
+        .return_members()
+        .iter()
+        .map(|member| {
+            let cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                SketchRelationOperand::Curve {
+                    record_index,
+                    secondary_id,
+                    ..
+                },
+            ) = &member.reference
+            else {
                 return None;
             };
-        let source = projected.get(&(scope, source_record_index))?;
-        let result = projected.get(&(scope, result_record_index))?;
-        if used_entities.contains(source.id()) || used_entities.contains(result.id()) {
-            return None;
-        }
-        used_entities.insert(source.id());
-        used_entities.insert(result.id());
-        let distance = if ordered_pairs {
-            sketch_curve_offset(&source.geometry, &result.geometry)?
-        } else {
-            parallel_line_offset(&source.geometry, &result.geometry)?
-        };
-        if distance.abs() <= EPS_DIMENSIONS_EXACT_OFFSET_CONSTRAINT_E9 {
-            return None;
-        }
-        let source_reversed = offset_source_reversed(distance, &mut canonical_distance)?;
-        pairs.push(SketchOffsetPair {
-            source: source.id().clone(),
-            result: result.id().clone(),
-            source_reversed,
-        });
-    }
-    Some(Definition::Offset {
-        pairs,
-        distance: Length::new(canonical_distance?)?,
-        parameter: None,
-    })
-}
-
-fn offset_source_reversed(distance: f64, canonical: &mut Option<f64>) -> Option<bool> {
-    let magnitude = distance.abs();
-    let Some(expected) = *canonical else {
-        *canonical = Some(magnitude);
-        return Some(distance.is_sign_negative());
-    };
-    let scale = 1.0 + magnitude.max(expected);
-    if (magnitude - expected).abs() > scale * EPS_DIMENSIONS_OFFSET_SOURCE_REVERSED_E9 {
-        return None;
-    }
-    Some(distance.is_sign_negative())
-}
-
-fn sketch_curve_offset(
-    source: &crate::design::sketches::SketchGeometry,
-    result: &crate::design::sketches::SketchGeometry,
-) -> Option<f64> {
-    match (source, result) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: source_center,
-                radius: source_radius,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: result_center,
-                radius: result_radius,
-            }),
-        ) => {
-            let scale = 1.0
-                + source_center
-                    .u
-                    .abs()
-                    .max(source_center.v.abs())
-                    .max(result_center.u.abs())
-                    .max(result_center.v.abs())
-                    .max(source_radius.get())
-                    .max(result_radius.get());
-            ((source_center.u - result_center.u).abs() <= EPS_CENTERED_RELATION * scale
-                && (source_center.v - result_center.v).abs() <= EPS_CENTERED_RELATION * scale)
-                .then_some(source_radius.get() - result_radius.get())
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: source_center,
-                radius: source_radius,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: result_center,
-                radius: result_radius,
-                start: result_start,
-                end: result_end,
-            }),
-        ) => {
-            let scale = 1.0
-                + source_center
-                    .u
-                    .abs()
-                    .max(source_center.v.abs())
-                    .max(result_center.u.abs())
-                    .max(result_center.v.abs())
-                    .max(source_radius.get())
-                    .max(result_radius.get());
-            let result_sweep = result_end.get() - result_start.get();
-            (result_sweep.abs() > EPS_OFFSET_SWEEP
-                && (source_center.u - result_center.u).abs() <= EPS_CENTERED_RELATION * scale
-                && (source_center.v - result_center.v).abs() <= EPS_CENTERED_RELATION * scale)
-                .then_some(source_radius.get() - result_radius.get())
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: source_center,
-                radius: source_radius,
-                start: source_start,
-                end: source_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: result_center,
-                radius: result_radius,
-            }),
-        ) => {
-            let scale = 1.0
-                + source_center
-                    .u
-                    .abs()
-                    .max(source_center.v.abs())
-                    .max(result_center.u.abs())
-                    .max(result_center.v.abs())
-                    .max(source_radius.get())
-                    .max(result_radius.get());
-            let source_sweep = source_end.get() - source_start.get();
-            (source_sweep.abs() > EPS_OFFSET_SWEEP
-                && (source_center.u - result_center.u).abs() <= EPS_CENTERED_RELATION * scale
-                && (source_center.v - result_center.v).abs() <= EPS_CENTERED_RELATION * scale)
-                .then_some(source_sweep.signum() * (source_radius.get() - result_radius.get()))
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: source_center,
-                radius: source_radius,
-                start: source_start,
-                end: source_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: result_center,
-                radius: result_radius,
-                start: result_start,
-                end: result_end,
-            }),
-        ) => {
-            let scale = 1.0
-                + source_center
-                    .u
-                    .abs()
-                    .max(source_center.v.abs())
-                    .max(result_center.u.abs())
-                    .max(result_center.v.abs())
-                    .max(source_radius.get())
-                    .max(result_radius.get());
-            let source_sweep = source_end.get() - source_start.get();
-            let result_sweep = result_end.get() - result_start.get();
-            let angular_overlap = [source_start.get(), source_end.get()]
-                .into_iter()
-                .any(|angle| {
-                    angle_in_sweep(
-                        angle,
-                        result_start.get(),
-                        result_end.get(),
-                        EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9,
-                    )
-                })
-                || [result_start.get(), result_end.get()]
-                    .into_iter()
-                    .any(|angle| {
-                        angle_in_sweep(
-                            angle,
-                            source_start.get(),
-                            source_end.get(),
-                            EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9,
-                        )
-                    });
-            (source_sweep.abs() > EPS_OFFSET_SWEEP
-                && result_sweep.abs() > EPS_OFFSET_SWEEP
-                && source_sweep.signum() == result_sweep.signum()
-                && angular_overlap
-                && (source_center.u - result_center.u).abs()
-                    <= EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9 * scale
-                && (source_center.v - result_center.v).abs()
-                    <= EPS_DIMENSIONS_SKETCH_CURVE_OFFSET_E9 * scale)
-                .then_some(source_sweep.signum() * (source_radius.get() - result_radius.get()))
-        }
-        _ => parallel_line_offset(source, result),
-    }
-}
-
-fn parallel_line_offset(
-    source: &crate::design::sketches::SketchGeometry,
-    result: &crate::design::sketches::SketchGeometry,
-) -> Option<f64> {
-    let SketchGeometry::Curve(PlanarCurve::Line {
-        start: source_start,
-        end: source_end,
-    }) = source
-    else {
-        return None;
-    };
-    let SketchGeometry::Curve(PlanarCurve::Line {
-        start: result_start,
-        end: result_end,
-    }) = result
-    else {
-        return None;
-    };
-    let source_du = source_end.u - source_start.u;
-    let source_dv = source_end.v - source_start.v;
-    let result_du = result_end.u - result_start.u;
-    let result_dv = result_end.v - result_start.v;
-    let source_length = source_du.hypot(source_dv);
-    let result_length = result_du.hypot(result_dv);
-    if source_length <= EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E12
-        || result_length <= EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E12
+            Some((*secondary_id, *projected.get(&(scope, *record_index))?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let consecutive = members.as_chunks::<2>().0;
+    if !ordered_pairs
+        && consecutive
+            .iter()
+            .any(|[(source, _), (result, _)]| *source != 0 || *result == 0)
     {
         return None;
     }
-    let source_direction = cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-        source_du, source_dv, 0.0,
-    ))?
-    .unit_nonzero()?;
-    let result_direction = cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-        result_du, result_dv, 0.0,
-    ))?
-    .unit_nonzero()?;
-    let parallel_error = source_direction.cross(result_direction).norm();
-    if parallel_error > EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9 {
-        return None;
-    }
-    let normal_u = -source_direction.y;
-    let normal_v = source_direction.x;
-    let distance_at = |point: &Point2| {
-        (point.u - source_start.u) * normal_u + (point.v - source_start.v) * normal_v
+    let offset = |pairs: Vec<[&crate::design::sketches::SketchEntity; 2]>| {
+        offset_of_pairs(pairs, |source, result| {
+            if ordered_pairs {
+                curve_offset(source, result, linear_tolerance)
+            } else {
+                parallel_line_offset(source, result)
+            }
+        })
     };
-    let start_distance = distance_at(result_start);
-    let end_distance = distance_at(result_end);
-    let scale = 1.0 + start_distance.abs().max(end_distance.abs());
-    ((start_distance - end_distance).abs() <= scale * EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9)
-        .then_some(start_distance)
+    let CurveOffset { pairs, distance } = grouped_offset_pairs(&members)
+        .filter(|_| ordered_pairs)
+        .and_then(offset)
+        .or_else(|| {
+            offset(
+                consecutive
+                    .iter()
+                    .map(|[(_, source), (_, result)]| [*source, *result])
+                    .collect(),
+            )
+        })?;
+    Some(
+        crate::design::sketches::SketchConstraintDefinition::Offset {
+            pairs,
+            distance,
+            parameter: None,
+        },
+    )
+}
+
+/// The pairs of a run of more than one pair that holds the sources and then the
+/// results, in the same order: the secondary identities, which stand beside the
+/// curves of `members`, are null in the first half and nonzero in the second.
+fn grouped_offset_pairs<'a>(
+    members: &[(u64, &'a crate::design::sketches::SketchEntity)],
+) -> Option<Vec<[&'a crate::design::sketches::SketchEntity; 2]>> {
+    let (sources, results) = members.split_at(members.len() / 2);
+    (sources.len() > 1
+        && sources.iter().all(|(secondary, _)| *secondary == 0)
+        && results.iter().all(|(secondary, _)| *secondary != 0))
+    .then(|| {
+        sources
+            .iter()
+            .zip(results)
+            .map(|((_, source), (_, result))| [*source, *result])
+            .collect()
+    })
 }
 
 fn reflected_symmetry<'a>(
@@ -7383,114 +6205,27 @@ fn reflected_geometry_matches_at_tolerance(
     axis_end: &Point2,
     linear_tolerance: f64,
 ) -> bool {
-    if let (
-        SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
-    ) = (first, second)
-    {
-        if first.degree() != second.degree()
-            || first.periodic() != second.periodic()
-            || first.knots().len() != second.knots().len()
-        {
-            return false;
-        }
-        let first_poles = first.pole_rows();
-        let second_poles = second.pole_rows();
-        if first_poles.count() != second_poles.count() || first_poles.count() == 0 {
-            return false;
-        }
-        if first
-            .knots()
-            .iter()
-            .zip(second.knots().iter())
-            .any(|(a, b)| {
-                let scale = 1.0 + a.abs().max(b.abs());
-                (a - b).abs() > scale * EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9
-            })
-        {
-            return false;
-        }
-        let count = first_poles.count();
-        let both_rational = matches!(
-            (first_poles, second_poles),
-            (
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { .. },
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { .. },
-            )
-        );
-        let both_polynomial = matches!(
-            (first_poles, second_poles),
-            (
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. },
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. },
-            )
-        );
-        if !both_rational && !both_polynomial {
-            return false;
-        }
-        let points_match = |a: Point2, b: Point2| {
-            let scale = 1.0 + a.u.abs().max(a.v.abs()).max(b.u.abs()).max(b.v.abs());
-            let tolerance = linear_tolerance.max(scale * EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9);
-            (a.u - b.u).abs() <= tolerance && (a.v - b.v).abs() <= tolerance
-        };
-        let sequence_matches = |reverse: bool| {
-            (0..count).all(|index| {
-                let other_index = if reverse { count - 1 - index } else { index };
-                let (Some(a), Some(b)) = (
-                    first_poles.point_at(index),
-                    second_poles.point_at(other_index),
-                ) else {
-                    return false;
-                };
-                let weights_ok = if both_rational {
-                    match (
-                        first_poles.weight_at(index),
-                        second_poles.weight_at(other_index),
-                    ) {
-                        (Some(wa), Some(wb)) => {
-                            let scale = 1.0 + wa.abs().max(wb.abs());
-                            (wa - wb).abs() <= scale * EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9
-                        }
-                        _ => false,
-                    }
-                } else {
-                    true
-                };
-                weights_ok
-                    && reflect_point(a.get(), *axis_start, *axis_end)
-                        .is_some_and(|reflected| points_match(reflected, b.get()))
-            })
-        };
-        return sequence_matches(false) || sequence_matches(true);
-    }
+    let mirrors = |first: Point2, second: Point2| {
+        reflect_point(first, *axis_start, *axis_end)
+            .is_some_and(|reflected| points_close(reflected, second, linear_tolerance))
+    };
     match (first, second) {
         (
-            SketchGeometry::Curve(PlanarCurve::Point(first_position)),
-            SketchGeometry::Curve(PlanarCurve::Point(second_position)),
-        ) => reflect_point(first_position.get(), *axis_start, *axis_end)
-            .is_some_and(|reflected| sketch_points_close(reflected, second_position.get())),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
+        ) => [Sense::Forward, Sense::Reversed].into_iter().any(|sense| {
+            first.is_same_curve(
+                second,
+                sense,
+                ParameterRelation::Affine,
+                EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9,
+                mirrors,
+            )
+        }),
         (
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            let Some(reflected_start) = reflect_point(first_start.get(), *axis_start, *axis_end)
-            else {
-                return false;
-            };
-            let Some(reflected_end) = reflect_point(first_end.get(), *axis_start, *axis_end) else {
-                return false;
-            };
-            sketch_points_close(reflected_start, second_start.get())
-                && sketch_points_close(reflected_end, second_end.get())
-                || sketch_points_close(reflected_start, second_end.get())
-                    && sketch_points_close(reflected_end, second_start.get())
-        }
+            SketchGeometry::Curve(PlanarCurve::Point(first)),
+            SketchGeometry::Curve(PlanarCurve::Point(second)),
+        ) => mirrors(first.get(), second.get()),
         (
             SketchGeometry::Curve(PlanarCurve::Circle {
                 center: first_center,
@@ -7501,68 +6236,13 @@ fn reflected_geometry_matches_at_tolerance(
                 radius: second_radius,
             }),
         ) => {
-            let radius_scale = 1.0 + first_radius.get().abs().max(second_radius.get().abs());
-            (first_radius.get() - second_radius.get()).abs()
-                <= EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * radius_scale
-                && reflect_point(first_center.get(), *axis_start, *axis_end)
-                    .is_some_and(|reflected| sketch_points_close(reflected, second_center.get()))
+            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
+                && mirrors(first_center.get(), second_center.get())
         }
-        (
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: first_center,
-                radius: first_radius,
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: second_center,
-                radius: second_radius,
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            let radius_scale = 1.0 + first_radius.get().abs().max(second_radius.get().abs());
-            let first_sweep = (first_end.get() - first_start.get()).abs();
-            let second_sweep = (second_end.get() - second_start.get()).abs();
-            let sweep_scale = 1.0 + first_sweep.max(second_sweep);
-            if (first_radius.get() - second_radius.get()).abs()
-                > EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * radius_scale
-                || (first_sweep - second_sweep).abs()
-                    > EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * sweep_scale
-                || !reflect_point(first_center.get(), *axis_start, *axis_end)
-                    .is_some_and(|reflected| sketch_points_close(reflected, second_center.get()))
-            {
-                return false;
-            }
-            let arc_point = |center: Point2, radius: f64, angle: f64| {
-                Point2::new(
-                    center.u + radius * angle.cos(),
-                    center.v + radius * angle.sin(),
-                )
-            };
-            let Some(reflected_start) = reflect_point(
-                arc_point(first_center.get(), first_radius.get(), first_start.get()),
-                *axis_start,
-                *axis_end,
-            ) else {
-                return false;
-            };
-            let Some(reflected_end) = reflect_point(
-                arc_point(first_center.get(), first_radius.get(), first_end.get()),
-                *axis_start,
-                *axis_end,
-            ) else {
-                return false;
-            };
-            let second_start =
-                arc_point(second_center.get(), second_radius.get(), second_start.get());
-            let second_end = arc_point(second_center.get(), second_radius.get(), second_end.get());
-            sketch_points_close(reflected_start, second_start)
-                && sketch_points_close(reflected_end, second_end)
-                || sketch_points_close(reflected_start, second_end)
-                    && sketch_points_close(reflected_end, second_start)
-        }
-        _ => false,
+        (first, second) => first
+            .segment()
+            .zip(second.segment())
+            .is_some_and(|(first, second)| first.same_points(&second, mirrors)),
     }
 }
 
@@ -7589,18 +6269,6 @@ fn reflect_point(point: Point2, axis_start: Point2, axis_end: Point2) -> Option<
     reflected.is_finite().then_some(reflected)
 }
 
-fn sketch_points_close(first: Point2, second: Point2) -> bool {
-    let scale = 1.0
-        + first
-            .u
-            .abs()
-            .max(first.v.abs())
-            .max(second.u.abs())
-            .max(second.v.abs());
-    (first.u - second.u).abs() <= scale * EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9
-        && (first.v - second.v).abs() <= scale * EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9
-}
-
 pub(super) fn relation_kind_name(relation: &SketchRelation) -> String {
     struct Names([Option<&'static str>; 21]);
     impl std::fmt::Display for Names {
@@ -7615,13 +6283,11 @@ pub(super) fn relation_kind_name(relation: &SketchRelation) -> String {
         }
     }
     let mut names = [None; 21];
-    for (slot, kind) in
-        names
-            .iter_mut()
-            .zip(crate::records::sketch_relations::constraint_kinds_iter(
-                relation.definition.state(),
-            ))
-    {
+    for (slot, kind) in names.iter_mut().zip(
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(
+            relation.definition.state(),
+        ),
+    ) {
         *slot = Some(match kind {
             SketchConstraintKind::Coincident => "coincident",
             SketchConstraintKind::Colinear => "collinear",

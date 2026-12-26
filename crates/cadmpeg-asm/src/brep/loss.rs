@@ -12,12 +12,25 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::ProceduralCurve;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Record counts by native kind.
+/// The message of each support side of `curves` that keeps a native parameter
+/// curve without a neutral surface.
+pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item = String> + '_ {
+    curves.iter().flat_map(|curve| {
+        curve.unmapped_support_sides().map(|side| {
+            format!(
+                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
+                curve.id
+            )
+        })
+    })
+}
+
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
@@ -67,6 +80,12 @@ pub enum AsmLoss<'a> {
     RecordRetained(RetainedKind),
     /// A face record states no loop on a surface that no face covers whole.
     FaceBoundaryUnstated(&'a UnboundedFace),
+    /// Face records state no surface record, so the document holds no face for
+    /// them.
+    FacesWithoutSurface {
+        /// The faces, by the form of the surface reference.
+        faces: &'a Kinds,
+    },
     /// Faces rest on surface records without a decoded carrier.
     SurfaceUndecoded {
         /// The faces, by native construction kind.
@@ -144,7 +163,6 @@ impl fmt::Display for KindCounts<'_> {
     }
 }
 
-/// The identities of `edges`, sorted and distinct.
 fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec<&'a str> {
     let mut ids = edges
         .map(cadmpeg_ir::ids::EdgeId::as_str)
@@ -170,6 +188,12 @@ impl fmt::Display for AsmLoss<'_> {
                 face.record_index,
                 face.surface_kind,
                 face.face.as_str()
+            ),
+            Self::FacesWithoutSurface { faces } => write!(
+                formatter,
+                "{} face record(s) state no surface record; the document holds no face for them. References: {}",
+                faces.values().sum::<usize>(),
+                KindCounts(faces)
             ),
             Self::SurfaceUndecoded { faces } => write!(
                 formatter,
@@ -291,7 +315,7 @@ fn losses<'a>(
     approximated_edges: &'a [ApproximatedProceduralCurveEdge],
 ) -> Vec<AsmLoss<'a>> {
     let Stats {
-        missing_face_surface_kinds: _,
+        missing_face_surface_kinds,
         unknown_surface_kinds,
         mesh_surface_faces,
         nurbs_surfaces: _,
@@ -315,7 +339,6 @@ fn losses<'a>(
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
-            // The retained record of each of these edges states the loss.
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             _ => unread_records += count,
         }
@@ -328,6 +351,11 @@ fn losses<'a>(
             .map(|record| AsmLoss::RecordRetained(RetainedKind::of(record))),
     );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
+    if !missing_face_surface_kinds.is_empty() {
+        losses.push(AsmLoss::FacesWithoutSurface {
+            faces: missing_face_surface_kinds,
+        });
+    }
     if !unknown_surface_kinds.is_empty() {
         losses.push(AsmLoss::SurfaceUndecoded {
             faces: unknown_surface_kinds,
@@ -396,7 +424,8 @@ fn losses<'a>(
 }
 
 /// Keeps the source `records` that a kernel decode of a `format` document did
-/// not type, and marks each one whose content no typed arena states.
+/// not type. A record that states no class of its content yet, and whose content
+/// no typed arena states, is marked to hold model content.
 ///
 /// # Errors
 ///
@@ -409,16 +438,17 @@ pub fn retain_records(
     format: &str,
     records: Vec<UnknownRecord>,
 ) -> Result<(), CodecError> {
-    let untyped = records
-        .iter()
-        .filter(|record| RetainedKind::of(record).is_untyped())
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    fidelity.attach_native_unknown_records(ir, format, records, ctx)?;
-    for id in untyped {
-        fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-    }
-    Ok(())
+    let records = records
+        .into_iter()
+        .map(|record| {
+            if record.untyped().is_empty() && RetainedKind::of(&record).is_untyped() {
+                record.with_untyped([ArenaClass::Model])
+            } else {
+                record
+            }
+        })
+        .collect();
+    fidelity.attach_native_unknown_records(ir, format, records, ctx)
 }
 
 #[cfg(test)]

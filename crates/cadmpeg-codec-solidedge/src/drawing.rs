@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
+use crate::assembly::{site_document, SITE_CLASSES};
+use crate::container::DocStreams;
 use crate::extents::DIMENSION_CLASS;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
@@ -21,7 +23,6 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
@@ -158,7 +159,6 @@ fn document_projection(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Proje
     result
 }
 
-/// The objects of `class` that a typed relation connects to each view.
 fn view_sources(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -215,10 +215,9 @@ fn model_references<'a>(
             .and_then(|body| View::u32_le_at(body, model_occurrence::SITE))
             .and_then(|object| cluster.object(object))
             .filter(|object| {
-                matches!(
-                    types.class_name(object.form, object.flags),
-                    Some("JSite" | "CLSID_JSite")
-                )
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| SITE_CLASSES.contains(&name))
             })
         else {
             continue;
@@ -227,35 +226,11 @@ fn model_references<'a>(
             models.insert(view, definition.clone());
             continue;
         }
-        let path = if let Some(entry) = snapshot.stream(&crate::assembly::site_stream(site.id)) {
-            match snapshot.open(ctx, entry) {
-                Ok(bytes) => crate::assembly::link_path(bytes.window()).map(|found| {
-                    if found.short_assumed {
-                        losses.push(crate::assembly::short_path_loss(site.id));
-                    }
-                    found.path
-                }),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
-        ctx.charge_entities(1, "project Solid Edge drawing model document")?;
-        let product = ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
-            site.id,
-        );
-        let path_read = path.is_some();
-        ir.model.product_definitions.push(ProductDefinition::new(
-            product.clone(),
-            Storage::External(ExternalDocument {
-                path,
-                ..ExternalDocument::default()
-            }),
-        ));
-        definitions.insert(site.id, (product.clone(), path_read));
-        models.insert(view, (product, path_read));
+        let document = site_document(ctx, &DocStreams::root(snapshot), site.id, losses)?;
+        let model = (document.id.clone(), document.unstated.is_none());
+        ir.model.product_definitions.push(document);
+        definitions.insert(site.id, model.clone());
+        models.insert(view, model);
     }
     Ok(models)
 }
@@ -462,29 +437,6 @@ fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)
     Some((NonzeroVector::new(direction)?, NonzeroVector::new(x)?))
 }
 
-fn table_orientation_matches(body: &[u8], view: &DrawingView) -> bool {
-    use crate::layout::drawing_curve_table as ct;
-    [
-        (
-            &view.direction,
-            [ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z],
-        ),
-        (
-            &view.x_direction,
-            [ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z],
-        ),
-    ]
-    .into_iter()
-    .all(|(vector, offsets)| {
-        vector.as_ref().is_none_or(|vector| {
-            offsets
-                .into_iter()
-                .zip(vector.as_raw())
-                .all(|(at, expected)| View::f64_le_at(body, at) == Some(*expected))
-        })
-    })
-}
-
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -558,26 +510,19 @@ fn views(
                     view.direction = Some(direction);
                     view.x_direction = Some(x_direction);
                 }
-                if table_orientation_matches(body, &view) {
-                    let table = curve_table(body, losses);
-                    view.curves = table.curves;
-                    if stated.is_some() {
-                        for (edge, indices) in table.edges {
-                            curve_indices.insert((object.id, edge), indices);
-                        }
+                let table = curve_table(body, losses);
+                view.curves = table.curves;
+                if stated.is_some() {
+                    for (edge, indices) in table.edges {
+                        curve_indices.insert((object.id, edge), indices);
                     }
-                    if stated.is_none() {
-                        losses.push(Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order"));
-                    } else if related.is_none() {
-                        losses
-                            .push(Loss::DrawingCurveAssumed.note(
-                                "class-qualified direct reference selects curve table owner",
-                            ));
-                    }
-                } else {
+                }
+                if stated.is_none() {
+                    losses.push(Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order"));
+                } else if related.is_none() {
                     losses.push(
-                        Loss::DrawingCurveOwnerUnread
-                            .note("curve table orientation differs from view orientation"),
+                        Loss::DrawingCurveAssumed
+                            .note("class-qualified direct reference selects curve table owner"),
                     );
                 }
             }
@@ -685,8 +630,6 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The `(member, target)` pairs of a member list whose form byte is at
-/// `form_at`.
 fn member_entries(
     bytes: &[u8],
     form_at: usize,
@@ -737,7 +680,6 @@ fn association_entries(body: &[u8], losses: &mut Vec<LossNote>) -> Option<Vec<(u
     )
 }
 
-/// The member list form of a drawing view that stores no list.
 const VIEW_WITHOUT_MEMBERS: u8 = 2;
 
 fn view_member_entries(body: &[u8], losses: &mut Vec<LossNote>) -> Option<Vec<(u32, u32)>> {
@@ -793,8 +735,6 @@ fn dimension_shift(body: &[u8]) -> Option<usize> {
     (value.is_finite() && value > 0.0).then_some(dh::LEN - legacy_dim::LEN)
 }
 
-/// Member association references: the header member, then each nonzero
-/// entry member.
 fn dimension_members(body: &[u8]) -> Option<Vec<u32>> {
     let shift = dimension_shift(body)?;
     let mut members = vec![View::u32_le_at(body, dh::MEMBER.checked_sub(shift)?)?];
@@ -823,20 +763,13 @@ fn text_offset(body: &[u8]) -> Option<[FiniteReal; 2]> {
     ])
 }
 
-/// Member-association links of one cluster.
 #[derive(Default)]
 struct Attachments {
-    /// For each member, the member associations that list it and their
-    /// targets.
     associations: BTreeMap<u32, Vec<(u32, u32)>>,
-    /// For each member association, the drawing views that list it.
     views: BTreeMap<u32, Vec<u32>>,
-    /// Edge broker model identifiers.
     brokers: BTreeMap<u32, Vec<u32>>,
 }
 
-/// The owning view and the `(view, model identifier)` targets of a dimension,
-/// with a reason for each unresolved link.
 struct Resolved {
     view: Option<u32>,
     targets: Vec<(u32, u32)>,
@@ -896,7 +829,6 @@ impl Attachments {
         links
     }
 
-    /// The links of the dimension members.
     fn resolve(&self, members: &[u32], is_member: &impl Fn(u32) -> bool) -> Resolved {
         let mut views = BTreeSet::new();
         let mut targets = Vec::new();
@@ -1251,22 +1183,16 @@ use crate::layout::{
 };
 use cadmpeg_ir::drawings::{CurveVisibility, DrawingCurve, DrawingCurveGeometry};
 
-/// The length of the selectors that follow a secondary curve record.
 const SECONDARY_SELECTORS: usize = 2;
-/// The number of bytes searched for the record after a record of unknown length.
 // resource-cap: MAX_UNKNOWN_RECORD_BYTES = 4
 const MAX_UNKNOWN_RECORD_BYTES: usize = 4096;
 
-/// The curves of one view table.
 #[derive(Default)]
 struct CurveTable {
     curves: Vec<DrawingCurve>,
-    /// Curve positions by the model identifier of their primary record. Empty
-    /// when a primary record or a later group is unread.
     edges: BTreeMap<u32, Vec<u32>>,
 }
 
-/// The offset of the first curve group and the number of groups.
 fn curve_groups(body: &[u8]) -> Option<(usize, u32)> {
     let entries = bounded_len(
         u64::from(View::u32_le_at(body, ct::ENTRY_COUNT)?),
@@ -1280,13 +1206,11 @@ fn curve_groups(body: &[u8]) -> Option<(usize, u32)> {
     Some((first, count))
 }
 
-/// The primary record count of the curve group at `at`.
 fn curve_group_count(body: &[u8], at: usize) -> Option<u32> {
     (View::u32_le_at(body, at.checked_add(cg::MARKER)?)? == cg::MARKER_VALUE)
         .then(|| View::u32_le_at(body, at.checked_add(cg::COUNT)?))?
 }
 
-/// The offset after the lists that follow the secondary curves of a group.
 fn curve_group_end(body: &[u8], at: usize) -> Option<usize> {
     let tail = body.get(at..)?;
     if View::u32_le_at(tail, cgt::FIRST)? != 0 || View::u32_le_at(tail, cgt::SECOND)? != 0 {
@@ -1301,8 +1225,6 @@ fn curve_group_end(body: &[u8], at: usize) -> Option<usize> {
     (View::u32_le_at(tail, last)? == 0).then(|| at.checked_add(last)?.checked_add(4))?
 }
 
-/// The offset after `count` records that all read in full, each followed by
-/// `trailer` bytes.
 fn curve_records_end(body: &[u8], mut at: usize, count: u32, trailer: usize) -> Option<usize> {
     for _ in 0..count {
         let raw = body.get(at..)?;
@@ -1319,9 +1241,6 @@ fn curve_records_end(body: &[u8], mut at: usize, count: u32, trailer: usize) -> 
     Some(at)
 }
 
-/// The offset of the record after the unread record at `at`: the first offset
-/// from which the other records and the lists of the group all read, and a
-/// record or a group header follows. Zero words alone read as empty lists.
 fn next_curve_record(
     body: &[u8],
     at: usize,
@@ -1479,13 +1398,9 @@ use crate::layout::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::units::UnitVector2;
 
-/// The largest deviation from length 1 of a stored view direction.
 const UNIT_LENGTH_TOLERANCE: f64 = 1e-9;
-/// The largest dot product of the two stored view directions.
 const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
 
-/// The circle or the ellipse that a curve record states, or the piece of it
-/// between the parameters of `range`.
 fn conic(raw: &[u8], range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
     let read = |at| View::f64_le_at(raw, at);
     let center = [read(cl::X)? * 1000.0, read(cl::Y)? * 1000.0];
@@ -1616,8 +1531,6 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     Some((size, curves))
 }
 
-/// The pole weights of a spline record and the offset of its knot count. A
-/// polynomial spline has a zero weight word and no weights.
 fn spline_weights(raw: &[u8], poles: usize) -> Option<(Option<Vec<f64>>, usize)> {
     let word = sp::LEN.checked_add(poles.checked_mul(16)?)?;
     let first = word.checked_add(4)?;
@@ -1646,8 +1559,6 @@ fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
     Some([start, end])
 }
 
-/// Whether a final curve selector draws its geometry, and the hidden-line class
-/// that it states.
 fn curve_display(selector: u8) -> (Option<bool>, Option<CurveVisibility>) {
     match selector {
         1 => (Some(true), Some(CurveVisibility::Visible)),
@@ -1657,7 +1568,6 @@ fn curve_display(selector: u8) -> (Option<bool>, Option<CurveVisibility>) {
     }
 }
 
-/// The display of a curve interval. An interval also has the undrawn value 0.
 fn interval_display(selector: u8) -> (Option<bool>, Option<CurveVisibility>) {
     if selector == 0 {
         return (Some(false), None);
@@ -1845,7 +1755,6 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The position of a text box in the frame of its sheet, in millimetres.
 fn text_box_position(bytes: &[u8]) -> Option<FiniteVector<2>> {
     use crate::layout::drawing_note_text as note;
     FiniteVector::new([
@@ -1890,9 +1799,6 @@ fn background_owners(
     owners
 }
 
-/// State the text boxes and balloons that one working sheet lists, and those
-/// of a background sheet once on each working sheet that shows it. The others
-/// are counted in one loss for each class.
 fn annotations(
     cluster: &Cluster<'_>,
     types: &TypeTable,

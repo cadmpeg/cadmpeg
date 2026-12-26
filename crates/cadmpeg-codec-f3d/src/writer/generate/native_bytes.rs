@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 
-use crate::native::F3dNative;
 use crate::writer::generate::index::NativeGenerationIndex;
 use crate::writer::primitives::native_bool;
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(super) fn native_ident(bytes: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     native_text(bytes, 0x0d, value)
@@ -29,8 +29,6 @@ pub(super) fn native_curve_base(bytes: &mut Vec<u8>, kind: &str) -> Result<(), C
     Ok(())
 }
 
-/// An `intcurve` record head and its record-level sense: `reversed` states
-/// the curve as the reverse of its cache, `C(t) = cache(-t)`.
 pub(super) fn native_intcurve_base(bytes: &mut Vec<u8>, reversed: bool) -> Result<(), CodecError> {
     native_curve_base(bytes, "intcurve")?;
     bytes.push(native_bool(reversed));
@@ -133,6 +131,22 @@ pub(super) fn native_point(bytes: &mut Vec<u8>, point: [f64; 3]) {
     bytes.push(0x13);
     for value in point {
         bytes.extend_from_slice(&f64_bytes(value));
+    }
+}
+
+/// A point or a length-bearing triple in millimetres, stored in the length
+/// unit of the record.
+pub(super) fn native_length_point(bytes: &mut Vec<u8>, millimetres: [f64; 3]) {
+    native_point(bytes, millimetres.map(|value| value / LEN_TO_MM));
+}
+
+pub(super) fn native_optional_f64(bytes: &mut Vec<u8>, value: Option<f64>) {
+    match value {
+        Some(value) => {
+            bytes.push(0x0a);
+            native_f64(bytes, value);
+        }
+        None => bytes.push(0x0b),
     }
 }
 

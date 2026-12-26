@@ -144,3 +144,60 @@ Co 1001000 +2 {face_location} *
         );
     }
 }
+
+#[test]
+fn a_degenerated_edge_keeps_the_interval_of_its_pcurve() {
+    let document = br#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let brep = format!(
+        "CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 4
+1 0 0 1 0
+1 {quarter} 0 0 1
+1 0 {quarter} 1 0
+1 0 0 0 1
+Curves 3
+2 0 0 0 0 0 1 1 0 0 0 1 0 2
+2 0 0 0 1 0 0 0 1 0 0 0 1 2
+2 0 0 0 0 -1 0 1 0 0 0 0 1 2
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+4 0 0 0 0 0 1 1 0 0 0 1 0 2
+Triangulations 0
+TShapes 10
+Ve 0.0000001 2 0 0 0 0 1001000 *
+Ve 0.0000001 0 2 0 0 0 1001000 *
+Ve 0.0000001 0 0 2 0 0 1001000 *
+Ed 0.0000001 1 1 0 1 1 0 0 {quarter} 2 1 1 0 0 {quarter} 0 1001000 +10 0 -9 0 *
+Ed 0.0000001 1 1 0 1 2 0 0 {quarter} 2 2 1 0 0 {quarter} 0 1001000 +9 0 -8 0 *
+Ed 0.0000001 1 1 1 2 3 1 0 0 {quarter} 0 1001000 +8 0 -8 0 *
+Ed 0.0000001 1 1 0 1 3 0 0 {quarter} 2 4 1 0 0 {quarter} 0 1001000 +10 0 -8 0 *
+Wi 1001000 +7 0 +6 0 -5 0 -4 0 *
+Fa 0 0.0000001 1 0 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *"
+    );
+    let result = decode_entries(&[("Document.xml", document), ("Shape.brp", brep.as_bytes())])
+        .expect("a sphere face with a pole edge");
+    let geometry = &result.ir().geometry;
+    let pole = geometry
+        .edges
+        .iter()
+        .find(|edge| edge.curve().is_none())
+        .expect("the pole edge has no curve");
+    let coedge = geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.edge == pole.id)
+        .expect("the face uses the pole edge");
+    assert_eq!(coedge.sense, cadmpeg_ir::topology::Sense::Reversed);
+    let range = coedge.pcurves[0]
+        .parameter_range
+        .expect("the pole edge states the interval of its pcurve");
+    assert_eq!(range.endpoints(), [quarter, 0.0]);
+}

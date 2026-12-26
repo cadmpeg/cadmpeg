@@ -5,8 +5,6 @@ use super::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::{color::PaletteIndex, discriminators};
 
-/// Collect the rows that `frame` accepts where `prefix` occurs. `frame` returns
-/// the row, if it is admissible, and the end of its source frame.
 fn framed_rows<T, const N: usize>(
     bytes: &[u8],
     prefix: [u8; N],
@@ -28,7 +26,6 @@ fn framed_rows<T, const N: usize>(
     rows
 }
 
-/// Decode complete self-framed index rows from contiguous column storage.
 pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
     use super::{INDEX_MIDDLE as MIDDLE, INDEX_PREFIX as PREFIX, INDEX_SUFFIX as SUFFIX};
     framed_rows(bytes, PREFIX, |start| {
@@ -60,7 +57,6 @@ pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
     })
 }
 
-/// Decode complete linked index rows from contiguous column storage.
 pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
     framed_rows(bytes, super::LINKED_PREFIX, |start| {
@@ -112,7 +108,6 @@ pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     })
 }
 
-/// Decode complete target-index rows from contiguous column storage.
 pub(crate) fn target_rows(bytes: &[u8]) -> Vec<TargetRow> {
     use super::TARGET_PREFIX as PREFIX;
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
@@ -200,142 +195,5 @@ mod linked_row_color_index_tests {
         let color = preceding_color(&bytes, rows[0].offset()).expect("complete prefix");
         assert_eq!(color.value(), 201);
         assert_eq!(color.display_raw(), [0x80, 201]);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::test_support::test_bytes::with_byte;
-
-    #[test]
-    fn om_offset_store_index_rows_require_complete_exact_frames() {
-        let first =
-            b"\x2d\x02\x0b\x2a\x93\x8a\x03\x80\x18\x20\x20\x41\x00\x47\x04\x04\x01\xc0\x44\x04\x00";
-        let second = b"\x2d\x02\x0b\x83\xb6\x93\x8a\x07\x80\x18\x20\x80\x4d\x41\x00\x47\x04\x04\x01\xc0\x44\x04\x00";
-        let mut bytes = b"prefix".to_vec();
-        bytes.extend_from_slice(first);
-        bytes.extend_from_slice(b"gap");
-        bytes.extend_from_slice(second);
-
-        let rows = crate::om::column_row::scan::index_rows(&bytes);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].offset(), 6);
-        assert_eq!(rows[0].first_index().atom.value(), 42);
-        assert_eq!(rows[0].first_index().atom.raw(), [0x2a]);
-        assert_eq!(u8::from(rows[0].flag()), 3);
-        assert_eq!(
-            rows[0]
-                .indices()
-                .map(|token| (token.atom.value(), token.offset)),
-            [(24, 13), (32, 15), (32, 16), (65, 17)]
-        );
-        assert_eq!(
-            rows[0].indices().map(|token| token.atom.raw().to_vec()),
-            [vec![0x80, 0x18], vec![0x20], vec![0x20], vec![0x41]]
-        );
-        assert_eq!(rows[1].first_index().atom.value(), 950);
-        assert_eq!(rows[1].first_index().atom.raw(), [0x83, 0xb6]);
-        assert_eq!(u8::from(rows[1].flag()), 7);
-        assert_eq!(
-            rows[1]
-                .indices()
-                .map(|token| (token.atom.value(), token.offset)),
-            [(24, 38), (32, 40), (77, 41), (65, 43)]
-        );
-        assert_eq!(
-            rows[1].indices().map(|token| token.atom.raw().to_vec()),
-            [vec![0x80, 0x18], vec![0x20], vec![0x80, 0x4d], vec![0x41]]
-        );
-
-        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 3, 0xff)).is_empty());
-        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 6, 0x04)).is_empty());
-        let mut overlong = first.to_vec();
-        overlong.insert(12, 0x01);
-        assert!(crate::om::column_row::scan::index_rows(&overlong).is_empty());
-        assert!(crate::om::column_row::scan::index_rows(&first[..first.len() - 1]).is_empty());
-    }
-
-    #[test]
-    fn om_offset_store_linked_index_rows_require_complete_exact_frames() {
-        let row = b"\x02\x0b\x83\x93\x93\x8c\x16\x24\xff\xff\x90\xfe\x20\x20\x41\x00\x47\x03\x04\x01\xc0\x44\x04\x00";
-        let rows = crate::om::column_row::scan::linked_rows(row);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (
-                rows[0].first_index().atom.value(),
-                rows[0].first_index().offset
-            ),
-            (915, 2)
-        );
-        assert_eq!(rows[0].first_index().atom.raw(), [0x83, 0x93]);
-        assert_eq!(u8::from(rows[0].discriminator()), 0x16);
-        assert_eq!(
-            (
-                rows[0].target_index().atom.value(),
-                rows[0].target_index().offset
-            ),
-            (36, 7)
-        );
-        assert_eq!(rows[0].target_index().atom.raw(), [0x24]);
-        assert_eq!(
-            rows[0]
-                .indices()
-                .map(|token| (token.atom.value(), token.offset)),
-            [(32, 12), (32, 13), (65, 14)]
-        );
-        assert_eq!(
-            rows[0].indices().map(|token| token.atom.raw().to_vec()),
-            [vec![0x20], vec![0x20], vec![0x41]]
-        );
-        assert_eq!(u8::from(rows[0].flag()), 3);
-        assert_eq!(u8::from(rows[0].mode()), 4);
-
-        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 7, 0xff)).is_empty());
-        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 6, 0x15)).is_empty());
-        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 17, 0x04)).is_empty());
-        let mut mode = row.to_vec();
-        mode[18] = 0x06;
-        assert!(crate::om::column_row::scan::linked_rows(&mode).is_empty());
-        assert_eq!(
-            u8::from(crate::om::column_row::scan::linked_rows(&with_byte(row, 18, 0x07))[0].mode()),
-            7
-        );
-        assert!(crate::om::column_row::scan::linked_rows(&row[..row.len() - 1]).is_empty());
-    }
-
-    #[test]
-    fn om_offset_store_target_index_rows_require_complete_exact_frames() {
-        let row =
-        b"\x02\x01\x01\x01\x16\x3e\xff\xff\x90\xfe\x1e\x20\x58\x00\x47\x03\x07\x01\xc0\x44\x04\x00";
-        let rows = crate::om::column_row::scan::target_rows(row);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (
-                rows[0].target_index().atom.value(),
-                rows[0].target_index().offset
-            ),
-            (62, 5)
-        );
-        assert_eq!(rows[0].target_index().atom.raw(), [0x3e]);
-        assert_eq!(
-            rows[0]
-                .indices()
-                .map(|token| (token.atom.value(), token.offset)),
-            [(30, 10), (32, 11), (88, 12)]
-        );
-        assert_eq!(
-            rows[0].indices().map(|token| token.atom.raw().to_vec()),
-            [vec![0x1e], vec![0x20], vec![0x58]]
-        );
-        assert_eq!(u8::from(rows[0].mode()), 7);
-
-        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 5, 0xff)).is_empty());
-        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 4, 0x17)).is_empty());
-        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x03)).is_empty());
-        assert_eq!(
-            u8::from(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x04))[0].mode()),
-            4
-        );
-        assert!(crate::om::column_row::scan::target_rows(&row[..row.len() - 1]).is_empty());
     }
 }

@@ -22,8 +22,6 @@ pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
     record(1, &format!("{head}-surface"), tokens)
 }
 
-/// Runs one framing function over `bytes` with the service decode policy and
-/// reports its failure as a stream error.
 fn framed(
     bytes: &[u8],
     start: usize,
@@ -83,7 +81,6 @@ pub fn frame_history(
     })
 }
 
-/// One SAB name chain: each part before the last a sub-identifier.
 fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
     for (index, part) in chain.iter().enumerate() {
         let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };

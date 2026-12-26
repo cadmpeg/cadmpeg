@@ -20,11 +20,10 @@ use cadmpeg_ir::Exactness;
 use super::body::{input, output, Source, TARGET_BODIES};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::coil::{
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
 
-/// The parameter of `quantity` with `role`, where `admits` holds for its value.
 fn parameter(
     role: &str,
     quantity: Quantity,
@@ -130,8 +129,6 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     }))
 }
 
-/// The stored frame, turned a half turn about its x axis where the helix
-/// advances against the stored axis.
 fn placement(
     stored: &DesignCoilScope,
     reversed: bool,
@@ -157,6 +154,9 @@ fn placement(
     });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
+    }
+    if support.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
     }
     let reference = match (support, &resolved) {
         (Some(support), _) => {
@@ -192,8 +192,7 @@ fn placement(
     )
 }
 
-/// Whether two planes are the same plane, with either sense of the normal.
-fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+pub(super) fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     const EPS_NORMAL: f64 = 1.0e-9;
     const EPS_DISTANCE_MM: f64 = 1.0e-6;
     planes(
@@ -204,9 +203,6 @@ fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     .is_some_and(|(_, distance)| distance.abs() <= EPS_DISTANCE_MM)
 }
 
-/// A driving length of the helix: the parameter of a positive value, else the
-/// magnitude of a negative value, which advances the helix against the axis of
-/// its stored frame.
 struct Driving {
     length: Dimension<PositiveLength>,
     reversed: bool,
@@ -232,8 +228,6 @@ fn driving(role: &str, operand: &'static str, source: &mut Source<'_>) -> Option
     found
 }
 
-/// The driving lengths of one law, where they advance the same way along the
-/// stored axis, and whether that way is against it.
 fn agreeing<const N: usize>(
     lengths: [(Option<Driving>, &'static str, &'static str); N],
     source: &mut Source<'_>,
@@ -262,8 +256,6 @@ fn agreeing<const N: usize>(
 const HEIGHT: &str = "value.helix.shape.value.law.value.height";
 const PITCH: &str = "value.helix.shape.value.law.value.pitch";
 
-/// The path that the two driving dimensions state, and whether the helix
-/// advances against the axis of its stored frame.
 fn shape(source: &mut Source<'_>) -> (HelixShape, bool) {
     let turns = |source: &mut Source<'_>| {
         parameter(
@@ -343,7 +335,8 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
     let groups = groups.collect::<Vec<_>>();
-    let targets = source.targets(operation, !groups.is_empty(), |source| {
+    let held = groups.iter().any(|group| !group.members().is_empty());
+    let targets = source.targets(operation, held, |source| {
         let group = match groups.as_slice() {
             [group] => Some(*group),
             _ => None,

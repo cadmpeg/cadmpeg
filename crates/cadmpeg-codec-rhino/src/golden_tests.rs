@@ -20,17 +20,14 @@ use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Ha
 
 use super::{RhinoArchiveVersion, RhinoCodec};
 
-/// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "3dm";
 
-/// Crate-relative regeneration hint used in every failure message.
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-rhino golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), FIXTURE_EXTENSION, REGENERATE)
 }
 
-/// The branches this codec pins, in golden-directory order.
 fn branches() -> [Branch; 2] {
     [
         Branch::named("inspect", |bytes| inspect_snapshot(&RhinoCodec, bytes)),
@@ -38,19 +35,16 @@ fn branches() -> [Branch; 2] {
     ]
 }
 
-/// Every committed golden still matches what the codec produces.
 #[test]
 fn golden_snapshots_hold() {
     harness().check(&branches());
 }
 
-/// Putting the same bytes through a branch twice produces identical text.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism(&branches());
 }
 
-/// Archive targets `tests/golden/encode/` covers, as `(golden infix, target)`.
 const ENCODE_TARGETS: [(&str, RhinoArchiveVersion); 2] = [
     ("v5", RhinoArchiveVersion::V5),
     ("v8", RhinoArchiveVersion::V8),
@@ -63,14 +57,6 @@ fn decode_for_encode(bytes: &[u8]) -> Option<EditableDecodeResult> {
         .map(EditableDecodeResult::from)
 }
 
-/// The archive [`RhinoCodec`] produces for one target, or the refusal it
-/// reports.
-///
-/// The request is [`TargetRequest::Explicit`], which is what the golden name
-/// `<fixture>.v5.bin` states: this fixture written at archive 50, whatever the
-/// fixture's own archive word is. The `Inherit` path resolves against the source
-/// instead and so cannot be pinned per target; it is covered by the unit tests
-/// in `writer/tests/targets.rs`.
 fn encode_outcome(
     decoded: Option<&EditableDecodeResult>,
     version: RhinoArchiveVersion,
@@ -89,7 +75,6 @@ fn encode_outcome(
     })
 }
 
-/// Compares every fixture's encode outcome against `tests/golden/encode/`.
 fn check_encode_branch(fixtures: &[(String, Vec<u8>)], update: bool) -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/encode");
     let mut failures = Vec::new();
@@ -164,7 +149,6 @@ fn write_golden(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
-/// Removes the golden of the outcome a fixture no longer produces.
 fn remove_golden(path: &Path) {
     if path.exists() {
         std::fs::remove_file(path)
@@ -172,7 +156,6 @@ fn remove_golden(path: &Path) {
     }
 }
 
-/// Every committed encode golden still matches what the encoder produces.
 #[test]
 fn encode_goldens_hold() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -185,7 +168,6 @@ fn encode_goldens_hold() {
     );
 }
 
-/// Encoding the same input twice produces identical bytes.
 #[test]
 fn encode_output_is_deterministic() {
     for (name, bytes) in harness().fixture_inputs() {
@@ -200,8 +182,6 @@ fn encode_output_is_deterministic() {
     }
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(

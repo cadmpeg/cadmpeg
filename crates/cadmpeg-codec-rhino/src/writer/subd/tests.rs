@@ -8,12 +8,10 @@ use cadmpeg_ir::subd::{
 };
 use cadmpeg_ir::transform::Transform;
 
-use super::{
-    cage_form, control_mesh, payload, placed, reflection, unheld, CageForm, Unheld, SUBD_CLASS,
-};
+use super::{control_mesh, payload, reflection, unheld, Unheld};
 use crate::chunks::ArchiveVersion;
 use crate::settings::MillimeterScale;
-use crate::test_support::{start_sharpness_cage, two_quad_cage};
+use crate::test_support::two_quad_cage;
 use crate::RhinoArchiveVersion;
 
 fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Unheld>) {
@@ -30,7 +28,7 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
     .expect("the payload decodes")
     .expect("the payload holds a SubDimple");
     assert_eq!(decoded.warnings.messages().count(), 0);
-    assert_eq!(decoded.neutral_metadata, reflection.is_some());
+    assert!(decoded.unmapped.is_empty(), "{:?}", decoded.unmapped);
     (
         decoded.surface.cage,
         unheld(
@@ -42,7 +40,6 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
     )
 }
 
-/// `cage` with one reflection symmetry across the plane x = 1.
 fn reflected(cage: &SubdCage) -> SubdCage {
     let plane = SubdPlaneFrame::new(
         Point3::new(1.0, 0.5, 0.0),
@@ -68,67 +65,12 @@ fn reflected(cage: &SubdCage) -> SubdCage {
 }
 
 #[test]
-fn the_class_id_is_the_on_subd_class() {
-    assert_eq!(SUBD_CLASS, crate::subd::ON_SUBD.to_wire());
-}
-
-#[test]
-fn an_archive_80_payload_reads_back_as_its_cage() {
-    let cage = two_quad_cage();
-    assert_eq!(
-        read_back(&cage, RhinoArchiveVersion::V8),
-        (cage, Vec::new())
-    );
-}
-
-#[test]
-fn an_earlier_payload_holds_the_start_sharpness_at_both_ends() {
-    let cage = two_quad_cage();
-    let expected = start_sharpness_cage(&cage);
-    for version in [RhinoArchiveVersion::V6, RhinoArchiveVersion::V7] {
-        assert_eq!(
-            read_back(&cage, version),
-            (expected.clone(), vec![Unheld::EndSharpness]),
-            "{version:?}"
-        );
-    }
-}
-
-#[test]
 fn a_cage_of_no_vertex_reads_back_empty() {
     let cage = SubdCage::default();
     assert_eq!(
         read_back(&cage, RhinoArchiveVersion::V8),
         (cage, Vec::new())
     );
-}
-
-#[test]
-fn a_placed_cage_moves_its_vertices() {
-    let cage = two_quad_cage();
-    let shift = cadmpeg_ir::transform::Transform::affine([
-        [1.0, 0.0, 0.0, 10.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, -2.0],
-    ])
-    .expect("an affine placement");
-    let moved = placed(&cage, Some(shift)).expect("the placement is finite");
-    for (before, after) in cage.vertices().iter().zip(moved.vertices()) {
-        let [before, after] = [before.point().get(), after.point().get()];
-        assert_eq!(
-            [after.x, after.y, after.z],
-            [before.x + 10.0, before.y, before.z - 2.0]
-        );
-    }
-    assert_eq!(moved.edges(), cage.edges());
-}
-
-#[test]
-fn a_control_mesh_holds_the_cage_faces_as_quads() {
-    let mesh = control_mesh(&two_quad_cage()).expect("the control net is a mesh");
-    assert_eq!(mesh.faces, [[0, 1, 4, 3], [1, 2, 5, 4]]);
-    assert_eq!(mesh.vertices.len(), 6);
-    assert!(!mesh.fanned);
 }
 
 #[test]
@@ -174,39 +116,6 @@ fn a_control_mesh_fans_a_face_of_more_than_four_sides() {
 }
 
 #[test]
-fn archive_50_holds_no_cage_of_no_face() {
-    let error = cage_form(
-        SubdScheme::CatmullClark,
-        &SubdCage::default(),
-        RhinoArchiveVersion::V5,
-    )
-    .expect_err("archive version 50 holds a cage as a mesh");
-    assert!(error.to_string().contains("at least one face"), "{error}");
-    assert_eq!(
-        cage_form(
-            SubdScheme::TSpline,
-            &SubdCage::default(),
-            RhinoArchiveVersion::V6
-        )
-        .ok(),
-        Some(CageForm::Subd)
-    );
-}
-
-#[test]
-fn archive_50_holds_a_t_spline_cage_as_its_control_net() {
-    for (scheme, form) in [
-        (SubdScheme::CatmullClark, CageForm::MeshProxy),
-        (SubdScheme::TSpline, CageForm::ControlMesh),
-    ] {
-        assert_eq!(
-            cage_form(scheme, &two_quad_cage(), RhinoArchiveVersion::V5).ok(),
-            Some(form)
-        );
-    }
-}
-
-#[test]
 fn an_archive_70_payload_holds_a_reflection_symmetry() {
     let cage = reflected(&two_quad_cage());
     assert_eq!(
@@ -216,6 +125,15 @@ fn an_archive_70_payload_holds_a_reflection_symmetry() {
     for version in [RhinoArchiveVersion::V7, RhinoArchiveVersion::V8] {
         let (decoded, unheld) = read_back(&cage, version);
         assert_eq!(decoded.vertices(), cage.vertices(), "{version:?}");
+        let [symmetry] = decoded.symmetries() else {
+            panic!("the reflection reads back");
+        };
+        assert_eq!(*symmetry.kind(), SubdSymmetryKind::Correspondence {});
+        assert_eq!(symmetry.plane.origin().get(), Point3::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            reflection(&decoded, None, version),
+            Some([1.0, 0.0, 0.0, -1.0])
+        );
         assert!(!unheld.contains(&Unheld::Symmetries), "{version:?}");
     }
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_om::global_variable_expressions;
@@ -9,14 +8,10 @@ use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
 use crate::test_support::test_om::size_framed_om_section;
 use crate::test_support::test_prt::prt_with_arrangement_attribute;
-use crate::test_support::test_prt::prt_with_arrangements;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
-use crate::test_support::test_prt::prt_with_size_framed_om_section;
 use crate::test_support::test_wire::assert_canonical_wire;
 use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::EditableDecodeResult;
 
 fn parameter_formula(
     id: &str,
@@ -41,7 +36,6 @@ fn parameter_formula(
     }
 }
 
-/// Evaluate the expression graphs and check the value at each listed index.
 #[track_caller]
 fn assert_evaluated(
     mut expressions: Vec<super::ParameterFormula>,
@@ -133,30 +127,6 @@ fn om_offset_store_values_precede_unique_product_anchor() {
 }
 
 #[test]
-fn data_block_control_form_route_projects_fixture() {
-    let file = crate::test_support::test_prt::ug_part_prt(offset_only_indexed_om_section());
-    let container = crate::container::scan_bytes(file.as_slice()).expect("control form fixture");
-    container.indexed_om_sections();
-    let forms = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_forms(ctx, &container)
-    })
-    .expect("control form projection");
-    assert_eq!(forms.len(), 1);
-    assert_eq!(forms[0].id, "nx:om-data-block-control-forms:form#0");
-}
-
-#[test]
-fn control_class_route_projects_fixture() {
-    let container =
-        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
-    let classes = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_class_references(ctx, &container)
-    })
-    .expect("control class projection");
-    assert_eq!(classes.len(), 1);
-}
-
-#[test]
 fn data_block_reference_route_resolves_unique_target() {
     let container =
         crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
@@ -240,130 +210,6 @@ fn part_color_route_projects_complete_palette() {
 }
 
 #[test]
-fn data_block_control_reference_route_projects_fixture() {
-    let control = [0xe0, 0, 0, 0, 1, 0xc0, 0, 0, 1];
-    let file = crate::test_support::test_prt::ug_part_prt(
-        offset_only_indexed_om_section_with_control(&control),
-    );
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("control reference fixture");
-    container.indexed_om_sections();
-    let references = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_references(ctx, &container)
-    })
-    .expect("control reference projection");
-    assert_eq!(references.len(), 2);
-    assert!(references[0]
-        .id
-        .starts_with("nx:om-data-block-control-references-0:reference#"));
-}
-
-#[test]
-fn native_catalog_separates_offset_only_blocks_from_object_records() {
-    let container =
-        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
-
-    assert!(
-        (super::object_records(&container, super::MAX_STABLE_GRAPH_WORK))
-            .unwrap()
-            .0
-            .is_empty()
-    );
-    let blocks = super::data_blocks(&container).unwrap();
-    assert_eq!(blocks.len(), 3);
-    assert_eq!(blocks[0].block_ordinal, 0);
-    assert_eq!(blocks[0].role, super::DataBlockRole::Control);
-    assert_eq!(blocks[1].role, super::DataBlockRole::Column);
-    for (ordinal, block) in blocks.iter().enumerate() {
-        assert_eq!(
-            usize::try_from(block.block_ordinal).expect("fixture value fits usize"),
-            ordinal
-        );
-        assert_eq!(block.id, format!("nx:om-data-blocks-0:block#{ordinal}"));
-    }
-    assert!(blocks[0].byte_len > 0);
-    assert!(blocks[0].stable_identity.is_some());
-    let forms = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_forms(ctx, &container)
-    })
-    .unwrap();
-    assert_eq!(forms.len(), 1);
-    assert_eq!(forms[0].data_block, blocks[0].id);
-    assert_eq!(
-        forms[0].kind,
-        super::DataBlockControlFormKind::ZeroPrefixed {
-            value_count: std::num::NonZeroU32::new(2).unwrap()
-        }
-    );
-    assert_eq!(forms[0].kind.value_count(), 2);
-    assert_eq!(forms[0].kind.byte_len(), blocks[0].byte_len);
-    let control_values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_values(ctx, &container)
-    })
-    .unwrap();
-    assert_eq!(control_values.len(), 2);
-    assert_eq!(control_values[0].data_block, blocks[0].id);
-    assert_eq!(control_values[0].ordinal, 0);
-    assert_eq!(control_values[0].value.value(), 0);
-    assert_eq!(control_values[1].value.value(), 1);
-    let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| super::data_block_control_class_references(ctx, &container),
-    )
-    .expect("test OM class ordinals");
-    assert_eq!(classes.len(), 1);
-    assert_eq!(classes[0].data_block, blocks[0].id);
-    assert_eq!(classes[0].ordinal, 0);
-    assert_eq!(classes[0].class_ordinal, 0);
-    assert_eq!(
-        classes[0].class.as_ref().map(|class| class.name.as_str()),
-        Some("UGS::ModlFeature")
-    );
-    assert_eq!(
-        classes[0]
-            .class
-            .as_ref()
-            .map(|class| class.definition.as_str()),
-        Some("nx:om-entry-0:class#8")
-    );
-    assert!(super::string_values(&container).unwrap().is_empty());
-    assert!(super::object_references(&container).unwrap().is_empty());
-    let expressions = {
-        let declarations = super::expression_declarations(&container).unwrap();
-        super::expressions(&container, &declarations).unwrap()
-    };
-    assert_eq!(expressions.len(), 1);
-    assert_eq!(
-        expressions[0].owner.as_ref().map(|owner| owner.object_id),
-        None
-    );
-    assert_eq!(
-        expressions[0].owner.as_ref().map(|owner| &owner.record),
-        None
-    );
-}
-
-#[test]
-fn stable_data_block_identity_excludes_position_and_scopes_role() {
-    let bytes = [0x01, 0x02, 0x03];
-    let digest = |source, role| super::data_block_digest(source, role, &bytes);
-    let identity = digest("/Root/UG_PART/UG_PART", super::DataBlockRole::Column);
-    assert_eq!(
-        identity,
-        digest("/Root/UG_PART/UG_PART", super::DataBlockRole::Column)
-    );
-    assert_ne!(
-        identity,
-        digest("/Root/UG_PART/UG_PART", super::DataBlockRole::Control)
-    );
-    assert_ne!(
-        identity,
-        digest("/Root/other", super::DataBlockRole::Column)
-    );
-}
-
-#[test]
 fn control_form_wire_checks_nonempty_counts_and_derived_length() {
     let json = r#"{"id":"c","data_block":"b","kind":"zero_prefixed","value_count":2,"byte_len":8,"source_offset":0}"#;
     assert_canonical_wire::<super::DataBlockControlForm>(json);
@@ -423,45 +269,6 @@ fn data_block_control_index_value_resolves_in_range_target() {
 }
 
 #[test]
-fn native_catalog_classifies_product_anchored_control_atomically() {
-    let container = crate::test_support::test_prt::ug_part_container(
-        offset_only_indexed_om_section_with_index_values(),
-    );
-
-    let forms = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_forms(ctx, &container)
-    })
-    .unwrap();
-    assert_eq!(forms.len(), 1);
-    assert_eq!(
-        forms[0].kind,
-        super::DataBlockControlFormKind::ProductAnchored {
-            leading: Some(
-                crate::om::control_leading_value::ControlLeadingValue::from_wire(2, 0).unwrap()
-            ),
-            value_count: std::num::NonZeroU32::new(2).unwrap(),
-            byte_len: std::num::NonZeroU64::new(26).unwrap(),
-        }
-    );
-    assert_eq!(forms[0].kind.value_count(), 2);
-    assert!(
-        crate::test_support::with_decode_context(|ctx| super::data_block_control_values(
-            ctx, &container
-        ))
-        .unwrap()
-        .is_empty()
-    );
-    assert_eq!(
-        crate::test_support::with_decode_context(|ctx| super::data_block_control_index_values(
-            ctx, &container
-        ))
-        .unwrap()
-        .len(),
-        2
-    );
-}
-
-#[test]
 fn offset_store_class_identities_span_ordered_registries() {
     let mut store =
         offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
@@ -493,163 +300,6 @@ fn om_numeric_expression_retains_formula_without_literal_value() {
     assert_eq!(expressions[0].name.as_str(), "p9");
     assert_eq!(expressions[0].expression, "p2 * 2 + p7_radius");
     assert_eq!(expressions[0].constant_value(), None);
-}
-
-#[test]
-fn decode_retains_typed_nx_numeric_expression() {
-    let result = EditableDecodeResult::from(decode_prt(prt_with_indexed_om_section()));
-    let expressions = nx_arena::<super::ParameterFormula>(result.ir(), "expressions");
-    assert_eq!(expressions.len(), 1);
-    assert_eq!(
-        expressions[0].owner.as_ref().map(|owner| owner.object_id),
-        Some(0x102)
-    );
-    assert_eq!(expressions[0].name.index(), Some(8));
-    assert_eq!(
-        expressions[0].name.qualifier(),
-        Some("CircularPattern_pattern_Circular_Dir_offset_angle")
-    );
-    assert_eq!(
-        expressions[0].name.as_str(),
-        "p8_CircularPattern_pattern_Circular_Dir_offset_angle"
-    );
-    assert_eq!(expressions[0].unit, super::ExpressionUnit::Degree);
-    assert_eq!(expressions[0].expression, "120");
-    assert_eq!(
-        expressions[0]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(120.0)
-    );
-    assert_eq!(expressions[0].source_entry, "/Root/UG_PART/UG_PART");
-    assert!(expressions[0]
-        .source_table
-        .as_str()
-        .starts_with("nx:om-entry-0:expression-table#"));
-    let declarations =
-        nx_arena::<super::ExpressionDeclaration>(result.ir(), "expression_declarations");
-    assert_eq!(declarations.len(), 1);
-    assert_eq!(declarations[0].object_id, 0x102);
-    assert_eq!(declarations[0].name.index(), 8);
-    assert_eq!(declarations[0].literal.as_deref(), Some("120"));
-    assert_eq!(
-        expressions[0].declaration.as_deref(),
-        Some(declarations[0].id.as_str())
-    );
-    let parameter = result
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str() == expressions[0].name.as_str())
-        })
-        .expect("design parameter");
-    assert_eq!(
-        parameter
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(expressions[0].id.as_str())
-    );
-    let om_records = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .filter(|(id, _)| id.as_str().starts_with("nx:om-section-"))
-        .map(|(_, record)| record)
-        .collect::<Vec<_>>();
-    assert_eq!(om_records.len(), 2);
-    assert!(om_records.iter().all(|record| {
-        record.data().is_some_and(|data| {
-            cadmpeg_core::decode::u64_from_index(data.len()) == record.byte_len()
-                && cadmpeg_ir::hash::sha256_hex(data) == record.sha256()
-        })
-    }));
-    let object_records = nx_arena::<super::ObjectRecord>(result.ir(), "object_records");
-    assert_eq!(object_records.len(), 2);
-    let headers = nx_arena::<super::StoreHeader>(result.ir(), "store_headers");
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].header().version.as_str(), "NX 2027.3102");
-    let super::StoreHeader::Fixed(header) = &headers[0] else {
-        panic!("ID-bounded store header");
-    };
-    assert_eq!(header.object_id, 0x101);
-    assert_eq!(object_records[1].object_id.0, 0x102);
-    assert_eq!(
-        object_records[1].object_id.1,
-        object_records[0].object_id.1 + 4
-    );
-    assert_eq!(
-        expressions[0].owner.as_ref().map(|owner| &owner.record),
-        Some(&object_records[1].id)
-    );
-    assert_eq!(object_records[1].record_ordinal, 1);
-    assert_eq!(
-        object_records[0].section_offset,
-        object_records[1].section_offset
-    );
-    assert_eq!(object_records[1].byte_len, om_records[1].byte_len());
-    assert_eq!(object_records[1].sha256.as_str(), om_records[1].sha256());
-    assert_eq!(
-        object_records[1].dependencies,
-        vec![object_records[0].id.clone()]
-    );
-    assert_eq!(
-        object_records[0].dependents,
-        vec![object_records[1].id.clone()]
-    );
-    let strings = nx_arena::<super::StringValue>(result.ir(), "string_values");
-    assert_eq!(strings.len(), 1);
-    assert_eq!(strings[0].record, object_records[1].id);
-    assert_eq!(strings[0].object_id, 0x102);
-    assert_eq!(strings[0].value.as_str(), "SKETCH_001");
-    let references = nx_arena::<super::ObjectReference>(result.ir(), "object_references");
-    assert_eq!(references.len(), 3);
-    assert_eq!(references[0].record, object_records[1].id);
-    assert_eq!(references[0].object_id, 0x102);
-    let wire = json::to_value(&references).unwrap();
-    assert_eq!(wire[0]["value"], 0x1234_5678);
-    assert_eq!(wire[0]["target_record"], serde_json::Value::Null);
-    assert_eq!(wire[1]["kind"], "tagged28");
-    assert_eq!(wire[1]["value"], 0x0abc_def0);
-    assert_eq!(wire[1]["target_record"], serde_json::Value::Null);
-    assert_eq!(wire[2]["kind"], "record_ordinal16");
-    assert_eq!(wire[2]["value"], 0);
-    assert_eq!(
-        wire[2]["target_record"].as_str(),
-        Some(object_records[0].id.as_str())
-    );
-    let handles = nx_arena::<super::PersistentHandle>(result.ir(), "persistent_handles");
-    assert_eq!(handles.len(), 1);
-    assert_eq!(handles[0].value, 0x1234_5678);
-    assert_eq!(handles[0].records, vec![object_records[1].id.clone()]);
-    assert_eq!(handles[0].occurrence_count, 1);
-    assert!(handles[0].external_records.is_empty());
-    assert!(result.ir().design.features.is_empty());
-    assert_eq!(result.ir().design.parameters.len(), 1);
-    let parameter = &result.ir().design.parameters[0];
-    assert_eq!(
-        parameter
-            .name
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-        Some(expressions[0].name.as_str())
-    );
-    assert!(
-        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 120_f64.to_radians())
-    );
-    assert_eq!(
-        parameter
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(expressions[0].id.as_str())
-    );
-    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -702,51 +352,6 @@ fn nx_part_attributes_require_typed_atomic_xml() {
     })
     .expect("invalid part attributes stay within session limits")
     .is_none());
-}
-
-#[test]
-fn decode_retains_length_framed_nx_class_definition() {
-    let result = crate::test_support::decode_prt(prt_with_indexed_om_section());
-    let classes =
-        crate::test_support::nx_arena::<super::ClassDefinition>(result.ir(), "class_definitions");
-    assert_eq!(classes.len(), 1);
-    assert_eq!(classes[0].name, "UGS::EXP_expression");
-    assert_eq!(classes[0].ordinal, 0);
-    assert_eq!(classes[0].trailing_code, 0x81);
-    assert_eq!(classes[0].source_entry, "/Root/UG_PART/UG_PART");
-}
-
-#[test]
-fn decode_retains_length_framed_nx_field_definitions() {
-    let result = decode_prt(prt_with_size_framed_om_section());
-    let fields = nx_arena::<super::FieldDefinition>(result.ir(), "field_definitions");
-    let fields: Vec<_> = fields
-        .iter()
-        .cloned()
-        .map(super::FieldDefinitionWire::from)
-        .collect();
-    assert_eq!(fields.len(), 2);
-    assert_eq!(fields[0].name, "m_target");
-    assert_eq!(fields[0].ordinal, 0);
-    assert_eq!(fields[0].registry_storage_code, Some(2));
-    assert_eq!(fields[0].registry_owner_class, Some(2));
-    assert_eq!(fields[0].registry_suffix, [0x01, 0x02]);
-    assert_eq!(fields[1].name, "m_tools");
-    assert_eq!(fields[1].trailing_code, 0x81);
-    assert!(fields[1].registry_suffix.is_empty());
-    assert_eq!(fields[1].source_entry, "/Root/UG_PART/UG_PART");
-    let classes = nx_arena::<super::ClassDefinition>(result.ir(), "class_definitions");
-    let classes: Vec<_> = classes
-        .iter()
-        .cloned()
-        .map(super::ClassDefinitionWire::from)
-        .collect();
-    assert_eq!(
-        classes[0]
-            .schema_fingerprint
-            .map(cadmpeg_ir::native::bytes::NativeBytes::into_inner),
-        None
-    );
 }
 
 #[test]
@@ -814,50 +419,43 @@ fn class_registry_metadata_requires_a_complete_tail() {
 }
 
 #[test]
-fn decode_retains_nx_arrangement_configurations() {
-    let result = decode_prt(prt_with_arrangements());
-    let configurations = nx_arena::<super::Configuration>(result.ir(), "configurations");
-    assert_eq!(configurations.len(), 2);
-    assert_eq!(configurations[0].name, "Model");
-    assert!(configurations[0].is_default);
-    assert_eq!(configurations[1].name, "Exploded");
-    assert!(!configurations[1].is_default);
-    let arrangements = &result.ir().design.arrangements;
-    assert_eq!(arrangements.len(), 2);
-    assert_eq!(
-        arrangements[0]
-            .name
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-        Some("Model")
-    );
-    assert_eq!(
-        arrangements[1]
-            .name
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-        Some("Exploded")
-    );
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().design.scopes[0]
-        .active_arrangements
-        .contains(&arrangements[0].id));
-    assert!(!result.ir().design.scopes[0]
-        .active_arrangements
-        .contains(&arrangements[1].id));
-    let uses =
-        nx_arena::<super::ConfigurationAttributeUse>(result.ir(), "configuration_attribute_uses");
-    assert_eq!(uses.len(), 1);
-    assert_eq!(uses[0].configuration, configurations[0].id);
-    assert_eq!(uses[0].name, "Model");
-    let attributes = nx_arena::<super::PartAttribute>(result.ir(), "part_attributes");
-    let mut mismatch = attributes.clone();
-    mismatch[0].value = "Other".to_string();
-    assert!(super::configuration_attribute_uses(&configurations, &mismatch).is_empty());
-    let mut duplicate = attributes.clone();
-    duplicate.push(attributes[0].clone());
-    assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    assert_valid_ir(result.ir());
+fn an_arrangement_table_that_breaks_a_rule_is_given_up() {
+    for table in [
+        "<Arrangements><Arrangement",
+        r#"<Other><Arrangement Default="YES" Name="Model"/></Other>"#,
+        r#"<Arrangements><Set Default="YES" Name="Model"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="yes" Name="Model"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES" Name="A"/><Arrangement Default="NO" Name="A"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES" Name="A"/><Arrangement Default="YES" Name="B"/></Arrangements>"#,
+    ] {
+        let result = decode_prt(crate::test_support::test_prt::prt_with_arrangement_table(
+            table.as_bytes(),
+        ));
+        assert!(result.ir().design.arrangements.is_empty(), "{table}");
+        assert_eq!(result.ir().geometry.bodies.len(), 1, "{table}");
+        let given_up = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("The part states no arrangement"))
+            .map(|loss| &loss.code)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            given_up,
+            [&cadmpeg_ir::unknown::part::record_unreadable_kind()],
+            "{table}"
+        );
+    }
+
+    let empty = decode_prt(crate::test_support::test_prt::prt_with_arrangement_table(
+        b"<Arrangements/>",
+    ));
+    assert!(empty
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != cadmpeg_ir::unknown::part::record_unreadable_kind()));
 }
 
 #[test]

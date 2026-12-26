@@ -130,22 +130,14 @@ fn typed_hem(
         stated(bound[1].as_str(), GAP),
     ];
     let solid = cube_with_fold(cylinder);
-    let brep = Brep {
-        surfaces: &solid.geometry.surfaces,
-        faces: &solid.geometry.faces,
-        loops: &solid.geometry.loops,
-        coedges: &solid.geometry.coedges,
-        edges: &solid.geometry.edges,
-        vertices: &solid.geometry.vertices,
-        points: &solid.geometry.points,
-    };
+    let brep = TopologyRecords::new(&solid.geometry);
     let fold_face = solid.geometry.faces[0].id.clone();
     let beside = solid
         .geometry
         .faces
         .iter()
         .map(|face| face.id.clone())
-        .find(|face| *face != fold_face && brep.adjacent(face, &[&fold_face]))
+        .find(|face| *face != fold_face && adjacent(&brep, face, &[&fold_face]))
         .expect("a neighbour");
     let identities = [
         NativeIdentity {

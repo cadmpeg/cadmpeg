@@ -15,40 +15,28 @@ use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::dialect::{self, StreamForm};
 
-/// One transmit file, opened to its stream.
 pub(crate) struct OpenedStream<'a> {
     pub(crate) preamble: TransmitFile<'a>,
-    /// The stream as the file stores it.
     pub(crate) stored: View<'a>,
-    /// Whether the stored stream is bare binary.
     pub(crate) bare: bool,
     pub(crate) form: StreamForm,
-    /// Neutral-binary bytes that open with the transmit header of the stream:
-    /// the stored bytes of a neutral-binary stream, or the header that a text
-    /// or bare-binary stream states.
     neutral: Cow<'a, [u8]>,
 }
 
 impl OpenedStream<'_> {
-    /// The dialect layers of the stream, with the losses they charge.
     pub(crate) fn layers(&self) -> (DialectLayers, Vec<LossNote>) {
         dialect::layers(self.form, &self.neutral)
     }
 
-    /// The schema token of the stream.
     pub(crate) fn schema(&self) -> Option<String> {
         dialect::stream_schema(&self.neutral).map(|schema| schema.to_string())
     }
 
-    /// The description of the transmit header.
-    pub(crate) fn description(&self) -> Option<String> {
-        read_transmit_header(&self.neutral, TransmitForm::Transmit)
-            .map(|header| String::from_utf8_lossy(header.description).into_owned())
+    pub(crate) fn description(&self) -> Option<&[u8]> {
+        read_transmit_header(&self.neutral, TransmitForm::Transmit).map(|header| header.description)
     }
 }
 
-/// Opens the transmit file `root`, or refuses a file whose preamble does not
-/// frame.
 pub(crate) fn open(root: View<'_>) -> Result<OpenedStream<'_>, CodecError> {
     let preamble = file::read(root.window()).map_err(|error| match error {
         PreambleError::BannerMismatch => CodecError::WrongFormat(

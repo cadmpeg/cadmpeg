@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match the signed left offset to the stored result before linking the chain.
 
-use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
+use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::{self, planar};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Millimetres. Allow angle-to-endpoint roundoff below the native join threshold.
 const OFFSET_AGREEMENT_MM: f64 = 1.0e-7;
 // Millimetres. SolidCraft joins endpoints this close before intersecting carriers.
 const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
@@ -19,7 +21,6 @@ const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
 const MIN_OFFSET_MM: f64 = 1.0e-9;
 // Square millimetres. The native refresh rejects a collapsed or reversed segment.
 const MIN_LINE_PROJECTION_MM2: f64 = 1.0e-9;
-// Sine of the angle below which a line crossing is ill-conditioned.
 const PARALLEL_SINE: f64 = 1.0e-12;
 // Relative distance. The solver can change intersection branches inside this band.
 const JOIN_TIE: f64 = 1.0e-9;
@@ -28,6 +29,12 @@ const JOIN_TIE: f64 = 1.0e-9;
 struct Point2 {
     x: f64,
     y: f64,
+}
+
+impl From<Point2> for [f64; 2] {
+    fn from(point: Point2) -> Self {
+        [point.x, point.y]
+    }
 }
 
 impl Point2 {
@@ -56,10 +63,6 @@ impl Point2 {
         self.x * other.x + self.y * other.y
     }
 
-    fn cross(self, other: Self) -> f64 {
-        self.x * other.y - self.y * other.x
-    }
-
     fn length(self) -> f64 {
         self.x.hypot(self.y)
     }
@@ -81,10 +84,42 @@ impl Point2 {
     }
 }
 
+impl From<Point2> for math::Point2 {
+    fn from(point: Point2) -> Self {
+        Self::new(point.x, point.y)
+    }
+}
+
+impl From<FinitePoint2> for Point2 {
+    fn from(point: FinitePoint2) -> Self {
+        let math::Point2 { u, v } = point.get();
+        Self { x: u, y: v }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Support {
-    Line { point: Point2, direction: Point2 },
+    Line { start: Point2, end: Point2 },
     Circle { center: Point2, radius: f64 },
+}
+
+fn join_centers(
+    ctx: &Construct<'_>,
+    centers: [Option<usize>; 2],
+    welds: &mut BTreeMap<usize, usize>,
+) -> Result<Point2, CodecError> {
+    let [Some(a), Some(b)] = centers else {
+        return Err(refuse("offset needs a center"));
+    };
+    let [first, second] = [a, b].map(|index| {
+        let [x, y] = ctx.points[index];
+        Point2 { x, y }
+    });
+    if first.distance(second) > OFFSET_AGREEMENT_MM {
+        return Err(refuse("offset needs concentric curves"));
+    }
+    weld(welds, a, b);
+    Ok(first)
 }
 
 struct Piece {
@@ -104,6 +139,7 @@ fn piece(
     source: &EntityIndices,
     output: &EntityIndices,
     distance: f64,
+    welds: &mut BTreeMap<usize, usize>,
 ) -> Result<Piece, CodecError> {
     let missing = || refuse("offset needs a line or arc");
     let point = |index: usize| {
@@ -117,6 +153,7 @@ fn piece(
         output.end.ok_or_else(missing)?,
     ];
     let actual = endpoints.map(point);
+    let [source_center, output_center] = [source.center, output.center];
     let source = source
         .curve
         .ok_or_else(|| refuse("offset needs a source curve"))?;
@@ -139,18 +176,11 @@ fn piece(
                 return Err(refuse("offset line is reversed or collapsed"));
             }
             let normal = direction.left().scale(distance);
-            let start = from.add(normal);
-            (
-                start,
-                to.add(normal),
-                Support::Line {
-                    point: start,
-                    direction,
-                },
-            )
+            let (start, end) = (from.add(normal), to.add(normal));
+            (start, end, Support::Line { start, end })
         }
-        Some("arc") if a["c"] == b["c"] => {
-            let center = point(super::indexed_point(&a["c"]).ok_or_else(missing)?);
+        Some("arc") => {
+            let center = join_centers(ctx, [source_center, output_center], welds)?;
             let r = from.distance(center);
             let radius = r - distance;
             if r <= MIN_OFFSET_MM
@@ -169,7 +199,7 @@ fn piece(
                 Support::Circle { center, radius },
             )
         }
-        _ => return Err(refuse("offset needs lines or concentric arcs")),
+        _ => return Err(refuse("offset needs lines or arcs")),
     };
     Ok(Piece {
         source,
@@ -185,36 +215,24 @@ fn piece(
 }
 
 fn intersections(first: Support, second: Support) -> Vec<Point2> {
-    match (first, second) {
-        (
-            Support::Line {
-                point: p,
-                direction: u,
-            },
-            Support::Line {
-                point: q,
-                direction: v,
-            },
-        ) => {
-            let denominator = u.cross(v);
-            if denominator.abs() <= PARALLEL_SINE {
-                Vec::new()
-            } else {
-                vec![p.add(u.scale(q.sub(p).cross(v) / denominator))]
-            }
+    let found = match (first, second) {
+        (Support::Line { start: a, end: b }, Support::Line { start: c, end: d }) => {
+            let [a, b, c, d] = [a, b, c, d].map(math::Point2::from);
+            [
+                planar::line_crossing(a, b, c, d, PARALLEL_SINE).map(Point2::from),
+                None,
+            ]
         }
-        (Support::Line { point, direction }, Support::Circle { center, radius })
-        | (Support::Circle { center, radius }, Support::Line { point, direction }) => {
-            let foot = point.add(direction.scale(center.sub(point).dot(direction)));
-            let normal = foot.sub(center);
-            let half_squared = radius * radius - normal.dot(normal);
-            if half_squared < 0.0 {
-                Vec::new()
-            } else if half_squared == 0.0 {
-                vec![foot]
-            } else {
-                let delta = direction.scale(half_squared.sqrt());
-                vec![foot.sub(delta), foot.add(delta)]
+        (Support::Line { start, end }, Support::Circle { center, radius })
+        | (Support::Circle { center, radius }, Support::Line { start, end }) => {
+            let [start, end, center] = [start, end, center].map(math::Point2::from);
+            match planar::line_circle_intersections(start, end, center, radius) {
+                Some(crossings) => crossings.map(|(_, point)| Some(point.into())),
+                None => [
+                    planar::line_circle_touch(start, end, center, radius, OFFSET_AGREEMENT_MM)
+                        .map(|(_, point)| point.into()),
+                    None,
+                ],
             }
         }
         (
@@ -227,29 +245,26 @@ fn intersections(first: Support, second: Support) -> Vec<Point2> {
                 radius: r1,
             },
         ) => {
-            let delta = c1.sub(c0);
-            let separation = delta.length();
-            if separation <= OFFSET_AGREEMENT_MM
-                || separation > r0 + r1 + OFFSET_AGREEMENT_MM
-                || separation < (r0 - r1).abs() - OFFSET_AGREEMENT_MM
-            {
+            if c0.distance(c1) <= OFFSET_AGREEMENT_MM {
                 return Vec::new();
             }
-            let along = (r0 * r0 - r1 * r1 + separation * separation) / (2.0 * separation);
-            let height_squared = r0 * r0 - along * along;
-            if height_squared < 0.0 {
-                return Vec::new();
-            }
-            let axis = delta.scale(1.0 / separation);
-            let base = c0.add(axis.scale(along));
-            let height = height_squared.sqrt();
-            let side = axis.left().scale(height);
-            if height <= OFFSET_AGREEMENT_MM {
-                vec![base]
-            } else {
-                vec![base.add(side), base.sub(side)]
+            let [c0, c1] = [c0, c1].map(math::Point2::from);
+            match planar::circle_intersections(c0, r0, c1, r1) {
+                Some(crossings) if crossings != [None; 2] => {
+                    crossings.map(|point| point.map(Point2::from))
+                }
+                _ => [
+                    planar::circle_touch(c0, r0, c1, r1, OFFSET_AGREEMENT_MM).map(Point2::from),
+                    None,
+                ],
             }
         }
+    };
+    match found {
+        [Some(a), Some(b)] if a.distance(b) <= 2.0 * OFFSET_AGREEMENT_MM => {
+            vec![a.add(b).scale(0.5)]
+        }
+        found => found.into_iter().flatten().collect(),
     }
 }
 
@@ -263,9 +278,7 @@ fn joint(
     if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
         return Err(refuse("offset output endpoints do not meet"));
     }
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
+    weld(welds, a, b);
     if first.end.distance(second.start) < JOIN_COINCIDENCE_MM {
         return Ok(first.end);
     }
@@ -284,47 +297,14 @@ fn joint(
     }
 }
 
-#[derive(Default)]
-struct PointGrid(BTreeMap<(u64, u64), Vec<(Point2, usize)>>);
-impl PointGrid {
-    fn cell(x: f64) -> f64 {
-        (x / (2.0 * OFFSET_AGREEMENT_MM)).floor() + 0.0
-    }
-    fn neighbors(x: f64) -> impl Iterator<Item = u64> {
-        let cell = Self::cell(x);
-        [
-            Some(cell),
-            (cell - 1.0 < cell).then_some(cell - 1.0),
-            (cell + 1.0 > cell).then_some(cell + 1.0),
-        ]
-        .into_iter()
-        .flatten()
-        .map(f64::to_bits)
-    }
-    fn insert(&mut self, p: Point2, i: usize) {
-        self.0
-            .entry((Self::cell(p.x).to_bits(), Self::cell(p.y).to_bits()))
-            .or_default()
-            .push((p, i));
-    }
-    fn matches(&self, p: Point2) -> impl Iterator<Item = usize> + '_ {
-        Self::neighbors(p.x)
-            .flat_map(move |a| {
-                Self::neighbors(p.y).flat_map(move |b| self.0.get(&(a, b)).into_iter().flatten())
-            })
-            .filter_map(move |&(q, i)| (p.distance(q) <= OFFSET_AGREEMENT_MM).then_some(i))
-    }
-}
 fn order(pieces: &[Piece]) -> Result<(Vec<usize>, bool), CodecError> {
     let mut next = Vec::with_capacity(pieces.len());
     let mut incoming = BTreeSet::new();
-    let mut starts = PointGrid::default();
-    for (i, piece) in pieces.iter().enumerate() {
-        starts.insert(piece.from, i);
-    }
+    let starts =
+        PointGrid::<Point2, 2>::of(OFFSET_AGREEMENT_MM, pieces.iter().map(|piece| piece.from));
     for current in pieces {
         let mut successor = None;
-        for i in starts.matches(current.to) {
+        for (i, _) in starts.nearby(current.to) {
             if successor.replace(i).is_some() || !incoming.insert(i) {
                 return Err(refuse("offset source chain branches"));
             }
@@ -443,7 +423,6 @@ fn lower(
                     .ok_or_else(|| refuse("missing source radius"))?
                     - distance;
                 if b["type"] != "circle"
-                    || src.center != dst.center
                     || r <= MIN_OFFSET_MM
                     || b["r"]
                         .as_f64()
@@ -453,12 +432,13 @@ fn lower(
                         "offset circle disagrees with its source or distance",
                     ));
                 }
+                join_centers(ctx, [src.center, dst.center], welds)?;
                 sources.push(json!([a["id"], true]));
                 outputs.push(&b["id"]);
                 break;
             }
         }
-        pieces.push(piece(ctx, src, dst, distance)?);
+        pieces.push(piece(ctx, src, dst, distance, welds)?);
     }
     let mut closed = true;
     if !pieces.is_empty() {
@@ -472,7 +452,7 @@ fn lower(
             first.start
         };
         let mut start = initial;
-        let mut nodes = PointGrid::default();
+        let mut nodes = PointGrid::<Point2, 2>::new(OFFSET_AGREEMENT_MM);
         for (i, index) in indices.iter().enumerate() {
             let current = &pieces[*index];
             let end = if let Some(next) = indices.get(i + 1) {
@@ -484,18 +464,18 @@ fn lower(
             };
             if !(start.distance(current.actual[0]) <= OFFSET_AGREEMENT_MM
                 && end.distance(current.actual[1]) <= OFFSET_AGREEMENT_MM)
-                || nodes.matches(start).next().is_some()
+                || nodes.first_near(start).is_some()
             {
                 return Err(refuse(
                     "offset output branches or disagrees with its signed distance",
                 ));
             }
-            nodes.insert(start, i);
+            nodes.push(start);
             start = end;
             sources.push(json!([ctx.curves[current.source]["id"], true]));
             outputs.push(&ctx.curves[current.output]["id"]);
         }
-        if !closed && nodes.matches(start).next().is_some() {
+        if !closed && nodes.first_near(start).is_some() {
             return Err(refuse("open offset output rejoins the chain"));
         }
     }
@@ -506,4 +486,55 @@ fn lower(
     }
     push_named(constraints, dimension);
     Ok(json!({"sources":sources,"outputs":outputs,"distance":distance,"closed":closed}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{intersections, Point2, Support, OFFSET_AGREEMENT_MM};
+
+    const GAP: f64 = 0.5 * OFFSET_AGREEMENT_MM;
+
+    fn circle(x: f64) -> Support {
+        Support::Circle {
+            center: Point2 { x, y: 0.0 },
+            radius: 5.0,
+        }
+    }
+
+    fn line(x: f64) -> Support {
+        Support::Line {
+            start: Point2 { x, y: -1.0 },
+            end: Point2 { x, y: 1.0 },
+        }
+    }
+
+    #[test]
+    fn carriers_that_miss_by_less_than_the_agreement_meet_at_one_point() {
+        for second in [circle(10.0 + GAP), line(5.0 + GAP)] {
+            let points = intersections(circle(0.0), second);
+            let [point] = points.as_slice() else {
+                panic!("{} points", points.len());
+            };
+            assert!(point.distance(Point2 { x: 5.0, y: 0.0 }) <= OFFSET_AGREEMENT_MM);
+        }
+    }
+
+    #[test]
+    fn carriers_that_miss_by_more_than_the_agreement_do_not_meet() {
+        for second in [circle(10.0 + 4.0 * GAP), line(5.0 + 4.0 * GAP)] {
+            assert!(intersections(circle(0.0), second).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_tangent_is_one_point_and_a_secant_two() {
+        for (second, count) in [
+            (circle(10.0), 1),
+            (line(5.0), 1),
+            (circle(8.0), 2),
+            (line(4.0), 2),
+        ] {
+            assert_eq!(intersections(circle(0.0), second).len(), count);
+        }
+    }
 }

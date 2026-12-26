@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -33,10 +33,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::model::{id, push_edge, push_vertex};
 
-/// The angles that bound the face, neither at a knot of the solved form.
 const ANGLES: [f64; 2] = [PI / 8.0, 5.0 * PI / 8.0];
-/// The parts of a parameter-space curve at which [`RevolvedSheet::boundary_gap`]
-/// reads it.
 const STEPS: u32 = 64;
 
 /// A sheet of one face, a part of the half turn that a line sweeps about `+z`.
@@ -48,10 +45,7 @@ const STEPS: u32 = 64;
 /// construction, at the parameter of its edge.
 #[derive(Debug, Clone, Copy)]
 pub struct RevolvedSheet {
-    /// The radius at the height 0.
     bottom: f64,
-    /// The radius at the largest height. A line that ends on the axis makes a
-    /// pole there.
     top: f64,
     height: f64,
 }
@@ -70,12 +64,10 @@ impl RevolvedSheet {
         height: 8.0,
     };
 
-    /// The length of the line that sweeps the sheet.
     fn length(self) -> f64 {
         (self.bottom - self.top).hypot(self.height)
     }
 
-    /// The point at an angle and a length along the line.
     fn point(self, angle: f64, along: f64) -> Point3 {
         let part = along / self.length();
         let radius = (self.top - self.bottom).mul_add(part, self.bottom);
@@ -86,7 +78,6 @@ impl RevolvedSheet {
         )
     }
 
-    /// The line at an angle, by its length.
     fn ruling(self, angle: f64) -> SolvedCurveGeometry {
         let length = self.length();
         let direction = self
@@ -138,7 +129,6 @@ impl RevolvedSheet {
         }
         self.push_surface(&mut ir);
 
-        // The normal points to the axis, so this ring is counterclockwise in (u, v).
         let ruling = |angle: f64| ([0.0, angle], [1.0, 0.0], [0.0, length]);
         let turn = |along: f64| ([along, 0.0], [0.0, 1.0], ANGLES);
         let mut ring = Vec::new();
@@ -174,7 +164,6 @@ impl RevolvedSheet {
         ir
     }
 
-    /// Appends the surface with its construction and its solved form.
     fn push_surface(self, ir: &mut CadIr) {
         let length = self.length();
         let profile = NurbsCurve::new(
@@ -294,8 +283,6 @@ impl RevolvedSheet {
         gap
     }
 
-    /// The distance of `point` from the edges of the sheet, measured at its own
-    /// height and at its own angle.
     fn off_boundary(self, point: Point3) -> f64 {
         let length = self.length();
         let along = (point.z / self.height).clamp(0.0, 1.0) * length;
@@ -308,18 +295,10 @@ impl RevolvedSheet {
     }
 }
 
-/// The circle about the axis at a height.
 fn circle(height: f64, radius: f64) -> SolvedCurveGeometry {
-    let circle = CircleCurve::try_new(
-        Point3::new(0.0, 0.0, height),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        radius,
-    );
-    SolvedCurveGeometry::Circle(circle.expect("a circle"))
+    crate::model::xy_circle_at(Point3::new(0.0, 0.0, height), radius)
 }
 
-/// The use of the parameter-space curve `key` over `range`.
 fn line_use(key: &str, range: [f64; 2]) -> PcurveUse {
     PcurveUse {
         pcurve: id(PcurveId::mint, "pcurve", key),
@@ -328,8 +307,6 @@ fn line_use(key: &str, range: [f64; 2]) -> PcurveUse {
     }
 }
 
-/// Appends the line `key` through `origin` along `direction` in the parameter
-/// space, and returns its use over `range`.
 fn push_line(
     ir: &mut CadIr,
     key: &str,
@@ -344,7 +321,6 @@ fn push_line(
     line_use(key, range)
 }
 
-/// Appends the face with the boundary `ring`, and the sheet body that holds it.
 fn push_side_face(ir: &mut CadIr, ring: LoopRing) {
     ir.geometry.loops.push(Loop {
         id: id(LoopId::mint, "loop", "side"),

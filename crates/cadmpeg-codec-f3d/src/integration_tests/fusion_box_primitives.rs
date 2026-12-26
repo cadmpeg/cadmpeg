@@ -1,33 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion saves of Box primitives: a negative height, a join onto a face,
-//! and a box whose sizes changed after it was placed.
+//! a join of two blocks, and a box whose sizes changed after it was placed.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
+use crate::test_support::design_facts::{
+    bodies_after, feature, operation, picks, resolved_bodies, rows, scalar, wire,
+};
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
 
-/// The box feature and the model-space extents of the box that it states.
-fn box_extents(bytes: &[u8]) -> (Value, [[f64; 3]; 2]) {
+fn decoded(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let wire = wire(result.ir());
-    let primitive = operation(feature(&wire, "BoxPrimitive1"), "primitive").clone();
+    wire(result.ir())
+}
+
+fn box_extents(wire: &Value) -> (Value, [[f64; 3]; 2]) {
+    let primitive = operation(feature(wire, "BoxPrimitive1"), "primitive").clone();
     let frame = &primitive["placement"]["resolved"];
     let vector = |name: &str| ["x", "y", "z"].map(|axis| frame[name][axis].as_f64().unwrap());
     let origin = vector("origin");
     let axes = [vector("x_axis"), vector("y_axis"), vector("z_axis")];
     let sizes: Vec<f64> = rows(&primitive["shape"]["value"]["size"])
         .iter()
-        .map(|size| scalar(&wire, size))
+        .map(|size| scalar(wire, size))
         .collect();
     let mut extents = [origin, origin];
     for corner in 0..8 {
@@ -57,7 +62,9 @@ fn assert_extents(actual: [[f64; 3]; 2], expected: [[f64; 3]; 2]) {
 
 #[test]
 fn a_box_of_negative_height_extends_below_its_plane() {
-    let (primitive, extents) = box_extents(include_bytes!("../../../../corpus/f3d/box_neg.f3d"));
+    let (primitive, extents) = box_extents(&decoded(include_bytes!(
+        "../../../../corpus/f3d/box_neg.f3d"
+    )));
     assert_eq!(
         primitive["output"]["boolean"]["kind"], "new_body",
         "{primitive}"
@@ -67,7 +74,9 @@ fn a_box_of_negative_height_extends_below_its_plane() {
 
 #[test]
 fn a_box_joined_onto_a_face_stands_on_that_face() {
-    let (primitive, extents) = box_extents(include_bytes!("../../../../corpus/f3d/join_box.f3d"));
+    let (primitive, extents) = box_extents(&decoded(include_bytes!(
+        "../../../../corpus/f3d/join_box.f3d"
+    )));
     assert_eq!(
         primitive["output"]["boolean"]["op"]["kind"], "join",
         "{primitive}"
@@ -79,7 +88,26 @@ fn a_box_joined_onto_a_face_stands_on_that_face() {
 }
 
 #[test]
+fn a_box_that_bridges_two_blocks_targets_both_and_consumes_one() {
+    let wire = decoded(include_bytes!("../../../../corpus/f3d/box_join_two.f3d"));
+    let (primitive, extents) = box_extents(&wire);
+    assert_extents(extents, [[15.0, 5.0, 0.0], [35.0, 25.0, 10.0]]);
+    let boolean = &primitive["output"]["boolean"];
+    assert_eq!(boolean["op"]["kind"], "join", "{primitive}");
+    let targets: BTreeSet<_> = resolved_bodies(&boolean["targets"]).into_iter().collect();
+    assert_eq!(targets, bodies_after(&wire, feature(&wire, "Extrude2")));
+    assert_eq!(targets.len(), 2, "{primitive}");
+    assert_eq!(
+        bodies_after(&wire, feature(&wire, "BoxPrimitive1")).len(),
+        1
+    );
+    assert_eq!(rows(&wire["geometry"]["bodies"]).len(), 1);
+}
+
+#[test]
 fn an_edited_box_grows_from_the_corner_of_its_frame() {
-    let (_, extents) = box_extents(include_bytes!("../../../../corpus/f3d/box_edited.f3d"));
+    let (_, extents) = box_extents(&decoded(include_bytes!(
+        "../../../../corpus/f3d/box_edited.f3d"
+    )));
     assert_extents(extents, [[-6.0, 0.0, 0.0], [30.0, 24.0, 12.0]]);
 }

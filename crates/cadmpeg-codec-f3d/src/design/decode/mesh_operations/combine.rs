@@ -2,9 +2,11 @@ use super::{
     read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference, ScopeCursor,
 };
 use crate::layout::mesh_operation_scope_prefix as prefix;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
 
 pub(crate) const SOURCE_KIND: &str = "MeshCombine";
 
@@ -27,8 +29,6 @@ pub(crate) struct MeshCombineScope<'a> {
 }
 
 impl MeshCombineScope<'_> {
-    /// The target group, then the tool groups in source order, and the
-    /// operation of a scope whose fields all parse.
     pub(crate) fn operation(&self) -> Option<(Vec<Option<u32>>, DesignMeshOperation)> {
         if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
             return None;

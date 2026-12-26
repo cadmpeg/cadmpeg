@@ -16,23 +16,10 @@ use crate::decode::operation::{Edges, Faces, Operand};
 use super::super::names;
 use super::Stated;
 
-pub(in super::super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
     Selection::named(Anchor::Input, picks).ok()
 }
 
-/// A selection whose members the decoder does not read.
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Input,
@@ -41,8 +28,6 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-/// A selection the source holds whose members the decoder does not read,
-/// with the source's record of it.
 fn unread_record<O: MemberOrder>(native: &str) -> Selection<O> {
     Selection {
         native: vec![native.to_owned()].try_into().ok(),
@@ -61,16 +46,12 @@ pub(super) fn unread_input() -> ConstructionInput {
     }
 }
 
-/// A construction whose inputs the decoder does not read.
 pub(super) fn unread_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
     Construction::new(vec![unread_input()], resolved)
 }
 
-/// The section the operation of `holder` names: the whole sketch, or the
-/// record of a section that is not held, or whose owner is neither the feature
-/// nor one before it.
 pub(super) fn profile(
     value: &crate::decode::operation::Profile,
     holder: &FeatureId,
@@ -86,7 +67,7 @@ pub(super) fn profile(
                 .owner(sketch)
                 .is_some_and(|owner| owner == holder || stated.names.precedes(owner, holder))
         })
-        .and_then(|sketch| named(vec![picked(PickTarget::Sketch(sketch.clone()))]));
+        .and_then(|sketch| named(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]));
     sketch.unwrap_or_else(|| match value {
         Profile::Sketch(sketch) => unread_record(sketch.as_str()),
         Profile::Native(native) => unread_record(native),
@@ -94,8 +75,6 @@ pub(super) fn profile(
     })
 }
 
-/// Picks of entities by their geometry ids, with the source's record of the
-/// selection; the record alone where a member has no geometry id.
 fn by_ids<O: MemberOrder>(
     ids: impl Iterator<Item = Option<u32>>,
     kind: NameKind,
@@ -117,8 +96,6 @@ fn by_ids<O: MemberOrder>(
     }
 }
 
-/// The edges of an operand, each by its name; `None` where the operand is not
-/// read.
 pub(super) fn edges<O: MemberOrder>(
     value: &Edges,
     holder: &FeatureId,
@@ -152,8 +129,6 @@ pub(super) fn edges<O: MemberOrder>(
     })
 }
 
-/// The faces of an operand, each by its name; `None` where the operand is not
-/// read. A record of the operand that is a surface of the file names its face.
 pub(super) fn faces<O: MemberOrder>(
     value: &Faces,
     holder: &FeatureId,
@@ -175,7 +150,13 @@ pub(super) fn faces<O: MemberOrder>(
             holder,
             stated,
         ),
-        Operand::Partial { native, .. } => unread_record(native.as_str()),
+        Operand::Partial { ids, native } => by_ids(
+            ids.iter().map(|id| Some(*id)),
+            NameKind::Face,
+            native.as_str(),
+            holder,
+            stated,
+        ),
         Operand::Native(native) => by_ids(
             std::iter::once(crate::identity::numbered_identity(native, names::SURFACE)),
             NameKind::Face,

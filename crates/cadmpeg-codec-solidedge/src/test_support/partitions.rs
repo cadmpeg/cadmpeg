@@ -15,7 +15,6 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes
 }
 
-/// The sphere partition with a second sphere body, of nodes 32 to 35.
 pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -24,8 +23,6 @@ pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     bytes
 }
 
-/// The nodes of one sphere body: the body at index `base`, then its shell,
-/// face and surface at the three following indices.
 fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     node(bytes, 12, base);
     integer(bytes, 0);
@@ -79,14 +76,10 @@ fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     }
 }
 
-/// The sphere partition whose body owns one attribute of the definition
-/// named `definition`, with the character value `role`.
 pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     role_partition_with_identifier(definition, role, None)
 }
 
-/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
-/// body identifier and the entry ordinal, when `identifier` is set.
 pub(crate) fn role_partition_with_identifier(
     definition: &str,
     role: &str,
@@ -168,7 +161,6 @@ pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> 
     bytes
 }
 
-/// A `PartsLiteData` body entry of the older layout.
 pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8> {
     let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
     let mut bytes = b"QQQQ".to_vec();
@@ -187,28 +179,14 @@ pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8
     bytes
 }
 
-/// One solid body holding two solid regions and the void region, each solid
-/// region owning one shell with one face on the shared sphere surface.
 pub(crate) fn two_solid_regions_partition() -> Vec<u8> {
     shell_regions_partition(b'S', false)
 }
 
-/// One solid body holding a solid region with one face and a void region with
-/// one cavity shell and one face, besides the exterior void region that owns
-/// no shell.
 pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
     shell_regions_partition(b'V', false)
 }
 
-/// The two solid regions of [`two_solid_regions_partition`], with a shell that
-/// holds no face under the exterior void region.
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
@@ -249,7 +227,6 @@ fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     bytes
 }
 
-/// `sphere_partition` up to its first node.
 pub(super) fn partition_header() -> Vec<u8> {
     let mut sphere = sphere_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
@@ -260,8 +237,6 @@ pub(super) fn partition_header() -> Vec<u8> {
     sphere
 }
 
-/// The partition header and a body node (12) of body kind `kind` with the
-/// trailing references `links`.
 fn body_partition(kind: u8, links: [u16; 6]) -> Vec<u8> {
     let mut bytes = partition_header();
     node(&mut bytes, 12, 2);
@@ -457,27 +432,18 @@ pub(crate) fn cube_partition() -> Vec<u8> {
     bytes
 }
 
-/// A planar disc face of radius 5 mm bounded by one ring edge on a circle, with
-/// no vertex: the single fin is its own successor and predecessor.
 pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
-/// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
-/// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
     ring_face_partition(Some(scale))
 }
 
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
 pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
     uncarried(disc_partition())
 }
 
-/// The ring face of `swept_ring_partition` with the edge and fin of
-/// `uncarried_ring_partition`.
 pub(crate) fn uncarried_swept_ring_partition(scale: f64) -> Vec<u8> {
     uncarried(swept_ring_partition(scale))
 }
@@ -574,23 +540,6 @@ pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
-/// face's plane and a cylinder (node 10) that no face uses.
-pub(crate) fn intersection_ring_partition() -> Vec<u8> {
-    intersection_ring_with(|bytes| {
-        node(bytes, 51, 10);
-        integer(bytes, 0);
-        pointers(bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(bytes, [0.0, 0.0, 0.0]);
-        vector(bytes, [0.0, 0.0, 1.0]);
-        real(bytes, 0.005);
-        vector(bytes, [1.0, 0.0, 0.0]);
-    })
-}
-
-/// `intersection_ring_partition` with a `SWEPT_SURF` (node 10) as the unused
-/// support: a line section (node 11) swept along +Z with a null scale.
 pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
     intersection_ring_with(|bytes| {
         node(bytes, 67, 10);
@@ -630,7 +579,6 @@ fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
 }
-/// A wire shell with a line edge and a free vertex, in metres.
 pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     let mut bytes = body_partition(2, [1; 6]);
     node(&mut bytes, 13, 3);
@@ -674,19 +622,13 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     bytes
 }
 
-/// Which vertex-ownership case [`general_acorn_and_wire_partition`] emits.
 #[derive(Clone, Copy)]
 pub(crate) enum AcornVertexCase {
-    /// Two acorn shells whose vertices chain into the body's edge vertices.
     SharedBodyList,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the shell.
     ShellOwnedEdgeVertex,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the body.
     BodyOwnedEdgeVertex,
 }
 
-/// A general body (type 6) with two acorn shells and a wire shell whose
-/// vertices share one `VERTEX.next` list.
 pub(crate) fn general_acorn_and_wire_partition(case: AcornVertexCase) -> Vec<u8> {
     struct VertexSpec {
         id: u16,

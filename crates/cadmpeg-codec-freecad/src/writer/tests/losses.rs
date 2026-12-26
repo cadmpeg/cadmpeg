@@ -21,8 +21,6 @@ fn decode(bytes: &[u8]) -> cadmpeg_ir::CadIr {
         .clone()
 }
 
-/// Removes the entry record of the payload of the first stored shape, and
-/// returns the entry name and the properties that name it.
 fn remove_shape_entry(ir: &mut cadmpeg_ir::CadIr) -> (String, Vec<PropertyRecord>) {
     let name = native_arena::<PropertyRecord>(ir, "properties")
         .into_iter()
@@ -36,8 +34,6 @@ fn remove_shape_entry(ir: &mut cadmpeg_ir::CadIr) -> (String, Vec<PropertyRecord
     (name, naming)
 }
 
-/// The retained span of each property in `ids` moved one byte later, so the
-/// span no longer holds the property's stored text.
 fn displace_spans(ir: &mut cadmpeg_ir::CadIr, ids: &[String]) {
     let mut properties = native_arena::<PropertyRecord>(ir, "properties");
     for property in properties
@@ -51,10 +47,6 @@ fn displace_spans(ir: &mut cadmpeg_ir::CadIr, ids: &[String]) {
     replace_arena(ir, "properties", &properties);
 }
 
-/// A removed payload entry whose property the patch cannot write from its
-/// record, because its span no longer holds its stored text, is written
-/// from the stored record with an empty file name, so the file reads back,
-/// and no edit is reported dropped.
 #[test]
 fn a_stored_record_empties_the_file_name_of_a_removed_entry() {
     let mut ir = decode(CORE_DESIGN_PRODUCT);
@@ -71,12 +63,6 @@ fn a_stored_record_empties_the_file_name_of_a_removed_entry() {
     assert_eq!(export_messages(&report, "edit.dropped"), Vec::<&str>::new());
 }
 
-/// A removed optional entry whose property the patch cannot write from its
-/// record, because its span no longer holds its stored text, is written from
-/// the stored record with an empty file name, and its object is marked
-/// `Touched`. The written file and the one `export:native.records-omitted`
-/// line agree that the property names no entry; no edit is reported
-/// dropped.
 #[test]
 fn a_property_the_patch_cannot_write_names_no_removed_optional_entry() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::FeaturePython" name="Holder"/></Objects><ObjectData Count="1"><Object name="Holder"><Properties Count="1"><Property name="Payload" type="App::PropertyFileIncluded"><FileIncluded file="Payload.bin"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -123,9 +109,6 @@ fn a_property_the_patch_cannot_write_names_no_removed_optional_entry() {
     assert_eq!(export_messages(&report, "edit.dropped"), Vec::<&str>::new());
 }
 
-/// Removes the entry record of `Payload.bin` from the decode of `xml`, whose
-/// `Payload` property names it, and writes the document: the written
-/// `Document.xml`, the report, and the round trip, with the property.
 fn write_without_payload(
     xml: &str,
 ) -> (
@@ -152,12 +135,6 @@ fn write_without_payload(
     (report, document, round_trip.ir().clone(), payload.clone())
 }
 
-/// A property whose `file` attribute on a nested value element names a
-/// removed entry, which the patch cannot write empty from the record or from
-/// the stored record, is left out of the written file, its container's count
-/// is lowered, and its object is marked `Touched` (W1). One
-/// `export:native.records-omitted` line names the property; no edit is
-/// reported dropped, and no ledger span of the entry is named.
 #[test]
 fn a_property_the_patch_cannot_empty_is_left_out() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::FeaturePython" name="Holder"/></Objects><ObjectData Count="1"><Object name="Holder"><Properties Count="1"><Property name="Payload" type="App::PropertyFileIncluded"><FileIncluded file="Payload.bin"><Note/></FileIncluded></Property></Properties></Object></ObjectData></Document>"#;
@@ -188,11 +165,6 @@ fn a_property_the_patch_cannot_empty_is_left_out() {
     assert_eq!(export_messages(&report, "edit.dropped"), Vec::<&str>::new());
 }
 
-/// Where the patch cannot remove that property's element, because its
-/// container declares no count, the property is written as stored and still
-/// names the entry. The written file holds the property and lacks the
-/// entry's member, so one `export:native.records-omitted` line names the
-/// ledger span of that member; no edit is reported dropped.
 #[test]
 fn a_property_the_patch_cannot_remove_is_written_as_stored() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::FeaturePython" name="Holder"/></Objects><ObjectData Count="1"><Object name="Holder"><Properties><Property name="Payload" type="App::PropertyFileIncluded"><FileIncluded file="Payload.bin"><Note/></FileIncluded></Property></Properties></Object></ObjectData></Document>"#;
@@ -221,10 +193,6 @@ fn a_property_the_patch_cannot_remove_is_written_as_stored() {
     assert_eq!(export_messages(&report, "edit.dropped"), Vec::<&str>::new());
 }
 
-/// Each member the output no longer holds is named on one
-/// `export:native.records-omitted` line. The property that names a member
-/// accounts for it, so no ledger span of that member is named; a member that
-/// no property names is named by its ledger span.
 #[test]
 fn a_removed_member_is_named_on_one_line() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::FeaturePython" name="Holder"/></Objects><ObjectData Count="1"><Object name="Holder"><Properties Count="1"><Property name="Payload" type="App::PropertyFileIncluded"><FileIncluded file="Payload.bin"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -287,10 +255,6 @@ fn a_removed_member_is_named_on_one_line() {
     );
 }
 
-/// A `Document.xml` entry edited so that no property span holds its stored
-/// text, beside a removed payload entry, is written as stored. Only the
-/// property whose edit the stored document does not hold is reported
-/// dropped.
 #[test]
 fn the_stored_document_names_only_the_dropped_property_edits() {
     let mut ir = decode(CORE_DESIGN_PRODUCT);
@@ -355,8 +319,6 @@ fn the_stored_document_names_only_the_dropped_property_edits() {
     );
 }
 
-/// An entry record that does not read leaves its ZIP member out. The report
-/// names the record once and none of the member's ledger spans.
 #[test]
 fn an_unreadable_entry_is_named_once() {
     let mut ir = decode(CORE_DESIGN_PRODUCT);
@@ -396,8 +358,6 @@ fn an_unreadable_entry_is_named_once() {
     }
 }
 
-/// A physical ledger span that does not read orders no member. Every entry
-/// is still written, and the report names the span.
 #[test]
 fn an_unreadable_ledger_span_is_named() {
     let mut ir = decode(CORE_DESIGN_PRODUCT);
@@ -427,9 +387,6 @@ fn an_unreadable_ledger_span_is_named() {
     );
 }
 
-/// Schema 2 declares no recompute mark. A property whose payload entry the
-/// archive does not hold is written with an empty file name, and the report
-/// names its object stale beside the omitted property.
 #[test]
 fn a_schema_two_object_with_an_emptied_file_name_is_reported_stale() {
     let xml = r#"<Document SchemaVersion="2" FileVersion="1"><Features Count="1"><Feature type="App::FeaturePython" name="Holder"/></Features><FeatureData Count="1"><Feature name="Holder"><Properties Count="1"><Property name="Payload" type="App::PropertyFileIncluded"><File file="Payload.bin"/></Property></Properties></Feature></FeatureData></Document>"#;

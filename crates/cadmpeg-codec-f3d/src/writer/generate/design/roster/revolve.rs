@@ -26,27 +26,16 @@ use super::swept::{
 use super::Context;
 use crate::writer::generate::presentation::TypeRow;
 
-/// The feature-family name of the scope.
-pub(super) const FAMILY: &str = "Revolve";
-/// The counter the timeline context keeps for the family.
+pub(in crate::writer::generate::design) const FAMILY: &str = "Revolve";
 pub(super) const COUNTER: &str = "DcRevolveFeatureMetaType";
-/// The result operation `new body`.
 const NEW_BODY: u32 = 4;
-/// The extent kind `angle`.
 const ANGLE_EXTENT: u32 = 2;
-/// The direction kind of the scope frame.
 const DIRECTION_KIND: u8 = 0;
-/// The Project Axis flag the writer stores.
 const PROJECT_AXIS: u8 = 1;
-/// The geometry kind `solid`.
 const SOLID: u8 = 1;
-/// The number of ordered references of a one-sided scope.
 const ORDERED_REFERENCES: u32 = 6;
-/// The source kind of the angle parameter.
 const ALONG_ANGLE: &str = "AlongAngle";
 
-/// The axis selection `A`, its record-timestamp table `A + 1`, its
-/// item-tail companion `A + 2` and its axis curve identity `A + 3`.
 #[derive(Clone, Debug)]
 struct AxisRecords {
     record: u32,
@@ -55,21 +44,14 @@ struct AxisRecords {
     identity: u32,
 }
 
-/// The axis tracking carrier `C` and its records `C + 1` to `C + 6`.
 #[derive(Clone, Debug)]
 struct CarrierRecords {
     record: u32,
-    /// `C + 1`, `C + 3` and `C + 5`: the links to `C + 2`, `C + 4` and
-    /// `C + 6`.
     links: [u32; 3],
-    /// `C + 2`: the axis curve identity.
     curve: u32,
-    /// `C + 4` and `C + 6`: the identities of the line's start point and
-    /// end point.
     points: [u32; 2],
 }
 
-/// The record indices of the `Revolve` item.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct RevolveRecords {
     pub(in crate::writer::generate::design) scope: ScopeRecords,
@@ -78,17 +60,12 @@ pub(in crate::writer::generate::design) struct RevolveRecords {
     axis_group: GroupRecords,
     axis: AxisRecords,
     carrier: CarrierRecords,
-    /// The `AlongAngle` owner, its parameter and its companion.
     pub(in crate::writer::generate::design) angle: [u32; 3],
     start: StartRecords,
-    /// The side face of each loop entry off the axis, and the body.
     results: ResultRecords,
 }
 
 impl RevolveRecords {
-    /// The records of `plan` from record `next` in creation order, with their
-    /// type rows pushed to `rows`. Returns the records and the next free
-    /// index.
     pub(super) fn allocate(
         plan: &RevolvePlan<'_>,
         mut next: u32,
@@ -197,8 +174,6 @@ impl RevolveRecords {
         ordered
     }
 
-    /// The members the owner collection lists for the `Revolve`: its ordered
-    /// references, then its scope.
     pub(super) fn owners(&self) -> Vec<u32> {
         let mut owners = self.ordered().to_vec();
         owners.push(self.scope.record);
@@ -220,13 +195,10 @@ impl RevolveRecords {
         ]
     }
 
-    /// The angle parameter record.
     pub(super) fn parameters(&self) -> Vec<u32> {
         vec![self.angle[1]]
     }
 
-    /// The dependency-table inputs and dependents of the `Revolve` whose
-    /// profile and axis lie on the `Sketch` scope `profile`.
     pub(super) fn dependencies(
         &self,
         component: u32,
@@ -265,8 +237,6 @@ impl RevolveRecords {
     }
 }
 
-/// A construction-operand group with its record-timestamp table and item-tail
-/// companion after it.
 fn group(
     take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
 ) -> Result<(u32, u32, u32), CodecError> {
@@ -277,7 +247,6 @@ fn group(
     ))
 }
 
-/// Every record of the `Revolve` item of `ctx`.
 pub(super) fn write(
     ctx: &Context<'_>,
     plan: &RevolvePlan<'_>,
@@ -324,9 +293,6 @@ pub(super) fn write(
     swept.tracked(out, &records.results, plan.entries())
 }
 
-/// The one-sided fixed-angle version-2 scope frame
-/// (`sketch_revolve_scope_frame`), ended by the item tail [`Swept::tail`]
-/// writes.
 fn scope(
     ctx: &Context<'_>,
     swept: &Swept<'_>,
@@ -366,9 +332,6 @@ fn scope(
     swept.tail(out, records.start.record)
 }
 
-/// The axis selection `A` of the axis line, with its record-timestamp
-/// table, which lists the `Sketch` scope and the selection, its item-tail
-/// companion and its axis curve identity.
 fn axis(
     ctx: &Context<'_>,
     swept: &Swept<'_>,
@@ -406,7 +369,6 @@ fn axis(
     curve_identity(ctx, swept, axis.identity, plan.axis, out)
 }
 
-/// A 45-byte axis curve identity naming the sketch curve `curve`.
 fn curve_identity(
     ctx: &Context<'_>,
     swept: &Swept<'_>,
@@ -421,10 +383,6 @@ fn curve_identity(
     Ok(())
 }
 
-/// The axis tracking carrier `C`: the axis line's start point and its end
-/// point minus its start point through the Sketch frame record's matrix, in
-/// cm, and its links to the curve identity `C + 2` and the point identities
-/// `C + 4` and `C + 6`.
 fn carrier(
     ctx: &Context<'_>,
     swept: &Swept<'_>,

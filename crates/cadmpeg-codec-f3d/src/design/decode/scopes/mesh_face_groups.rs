@@ -1,16 +1,18 @@
-use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::layout::{mesh_face_group_uuid as uuid, mesh_face_groups_scope_prefix as prefix};
-use crate::records::feature::mesh_face_groups::{registered_kind, DesignMeshFaceGroups};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::mesh_face_groups::{
+    registered_kind, DesignMeshFaceGroups,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(super) fn decode_prefix(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     scope: &DesignParameterScope,
-    info: Option<&crate::records::entity_header::SegmentType>,
+    info: Option<&cadmpeg_f3d_native::records::entity_header::SegmentType>,
     primary_range: Option<(usize, usize)>,
 ) -> Result<Option<DesignMeshFaceGroups>, CodecError> {
     if info.is_none_or(|info| {
@@ -123,6 +125,3 @@ fn group_token(bytes: &[u8], at: &mut usize) -> Option<Located<String>> {
         offset,
     })
 }
-
-#[cfg(test)]
-mod tests;

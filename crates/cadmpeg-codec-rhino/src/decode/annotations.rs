@@ -2,12 +2,15 @@
 //! The sheets and views of a file's layouts, and the dimensions, texts,
 //! leaders, and dots that lie on them or in model space.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationKey;
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
@@ -22,7 +25,6 @@ use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::objects::ObjectDescriptor;
 use crate::views::layouts::{self, Space};
 
-/// A detail object whose border the document holds.
 pub(super) struct PendingDetail {
     source_order: usize,
     key: IdentityKey,
@@ -123,8 +125,6 @@ impl DecodeContext<'_> {
         Ok(())
     }
 
-    /// States the views of the decoded detail objects, then the sheets that
-    /// list them.
     pub(super) fn state_layouts(&mut self) -> Result<(), CodecError> {
         if !self.layouts.begin_stating() {
             return Ok(());
@@ -193,7 +193,6 @@ impl DecodeContext<'_> {
     }
 
     fn read_detail_view(&mut self, pending: &PendingDetail) -> Result<usize, FramingError> {
-        // The camera of a detail lies in model space.
         let scale = self
             .neutral_scale()
             .ok_or_else(|| FramingError::structural(pending.view.start, "no model unit"))?;
@@ -237,7 +236,6 @@ impl DecodeContext<'_> {
             )));
     }
 
-    /// Decodes dimension objects independently of shape carriers.
     pub(super) fn decode_dimensions(&mut self) -> Result<(), CodecError> {
         if !self.archive().is_chunked() {
             return Ok(());
@@ -378,6 +376,9 @@ impl DecodeContext<'_> {
             Ok(()) => {
                 self.append_links(source_order, &links)?;
                 self.mark_decoded(source_order);
+                if let Some(style) = dimension.style_reference() {
+                    self.dimension_styles.push((source_order, style));
+                }
                 for (code, what) in projected.losses {
                     self.report.typed_losses.push(code.note(format_args!(
                         "the dimension of object record {source_order} does not state {what}"
@@ -393,8 +394,35 @@ impl DecodeContext<'_> {
         Ok(())
     }
 
-    /// Stores the text, leader, and text-dot objects, and states their
-    /// presentations. Returns the given-up objects.
+    /// Charges each dimension that names a style the installed dimension-style
+    /// arena does not hold.
+    pub(super) fn charge_unstored_dimension_styles(&mut self) -> Result<(), CodecError> {
+        if self.dimension_styles.is_empty() {
+            return Ok(());
+        }
+        let stored = self
+            .session
+            .document_mut()?
+            .native
+            .own_mut(self.token)
+            .arenas()
+            .get("dimension_styles")
+            .into_iter()
+            .flatten()
+            .filter_map(|style| Some(style.field("source_uuid")?.as_str()?.to_owned()))
+            .collect::<BTreeSet<_>>();
+        for (source_order, style) in std::mem::take(&mut self.dimension_styles) {
+            if !stored.contains(&style.to_string()) {
+                self.report
+                    .typed_losses
+                    .push(RhinoLossCode::DimensionStyleUnresolved.note(format_args!(
+                    "the dimension of object record {source_order} names dimension style {style}, which the document does not store"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn state_annotations(&mut self) -> Result<Vec<GivenUpPart>, CodecError> {
         let ctx = self.expand.ctx();
         let installed = crate::annotations::install(
@@ -414,13 +442,39 @@ impl DecodeContext<'_> {
                 self.scan_warning(source_order, format_args!("definition-member annotation retained because annotation instance expansion is unsupported"));
                 continue;
             }
-            let link = note.annotation.id.as_str().to_owned();
-            let result = self.validate_candidate(|candidate, _annotations| {
-                candidate.model.pmi.push(note.annotation);
+            let Some(key) = self.checked_object_key(&object.identity, source_order) else {
+                continue;
+            };
+            let association = self.source_association(&object.identity)?;
+            let mut links = vec![note.annotation.id.as_str().to_owned()];
+            let mut annotation = note.annotation;
+            let result = self.validate_candidate_fallible(|candidate, annotations| {
+                if let Some(stroke) = note.stroke {
+                    let curve = commit_curve_tree(
+                        ctx,
+                        candidate,
+                        annotations,
+                        crate::curves::DecodedCurve::leaf(
+                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stroke)),
+                            Diagnostics::new(),
+                        ),
+                        CurveTreeSource {
+                            key: key.as_str(),
+                            association: &association,
+                            path: "stroke",
+                        },
+                    )?;
+                    links.push(curve.as_str().to_owned());
+                    if let PmiDefinition::Presentation(presentation) = &mut annotation.definition {
+                        presentation.curves.push(curve);
+                    }
+                }
+                candidate.model.pmi.push(annotation);
+                Ok::<(), CandidateError>(())
             });
             match result {
                 Ok(()) => {
-                    self.append_link(source_order, &link)?;
+                    self.append_links(source_order, &links)?;
                     self.mark_decoded(source_order);
                     for what in note.unstated {
                         self.unstated(source_order, "annotation", what);

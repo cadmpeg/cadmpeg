@@ -2,17 +2,15 @@
 //! Validation of edge operands, face boundaries, and edge treatment groups.
 
 use super::operand_groups::recipe_reference_frames_match;
-use super::{
-    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
-};
-use crate::{design, history, records};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::{design, history};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
-/// Validate edge operands and their recipe frames; returns their record set.
 pub(super) fn validate_edge_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -27,12 +25,14 @@ pub(super) fn validate_edge_operands<'a>(
     let mut edge_operand_records = HashSet::new();
     let mut expected_face_boundaries = Vec::new();
     let expected_edge_operands = ctx.documents.bind(
-        reload_native_arena::<records::topology::edge_identity::DesignEdgeOperand>(
-            ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_operands",
-        )?,
+        match ctx.ir.native.own(ctx.token) {
+            Some(namespace) => cadmpeg_f3d_native::native::load_edge_operands_for_validate(
+                ctx.decode,
+                namespace,
+                ctx.ir.fragment,
+            )?,
+            None => Vec::new(),
+        },
         |operand| &operand.id,
         |operands, histories| {
             expected_face_boundaries.extend(
@@ -40,7 +40,7 @@ pub(super) fn validate_edge_operands<'a>(
                     operands,
                     &native.design_parameter_scopes,
                     &native.construction_recipes,
-                    history::binding_histories::BindingHistories::Shared(histories),
+                    histories,
                     scope_histories,
                 )?,
             );
@@ -71,14 +71,16 @@ pub(super) fn validate_edge_operands<'a>(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
         );
+        let recipe_tags =
+            ctx.recipe_tags
+                .answering(&operand.id, &expected_references, design_reference);
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                ctx.recipe_tags.bind(reference, &operand.id);
+                recipe_tags.bind_answer(reference, &operand.id);
             }
         }
         let expected_faces = design_reference.map_or_else(Vec::new, |design_reference| {
-            ctx.recipe_tags
-                .recipe_faces(design_reference, &expected_references, &operand.id)
+            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
         });
         let expected_surface_patch_recipe_structure = scope.and_then(|scope| {
             design::decode::operands::edge_operands::two_clause_recipe_structure(
@@ -114,7 +116,8 @@ pub(super) fn validate_edge_operands<'a>(
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
             .next_record_index
-            .checked_sub(operand.record_index())
+            .checked_sub(operand.recipe_record_index())
+            .and_then(|delta| delta.checked_add(3))
             .is_some_and(|delta| {
                 scope.map_or(delta == 4, |scope| {
                     design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
@@ -136,7 +139,8 @@ pub(super) fn validate_edge_operands<'a>(
             )
             && recipe.is_some_and(|recipe| {
                 design_stream(&recipe.id) == native_stream
-                    && recipe.kind == crate::records::recipes::ConstructionRecipeKind::Edge
+                    && recipe.kind
+                        == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Edge
                     && recipe.byte_offset > operand.recipe_record_byte_offset()
                     && recipe.byte_offset < operand.next_byte_offset()
             })
@@ -167,14 +171,6 @@ pub(super) fn validate_edge_operands<'a>(
     Ok(edge_operand_records)
 }
 
-/// Validate `asm_face_boundaries` and every edge-operand reference to them.
-///
-/// Each boundary belongs to one delta state, carries the identity derived from
-/// that state and its face slot, and is named by at least one reference
-/// context. Each context names result-state boundaries of its result faces and
-/// preceding-state boundaries of its preceding and support faces, in face
-/// order. `expected` holds the boundaries re-derived from the historical
-/// topology of each document that still retains it.
 pub(super) fn validate_face_boundaries<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -303,13 +299,16 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
-    let mut expected =
-        reload_native_arena::<records::feature::work_geometry::DesignEdgeTreatmentVertexOperand>(
-            ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_treatment_vertex_operands",
-        )?;
+    let mut expected = match ctx.ir.native.own(ctx.token) {
+        Some(namespace) => {
+            cadmpeg_f3d_native::native::load_edge_treatment_vertex_operands_for_validate(
+                ctx.decode,
+                namespace,
+                ctx.ir.fragment,
+            )?
+        }
+        None => Vec::new(),
+    };
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
             ctx.recipe_tags.bind(reference, &operand.id);
@@ -346,9 +345,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
                     && group.record_index == operand.group_record_index
             });
         let group = groups.next();
-        let expected_id = crate::ids::native_scoped_id(
+        let expected_id = design::decode::operands::edge_operands::treatment_vertex_operand_id(
             stream,
-            "edge-treatment-vertex-operand",
             operand.recipe.byte_offset(),
         );
         let valid = operand.id == expected_id
@@ -380,10 +378,6 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     Ok(records)
 }
 
-/// Report Fillet/Chamfer edge groups with incomplete selection operands. The
-/// groups are design-intent records, so a document without them has nothing
-/// to check. An unclosed group stands for the selection group; each closed
-/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -398,8 +392,8 @@ pub(super) fn validate_edge_treatment_groups<'a>(
     for scope in native.design_parameter_scopes.iter().filter(|scope| {
         matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::Fillet
-                | crate::records::feature::scope::DesignFeatureKind::Chamfer
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Chamfer
         )
     }) {
         let native_stream = design_stream(&scope.id);

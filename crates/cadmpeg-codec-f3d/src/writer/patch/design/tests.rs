@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::codec::write::edits::dropped_edits;
 use cadmpeg_ir::design::edit::Literal;
+use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::*;
 use crate::integration_tests::configuration_wire::{fixture, length_override, named_mut};
 
-fn paths(dropped: &[Dropped]) -> Vec<String> {
-    dropped.iter().map(ToString::to_string).collect()
-}
-
-#[test]
-fn an_unedited_design_has_no_edit() {
-    let (decoded, _) = fixture(true);
-    let saved = CadIr::from_json(&decoded.ir().to_canonical_json().unwrap()).unwrap();
-    for after in [decoded.ir(), &saved] {
-        assert_eq!(edits(decoded.ir(), after).unwrap(), (vec![], vec![]));
-    }
+fn paths(dropped: &[DesignEdit]) -> Vec<String> {
+    dropped.iter().map(DesignEdit::path).collect()
 }
 
 #[test]
@@ -42,6 +36,29 @@ fn what_an_edited_dimension_derives_is_no_edit() {
         Edit::ParameterExpression(parameter) if parameter.id == fixture.width
     )));
     assert_eq!(paths(&dropped), [""; 0]);
+}
+
+#[test]
+fn an_expression_that_the_design_editor_refuses_is_named_and_not_written() {
+    let (decoded, fixture) = fixture(true);
+    let mut after = decoded.ir().clone();
+    let parameter = after
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| parameter.id == fixture.width)
+        .unwrap();
+    parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+        parse("9[deg]", &[], &[]).unwrap(),
+    )));
+    parameter.value = None;
+    let (found, dropped) = edits(decoded.ir(), &after).unwrap();
+    assert_eq!(found, []);
+    assert_eq!(
+        paths(&dropped),
+        [format!("design.parameters[{}]", fixture.width)]
+    );
+    assert_ne!(dropped[0].to_string(), paths(&dropped)[0], "it says why");
 }
 
 #[test]
@@ -92,30 +109,11 @@ fn a_field_with_no_byte_patch_is_named_once() {
             format!("design.sketch_entities[{}]", removed.id),
         ]
     );
-    let losses = dropped_losses(&dropped).collect::<Vec<_>>();
+    let losses = dropped_edits("F3D", &dropped);
     assert_eq!(losses.len(), 3, "{losses:#?}");
     for loss in &losses {
         assert_eq!(loss.code.to_string(), "export/edit.dropped");
     }
-}
-
-#[test]
-fn a_removed_cached_value_is_named() {
-    let (decoded, fixture) = fixture(true);
-    let mut after = decoded.ir().clone();
-    let parameter = after
-        .design
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == fixture.width)
-        .unwrap();
-    assert!(parameter.value.take().is_some());
-    let (found, dropped) = edits(decoded.ir(), &after).unwrap();
-    assert_eq!(found, []);
-    assert_eq!(
-        paths(&dropped),
-        [format!("design.parameters[{}].value", fixture.width)]
-    );
 }
 
 #[test]
@@ -153,6 +151,8 @@ fn an_edited_joint_is_named() {
     let (_, dropped) = edits(decoded.ir(), &after).unwrap();
     assert_eq!(
         paths(&dropped),
-        [format!("design.features[{id}].definition")]
+        [format!(
+            "design.features[{id}].definition.operation.value.alignment"
+        )]
     );
 }

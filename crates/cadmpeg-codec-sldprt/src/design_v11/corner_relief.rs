@@ -15,13 +15,12 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     CornerRelief as Relief, CornerReliefCentre, SheetMetalKind,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, PickTarget, Picks, SetSelection,
+    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, SetSelection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::sheet_metal::{native_position, note, position, typed, MM_PER_M};
-use super::sketch::pick;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::corner_reliefs::{CornerRelief, Cut};
 
@@ -88,7 +87,7 @@ fn cut(stated: Cut) -> Option<Relief> {
 /// feature at `at`.
 fn bend(features: &[Feature], at: usize, bend: &str) -> Option<SetSelection> {
     let maker = &features[..at][position(&features[..at], bend)?];
-    let mut picked = pick(PickTarget::Native {
+    let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(maker.id.clone())),
     });
     picked.native = Some(NativeName {

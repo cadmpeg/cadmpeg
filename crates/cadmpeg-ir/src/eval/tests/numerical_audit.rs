@@ -180,7 +180,6 @@ fn numerical_audit_tiny_knot_spans_and_wide_periodic_offsets_stay_finite() {
         parameter,
     )
     .unwrap();
-    // The subnormal parameter can round away from the mathematical midpoint.
     let expected = 2.0 + 2.0 * (parameter / tiny);
     assert!((point.x - expected).abs() <= 8.0 * f64::EPSILON * expected);
     assert_eq!((point.y, point.z), (0.0, 0.0));
@@ -596,9 +595,6 @@ fn rolling_ball_jet_over_wide_knot_interval_keeps_finite_interior_point() {
 
 #[test]
 fn a_rolling_ball_jet_whose_interpolated_limit_overflows_reaches_no_coordinate() {
-    // At t = 0.5 the second-derivative rows of magnitude MAX move the first
-    // limit to about MAX / 32 in x. The squared length of its direction
-    // leaves the finite range, so the section reaches no coordinate.
     let jet = audit_rolling_ball_jet(1.0, 1.0, f64::MAX);
     assert!(matches!(
         super::super::rolling_ball_jet_point(&jet, 0.5, 0.0),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve controls and parameter dimensions.
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -23,7 +23,8 @@ use super::{
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
-use crate::pmdc::{type_id_string, Cursor, PmDcListMetadata, PmDcReference};
+use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
@@ -38,7 +39,7 @@ pub(crate) const DIMENSION_TYPE: [u8; 16] = [
 pub(crate) struct DimensionPayload {
     pub(crate) header_value: u32,
     pub(crate) header_id: u16,
-    pub(crate) item_count: u32,
+    pub(crate) item_count: usize,
     pub(crate) metadata: Option<PmDcListMetadata>,
     pub(crate) items: NativeBytes<Vec<u8>>,
     pub(crate) annotation: NativeBytes<[u8; 5]>,
@@ -72,25 +73,14 @@ pub(super) fn parse_dimension(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("feature dimension header value")?;
     let header_id = cursor.u16("feature dimension header id")?;
-    if cursor.u32("feature dimension list marker")? != 0x3000_0002 {
-        return Err(CodecError::malformed(
-            "Inventor feature dimension list marker is invalid",
-        ));
-    }
-    let count = cursor.u32("feature dimension item count")?;
-    let metadata = if count == 0 {
-        None
-    } else {
-        Some(PmDcListMetadata::U32(
-            cursor.u32_array("feature dimension list metadata")?,
-        ))
-    };
+    let (count, metadata) = cursor.list_head(2, 1, "feature dimension list", Cursor::u32_array)?;
+    let metadata = metadata.map(PmDcListMetadata::U32);
     let mut source = cursor.into_view();
     let data_len = source
         .remaining()
         .checked_sub(dimension_tail::LEN)
         .ok_or_else(|| CodecError::truncated(source.location(), "feature dimension tail"))?;
-    if (count == 0 && data_len != 0) || bounded_len(u64::from(count), 1, data_len).is_none() {
+    if (count == 0 && data_len != 0) || count > data_len {
         return Err(CodecError::malformed(
             "Inventor feature dimension count disagrees with its annotation data",
         ));
@@ -119,7 +109,6 @@ pub(super) fn parse_dimension(
     })
 }
 
-/// The axis of a revolve in model space.
 pub(crate) struct Axis {
     pub(crate) origin: FinitePoint3,
     pub(crate) direction: NonzeroVector3,
@@ -131,7 +120,6 @@ pub(crate) struct Operands {
     pub(crate) symmetric: bool,
     pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
-    /// The direction control applies a reading that no sample settles.
     pub(crate) direction_assumed: bool,
 }
 
@@ -194,8 +182,6 @@ pub(super) fn indexed_operands(
     )
 }
 
-/// Slot count, slots that must be null, and the slots with a required
-/// record type of one revolve form.
 type SlotForm = (usize, &'static [usize], &'static [(usize, [u8; 16])]);
 
 pub(crate) fn operands<'a>(
@@ -362,8 +348,6 @@ pub(crate) fn operands<'a>(
         (REVOLVE_EXTENT_FULL, Some(value)) if value > 1 => return Err(NativeReason::Slot(5)),
         (REVOLVE_EXTENT_FULL, _) => std::f64::consts::TAU,
         (1, Some(value)) if value > 2 => return Err(NativeReason::Direction(value)),
-        // A full turn about the axis covers the same swept region in either
-        // rotation direction.
         (1, _) if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
         }
@@ -394,15 +378,10 @@ pub(crate) fn operands<'a>(
     })
 }
 
-/// The segment major version at which slot-5 value 1 is a settled reversal.
 const REVOLVE_REVERSE_SETTLED_MAJOR: u8 = 16;
 
-/// The segment major version whose revolves store the 13-slot body form.
 const BODY_FORM_MAJOR: u8 = 10;
-/// The property-vector length of the body form.
 const BODY_FORM_SLOTS: usize = 13;
-/// The slot of the body form that selects the surface body the revolve
-/// changes.
 pub(crate) const BODY_SLOT: usize = 6;
 
 /// Whether `source` stores the segment-major-10 body form: no slots after
@@ -412,21 +391,12 @@ pub(crate) fn is_body_form(source: &PmDcFeature) -> bool {
     source.save_version_major == BODY_FORM_MAJOR
 }
 
-/// Largest difference, in radians, of a stored fixed angle from one turn at
-/// which the angle states a full turn.
 const EPS_FULL_TURN_ANGLE: f64 = 1.0e-12;
 
-/// Distance from the axis, in sketch units, at or below which a profile
-/// point lies on the axis.
 const EPS_AXIS_SIDE: f64 = 1.0e-7;
-/// Largest component of the axis direction along the sketch normal.
 const EPS_AXIS_DIRECTION_NORMAL: f64 = 1.0e-9;
-/// Largest distance of the axis origin from the sketch plane, in sketch units.
 const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 
-/// The distance from `axis` in the coordinates of its profile sketch, or
-/// `None` when the axis does not lie in the sketch plane or the sketch is
-/// unplaced.
 fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
     let axes = &sketch.axes;
     let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
@@ -438,10 +408,6 @@ fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
         .then(|| LinearForm::toward_normal(&frame, axis.origin.get(), direction))
 }
 
-/// Whether the revolve profile has points on both sides of its axis. `None`
-/// when the profile form, a profile curve, or the axis placement is outside
-/// what this predicate evaluates: whole-loop regions about an axis in the
-/// sketch plane, of curves with a [`LinearForm::side`].
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
     axis: &Axis,

@@ -13,15 +13,12 @@ use super::{
 use crate::wire::bytes::{f64_le, read_f64_array};
 use crate::wire::tokens::counted_refs;
 
-/// A curve over one or two pcurves. The parameter of the curve is the
-/// parameter of the first pcurve.
 #[derive(Debug, PartialEq)]
 struct CurveWrapper {
     first: u32,
     second: Option<(u32, SecondParameter)>,
 }
 
-/// The parameter of the second pcurve as a function of the curve parameter.
 #[derive(Debug, PartialEq)]
 struct SecondParameter {
     map: ParameterMap,
@@ -31,9 +28,7 @@ struct SecondParameter {
 
 #[derive(Debug, PartialEq)]
 enum ParameterMap {
-    /// The curve parameter is `scale * second + offset`.
     Affine { scale: f64, offset: f64 },
-    /// Pairs of the curve parameter, which increases, and the second parameter.
     Sampled(Vec<[f64; 2]>),
 }
 
@@ -126,7 +121,6 @@ impl SecondParameter {
     }
 }
 
-/// Pcurve object ids named by any curve wrapper referenced by `edges`.
 pub(super) fn referenced_pcurves(
     edges: &BTreeMap<u32, B5Edge>,
     by_id: &HashMap<u32, &B5Record>,
@@ -219,7 +213,6 @@ pub(super) fn complete_incidences(
     }
 }
 
-/// State a curve parameter as a local parameter of the first arc.
 fn first_arc_lane(
     curve: u32,
     pcurve: Option<&B5Pcurve>,
@@ -235,6 +228,3 @@ fn first_arc_lane(
         control: 1,
     })
 }
-
-#[cfg(test)]
-mod tests;

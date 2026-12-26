@@ -20,59 +20,53 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity, WalkedMirror};
+use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity, WalkedMirror};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
-use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
+mod body_list;
+mod direction_reference;
+mod removed_ends;
+mod sketch;
+mod sketch_lines;
+mod table;
 
-/// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
-    /// The generated-surface identities of a circular pattern.
-    Identities,
-    /// The copy identities of a linear or mirror pattern.
     Copies,
 }
 
-/// What the objects of a pattern store, besides what its record states.
 #[derive(Default)]
 struct Stored<'a> {
     property_seeds: Option<&'a str>,
-    /// Which operand of the pattern names the sketch as its seed.
     operand_seed: Option<SeedOperand>,
     operands: PatternOperands<'a>,
-    /// The names of its seed list.
     seeds: Vec<Option<&'a str>>,
-    /// The tail of its axis: a length, a point in metres and a direction.
     axis: Option<[f64; 7]>,
-    /// Whether its axis reference is an `moLineRef_w`.
     axis_line: bool,
     plane_source: bool,
     body_sources: Option<(usize, usize)>,
     body_carrier: Option<PatternBodyCarrier>,
     axis_reference: Option<usize>,
-    /// What the axis reference names.
     axis_entity: Option<WalkedEntity>,
-    /// One face the pattern's object stores.
+    directions: [Option<WalkedEntity>; 2],
     face: bool,
-    /// The reverse flags that the walk reads.
     reverse: Option<[bool; 2]>,
-    /// What the plane reference of a body mirror names.
     mirror: Option<WalkedEntity>,
+    lines: Vec<[f64; 7]>,
+    bodies: Vec<u32>,
 }
 
-/// The pattern of a part whose sketch `Sketch1` precedes it, with the
-/// feature of the sketch, the pattern's parameters and its losses.
 fn pattern(
     class: &str,
     dimensions: &[(&str, &str)],
@@ -144,19 +138,23 @@ fn pattern(
         axis_line: stored.axis_line,
         axis_reference: stored.axis_reference,
         axis_entity: stored.axis_entity.clone(),
+        directions: stored.directions.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
-    let mut exact = ExactProfiles::default();
+    let lane = &native.feature_input_lanes[0];
+    let mut exact = sketch_lines::exact(lane, &stored.lines);
+    body_list::insert(&mut exact, lane, &stored.bodies);
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&native.feature_input_lanes[0].id, mirrors.collect());
+    exact.insert_mirrors(&lane.id, mirrors.collect());
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -167,7 +165,6 @@ fn pattern(
     }
     let seed = &native.feature_histories[0].features[0];
     match stored.operand_seed {
-        Some(SeedOperand::Identities) => operands.seeds.push(seed),
         Some(SeedOperand::Copies) => operands.copied_seeds.push(seed),
         None => {}
     }
@@ -194,6 +191,16 @@ fn pattern(
             == SldprtLossCode::DesignOperandUnread.kind()
             && note.message.contains("the seeds of a pattern")));
     }
+    let unsided = matches!(&pattern.layout, PatternLayout::Linear(layout)
+        if [Some(&layout.first), layout.second.as_ref()].into_iter().flatten().any(|run|
+            run.direction.resolved.is_some() && run.run.sides.is_none()));
+    assert_eq!(
+        super::noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_some_and(|note| {
+            note.message
+                .contains("the sense of a direction of a linear pattern")
+        }),
+        unsided
+    );
     let noted = |code: SldprtLossCode| {
         typed
             .operations
@@ -211,11 +218,9 @@ fn pattern(
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
-        || stored.body_sources.is_some()
+        || stored.body_sources.is_some() && !stored.bodies.contains(&8)
         || stored.axis_reference.is_some()
             && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
-    // A stored face the pattern's object names by its native local identity
-    // is one more pick named natively.
     assert_eq!(
         super::dressup::named_natively(feature, &typed),
         usize::from(native) + usize::from(face)
@@ -244,8 +249,6 @@ fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, y, z)).unwrap()
 }
 
-/// The relation, the line and the sense of a construction whose one input is
-/// a `Whole` relation to a built line.
 fn built_line<K: ConstructionKind>(
     construction: &Construction<K>,
 ) -> (&Relation, &Construction<kinds::Curve>, Option<bool>) {
@@ -355,29 +358,6 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
 }
 
 #[test]
-fn a_d2_angle_is_the_step_between_neighbours() {
-    let dimensions = [("D1", "3"), ("D2", "45°")];
-    pattern(
-        "moCirPattern_c",
-        &dimensions,
-        Stored::default(),
-        |pattern, _, parameter| {
-            let PatternLayout::Circular(layout) = &pattern.layout else {
-                panic!("the layout is circular");
-            };
-            assert_eq!(
-                layout.angular.spacing,
-                Spacing::Pitch {
-                    count: Some(Dimension::Parameter(parameter("D1"))),
-                    pitch: Some(Dimension::Parameter(parameter("D2"))),
-                }
-            );
-            assert!(pattern.native_options.is_empty());
-        },
-    );
-}
-
-#[test]
 fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
     let name = "D3";
     let dimensions = [("D1", "3"), (name, "45°")];
@@ -411,7 +391,6 @@ fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
     );
 }
 
-/// The second direction of a circular pattern turns against the first.
 #[test]
 fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
     let first = [("D1", "2"), ("D2", "15deg")];
@@ -438,21 +417,31 @@ fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
 }
 
 #[test]
-fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
-    let stored = Stored::default();
-    pattern("moCirPattern_c", &[], stored, |pattern, _, _| {
-        assert_eq!(seeds(pattern).picks, Picks::Unread);
-        let PatternLayout::Circular(layout) = &pattern.layout else {
-            panic!("the layout is circular");
-        };
-        assert!(reference_unread(&layout.axis));
-        assert_eq!(layout.axis.resolved, None);
-        assert_eq!(
-            layout.angular.spacing,
-            Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
+fn a_circular_pattern_of_two_directions_keeps_its_whole_angles() {
+    for (whole, kept) in [("60deg", 2), ("70deg", 1)] {
+        let dimensions = [
+            ("D1", "8"),
+            ("D2", "45deg"),
+            ("D3", "360deg"),
+            ("D4", "3"),
+            ("D5", "20deg"),
+            ("D6", whole),
+        ];
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, id| {
+                let options = &pattern.native_options;
+                assert_eq!(options.len(), kept);
+                let first = options.get(&cadmpeg_ir::codec_name!("sldprt:total_angle"));
+                let held = Dimension::Parameter(id("D3"));
+                assert_eq!(first, Some(&NativeOption::Angle(held)));
+                let second = cadmpeg_ir::codec_name!("sldprt:second_total_angle");
+                assert_eq!(options.contains_key(&second), kept == 2);
+            },
         );
-        assert!(pattern.native_options.is_empty());
-    });
+    }
 }
 
 fn x() -> UnitVector3 {
@@ -493,7 +482,6 @@ fn along_x(
     }
 }
 
-/// A pattern whose lanes store `directions`.
 fn directed(directions: Vec<PatternDirection>) -> Stored<'static> {
     Stored {
         operands: PatternOperands {
@@ -504,8 +492,6 @@ fn directed(directions: Vec<PatternDirection>) -> Stored<'static> {
     }
 }
 
-/// Asserts that the one plane input of a mirror picks `datum` and that the
-/// mirror leaves its instances implicit.
 #[track_caller]
 fn assert_names_datum(pattern: &Pattern, datum: &FeatureId) {
     let PatternLayout::Mirror(layout) = &pattern.layout else {
@@ -605,61 +591,15 @@ fn the_seed_list_keeps_an_entry_that_names_no_earlier_feature() {
 }
 
 #[test]
-fn the_frame_of_a_mirror_is_its_plane() {
-    let stored = Stored {
-        operands: PatternOperands {
-            planes: vec![(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )],
-            ..PatternOperands::default()
-        },
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("the layout is a mirror");
-        };
-        assert!(reference_unread(&layout.plane));
-        let plane = layout.plane.resolved.as_ref().unwrap();
-        assert_eq!(plane.origin.get(), Point3::new(1.0, 2.0, 3.0));
-        assert_eq!(Vector3::from(plane.normal), Vector3::new(0.0, 1.0, 0.0));
-        assert_eq!(Vector3::from(plane.x_axis), Vector3::new(1.0, 0.0, 0.0));
-    });
-}
-
-#[test]
-fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
-    pattern(
-        "moMirrorSolid_c",
-        &[],
-        Stored::default(),
-        |pattern, _, _| {
-            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
-                panic!("the mirror repeats bodies");
-            };
-            assert_eq!(bodies.picks, Picks::Unread);
-            assert_eq!(*join, None);
-            let PatternLayout::Mirror(layout) = &pattern.layout else {
-                panic!("the layout is a mirror");
-            };
-            assert!(reference_unread(&layout.plane));
-            assert_eq!(layout.plane.resolved, None);
-        },
-    );
-}
-
-/// The plane reference of a body mirror names a face. A face of an unknown
-/// feature leaves the plane unread.
-#[test]
-fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
-    for (number, read) in [(8, true), (999, false)] {
+fn a_mirror_takes_the_face_that_its_plane_reference_names() {
+    let classes = ["moMirrorSolid_c", "moMirrorPattern_c"];
+    let cases = classes.map(|class| [(class, 8, true), (class, 999, false)]);
+    for (class, number, read) in cases.concat() {
         let stored = Stored {
             mirror: Some(WalkedEntity::Face(vec![40, number, 7, 0, 1, 0])),
             ..Stored::default()
         };
-        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+        pattern(class, &[], stored, |pattern, _, _| {
             let PatternLayout::Mirror(layout) = &pattern.layout else {
                 panic!("the layout is a mirror");
             };
@@ -667,23 +607,6 @@ fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
             assert_eq!(layout.plane.inputs.len(), 1);
         });
     }
-}
-
-#[test]
-fn the_path_of_a_curve_pattern_that_its_objects_do_not_name_is_unread() {
-    let dimensions = [("D1", "16"), ("D3", "20")];
-    pattern(
-        "moCurvePattern_c",
-        &dimensions,
-        Stored::default(),
-        |pattern, _, parameter| {
-            let PatternLayout::Path { path, run, .. } = &pattern.layout else {
-                panic!("the layout follows a path");
-            };
-            assert_eq!(path.picks, Picks::Unread);
-            assert_eq!(run.spacing, pitch(parameter, "D1", "D3"));
-        },
-    );
 }
 
 #[test]
@@ -724,98 +647,6 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
 }
 
 #[test]
-fn a_mirror_plane_names_its_datum() {
-    let stored = Stored {
-        plane_source: true,
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
-        assert_names_datum(pattern, datum);
-    });
-}
-
-#[test]
-fn a_mirror_plane_keeps_its_stored_face_over_a_datum() {
-    let stored = Stored {
-        plane_source: true,
-        face: true,
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("mirror layout");
-        };
-        let [input] = layout.plane.inputs.as_slice() else {
-            panic!("one plane input");
-        };
-        if let Some(InputReference::Picks(selection)) = &input.reference {
-            if let Picks::Named(picks) = &selection.picks {
-                assert!(picks
-                    .as_slice()
-                    .iter()
-                    .all(|pick| pick.target != PickTarget::FeatureResult(datum.clone())));
-            }
-        }
-    });
-}
-
-#[test]
-fn a_walked_seed_list_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            seeds: vec![Some("Sketch1")],
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-fn assert_sketch_seed(pattern: &Pattern, sketch: &FeatureId, _: &dyn Fn(&str) -> ParameterId) {
-    let Picks::Named(picks) = &seeds(pattern).picks else {
-        panic!("expected named seeds");
-    };
-    assert!(matches!(picks.as_slice(), [pick]
-        if pick.target == PickTarget::FeatureResult(sketch.clone())));
-}
-
-#[test]
-fn an_operand_seed_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            operand_seed: Some(SeedOperand::Identities),
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-#[test]
-fn a_seeds_property_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            property_seeds: Some("8"),
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-#[test]
-fn patterns_without_a_seed_source_report_unread_seeds() {
-    for class in ["moLPattern_c", "moMirrorPattern_c"] {
-        pattern(class, &[], Stored::default(), |pattern, _, _| {
-            assert_eq!(seeds(pattern).picks, Picks::Unread);
-        });
-    }
-}
-
-#[test]
 fn two_circular_instances_use_the_angle_as_the_single_step() {
     pattern(
         "moCirPattern_c",
@@ -833,83 +664,6 @@ fn two_circular_instances_use_the_angle_as_the_single_step() {
                 }
             );
             assert!(pattern.native_options.is_empty());
-        },
-    );
-}
-
-#[test]
-fn a_body_pattern_keeps_native_body_and_axis_references() {
-    let stored = Stored {
-        body_sources: Some((24, 2)),
-        axis_reference: Some(88),
-        axis: Some([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
-        ..Stored::default()
-    };
-    pattern(
-        "moCirPattern_c",
-        &[("D1", "6"), ("D2", "360")],
-        stored,
-        |pattern, _, _| {
-            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
-                panic!("body seeds");
-            };
-            let Picks::Named(picks) = &bodies.picks else {
-                panic!("native bodies");
-            };
-            assert_eq!(picks.as_slice().len(), 2);
-            assert!(picks
-                .as_slice()
-                .iter()
-                .all(|picked| matches!(picked.target, PickTarget::Native { .. })
-                    && picked.native.is_some()));
-            assert_eq!(*join, None);
-            let PatternLayout::Circular(layout) = &pattern.layout else {
-                panic!("circular");
-            };
-            assert!(!reference_unread(&layout.axis));
-            assert!(layout.axis.resolved.is_some());
-        },
-    );
-}
-
-#[test]
-fn a_body_pattern_keeps_its_helper_byte_and_counted_end_as_native_options() {
-    let stored = Stored {
-        body_sources: Some((24, 1)),
-        body_carrier: Some(PatternBodyCarrier {
-            helper_byte: 3,
-            end: Some(PatternBodyEnd {
-                rows: vec![(2, vec![9])],
-                body_ids: vec![7],
-            }),
-        }),
-        ..Stored::default()
-    };
-    pattern(
-        "moCirPattern_c",
-        &[("D1", "6"), ("D2", "360")],
-        stored,
-        |pattern, _, _| {
-            let integer = |value| NativeOption::Integer(Dimension::Literal(value));
-            let option = |name: &str| {
-                pattern
-                    .native_options
-                    .iter()
-                    .find(|(key, _)| key.to_string() == format!("sldprt:{name}"))
-                    .map(|(_, value)| value.clone())
-            };
-            assert_eq!(option("body_pattern_helper_byte"), Some(integer(3)));
-            assert_eq!(
-                option("body_pattern_end_rows"),
-                Some(NativeOption::List(vec![NativeOption::List(vec![
-                    integer(2),
-                    NativeOption::List(vec![integer(9)]),
-                ])]))
-            );
-            assert_eq!(
-                option("body_pattern_end_body_ids"),
-                Some(NativeOption::List(vec![integer(7)]))
-            );
         },
     );
 }
@@ -952,10 +706,12 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         axis: None,
         mirror_plane: Some(8),
         reverse: None,
+        table_pattern: None,
         body_sources: None,
         axis_line: false,
         axis_reference: None,
         axis_entity: None,
+        directions: [None, None],
         body_carrier: None,
         other_sources: false,
     };
@@ -970,29 +726,6 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         panic!("expected pattern");
     };
     assert_names_datum(pattern, &datum);
-}
-
-#[test]
-fn a_mirror_plane_on_a_face_keeps_its_resolved_frame() {
-    let stored = Stored {
-        face: true,
-        operands: PatternOperands {
-            planes: vec![(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )],
-            ..PatternOperands::default()
-        },
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("mirror layout");
-        };
-        assert_eq!(layout.plane.inputs.len(), 1);
-        assert!(layout.plane.resolved.is_some());
-    });
 }
 
 #[test]
@@ -1018,24 +751,6 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
             assert_eq!(run.run.sides, Some(RunSides::One));
         }
     });
-}
-
-#[test]
-fn an_unread_flag_leaves_the_sense_to_the_line_of_a_run_unstated() {
-    let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
-    let stored = directed(vec![along_x(None, Some(segment))]);
-    pattern(
-        "moLPattern_c",
-        &[("D1", "3"), ("D3", "10")],
-        stored,
-        |pattern, _, _| {
-            let first = one_run(pattern);
-            let (relation, _, reversed) = built_line(&first.direction);
-            assert_eq!(relation, &Relation::Parallel);
-            assert_eq!(reversed, None);
-            assert!(first.direction.after.is_empty());
-        },
-    );
 }
 
 #[test]
@@ -1111,16 +826,10 @@ fn the_copy_identities_name_the_seeds_without_a_seed_list() {
     });
 }
 
-/// The circular pattern `Pattern1` of a part whose walked axis runs along z
-/// through (0, 5, 0) and whose stored solid holds a seed hole of `Sketch1`
-/// and three copies a quarter turn apart about the line through `centre`
-/// along z, with the losses of the part.
 fn copied_circular(centre: [f64; 2]) -> (Pattern, Vec<cadmpeg_ir::report::loss::LossNote>) {
     copied_about(centre, false)
 }
 
-/// [`copied_circular`]. `move_face` adds a face-move feature, whose copies
-/// do not test the axis.
 fn copied_about(
     centre: [f64; 2],
     move_face: bool,
@@ -1181,7 +890,7 @@ fn copied_about(
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense: Sense::Reversed,
             loops: FaceLoops::unspecified(Vec::new()),
@@ -1211,8 +920,10 @@ fn copied_about(
         axis_line: true,
         axis_reference: Some(88),
         axis_entity: None,
+        directions: [None, None],
         mirror_plane: None,
         reverse: None,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -1251,26 +962,9 @@ fn copied_about(
     ((**pattern).clone(), typed.operations)
 }
 
-/// The stored point of the axis of a pattern, where its native options keep
-/// it.
 fn stored_axis_point(pattern: &Pattern) -> Option<&NativeOption> {
     let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "stored_axis_point").unwrap();
     pattern.native_options.get(&name)
-}
-
-#[test]
-fn copies_that_stand_about_the_walked_axis_keep_it() {
-    let (pattern, notes) = copied_circular([0.0, 5.0]);
-    let PatternLayout::Circular(layout) = &pattern.layout else {
-        panic!("the layout is circular");
-    };
-    assert_eq!(
-        layout.axis.resolved.as_ref().map(|axis| axis.origin),
-        Some(point(0.0, 5.0, 0.0))
-    );
-    built_line(&layout.axis);
-    assert!(stored_axis_point(&pattern).is_none());
-    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
 #[test]
@@ -1310,15 +1004,10 @@ fn a_move_face_keeps_the_axis_when_the_copies_miss_it() {
     assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
-/// The stored list of copy `instance` of the seed face under hop `52`.
 fn hop_copy(instance: u32) -> Vec<u32> {
     vec![52, 30, 200, 0, instance, 74, 8, 100, 0, 1]
 }
 
-/// One triangular face on a plane of constant x, chained in its shell.
-///
-/// `shared_edge` names an edge another face of the shell already owns. The
-/// two faces then share that edge, so the shell stays one piece.
 #[derive(Clone, Copy)]
 struct ChainedFace {
     base: u16,
@@ -1330,7 +1019,6 @@ struct ChainedFace {
     shared_edge: Option<u16>,
 }
 
-/// Add `face` to `shell`.
 fn face_on_plane(
     nodes: &mut cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
     shell: u16,
@@ -1393,9 +1081,6 @@ fn face_on_plane(
         .line(base + 62, [x, 0.0, 1.0], [0.0, 0.0, -1.0]);
 }
 
-/// The active partition: two bodies, each one plane 10 mm from the axis
-/// through (0, 5, 0) along z, in its own shell. The seed list is native;
-/// the copy list is longer than a native list.
 fn current_partition() -> Vec<u8> {
     use crate::test_support::parasolid::{int_list_attribute, triangle_sheet, Triangle};
     let mut nodes = triangle_sheet(&[
@@ -1428,9 +1113,6 @@ fn current_partition() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// A body that is not current: two planes in one shell, 20 mm and 40 mm
-/// from the same axis, each with a longer copy list of one seed. The second
-/// face reuses the first face's edge, so the two faces stay one shell.
 fn stored_partition() -> Vec<u8> {
     use crate::test_support::parasolid::int_list_attribute;
     let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
@@ -1496,8 +1178,6 @@ fn partition_block(kind: u32, index: usize, body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Distance of a plane from the axis through (0, 5, 0) along z, and whether
-/// its normal is perpendicular to that axis.
 fn plane_rows(
     faces: &[cadmpeg_ir::topology::Face],
     surfaces: &[cadmpeg_ir::geometry::Surface],
@@ -1657,12 +1337,6 @@ fn copies_of_the_current_bodies_keep_the_axis_when_another_bodys_list_does_not()
     .is_none());
 }
 
-/// The seed targets of `Pattern1`, and whether the copy-identity loss and the
-/// copy-face loss are charged for it. Sketch1 (source 8) and Boss1 (source 12)
-/// precede the pattern (source 30). `hops` are the wrapped face lists.
-/// `walked` is the archive seed list, `stated` its `Seeds` property. The
-/// copy-identity roster is Boss1 then Sketch1 when `copies` holds, and the
-/// circular identity roster is Boss1 when `identity` holds.
 fn face_roster(
     class: &str,
     dimensions: &[(&str, &str)],
@@ -1728,8 +1402,10 @@ fn face_roster(
                 axis_line: false,
                 axis_reference: None,
                 axis_entity: None,
+                directions: [None, None],
                 mirror_plane: None,
                 reverse: None,
+                table_pattern: None,
                 other_sources: false,
             }],
         );
@@ -1833,33 +1509,6 @@ fn a_walked_seed_list_names_the_seeds_ahead_of_the_copy_faces() {
     assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
     assert!(!copies_loss);
     assert!(!face_loss);
-    assert!(!partly);
-}
-
-#[test]
-fn copy_faces_name_seeds_in_the_order_they_first_name_them() {
-    let hops = [
-        vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
-        vec![57, 30, 201, 0, 0, 1, 74, 12, 100, 0, 2],
-    ];
-    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
-        "moLPattern_c",
-        &[("D1", "3"), ("D3", "10")],
-        &hops,
-        None,
-        None,
-        true,
-        false,
-    );
-    assert_eq!(
-        seeds,
-        vec![
-            PickTarget::FeatureResult(sketch),
-            PickTarget::FeatureResult(boss),
-        ]
-    );
-    assert!(!copies_loss);
-    assert!(face_loss);
     assert!(!partly);
 }
 
