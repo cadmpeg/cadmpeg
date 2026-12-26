@@ -143,42 +143,48 @@ pub(crate) fn scan<'a>(
                 "unsafe ZIP entry path {name:?}"
             )));
         }
-        let opened = if let Some(bytes) = expanded {
-            let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
-            if deflate {
-                deflated.insert(name.clone(), file.stored(root)?.window());
-            }
-            let span = ByteRange {
-                start: 0,
-                end: file.uncompressed_size,
-            };
-            if deflate
-                && classify(&name) == ContainerRole::Brep
-                && ctx.wants(cadmpeg_core::decode::Product::StoredStates)
-            {
-                ctx.register_slice(View::over_retained(&bytes), span)?;
-                shapes.insert(name, bytes);
-            } else {
-                let view = ctx.register_slice(
-                    View::over_retained(side.alloc(bytes.into_boxed_slice())),
-                    span,
-                )?;
-                data.insert(name, view);
-            }
-            return Ok(());
+        let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
+        // The decode releases the bytes of a shape early, so they stay out of the arena.
+        let releasable = deflate
+            && classify(&name) == ContainerRole::Brep
+            && ctx.wants(cadmpeg_core::decode::Product::StoredStates);
+        let expanded = match expanded {
+            Some(bytes) => Some(Ok(bytes)),
+            None if releasable => Some(ctx.run_part(|| archive.open_owned(ctx, &name))?),
+            None => None,
+        };
+        let opened = if let Some(expanded) = expanded {
+            expanded.map(Member::Owned)
         } else if name == "Document.xml" {
             document
                 .take()
                 .ok_or_else(|| CodecError::malformed("ZIP has two Document.xml entries"))?
+                .map(Member::Held)
         } else {
-            ctx.run_part(|| archive.open(ctx, &name))?
+            ctx.run_part(|| archive.open(ctx, &name))?.map(Member::Held)
         };
         let error = match opened {
-            Ok(view) => {
-                if file.compression == cadmpeg_container::ZipCompression::Deflate {
+            Ok(member) => {
+                if deflate {
                     deflated.insert(name.clone(), file.stored(root)?.window());
                 }
-                data.insert(name, view);
+                let span = ByteRange {
+                    start: 0,
+                    end: file.uncompressed_size,
+                };
+                match member {
+                    Member::Held(view) => {
+                        data.insert(name, view);
+                    }
+                    Member::Owned(bytes) if releasable => {
+                        ctx.register_slice(View::over_retained(&bytes), span)?;
+                        shapes.insert(name, bytes);
+                    }
+                    Member::Owned(bytes) => {
+                        let bytes = side.alloc(bytes.into_boxed_slice());
+                        data.insert(name, ctx.register_slice(View::over_retained(bytes), span)?);
+                    }
+                }
                 return Ok(());
             }
             Err(error) => error,
@@ -230,6 +236,12 @@ pub(crate) fn scan<'a>(
         deflated,
         shapes,
     })
+}
+
+/// The bytes of one member: in the arena of the decode, or on their own.
+enum Member<'a> {
+    Held(View<'a>),
+    Owned(Vec<u8>),
 }
 
 fn open_members<'a>(
