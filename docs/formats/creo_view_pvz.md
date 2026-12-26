@@ -231,6 +231,7 @@ A PVS file that begins with `<PV_FILE` is an XML document with root element `PV_
 | `component/shape_source@file_name`, `@bbox` | Geometry element (§3.8); `bbox` holds six comma-separated reals in §3.8 order. |
 | `component/component_instance@index`, `@translation`, `@orientation`, `@id` | Child occurrence (§3.9); `orientation` holds the nine basis values in §3.10 order. |
 | `component/illustration3d_source@file_name`, `@name` | Element `0x3b` (§3.12). |
+| `section_properties` | Property stream (§3.13) with the empty name. |
 | `section_properties/property_component_ref@index_offset` | Property set (§3.13); `index_offset` is `step`. |
 | `property@name`, `@value` | Property (§3.13). |
 
@@ -730,7 +731,7 @@ The decoder gives up a unit that it does not transfer with one loss. The loss is
 | Unit | `record.undecoded` | `record.unreadable` |
 | ---- | ------------------ | ------------------- |
 | Structure member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), an element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other structure member that does not decode. |
-| Property stream, a `pvs-stream` part | An element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other property stream that does not decode. |
+| Property stream (§3.13) or `section_properties` element (§3.14), a `pvs-stream` part | An element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other property stream or `section_properties` element that does not decode. |
 | Geometry member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), a signature outside §4.1, or a header `version` other than 1. | Any other geometry member that does not open or decode. |
 | Geometry stream, an `ol-stream` part | A vertex block `layout` with a bit outside §6.3, a member with more than one exact-geometry stream (§4.5), or an exact stream with a vertex that no edge curve and no pcurve image places (§8.20). | Any other stream that does not decode. |
 | Exact surface, edge-curve, or pcurve record | A B-spline degree above 20. | Any other record of a defined type that does not follow its layout (§8.3, §8.15, §8.16). |

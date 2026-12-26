@@ -263,7 +263,7 @@ pub(crate) fn read(
     if window.starts_with(BINARY_PREFIX) {
         read_binary(ctx, name, member)
     } else if window.starts_with(XML_PREFIX) {
-        xml::read(ctx, window)
+        xml::read(ctx, name, window)
     } else {
         Err(CodecError::malformed(
             "structure member opens with neither PV-PVS nor <PV_FILE",
