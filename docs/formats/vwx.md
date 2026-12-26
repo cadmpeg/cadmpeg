@@ -176,7 +176,38 @@ Drawn object payload offsets shift with the record header length (`0x48` for for
 - **Record formats (type `47`) and attached records (type `48`):** type `47` payloads start with a `u16` LE field count at `+0x00` and `u16` LE flags at `+0x02`, followed by 136-byte entries from `+0x10`: `(u16 LE field_kind, u16 LE field_offset, 4B reserved, UTF-16LE name[128])`. Field widths are: `1` byte (`27`), `2` bytes (`2`, `28`), `4` bytes (`1`, `16`, `23`–`26`, `29`, `30`), `8` bytes (`4`, `8`, `9`, `14`, `18`, `19` as `(u32 len, u32 offset)` UTF-16LE descriptors), and `10` bytes (`3`, `7`, `10`, `11`, `20`–`22` carrying an `f64` LE value). Type `48` payloads begin with `u32` LE format `ref_num` and a `u16` LE value at `+0x04`. In format versions `203` through `232`, that `u16` is the byte skip before the fixed record body (`fixed_start = 6 + skip`). In format versions `195` and `199`, `fixed_start = 6`; records use either the 8-byte UTF-16LE layout or a sequential legacy layout with 4-byte `(u16 len, u16 offset)` single-byte string descriptors and an optional trailing `0x00` even-alignment byte. Format names prefixed with `NNA_Ifc`, `NNA_TIfc`, `NNA_4Ifc`, or `NNA_Pset_` pair `prm{n}_name` with `prm{n}_value`. `Title Block Project Data` also populates document-level project attributes.
 - **Document user data (type `76`):** root records tagged `b"feRG"` carry a BOM-prefixed `"WKT"` label followed by a BOM-prefixed CRS WKT string (`PROJCS[...]`, `GEOGCS[...]`, `PROJCRS[...]`, or `GEOGCRS[...]`). Root records tagged `b"PTLL"` and `b"TLTS"` store BOM-prefixed UTF-16LE level type and level template names at `+0x10` and `+0x24`.
 
-## 6. Embedded kernel and image payloads
+## 6. 2D shapes and modelling steps
+
+Drawn-object payloads begin at offset `header_len` with a common `0x18`-byte attribute header (`i32` LE pen at `+0x00`, `u16` LE line weight at `+0x04`, four `u16` LE palette indices at `+0x06..+0x0e`, fill and pen opacity bytes at `+0x0e..+0x10`, padding at `+0x10..+0x14`, `i32` LE fill at `+0x14`) followed by a `0x20`-byte 2D plan box `(maxY, minX, minY, maxX)` as four `f64` LE values in millimetres. Format versions `210` through `232` insert 4 bytes immediately after the plan box (`ab_rel = 0x3c`); format versions `182` through `203` omit them (`ab_rel = 0x38`). All 2D point pairs are stored `(y, x)` as `f64` LE in millimetres.
+
+### 6.1 2D shape records
+
+- **Line (type `2`):** length `0x3c`; endpoints `(y1, x1, y2, x2)` at `+0x18`, followed by a 4-byte tail.
+- **2D locus (type `17`):** length `0x28`; position `(y, x)` at `+0x18`.
+- **Rectangle (type `3`):** length `ab_rel + 0x30`; `origin (y, x)` at `ab_rel`, direction vector `(y, x)` at `ab_rel + 0x10` (normalized before use), signed width at `ab_rel + 0x20`, signed height at `ab_rel + 0x28`. The local Y axis equals `(-ux_y, ux_x)` for the normalized direction `(ux_x, ux_y)`.
+- **Oval (type `4`):** length `ab_rel + 0x30`; same local frame as rectangle, encoding the inscribed circle or ellipse. Its stored plan box matches the enclosing rotated rectangle.
+- **Rounded rectangle (type `13`):** length `ab_rel + 0x40`; same local frame as rectangle, followed by corner height diameter (along Y) at `ab_rel + 0x30` and corner width diameter (along X) at `ab_rel + 0x38`.
+- **Polygon (type `5`):** length `ab_rel + 4 + 16 * count`; flags byte at `ab_rel`, closed byte at `ab_rel + 1` (`0` open, `1` closed), `u16` LE vertex count at `ab_rel + 2`, and `count` `(y, x)` pairs from `ab_rel + 4`.
+- **Arc (type `6`):** length `ab_rel + 0x46`; 4-byte tag at `ab_rel`, `start (y, x)` at `ab_rel + 4`, `end (y, x)` at `ab_rel + 0x14`, `center (y, x)` at `ab_rel + 0x24`, `angle_deg` at `ab_rel + 0x34`, `sweep_deg` at `ab_rel + 0x3c`, and a 2-byte tail at `ab_rel + 0x44`. Counterclockwise angles from `+X` are `start = 90 - (angle_deg + sweep_deg)` and `end = 90 - angle_deg` for positive `sweep_deg`. Full circles carry `|sweep_deg| == 360`.
+- **Polyline (type `21`):** length `ab_rel + 4 + 36 * count`; header bytes at `ab_rel..ab_rel + 2`, `u16` LE vertex count at `ab_rel + 2`, and 36-byte vertices from `ab_rel + 4` storing `(y, x)` at `+0x00`, `u32` LE flags at `+0x10` (bit `0x80` = outgoing side visible; `(flags >> 8) & 0xff` = vertex kind), radius or `aux_y` at `+0x14`, and `aux_x` at `+0x1c`:
+  - Kind `0`: corner vertex (ignore trailing radius value).
+  - Kind `1`: quadratic Bezier curve with control point at the vertex.
+  - Kind `2`: quadratic B-spline curve with control point stored at `(aux_x, aux_y)`.
+  - Kind `3`: circular arc fillet corner with radius at `+0x14` (or maximum fitting radius when zero); when followed by a curve vertex whose anchor lies past the tangent exit, a straight segment bridges the gap.
+  - Kind `4`: circular arc passing through `(prev_anchor, vertex, next_anchor)`.
+  - Child type `21` records represent interior holes of the parent polyline.
+
+### 6.2 Modelling steps
+
+- **Extrude (type `24`):** length `ab_rel + 0xb8`; child pointer pair at `ab_rel`, local 3D box `(maxX, maxY, maxZ, minX, minY, minZ)` at `ab_rel + 0x10`, 12 `f64` LE orthonormal frame `(x_axis, y_axis, z_axis, origin)` at `ab_rel + 0x40`, bottom offset at `ab_rel + 0xa4`, and top offset at `ab_rel + 0xac`. Profile children reside inside the record; child type `114` caches store geometry in local coordinates.
+- **Multiple extrude (type `38`):** length `ab_rel + 0xb8`; identical field layout to extrude, holding multiple profile children.
+- **Profile points grid (type `42`):** format version `195` stores `ppr` and `rings` (`u16` LE each) at `+0x1c` with 24-byte 3D points from `+0x20`; format versions `203` through `232` add `u16` LE `total` at `+0x20` with points from `+0x22`.
+- **Sweep (type `34`):** length `ab_rel + 0xd8`; shares the extrude layout through `ab_rel + 0xb0`, followed by `pitch` at `ab_rel + 0xb4`, `step_deg` at `ab_rel + 0xbc`, `start_deg` at `ab_rel + 0xc4`, and `arc_deg` at `ab_rel + 0xcc`. A child 2D locus (type `17`) defines the revolution axis X coordinate when present.
+- **CSG solid (type `84`):** minimum length `ab_rel + 0xf6`, with opcode byte at `ab_rel + 0xf1`: `0x01` union, `0x02` intersection, `0x03` subtraction (first operand is target, remaining operands are tools), `0x11` blend/fillet (`ab_rel + 0x140`, scalar at `ab_rel + 0x126`), `0x13` shell (`ab_rel + 0x144`, thickness at `ab_rel + 0x126`, or a 12-byte zero tail), and `0x1a` generic stored solid. Child type `114` caches store geometry in parent coordinates.
+- **Roof (type `83`), roof face (type `71`), and plug-in objects (type `86`):** `Tapered Extrude` and `Slab` plug-in objects link via child type `48` record-format references to type `47` format definitions.
+- **Associative links (type `110`):** payload length `0x28`; stores bidirectional endpoint links (`kind = 1` dimension/vertex attachments, `kind = 14..16` wall joins) keyed by partner `ref_num` at `+0x04`.
+
+## 7. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 

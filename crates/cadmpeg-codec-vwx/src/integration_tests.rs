@@ -623,3 +623,188 @@ fn rejects_truncated_document_header_and_wrong_format() {
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn decodes_design_layer_shapes_and_modelling_steps_cleanly() {
+    let layout = RecordHeaderLayout::V200;
+    let ab = 0x3c_usize; // payload-relative offset for format version 210
+
+    let push_yx = |out: &mut Vec<u8>, x: f64, y: f64| {
+        out.extend_from_slice(&y.to_le_bytes());
+        out.extend_from_slice(&x.to_le_bytes());
+    };
+
+    // Design layer (type 31) with elevation 100.0 mm and name "Design Layer-1".
+    let mut layer_payload = vec![0_u8; 0x242];
+    layer_payload[0x1ac..0x1b4].copy_from_slice(&100.0_f64.to_le_bytes());
+    layer_payload[0x1ec] = 1; // Design layer
+    let layer_name: Vec<u8> = "Design Layer-1"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    layer_payload.extend_from_slice(&u32::try_from(layer_name.len()).unwrap().to_le_bytes());
+    layer_payload.extend_from_slice(&layer_name);
+    layer_payload.extend_from_slice(&0_u32.to_le_bytes());
+    layer_payload.extend_from_slice(&0_u32.to_le_bytes());
+
+    // Standalone 2D line (type 2).
+    let mut line_payload = vec![0_u8; 0x18];
+    push_yx(&mut line_payload, 0.0, 0.0);
+    push_yx(&mut line_payload, 50.0, 0.0);
+    line_payload.extend_from_slice(&0_u32.to_le_bytes());
+
+    // Standalone 2D polyline (type 21) with one hidden side and one hole.
+    let make_poly = |x0: f64, y0: f64, side: f64, hide_side_1: bool| {
+        let mut p = vec![0_u8; ab];
+        p.extend_from_slice(&[0, 0]);
+        p.extend_from_slice(&4_u16.to_le_bytes());
+        let verts = [
+            (x0, y0, true),
+            (x0 + side, y0, !hide_side_1),
+            (x0 + side, y0 + side, true),
+            (x0, y0 + side, true),
+        ];
+        for (vx, vy, vis) in verts {
+            push_yx(&mut p, vx, vy);
+            let fl: u32 = if vis { 0x80 } else { 0 };
+            p.extend_from_slice(&fl.to_le_bytes());
+            p.extend_from_slice(&0.0_f64.to_le_bytes());
+            p.extend_from_slice(&0.0_f64.to_le_bytes());
+        }
+        p
+    };
+    let outer_poly = make_poly(0.0, 0.0, 20.0, true);
+    let inner_hole = make_poly(5.0, 5.0, 10.0, false);
+
+    // Damaged rectangle (truncated payload): must cost only itself.
+    let bad_rect = vec![0_u8; ab + 4];
+
+    // Rectangle profile helper for extrude / sweep / CSG.
+    let make_rect = |ox: f64, oy: f64, w: f64, h: f64| {
+        let mut p = vec![0_u8; ab];
+        push_yx(&mut p, ox, oy);
+        push_yx(&mut p, 1.0, 0.0);
+        p.extend_from_slice(&w.to_le_bytes());
+        p.extend_from_slice(&h.to_le_bytes());
+        p
+    };
+
+    // Extrude (type 24) payload builder.
+    let make_extrude = |bot: f64, top: f64| {
+        let mut p = vec![0_u8; ab + 0xb8];
+        let frame = [
+            1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        for (i, val) in frame.iter().enumerate() {
+            let off = ab + 0x40 + i * 8;
+            p[off..off + 8].copy_from_slice(&val.to_le_bytes());
+        }
+        p[ab + 0xa4..ab + 0xac].copy_from_slice(&bot.to_le_bytes());
+        p[ab + 0xac..ab + 0xb4].copy_from_slice(&top.to_le_bytes());
+        p
+    };
+
+    // CSG Subtract (type 84, opcode 0x03).
+    let mut csg_sub = vec![0_u8; ab + 0xf6];
+    csg_sub[ab + 0xf1] = 0x03;
+
+    // Type 110 associative link record (kind=1).
+    let mut link_rec = vec![0_u8; 0x28];
+    link_rec[2..4].copy_from_slice(&1_u16.to_le_bytes());
+
+    let mut body = Vec::new();
+    let push = |out: &mut Vec<u8>, rt: u8, ref_num: u32, paddr: u64, uuid_seed: u8, pay: &[u8]| {
+        out.extend_from_slice(&build_record(
+            layout,
+            rt,
+            ref_num,
+            0,
+            paddr,
+            [uuid_seed; 16],
+            pay,
+        ));
+    };
+
+    push(&mut body, kind::LAYER, 1, 0x1000, 1, &layer_payload);
+    push(&mut body, kind::LINE, 2, 0x2000, 2, &line_payload);
+    push(&mut body, kind::POLYLINE, 3, 0x2000, 3, &outer_poly);
+    push(&mut body, kind::POLYLINE, 4, 0x3000, 4, &inner_hole);
+    push(&mut body, kind::END, 0, 0x3000, 0, &[]);
+    push(&mut body, kind::RECTANGLE, 5, 0x2000, 5, &bad_rect);
+    push(&mut body, kind::CSG_SOLID, 6, 0x2000, 6, &csg_sub);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        7,
+        0x4000,
+        7,
+        &make_extrude(0.0, 20.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        8,
+        0x5000,
+        8,
+        &make_rect(0.0, 0.0, 30.0, 20.0),
+    );
+    push(&mut body, kind::END, 0, 0x5000, 0, &[]);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        9,
+        0x4000,
+        9,
+        &make_extrude(0.0, 20.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        10,
+        0x6000,
+        10,
+        &make_rect(5.0, 5.0, 10.0, 10.0),
+    );
+    push(&mut body, kind::END, 0, 0x6000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x4000, 0, &[]);
+    push(&mut body, 110, 0, 0x2000, 11, &link_rec);
+    push(&mut body, kind::END, 0, 0x2000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x1000, 0, &[]);
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+
+    // Standalone line + outer polyline (with embedded hole); damaged rect skipped.
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    // Two operand sketches + two operand extrudes + one CSG subtract feature.
+    assert_eq!(ir.design.sketches.len(), 2);
+    assert_eq!(ir.design.features.len(), 5);
+    assert_eq!(ir.design.containers.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::ShapeHiddenSides.matches(loss)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::ShapeDamaged.matches(loss)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::StepMissingBody.matches(loss)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::ConstraintUnread.matches(loss)));
+}

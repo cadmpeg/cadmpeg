@@ -14,10 +14,12 @@
 //! <!-- /generated: capability vwx -->
 
 mod container;
+mod curves;
 mod decode;
 mod dialect;
 mod loss;
 mod records;
+mod shapes;
 mod snappy;
 mod structure;
 mod tables;
