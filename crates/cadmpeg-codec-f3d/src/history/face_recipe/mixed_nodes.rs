@@ -506,8 +506,7 @@ fn pair_node_matches(
     if side_edges.iter().all(Vec::is_empty) {
         return Ok(index.node_matches(structure, edge, &lanes.faces, ClauseDirection::Either));
     }
-    let (Some(faces), Some(&Some(vertices))) =
-        (index.edge_faces.get(&edge), index.endpoints.get(&edge))
+    let (Some(faces), Some(vertices)) = (index.edge_faces.slice(edge), index.endpoints.get(edge))
     else {
         return Ok(false);
     };
@@ -545,7 +544,7 @@ fn mixed_node_incident_matches(
                 lane_contains(&lanes.faces, *face_ordinal, face)
                     && index
                         .edge_faces
-                        .get(&edge)
+                        .slice(edge)
                         .is_some_and(|faces| faces.contains(&face))
             }
             MixedNode::EdgeOnly { .. } => true,
@@ -572,7 +571,7 @@ fn mixed_node_matches(
             ..
         } => pair_node_matches(index, structure, side_edges, edge, lanes, budget),
         MixedNode::EdgeFace { sides, .. } => {
-            let Some(&Some(vertices)) = index.endpoints.get(&edge) else {
+            let Some(vertices) = index.endpoints.get(edge) else {
                 return Ok(false);
             };
             sides_hold(sides.len(), vertices, |side, end| {

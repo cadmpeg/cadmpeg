@@ -142,12 +142,21 @@ impl AdditiveTraceTotals {
     /// Subtract a previously added `[decompressed, retained, entities]` and depth peak.
     pub fn remove_charges(&mut self, amounts: [u64; 3], peak: u64) {
         for (total, amount) in self.amounts.iter_mut().zip(amounts) {
-            *total = total.saturating_sub(u128::from(amount));
+            let delta = u128::from(amount);
+            if let Some(next) = total.checked_sub(delta) {
+                *total = next;
+            } else {
+                *total = 0;
+            }
         }
         if let Ok(idx) = usize::try_from(peak) {
             if idx < self.peak_counts.len() {
-                self.peak_counts[idx] = self.peak_counts[idx].saturating_sub(1);
-                self.count = self.count.saturating_sub(1);
+                if let Some(next) = self.peak_counts[idx].checked_sub(1) {
+                    self.peak_counts[idx] = next;
+                }
+                if let Some(next) = self.count.checked_sub(1) {
+                    self.count = next;
+                }
                 return;
             }
         }
@@ -160,7 +169,9 @@ impl AdditiveTraceTotals {
                 *entry.get_mut() -= 1;
             }
         }
-        self.count = self.count.saturating_sub(1);
+        if let Some(next) = self.count.checked_sub(1) {
+            self.count = next;
+        }
     }
 
     /// Add retained-byte charge (e.g., for `retained_copy` or `retain_bytes`).
@@ -201,7 +212,9 @@ impl AdditiveTraceTotals {
             self.remove_charges(amounts, peak);
             true
         } else {
-            self.non_additive_count = self.non_additive_count.saturating_sub(1);
+            if let Some(next) = self.non_additive_count.checked_sub(1) {
+                self.non_additive_count = next;
+            }
             false
         }
     }

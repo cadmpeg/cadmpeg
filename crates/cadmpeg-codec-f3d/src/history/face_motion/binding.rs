@@ -174,11 +174,26 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
 
 fn moved_faces(
     motion: &FaceMotion,
-    updated: &BTreeSet<i64>,
+    changes: &FaceChanges,
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    moved_faces_and_blends(motion, updated, input, output).map(|rows| rows.moved)
+    let mut moved = moved_faces_and_blends(motion, &changes.updated, input, output)?.moved;
+    let rows = StateRows::new(input);
+    let carriers = moved
+        .iter()
+        .filter_map(|&face| rows.moving_carrier(face))
+        .collect::<Vec<_>>();
+    let merged = changes.deleted.iter().copied().filter(|face| {
+        input.faces.contains(face)
+            && !output.faces.contains(face)
+            && rows
+                .moving_carrier(*face)
+                .is_some_and(|before| carriers.iter().any(|&other| rows_equal(before, other)))
+    });
+    moved.extend(merged);
+    moved.sort_unstable();
+    Some(moved)
 }
 
 struct MovedFaces {
@@ -359,11 +374,14 @@ fn shared_surface_selection(
         return None;
     };
     let rows = StateRows::new(input);
-    let surfaces = moved
+    let carriers = moved
         .iter()
-        .map(|face| rows.surface(*face))
-        .collect::<Option<BTreeSet<_>>>()?;
-    if surfaces.len() != 1 {
+        .map(|&face| rows.moving_carrier(face))
+        .collect::<Option<Vec<_>>>()?;
+    if carriers
+        .windows(2)
+        .any(|pair| matches!(*pair, [left, right] if !rows_equal(left, right)))
+    {
         return None;
     }
     let moved_set: BTreeSet<i64> = moved.iter().copied().collect();
@@ -447,10 +465,9 @@ fn group_selection(
     recipes: Option<Vec<i64>>,
     shared: impl FnOnce() -> Option<Vec<i64>>,
 ) -> Option<Vec<i64>> {
-    let moved = match (direct, &recipes) {
-        (Some(direct), _) => Some(direct),
-        (None, None) => shared(),
-        (None, Some(_)) => None,
+    let moved = match &recipes {
+        Some(_) => direct,
+        None => shared().or(direct),
     };
     agreed_selection(moved, recipes)
 }
@@ -490,11 +507,14 @@ pub(crate) fn selected_in_topologies(
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     operands: &[&DesignFaceOperand],
 ) -> Option<Vec<i64>> {
-    let changes = face_changes(history, state, previous.state_id)?;
+    let mut changes = face_changes(history, state, previous.state_id)?;
+    changes
+        .updated
+        .retain(|face| input.faces.contains(face) && output.faces.contains(face));
     let direct = selection_among(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
     group_selection(direct, recipes, || {
-        let moved = moved_faces(motion, &changes.updated, input, output)?;
+        let moved = moved_faces(motion, &changes, input, output)?;
         shared_surface_selection(members, &moved, operands, input)
     })
 }

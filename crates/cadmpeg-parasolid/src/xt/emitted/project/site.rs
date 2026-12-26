@@ -3322,6 +3322,8 @@ pub(super) struct RollingIndex<'a> {
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         &'a cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload,
     >,
+    offsets:
+        HashMap<&'a cadmpeg_ir::ids::ProceduralSurfaceId, (&'a cadmpeg_ir::ids::SurfaceId, f64)>,
     spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
@@ -3356,6 +3358,15 @@ impl<'a> RollingIndex<'a> {
                 _ => None,
             })
             .collect();
+        let offsets: HashMap<_, _> = brep_procedural_surfaces
+            .iter()
+            .filter_map(|procedural| match procedural.definition() {
+                ProceduralSurfaceDefinition::Offset(offset) => {
+                    Some((&procedural.id, (offset.support(), offset.distance().get())))
+                }
+                _ => None,
+            })
+            .collect();
         let spines: HashMap<_, _> = blends
             .iter()
             .filter_map(|(&id, blend)| {
@@ -3380,10 +3391,37 @@ impl<'a> RollingIndex<'a> {
                 .map(|surface| (&surface.id, &surface.geometry))
                 .collect(),
             blends,
+            offsets,
             nested_spines: spines.clone(),
             spines,
             cached,
         }
+    }
+
+    fn offset_lineage(
+        &self,
+        surface: &cadmpeg_ir::ids::SurfaceId,
+    ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
+        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        let Ok(result) = walk_offset_lineage(
+            surface,
+            MAX_BLEND_NESTING + 1,
+            |current| -> Result<_, std::convert::Infallible> {
+                Ok(match self.surfaces.get(current) {
+                    Some(geometry @ SurfaceGeometry::Solved(_)) => OffsetStep::Base(*geometry),
+                    Some(SurfaceGeometry::Procedural {
+                        construction,
+                        cache: None,
+                    }) => match self.offsets.get(construction) {
+                        Some(&(support, distance)) => OffsetStep::Offset { support, distance },
+                        None => OffsetStep::Stop,
+                    },
+                    _ => OffsetStep::Stop,
+                })
+            },
+        );
+        result
     }
 
     fn solved_support_pair(
@@ -3678,6 +3716,11 @@ impl<'a> RollingIndex<'a> {
                                 false,
                                 allow_uncached_non_blend,
                             )?;
+                        } else if let Some((base, distance)) = self.offset_lineage(&support.surface)
+                        {
+                            key.add([2].into_iter())?;
+                            key.surface_geometry(base)?;
+                            key.numbers(&[distance])?;
                         } else {
                             key.add([0].into_iter())?;
                         }
@@ -3725,7 +3768,13 @@ impl<'a> RollingIndex<'a> {
                                 key.surface(cache)?;
                             }
                             None if allow_uncached_non_blend => {
-                                key.add([2, 0].into_iter())?;
+                                if let Some((base, distance)) = self.offset_lineage(surface) {
+                                    key.add([2, 2].into_iter())?;
+                                    key.surface_geometry(base)?;
+                                    key.numbers(&[distance])?;
+                                } else {
+                                    key.add([2, 0].into_iter())?;
+                                }
                             }
                             None => return None,
                         }
@@ -3786,7 +3835,16 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 }
                 Ok(match self.blend(construction, points, depth + 1, memo)? {
                     Some(blend) => Some(Side::Blend(blend)),
-                    None => self.index.cached.get(surface).map(Side::Surface),
+                    None => self
+                        .index
+                        .cached
+                        .get(surface)
+                        .map(Side::Surface)
+                        .or_else(|| {
+                            self.index
+                                .offset_lineage(surface)
+                                .map(|(base, distance)| Side::Offset { base, distance })
+                        }),
                 })
             }
             _ => Ok(None),

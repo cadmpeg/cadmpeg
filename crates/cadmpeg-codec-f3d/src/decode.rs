@@ -372,6 +372,7 @@ struct DesignProjectionGaps {
     withheld_equal_ellipse_groups: usize,
     one_operand_offset_frames: usize,
     native_dimensions: usize,
+    assumed_unit_sketch_placements: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
     unprojected_sketch_curves: usize,
@@ -675,6 +676,17 @@ fn design_projection_gaps(
         withheld_equal_ellipse_groups,
         one_operand_offset_frames,
         native_dimensions,
+        assumed_unit_sketch_placements: native
+            .design_sketch_placements
+            .iter()
+            .filter(|placement| projected_sketch_refs.contains(placement.id.as_str()))
+            .filter(|placement| {
+                matches!(
+                    placement.frame.form(),
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeLegacy325(_)
+                ) && placement.transform()[..3].iter().any(|row| row[3] != 0.0)
+            })
+            .count(),
         unprojected_sketch_placements: native
             .design_sketch_placements
             .iter()
@@ -1366,6 +1378,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch dimension(s) retain native operands because no unique neutral dimension was resolved.",
             gaps.native_dimensions
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchPlacementUnitAssumed,
+        gaps.assumed_unit_sketch_placements,
+        format_args!(
+            "{} Sketch placement frame(s) of 325 bytes have a translation that is read in centimetres.",
+            gaps.assumed_unit_sketch_placements
         ),
     )?;
     push(
@@ -3064,7 +3084,7 @@ pub(crate) struct StandalonePrepared<'a> {
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
-    history_pool: std::sync::Arc<crate::history::archive_pool::HistoryArchivePool>,
+    history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3132,7 +3152,7 @@ pub(crate) fn finish_standalone(
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
-    let mut decoded = crate::history::archive_pool::with_active_pool(&history_pool, "", || {
+    let mut decoded = crate::archive_pool::with_active_pool(&history_pool, "", || {
         project_document(
             ctx,
             token,
@@ -3178,10 +3198,8 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = crate::history::archive_pool::with_active_pool(
-        scan.history_pool(),
-        scan.pool_scope(),
-        || {
+    let mut decoded =
+        crate::archive_pool::with_active_pool(scan.history_pool(), scan.pool_scope(), || {
             project_document(
                 ctx,
                 token,
@@ -3190,8 +3208,7 @@ pub(crate) fn decode_scanned_single(
                 crate::design_v11::states::HistorySource::Member(scan),
                 None,
             )
-        },
-    )?;
+        })?;
     decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     Ok(decoded.into_decoded())
 }

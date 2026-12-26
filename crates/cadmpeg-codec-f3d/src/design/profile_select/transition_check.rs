@@ -941,7 +941,7 @@ fn lies_on<'a>(
         .any(|other| entities_share_carrier(&[curve, other], resolution.linear_tolerance))
 }
 
-fn covers(
+pub(super) fn covers(
     regions: &[SketchProfileRegion],
     region: &SketchProfileRegion,
     sketch: &Sketch,
@@ -1048,7 +1048,7 @@ fn polygons(
 /// Whether `left` and `right` have the same area. A boundary that is off by
 /// the linear tolerance changes an area by its length times that tolerance.
 /// `false` when a boundary has another curve than a line or a circular arc.
-fn same_area(
+pub(super) fn same_area(
     left: &[SketchProfileRegion],
     right: &[SketchProfileRegion],
     sketch: &Sketch,
