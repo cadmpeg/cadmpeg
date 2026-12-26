@@ -105,24 +105,30 @@ fn configuration_rules_bind_only_one_named_row() {
 fn configuration_roots_attach_only_when_one_root_names_a_table_document() {
     let mut documents = [table(&document())];
     assert_eq!(
-        attach_roots(&mut documents, vec![active("1", "tall")]).unwrap(),
+        attach_roots(&mut documents, vec![active("1", "tall")])
+            .unwrap()
+            .count(),
         0
     );
     assert_eq!(documents[0].active_row(), Some(&active("1", "tall")));
 
     let mut documents = [table(&document())];
     assert_eq!(
-        attach_roots(&mut documents, vec![active("1", "tall"), active("1", "c1")]).unwrap(),
+        attach_roots(&mut documents, vec![active("1", "tall"), active("1", "c1")])
+            .unwrap()
+            .count(),
         2
     );
     assert_eq!(documents[0].active_row(), None);
 
     let mut documents = [rule("rule.dsgcfgrule", &json!({}))];
     assert_eq!(
-        attach_roots(&mut documents, vec![active("1", "tall")]).unwrap(),
+        attach_roots(&mut documents, vec![active("1", "tall")])
+            .unwrap()
+            .count(),
         1
     );
-    assert_eq!(attach_roots(&mut documents, Vec::new()).unwrap(), 0);
+    assert!(attach_roots(&mut documents, Vec::new()).unwrap().is_empty());
 }
 
 #[test]
@@ -480,4 +486,18 @@ fn configurations_without_history_are_reported_as_unscoped() {
         .collect::<Vec<_>>();
     assert_eq!(notes.len(), 1);
     assert!(notes[0].message.contains("2 configuration row(s)"));
+}
+
+#[test]
+fn configuration_roots_name_unbound_records_for_two_or_no_matching_documents() {
+    for mut documents in [
+        vec![table(&document()), table(&document())],
+        vec![rule("rule.dsgcfgrule", &json!({}))],
+    ] {
+        let unbound = attach_roots(&mut documents, vec![active("1", "tall")]).unwrap();
+        assert_eq!(unbound, ["record 349 of table 1"].into_iter().collect());
+        assert!(documents
+            .iter()
+            .all(|document| document.active_row().is_none()));
+    }
 }

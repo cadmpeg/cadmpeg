@@ -78,6 +78,7 @@ pub(super) struct Out {
     pub(super) conic_ratio: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
+    table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
     sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
@@ -125,7 +126,15 @@ impl Out {
         self.extrudes.profiles.differs.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.notes_with_configured(&[])
+    }
+
+    pub(super) fn notes_with_configured(
+        &self,
+        configured_unread: &[(FeatureId, &'static str)],
+    ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         for (feature, points, instances) in &self.sketch_pattern_counts {
             let instances =
@@ -536,13 +545,30 @@ impl Out {
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
-        notes.extend(operand_note(&self.unread));
+        notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
+
+    pub(super) fn table_pattern_unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.table_pattern_unread.clone()
+    }
+}
+
+pub(super) fn merge_unread(
+    base: &[(FeatureId, &'static str)],
+    extra: &[(FeatureId, &'static str)],
+) -> Vec<(FeatureId, &'static str)> {
+    let mut merged = base.to_vec();
+    for item in extra {
+        if !merged.contains(item) {
+            merged.push(item.clone());
+        }
+    }
+    merged
 }
 
 pub(super) fn adds_material(record: &records::Feature) -> bool {
@@ -589,6 +615,14 @@ impl Reader<'_> {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
+        }
+    }
+
+    fn table_pattern_unread(&mut self, operand: &'static str) {
+        self.unread(operand);
+        let unread = (self.feature.id.clone(), operand);
+        if !self.out.table_pattern_unread.contains(&unread) {
+            self.out.table_pattern_unread.push(unread);
         }
     }
 

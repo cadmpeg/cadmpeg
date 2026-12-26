@@ -206,6 +206,7 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     pub(crate) mirror_plane: Option<u32>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<reader::TablePatternData>,
 }
 
 fn pattern_seeds(
@@ -238,6 +239,7 @@ fn pattern_seeds(
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
+            table_pattern: list.table_pattern.clone(),
         })
         .collect()
 }

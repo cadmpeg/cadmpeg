@@ -656,8 +656,28 @@ lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 `major_radius >= 0.0` (sphere when `0`, torus when positive) and
 `minor_radius > 0.0`, and takes precedence over the unverified suffix fallback.
 
-**Need.** Type-26 positional rows that all three forms reject, with
+The complete row in §3.2 reads its envelope, local system, and both radii
+with one scalar lane. It precedes the partial forms above. A complete row
+with a shortened extent uses the assumption in GS-4066.
+
+**Need.** Type-26 positional rows that the complete row and all three partial forms reject, with
 independently known center, axis, and radii.
+
+### GS-4066. Shortened extent in a complete revolved row
+
+**Question.** Which stored field defines the shortening of one model-space
+extent in a complete cone, torus, or sphere row?
+
+**Known.** The complete row stores ten envelope scalars, a right-handed
+local system, and the family suffix. Five stored extrema can equal the extrema
+of its parameter rectangle while the sixth lies strictly inside. A cone can
+have several such extents across its axis. The stored
+frame and radii or angle remain complete. The assumption in §3.2 retains this
+carrier and charges `geometry.revolved-row-extent-assumed`.
+
+**Need.** Save one revolved face before and after a trim that shortens one
+extent. Keep its carrier and parameter rectangle fixed. Compare the envelope,
+contour chain, frame, and suffix to identify the owner of the shortening.
 
 ### GS-4065. Undefined scalar lead bytes in named surface-prototype fields
 

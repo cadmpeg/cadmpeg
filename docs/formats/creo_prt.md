@@ -2140,16 +2140,7 @@ Each endpoint bound carries its own stored sign; resolving a chart may negate
 the two bounds independently. The resulting unit-slope affine map remains
 unique.
 
-Cone `half_angle` uses the positive DICT rule and is expressed in radians. Valid values lie in `(0, pi/2)`.
-
-A bounded inline cone stores angular and axial limits `u0, v0, u1, v1`,
-two XYZ extent corners, an optional `f7 <reference_ci>`, `e3`, a complete
-rotation frame, a positive half-angle, and `e3`. The angular interval spans
-at most one turn and the axial interval is non-negative. The frame columns
-define the radial reference, transverse direction, and axis. The final three
-frame slots define the apex. For parameter `v`, the section radius is
-`v * tan(half_angle)`. The extent corners lie within the parameter rectangle's
-model-space bounds and match its axial extrema.
+A partial cone `half_angle` uses the positive DICT rule and is expressed in radians. Valid values lie in `(0, pi/2)`.
 
 A positional `geom_type = 25` body can terminate with one positive-DICT
 `half_angle` scalar immediately followed by the structural body-close byte.
@@ -2200,6 +2191,66 @@ vertex, with a span of at most one turn. All intermediate angles increase
 strictly inside that interval. A plane chart for this boundary is the circle's
 exact projection into the plane frame, with the same parameter interval.
 
+#### Complete cone, torus, and sphere rows
+
+A complete positional `geom_type = 25` or `geom_type = 26` row stores the
+following fields after `next_geom_ptr`:
+
+1. Ten scalar slots: `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`.
+2. An optional `f7 <reference_ci>`, then `e3`.
+3. Twelve local-system scalar slots.
+4. One signed half angle for type 25, or `radius1 radius2` for type 26.
+5. `e3`, then the contour chain.
+
+Each scalar uses the frame-slot lane of §9.1. This production also accepts
+`05` as the negative of the greatest binary64 value below one; `0b`, `0c`,
+`0d`, and `0e` as 0.06, 0.1, 0.25, and 0.5; and `11` through `17` as π,
+π/2, 2π, 3π/2, -π, -π/2, and -2π. Low-byte replacements `00` through `02`
+accept any nonzero one-byte constant of this production as their base.
+`e4`, `e5`, and `e6` repeat the preceding scalar one, two, and three times.
+A repeat stays within its run. The envelope, local system, and each suffix
+scalar are separate runs. Every scalar is finite.
+
+Local-system slots 0 through 8 form a row-major 3x3 matrix. Its columns are
+reference direction `U`, transverse direction `V`, and axis `N`. They form a
+right-handed orthonormal frame. Slots 9 through 11 give origin `O`: a cone
+apex or a torus or sphere centre. For `R(u) = U cos(u) + V sin(u)`, the
+surface points are:
+
+- Type 25: `O + v (N + tan(half_angle) R(u))`.
+- Type 26: `O + (radius1 + radius2 cos(v)) R(u) + radius2 sin(v) N`.
+
+A half angle has absolute value in `(0, π/2)`. A negative half angle retains
+the same `(u, v)` points when the neutral cone uses its absolute value and
+reference direction `-U`. An axial interval below zero selects the opposite
+nappe. `radius1` is nonnegative and `radius2` is positive. Zero `radius1`
+selects a sphere; positive `radius1` selects a torus, including a spindle torus.
+
+Both parameter intervals increase. The `u` interval spans at most one turn;
+for type 26 the `v` interval also spans at most one turn. Each coordinate pair
+of the stored corners gives its lower and upper extent in either order. The
+parameter rectangle reproduces all six model-space extrema within `1e-9`
+relative to the largest absolute stored coordinate or origin component, with
+minimum scale one. Each frame column has squared length within `1e-9` of
+one. Pairwise dot products have magnitude at most `1e-9`, and
+`dot(cross(U, V), N)` is within `1e-9` of one.
+
+A separate assumption admits one stored extent strictly inside the calculated
+extent when the other five agree and none lies outside. For type 25 it admits
+any number of such extents on coordinates that are not parallel to the axis.
+The assumption is that this shortening preserves the stored carrier. It
+charges `geometry.revolved-row-extent-assumed` only on this path. The
+shortening rule remains open in GS-4066.
+
+A named first instance stores the same frame in `local_sys f9 04 03` and its
+suffix in `half_angle`, or `radius1` and `radius2`. A suffix field ends after
+its scalar or after `f1 f7 <class_ci>`. Its unique positional envelope, when
+present at the same row offset, obeys the same extent conditions. A wholly
+named row supplies the carrier through its frame and suffix fields. A complete
+local-system value followed by `f1 f7 <class_ci> e3` ends before that trailer;
+the next positional row starts outside the named value. This production takes
+precedence over partial cone and type-26 productions.
+
 ### 3.3 Torus and sphere representation
 
 A `srf_prim_ptr(torus)` prototype stores `e1[3], e2[3], e3[3], origin[3], radius1, radius2`. A sphere uses `radius1 = 0` and radius `radius2`; a torus uses nonzero `radius1`. Per-instance row-body overrides use a separate grammar.
@@ -2209,7 +2260,8 @@ In named `radius`, `radius1`, and `radius2` fields, compact tokens `0d` and
 belong to the positive radius lane; their generic signed-scalar meanings do not
 apply.
 
-Named prototype `local_sys f9 04 03` coordinate slots use the signed
+The complete row uses the scalar lane in §3.2. Partial named prototype
+`local_sys f9 04 03` coordinate slots use the signed
 directrix-coordinate DICT lattice and fixed-width coordinate forms. Stock-vector
 and zero macros retain their local-system expansion rules. Generic positional
 row scalar mappings do not apply to these slots.
