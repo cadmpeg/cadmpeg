@@ -475,7 +475,13 @@ pub(crate) fn transfer(
     );
     clone::settle(&ir.geometry, &mut features);
     append_varset_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
-    component_parameters::append(&mut reads, objects, &properties_by_owner, &names)?;
+    component_parameters::append(
+        &mut reads,
+        objects,
+        &properties_by_owner,
+        &parent_by_member,
+        &names,
+    )?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -672,6 +678,9 @@ fn read_operation(
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
+        }
+        _ if draft::is_legacy_array(object, owned) => {
+            pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
         "PartDesign::FeaturePython" | "Part::FeaturePython" => {
             sheet_metal::read(ctx, owned, links)?
@@ -1611,6 +1620,19 @@ pub(super) fn dynamic_scalar_value(
             let text = scalar_text(ctx, property, str::to_owned)?
                 .unwrap_or_else(|| format!("{}", value.get()));
             Ok(Some((StoredValue::Real(value), text)))
+        }
+        "App::PropertyArea" | "App::PropertyVolume" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            let quantity = if property.type_name == "App::PropertyArea" {
+                cadmpeg_ir::design::units::Quantity::of(2, 0, 0, 0)
+            } else {
+                cadmpeg_ir::design::units::Quantity::of(3, 0, 0, 0)
+            };
+            Ok(Some((StoredValue::Quantity { quantity, value }, text)))
         }
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
             let Some(Ok(integer)) = scalar_text(ctx, property, str::parse::<i64>)? else {

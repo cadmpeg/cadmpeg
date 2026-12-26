@@ -778,6 +778,46 @@ pub(crate) mod draft_operation_prefix {
     pub(crate) const OPPOSITE_ANGLE_REFERENCE: usize = 46;
 }
 
+/// Byte offsets for the `draft_version_2_prefix` record.
+///
+/// Spec §3.1. Record length 27 B.
+///
+/// ```text
+/// Offsets apply without a property block. An empty property block moves each later field four bytes on.
+/// ```
+pub(crate) mod draft_version_2_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 27;
+    /// Offset of `flipped` (`u8`). Spec §3.1.
+    pub(crate) const FLIPPED: usize = 21;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 22;
+    /// Offset of `mode` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MODE: usize = 23;
+}
+
+/// Byte offsets for the `draft_version_4_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// Offsets apply without a property block. An empty property block moves each later field four bytes on.
+/// ```
+pub(crate) mod draft_version_4_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 33;
+    /// Offset of `zero_byte` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BYTE: usize = 21;
+    /// Offset of `constant_one` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CONSTANT_ONE: usize = 22;
+    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_2: usize = 26;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 28;
+    /// Offset of `mode` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MODE: usize = 29;
+}
+
 /// Byte offsets for the `shell_scope_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.

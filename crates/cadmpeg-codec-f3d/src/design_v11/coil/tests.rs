@@ -434,3 +434,61 @@ fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
     };
     (shape, *placement)
 }
+
+#[test]
+fn a_coil_support_whose_frame_origin_is_out_of_range_names_the_frame() {
+    use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
+
+    // The origin is finite in centimetres and infinite in millimetres.
+    let out_of_range = [
+        [1.0, 0.0, 0.0, 1.0e308],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut stored = stored();
+    stored.transform = None;
+    stored.placement = Some(DesignCoilPlacement {
+        selection_record_index: 100,
+        selection_record_byte_offset: 0,
+        selection_class_tag: "300".to_owned().try_into().unwrap(),
+        selection: DesignCoilSelection::Persistent {
+            asset_id: "00112233-4455-4677-8899-aabbccddeeff"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id: "11223344-5566-4788-99aa-bbccddeeff00"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            serialization_form: SelectionSerializationForm::Zero,
+            identity_record_index: 103,
+            primary_identity: 43,
+            secondary: None,
+        },
+        transform_record_index: 104,
+        transform_record_byte_offset: 0,
+        transform_class_tag: "301".to_owned().try_into().unwrap(),
+        explicit_transform: Some(cadmpeg_f3d_native::records::identity::Located {
+            value: out_of_range.try_into().unwrap(),
+            offset: 77,
+        }),
+    });
+    let stated = document(stored, None).stated();
+    let placement = &swept(&stated).helix.placement;
+    assert!(placement.resolved.is_none());
+    assert_eq!(placement.inputs.len(), 1);
+    assert!(stated.marked && stated.lost("the placement frame"));
+}
+
+#[test]
+fn a_coil_that_makes_a_new_body_names_the_target_bodies_that_it_holds() {
+    let group = |members: &[u32]| [group(0, 100, members, DesignOperandRole::BODIES_B)];
+    let stated = document(stored(), None).groups(group(&[101])).stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert!(document(stored(), None)
+        .groups(group(&[]))
+        .stated()
+        .complete());
+}

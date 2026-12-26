@@ -446,3 +446,94 @@ fn a_placement_that_overflows_gives_up_only_its_surface() {
         &[("entity", 1), ("entity", 3), ("entity", 13)],
     );
 }
+
+#[test]
+fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds() {
+    // Transformed Type 120 with a Line generatrix of length 7.75 and Type 144 pcurve on u in [0, 1]
+    let rev_bytes = owned_test_file_with_fields(
+        &[
+            // D1: Transform (90 deg rotation around X + translation)
+            OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00010000",
+                "124,1,0,0,10,0,0,-1,20,0,1,0,30;",
+            ),
+            // D3: Axis along +Z
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+            // D5: Generatrix line of length 7.75 at x=5
+            OwnedTestEntity::new(110, 0, "GEN", "00010000", "110,5,0,0,5,0,7.75;"),
+            // D7: Transformed Type 120 from v=0 to v=1
+            OwnedTestEntity::new(120, 0, "REV", "00010000", "120,3,5,0,1;"),
+            // D9..D15: Closed pcurve box on [0, 1] x [0, 1]
+            OwnedTestEntity::new(110, 0, "P1", "00010500", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "P2", "00010500", "110,1,0,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "P3", "00010500", "110,1,1,0,0,1,0;"),
+            OwnedTestEntity::new(110, 0, "P4", "00010500", "110,0,1,0,0,0,0;"),
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,9,11,13,15;"),
+            OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,7,17,0,1;"),
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,7,1,0,19;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(7, 1)],
+            ..DirectoryFields::default()
+        },
+    );
+    let rev = decode(rev_bytes);
+    assert_eq!(
+        rev.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        rev.report().losses
+    );
+    assert!(
+        rev.report().losses.is_empty(),
+        "losses={:#?}",
+        rev.report().losses
+    );
+    let validation = cadmpeg_ir::validate_neutral(rev.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+
+    // Transformed Type 122 with a Line directrix of length 7.75 and Type 144 pcurve on u in [0, 1]
+    let ext_bytes = owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00010000",
+                "124,1,0,0,10,0,0,-1,20,0,1,0,30;",
+            ),
+            OwnedTestEntity::new(110, 0, "DIR", "00010000", "110,0,0,0,7.75,0,0;"),
+            OwnedTestEntity::new(122, 0, "EXT", "00010000", "122,3,0,5,0;"),
+            OwnedTestEntity::new(110, 0, "P1", "00010500", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "P2", "00010500", "110,1,0,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "P3", "00010500", "110,1,1,0,0,1,0;"),
+            OwnedTestEntity::new(110, 0, "P4", "00010500", "110,0,1,0,0,0,0;"),
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,7,9,11,13;"),
+            OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,5,15,0,1;"),
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,5,1,0,17;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(5, 1)],
+            ..DirectoryFields::default()
+        },
+    );
+    let ext = decode(ext_bytes);
+    assert_eq!(
+        ext.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        ext.report().losses
+    );
+    assert!(
+        ext.report().losses.is_empty(),
+        "losses={:#?}",
+        ext.report().losses
+    );
+    let validation = cadmpeg_ir::validate_neutral(ext.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}

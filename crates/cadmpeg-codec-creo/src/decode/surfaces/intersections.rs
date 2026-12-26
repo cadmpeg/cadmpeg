@@ -269,39 +269,65 @@ pub(in super::super) fn carrier_intersection_curve(
         | (CarrierEquation::Torus(torus), CarrierEquation::Cylinder(cylinder)) => {
             let cylinder_axis = normalize(cylinder.axis)?;
             let torus_axis = normalize(torus.axis)?;
-            if (dot(cylinder_axis, torus_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO {
-                return None;
-            }
+            let axis_dot = dot(cylinder_axis, torus_axis);
             let relative: [f64; 3] =
                 std::array::from_fn(|index| torus.center[index] - cylinder.origin[index]);
             let axial = dot(relative, cylinder_axis);
-            let transverse: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * cylinder_axis[index]);
             let scale = torus
                 .major_radius
                 .max(torus.minor_radius)
                 .max(cylinder.radius);
-            if transverse[0].hypot(transverse[1]).hypot(transverse[2])
-                > EPS_TRANSVERSE_RESIDUAL * scale
-            {
-                return None;
+            if (axis_dot.abs() - 1.0).abs() <= EPS_AXIS_ORTHO {
+                let transverse: [f64; 3] =
+                    std::array::from_fn(|index| relative[index] - axial * cylinder_axis[index]);
+                if transverse[0].hypot(transverse[1]).hypot(transverse[2])
+                    > EPS_TRANSVERSE_RESIDUAL * scale
+                {
+                    return None;
+                }
+                let outer_radius = torus.major_radius + torus.minor_radius;
+                let inner_radius = (torus.major_radius - torus.minor_radius).abs();
+                if (cylinder.radius - outer_radius).abs() > EPS_RADIUS_AGREEMENT * scale
+                    && (inner_radius <= EPS_RADIUS_NONZERO
+                        || (cylinder.radius - inner_radius).abs() > EPS_RADIUS_AGREEMENT * scale)
+                {
+                    return None;
+                }
+                let reference = normalize(cylinder.ref_direction)?;
+                circle_candidate(
+                    torus.center,
+                    cylinder_axis,
+                    reference,
+                    cylinder.radius,
+                    "coaxial_cylinder_torus_tangent_circle",
+                )
+            } else if axis_dot.abs() <= EPS_AXIS_ORTHO {
+                if (cylinder.radius - torus.minor_radius).abs() > EPS_RADIUS_AGREEMENT * scale {
+                    return None;
+                }
+                let closest: [f64; 3] = std::array::from_fn(|index| {
+                    cylinder.origin[index] + axial * cylinder_axis[index]
+                });
+                let radial: [f64; 3] =
+                    std::array::from_fn(|index| closest[index] - torus.center[index]);
+                let radial_distance = radial[0].hypot(radial[1]).hypot(radial[2]);
+                if dot(radial, torus_axis).abs() > EPS_TRANSVERSE_RESIDUAL * scale
+                    || (radial_distance - torus.major_radius).abs()
+                        > EPS_TRANSVERSE_RESIDUAL * scale
+                {
+                    return None;
+                }
+                let reference = normalize(cylinder.ref_direction)?;
+                circle_candidate(
+                    closest,
+                    cylinder_axis,
+                    reference,
+                    cylinder.radius,
+                    "tangent_cylinder_torus_meridian_circle",
+                )
+            } else {
+                None
             }
-            let outer_radius = torus.major_radius + torus.minor_radius;
-            let inner_radius = (torus.major_radius - torus.minor_radius).abs();
-            if (cylinder.radius - outer_radius).abs() > EPS_RADIUS_AGREEMENT * scale
-                && (inner_radius <= EPS_RADIUS_NONZERO
-                    || (cylinder.radius - inner_radius).abs() > EPS_RADIUS_AGREEMENT * scale)
-            {
-                return None;
-            }
-            let reference = normalize(cylinder.ref_direction)?;
-            circle_candidate(
-                torus.center,
-                cylinder_axis,
-                reference,
-                cylinder.radius,
-                "coaxial_cylinder_torus_tangent_circle",
-            )
         }
         (CarrierEquation::Cone(cone), CarrierEquation::Sphere(sphere))
         | (CarrierEquation::Sphere(sphere), CarrierEquation::Cone(cone)) => {
@@ -467,7 +493,9 @@ pub(in super::super) fn carrier_intersection_curve(
 #[cfg(test)]
 mod tests {
     use super::{carrier_intersection_curve, CarrierEquation, CurveGeometry, SolvedCurveGeometry};
-    use crate::decode::analytic::equations::{CylinderEquation, PlaneEquation, SphereEquation};
+    use crate::decode::analytic::equations::{
+        CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
+    };
 
     fn cylinder(x: f64, radius: f64) -> CarrierEquation {
         CarrierEquation::Cylinder(CylinderEquation {
@@ -522,6 +550,62 @@ mod tests {
             assert!(
                 (circle.radius().get() / radius - 3.0_f64.sqrt() / 2.).abs() <= 8. * f64::EPSILON
             );
+        }
+    }
+
+    #[test]
+    fn tangent_cylinder_torus_meridian_circle_admits_exact_tangency_and_refuses_mismatches() {
+        let torus = CarrierEquation::Torus(TorusEquation {
+            center: [0.0, 0.0, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+            major_radius: 10.0,
+            minor_radius: 5.0,
+        });
+        let tangent_cyl = CarrierEquation::Cylinder(CylinderEquation {
+            origin: [10.0, 4.0, 0.0],
+            axis: [0.0, 1.0, 0.0],
+            ref_direction: [1.0, 0.0, 0.0],
+            radius: 5.0,
+        });
+        let (curve, tag) =
+            carrier_intersection_curve(tangent_cyl, torus).expect("tangent meridian circle");
+        assert_eq!(tag, "tangent_cylinder_torus_meridian_circle");
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = curve else {
+            panic!("expected circle");
+        };
+        assert!((circle.center().get().x - 10.0).abs() <= 1.0e-12);
+        assert!(circle.center().get().y.abs() <= 1.0e-12);
+        assert!(circle.center().get().z.abs() <= 1.0e-12);
+        assert!((circle.radius().get() - 5.0).abs() <= 1.0e-12);
+
+        for bad in [
+            CylinderEquation {
+                origin: [10.0, 4.0, 0.0],
+                axis: [0.0, 1.0, 0.0],
+                ref_direction: [1.0, 0.0, 0.0],
+                radius: 4.5,
+            },
+            CylinderEquation {
+                origin: [10.0, 4.0, 0.5],
+                axis: [0.0, 1.0, 0.0],
+                ref_direction: [1.0, 0.0, 0.0],
+                radius: 5.0,
+            },
+            CylinderEquation {
+                origin: [9.5, 4.0, 0.0],
+                axis: [0.0, 1.0, 0.0],
+                ref_direction: [1.0, 0.0, 0.0],
+                radius: 5.0,
+            },
+            CylinderEquation {
+                origin: [10.0, 4.0, 0.0],
+                axis: [0.0, 0.6, 0.8],
+                ref_direction: [1.0, 0.0, 0.0],
+                radius: 5.0,
+            },
+        ] {
+            assert!(carrier_intersection_curve(CarrierEquation::Cylinder(bad), torus).is_none());
         }
     }
 }

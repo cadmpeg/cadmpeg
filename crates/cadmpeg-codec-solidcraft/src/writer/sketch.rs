@@ -1253,6 +1253,25 @@ fn constraint(
             } else if sector.is_none() {
                 param = binding;
                 json!({"type":"angle","a":curve(a)?,"b":curve(b)?,"value":number})
+            } else if let (
+                Some(AngleSector::Directed {
+                    second_reversed,
+                    clockwise,
+                }),
+                Operand::Entity(_),
+                Operand::Entity(_),
+            ) = (sector, a, b)
+            {
+                // The stored angle runs counter-clockwise from `a` to `b`, plus
+                // a half turn when `flip` is set.
+                let (from, to) = if *clockwise { (b, a) } else { (a, b) };
+                param = binding;
+                let mut record =
+                    json!({"type":"angle","a":curve(from)?,"b":curve(to)?,"value":number});
+                if *second_reversed {
+                    record["flip"] = json!(true);
+                }
+                record
             } else {
                 return Err(refuse("has an unsupported angle"));
             }
@@ -3239,6 +3258,48 @@ mod tests {
             },
         );
         assert!(refused(&axis).contains("unsupported angle"));
+    }
+
+    #[test]
+    fn a_directed_angle_between_two_lines_names_its_sector() {
+        use cadmpeg_test_support::design;
+
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        let written = |second_reversed, clockwise| {
+            let mut ir = line_sketch(vec![
+                design::line([0.0, 0.0], [2.0, 0.0]),
+                design::line([0.0, 0.0], [2.0, 2.0]),
+            ]);
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "sector",
+                SketchRelation::Angle {
+                    between: AngleOperands::Between([line("Sketch-0"), line("Sketch-1")]),
+                    sector: Some(AngleSector::Directed {
+                        second_reversed,
+                        clockwise,
+                    }),
+                    value: Dimension::Literal(
+                        cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+                    ),
+                },
+            );
+            let output = write_sketch(&ir, "Sketch").unwrap();
+            let record = &output["sketch"]["constraints"][0];
+            assert_eq!(record["type"], "angle");
+            (
+                record["a"].clone(),
+                record["b"].clone(),
+                record["flip"] == true,
+            )
+        };
+        let (first, second, flip) = written(false, false);
+        assert!(!flip);
+        assert_ne!(first, second);
+        assert_eq!(written(false, true), (second.clone(), first.clone(), false));
+        assert_eq!(written(true, false), (first.clone(), second.clone(), true));
+        assert_eq!(written(true, true), (second, first, true));
     }
 
     fn constraint_kinds(ir: &CadIr) -> Vec<String> {
