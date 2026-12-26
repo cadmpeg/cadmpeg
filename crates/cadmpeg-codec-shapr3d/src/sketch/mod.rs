@@ -395,7 +395,7 @@ pub(crate) fn decode_into(
 
     let Some(root) = ir.state_root_definition(
         ctx,
-        crate::decode::root_definition_id(),
+        crate::ids::root_definition_id(),
         ExternalDocument::default(),
     )?
     else {

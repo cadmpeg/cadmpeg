@@ -696,7 +696,7 @@ mod tests {
     #[test]
     fn evaluates_and_lowers_arithmetic_negate_and_apply_unit() {
         let tree = sample_tree();
-        let scope_id = crate::decode::root_definition_id();
+        let scope_id = crate::ids::root_definition_id();
         let mut losses = Vec::new();
         let vars = build_variable_scope(&tree, &scope_id, &mut losses);
         assert_eq!(vars.parameters.len(), 2);
@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn bind_length_param_deduplicates_shared_expression_node_id() {
         let tree = sample_tree();
-        let scope_id = crate::decode::root_definition_id();
+        let scope_id = crate::ids::root_definition_id();
         let mut losses = Vec::new();
         let vars = build_variable_scope(&tree, &scope_id, &mut losses);
         let owner = super::super::ids::step_feature_id(99);

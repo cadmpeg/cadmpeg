@@ -25,7 +25,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::{CurrentResult, ResolvedState};
+use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -47,7 +47,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_lower::lowering::{lowering_report, FreezeCut};
+use cadmpeg_lower::freeze::{current_is_after, Boundary, Effect, FreezeCut, Step, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 use serde_json::{Map, Value};
 use zip::{CompressionMethod, ZipWriter};
 
@@ -1306,31 +1307,26 @@ fn check_marker_picks(
         .try_for_each(|id| lineage.require_feature(id))
 }
 
-fn final_current(ir: &CadIr, lowered: &LoweredDesign, position: &Position) -> bool {
-    let Some(scope) = ir.design.scopes.iter().find(|scope| {
-        Some(&scope.definition) == lowered.scope.as_ref()
-            && scope.active_configuration == lowered.configuration
-    }) else {
-        return false;
-    };
-    let mut results = ir.current_results_at(scope, std::slice::from_ref(position));
-    results.any(|result| {
-        let CurrentResult::Stated(current) = result else {
-            return false;
+/// The timeline of `lowered` as the shared planner reads it.
+fn planned<'a>(
+    ir: &'a CadIr,
+    lowered: &'a LoweredDesign,
+    omitted: &BTreeSet<FeatureId>,
+) -> Option<Timeline<'a>> {
+    let configuration = lowered.configuration.as_ref();
+    let steps = lowered.features.iter().map(|item| {
+        let feature = &item.feature.id;
+        let effect = if item.rolled_back {
+            Effect::RolledBack
+        } else if omitted.contains(feature) {
+            Effect::Keeps
+        } else {
+            Effect::of(ir, feature, configuration)
         };
-        if current.status != EvaluationStatus::Current
-            || !current.poses.is_empty()
-            || current.bodies.is_empty()
-            || current.bodies.len() != ir.geometry.bodies.len()
-        {
-            return false;
-        }
-        let mut bodies: BTreeSet<_> = current.bodies.iter().collect();
-        ir.geometry
-            .bodies
-            .iter()
-            .all(|body| bodies.remove(&body.id))
-    })
+        Step { feature, effect }
+    });
+    let scope = lowered.scope.as_ref()?;
+    Some(Timeline::new(ir, scope, configuration, steps.collect()))
 }
 
 fn assembly_body_groups<'a>(
@@ -1382,7 +1378,7 @@ fn assembly_imports(
     write: &FeatureWrite<'_>,
     body_components: &mut BTreeMap<String, u64>,
     failure: Option<&CodecError>,
-) -> Result<Timeline, CodecError> {
+) -> Result<WrittenTimeline, CodecError> {
     if lowered.features.iter().any(|item| item.rolled_back) {
         return Err(refuse("assembly STEP import cannot preserve rollback"));
     }
@@ -1399,7 +1395,11 @@ fn assembly_imports(
     }
     if let Some(last) = lowered.features.last() {
         let at = Position::After(Member::Feature(last.feature.id.clone()));
-        if !final_current(ir, lowered, &at) {
+        let current = lowered
+            .scope
+            .as_ref()
+            .is_some_and(|scope| current_is_after(ir, scope, lowered.configuration.as_ref(), &at));
+        if !current {
             return Err(refuse(
                 "assembly STEP import requires the final current body set",
             ));
@@ -1448,30 +1448,31 @@ fn assembly_imports(
     }
     let mut freezes = Vec::new();
     if let Some(reason) = failure {
-        let frozen = lowered.features.iter();
-        let frozen = frozen.filter(|item| write.emits_record(item));
-        freezes.push(freeze(
-            &lowered.lineage,
-            &lowered.features[write.failed_at.get()].feature,
-            reason,
-            records.iter().filter_map(record_name).collect(),
-            frozen.map(|item| item.feature.id.clone()).collect(),
-            Vec::new(),
-        ));
+        let at = write.failed_at.get();
+        let trigger = &lowered.features[at].feature;
+        let boundary = planned(ir, lowered, &write.omitted).and_then(|plan| plan.at_end(Some(at)));
+        if let Some(boundary) = boundary {
+            let targets = records.iter().filter_map(record_name).collect();
+            freezes.push(freeze(&lowered.lineage, trigger, reason, targets, boundary));
+        } else {
+            let effect = "The STEP imports hold the bodies.";
+            let loss = refused_feature(trigger, reason, effect);
+            lowered.lineage.losses.borrow_mut().push(loss);
+        }
     }
-    Ok(Timeline {
+    Ok(WrittenTimeline {
         frozen_imports: records.len(),
         records,
         blobs,
         cut: lowered.features.len(),
         freezes,
-        ..Timeline::default()
+        ..WrittenTimeline::default()
     })
 }
 
 /// The feature records of the document, and what became of the timeline.
 #[derive(Default)]
-struct Timeline {
+struct WrittenTimeline {
     records: Vec<Value>,
     blobs: Vec<super::import::Blob>,
     /// The STEP imports that hold the results of features.
@@ -1483,18 +1484,17 @@ struct Timeline {
     freezes: Vec<FreezeCut>,
 }
 
-/// Reports that the STEP imports `targets` hold the results of `frozen`,
-/// because the writer refused `trigger`.
+/// Reports that the STEP imports `targets` hold the results that `boundary`
+/// freezes, because the writer refused `trigger`.
 fn freeze(
     lineage: &super::lower::Lineage,
     trigger: &Feature,
     reason: &CodecError,
     targets: Vec<NonBlankString>,
-    frozen: Vec<FeatureId>,
-    downstream: Vec<FeatureId>,
+    boundary: Boundary,
 ) -> FreezeCut {
     let imports: Vec<_> = targets.iter().map(NonBlankString::as_str).collect();
-    let ids: Vec<_> = frozen.iter().map(FeatureId::as_str).collect();
+    let ids: Vec<_> = boundary.frozen().iter().map(FeatureId::as_str).collect();
     lineage.losses.borrow_mut().push(refused_feature(
         trigger,
         reason,
@@ -1504,12 +1504,7 @@ fn freeze(
             ids.join(", ")
         ),
     ));
-    FreezeCut {
-        targets,
-        trigger: trigger.id.clone(),
-        frozen,
-        downstream,
-    }
+    boundary.written_as(targets)
 }
 
 fn refused_feature(feature: &Feature, reason: &CodecError, effect: &str) -> LossNote {
@@ -1945,14 +1940,18 @@ fn build_document(
                 }
                 live_timeline(&lowered, &write, done)?
             }
-            Err(error) => prefix_cut(
-                ir,
-                &mut lowered,
-                &mut write,
-                &assembly,
-                &mut body_components,
-                error,
-            )?,
+            Err(error) => {
+                let (trial, timeline) = prefix_cut(
+                    ir,
+                    &lowered,
+                    &mut write,
+                    &assembly,
+                    &mut body_components,
+                    error,
+                )?;
+                lowered = trial;
+                timeline
+            }
         }
     };
     let marker = lowered
@@ -2008,7 +2007,7 @@ fn build_document(
                     )
             })
             .count();
-        let subsumed = timeline.freezes.iter().map(|cut| cut.frozen.len()).sum();
+        let subsumed = timeline.freezes.iter().map(|cut| cut.frozen().len()).sum();
         outcome_note(live, imports.0, subsumed, imports.1)
     });
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
@@ -2083,7 +2082,7 @@ fn history_free(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
     write: &FeatureWrite<'_>,
-) -> Result<Timeline, CodecError> {
+) -> Result<WrittenTimeline, CodecError> {
     let bodies = &ir.geometry.bodies;
     if bodies.is_empty() || bodies.iter().any(|body| body.kind != BodyKind::Solid) {
         return Err(refuse(
@@ -2103,11 +2102,11 @@ fn history_free(
             ir,
             <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
         ));
-    Ok(Timeline {
+    Ok(WrittenTimeline {
         records: vec![record],
         blobs: blob.into_iter().collect(),
         frozen_imports: 1,
-        ..Timeline::default()
+        ..WrittenTimeline::default()
     })
 }
 
@@ -2155,7 +2154,7 @@ fn live_timeline(
     lowered: &LoweredDesign,
     write: &FeatureWrite<'_>,
     done: SerializedFeatures,
-) -> Result<Timeline, CodecError> {
+) -> Result<WrittenTimeline, CodecError> {
     let mut emitted = emitted_names(&done.sources, &done.records);
     let mut freezes = Vec::new();
     for item in lowered
@@ -2173,11 +2172,10 @@ fn live_timeline(
             &item.feature,
             &refuse("the operation has no serializer"),
             targets,
-            vec![id.clone()],
-            Vec::new(),
+            Boundary::around(id),
         ));
     }
-    Ok(Timeline {
+    Ok(WrittenTimeline {
         records: done.records,
         blobs: done.blobs,
         frozen_imports: freezes.len(),
@@ -2189,61 +2187,24 @@ fn live_timeline(
 }
 
 /// The timeline in which one STEP import holds the first usable state from the
-/// refused feature on, and the features after that state are written.
+/// refused feature on, and the features after that state are written, as the
+/// design that states them.
 fn prefix_cut(
     ir: &CadIr,
-    lowered: &mut LoweredDesign,
+    lowered: &LoweredDesign,
     write: &mut FeatureWrite<'_>,
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     native_err: CodecError,
-) -> Result<Timeline, CodecError> {
+) -> Result<(LoweredDesign, WrittenTimeline), CodecError> {
     let trigger = write.failed_at.get();
     let mut later = BTreeMap::new();
     let template = std::cell::OnceCell::new();
-    for cut in write.failed_at.get()..lowered.features.len() {
-        if lowered.features[cut].rolled_back {
-            break;
-        }
-        let Some(scope) = lowered.scope.as_ref() else {
-            break;
-        };
-        let after = lowered.features[cut + 1..].iter().take_while(|item| {
-            !item.rolled_back
-                && ir
-                    .is_stateless(&item.feature.id, lowered.configuration.as_ref())
-                    .unwrap_or(false)
-        });
-        let positions: Vec<_> = std::iter::once(&lowered.features[cut])
-            .chain(after)
-            .map(|item| Position::After(Member::Feature(item.feature.id.clone())))
-            .collect();
-        let state = ir
-            .usable_state_at(
-                scope,
-                lowered.configuration.as_ref(),
-                &positions,
-                &write.ctx.policy().limits,
-            )
-            .map_err(CodecError::ResourceLimit)?
-            .map(|(_, state)| state);
-        let use_current = cut + positions.len() == lowered.features.len()
-            && !lowered.features.iter().any(|item| item.rolled_back)
-            && positions
-                .last()
-                .is_some_and(|last| final_current(ir, lowered, last));
-        let admitted = state
-            .as_ref()
-            .filter(|s| {
-                !s.records().bodies.is_empty()
-                    && s.poses().is_empty()
-                    && s.instance_bodies().is_empty()
-            })
-            .map(cadmpeg_ir::design::edit::state_view::ResolvedState::records);
-        for topology in admitted
-            .into_iter()
-            .chain(use_current.then_some(&ir.geometry))
-        {
+    let ctx = write.ctx;
+    if let (Some(scope), Some(plan)) = (&lowered.scope, planned(ir, lowered, &write.omitted)) {
+        for candidate in plan.boundaries(trigger, &ctx.policy().limits) {
+            let (boundary, stored) = candidate.map_err(CodecError::ResourceLimit)?;
+            let (topology, end) = (stored.topology(), boundary.end());
             let names = body_names(topology);
             let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
                 return Err(native_err);
@@ -2264,8 +2225,8 @@ fn prefix_cut(
             for (body, name) in topology.bodies.iter().zip(&names) {
                 trial.lineage.body_ids.insert(body.id.clone(), name.clone());
             }
-            for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
-                item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
+            for (index, item) in trial.features.iter_mut().enumerate().skip(end) {
+                item.id = cadmpeg_core::decode::u64_from_index(index - end + 2);
                 trial
                     .lineage
                     .features
@@ -2277,7 +2238,7 @@ fn prefix_cut(
                 }
             }
             body_components.clear();
-            write.start = cut + 1;
+            write.start = end;
             let written = serialize_features(ir, &mut trial, write, assembly, body_components);
             let downstream = match written {
                 Ok(downstream) => downstream,
@@ -2293,9 +2254,9 @@ fn prefix_cut(
                     continue;
                 }
             };
-            let boundary = super::import::boundary_ir(ir, topology, scope);
+            let imported = super::import::boundary_ir(ir, topology, scope);
             let Ok((import, blob)) = super::import::record(
-                &boundary,
+                &imported,
                 write.encoding,
                 1,
                 IMPORT_NAME,
@@ -2304,31 +2265,26 @@ fn prefix_cut(
             ) else {
                 continue;
             };
-            let frozen = lowered.features[..=cut].iter();
-            let frozen = frozen.filter(|item| write.emits_record(item));
-            let after = &lowered.features[cut + 1..];
             let freezes = vec![freeze(
                 &trial.lineage,
                 &lowered.features[trigger].feature,
                 &native_err,
                 record_name(&import).into_iter().collect(),
-                frozen.map(|item| item.feature.id.clone()).collect(),
-                after.iter().map(|item| item.feature.id.clone()).collect(),
+                boundary,
             )];
-            let passed = later.into_iter().filter(|(at, _)| *at <= cut);
+            let passed = later.into_iter().filter(|(at, _)| *at < end);
             let losses = trial.lineage.losses.get_mut();
             losses.extend(passed.map(|(_, loss)| loss));
-            let timeline = Timeline {
+            let timeline = WrittenTimeline {
                 emitted: emitted_names(&downstream.sources, &downstream.records),
                 records: std::iter::once(import).chain(downstream.records).collect(),
                 blobs: blob.into_iter().chain(downstream.blobs).collect(),
                 frozen_imports: 1,
                 stored_imports: downstream.stored_imports,
-                cut: cut + 1,
+                cut: end,
                 freezes,
             };
-            *lowered = trial;
-            return Ok(timeline);
+            return Ok((trial, timeline));
         }
     }
     Err(native_err)
