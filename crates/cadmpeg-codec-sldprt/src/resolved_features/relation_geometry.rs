@@ -2911,6 +2911,7 @@ mod relation_geometry_tests {
     use crate::records::FeatureInputScalarRole;
     use crate::records::SketchInputEntity;
     use crate::records::SketchInputKind;
+    use crate::stored::NATIVE_TO_IR;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_test_support::ids::mint;

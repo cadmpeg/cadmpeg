@@ -22549,23 +22549,9 @@ source = "spec"
 anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 
 [[record.field]]
-name = "x"
+name = "point"
 offset = 18
-type = "f64"
-source = "spec"
-anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
-
-[[record.field]]
-name = "y"
-offset = 26
-type = "f64"
-source = "spec"
-anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
-
-[[record.field]]
-name = "z"
-offset = 34
-type = "f64"
+type = "f64[3]"
 source = "spec"
 anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 

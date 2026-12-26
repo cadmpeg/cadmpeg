@@ -22,7 +22,7 @@ use crate::records::{
     FeatureInputName,
 };
 use crate::sole::{sole, unanimous};
-use crate::stored::{self, finite_f64, triple, NATIVE_TO_IR};
+use crate::stored::{self, finite_f64, NATIVE_TO_IR};
 use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};

@@ -105,7 +105,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
 fn agreed(readings: &[Reading]) -> Reading {
     Reading {
         cut: unanimous(readings.iter().map(|reading| &reading.cut))
-            .cloned()
+            .copied()
             .flatten(),
         bends: unanimous(readings.iter().map(|reading| &reading.bends))
             .cloned()

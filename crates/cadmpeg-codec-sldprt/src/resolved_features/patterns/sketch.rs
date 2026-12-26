@@ -62,7 +62,7 @@ fn reference(bytes: &[u8]) -> Option<FinitePoint3> {
     {
         return None;
     }
-    stored::millimetres(stored::triple(frame, tail::X)?)
+    stored::millimetres(stored::triple(frame, tail::POINT)?)
 }
 
 #[cfg(test)]
@@ -93,9 +93,8 @@ mod tests {
     fn the_stored_reference_position_does_not_require_a_known_selection_kind() {
         let mut bytes = vec![0; tail::LEN];
         bytes[tail::KIND..tail::KIND + 4].copy_from_slice(&987_u32.to_le_bytes());
-        for (offset, value) in [(tail::X, 0.002_f64), (tail::Y, -0.003), (tail::Z, 0.004)] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        let point = [0.002_f64, -0.003, 0.004].map(f64::to_le_bytes);
+        bytes[tail::POINT..tail::ZERO_TAIL].copy_from_slice(point.as_flattened());
         let position = reference(&bytes).unwrap();
         assert_eq!(position.get(), Point3::new(2.0, -3.0, 4.0));
         bytes[tail::SEPARATOR] = 1;
