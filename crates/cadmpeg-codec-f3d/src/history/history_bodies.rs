@@ -37,11 +37,13 @@ const MAX_HISTORY_BODIES: usize = 64;
 const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 
 /// Whether a history stream's archive is pooled for on-demand leasing in
-/// [`HistoryArchivePool`] or unavailable (e.g. skipped or unframed).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ArchiveAvailability {
+/// [`HistoryArchivePool`], held via a fallback [`CachedRecordArchive`], or
+/// unavailable (e.g. skipped or unframed).
+#[derive(Clone, Copy)]
+pub(crate) enum ArchiveAvailability<'a> {
     Unavailable,
     Pooled(ArchiveKey),
+    Legacy(&'a cadmpeg_f3d_native::history_records::CachedRecordArchive),
 }
 
 struct Want {
@@ -134,10 +136,13 @@ pub(crate) fn derived_base_snapshots(
                     ))
             })?;
             sources.push(history);
-            availability.push(archive_keys.get(&history.id).copied().map_or(
-                ArchiveAvailability::Unavailable,
-                ArchiveAvailability::Pooled,
-            ));
+            availability.push(match archive_keys.get(&history.id).copied() {
+                Some(key) => ArchiveAvailability::Pooled(key),
+                None => match history.cached_record_archive() {
+                    Some(cached) => ArchiveAvailability::Legacy(cached),
+                    None => ArchiveAvailability::Unavailable,
+                },
+            });
             entries.push(facts.name.as_str());
             Some(sources.len() - 1)
         });
@@ -307,7 +312,7 @@ fn read_kinds(
     ctx: &DecodeContext<'_>,
     pool: &Arc<HistoryArchivePool>,
     sources: &[&AsmHistory],
-    availability: &[ArchiveAvailability],
+    availability: &[ArchiveAvailability<'_>],
     mut open_header: impl FnMut(usize) -> Result<Option<(KernelHeader, usize)>, CodecError>,
     mut load_bytes: impl FnMut(usize) -> Result<Arc<[u8]>, CodecError>,
     wants: &[Want],
@@ -326,66 +331,113 @@ fn read_kinds(
         let Some((header, input_bytes)) = header.as_ref() else {
             continue;
         };
-        let ArchiveAvailability::Pooled(archive_key) = availability[want.source] else {
-            continue;
-        };
-        let Some(pooled) = pool.lease_by_key(
-            ctx,
-            archive_key,
-            ExecutionAuthority::GlobalCoordinator,
-            || load_bytes(want.source),
-        )?
-        else {
-            continue;
-        };
-        let archive = pooled.archive();
-        let Ok(active_count) = i64::try_from(archive.active_count()) else {
-            continue;
-        };
-        let archived_ids: Vec<i64> = archive.archived_ids().collect();
         let history = sources[want.source];
-        let Some(versions) =
-            tables.at_archive(position, want, history, active_count, &archived_ids)
-        else {
-            continue;
-        };
-        let record_count = archive.revision_count();
-        if kinds.len() >= MAX_HISTORY_BODIES
-            || !work.charge_by(work_units(versions.len()))
-            || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
-        {
-            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                "{} body slot {} state {} exceeds the history body cap",
-                want.feature, want.slot, want.state
-            )));
-        } else {
-            let lease = pooled.lease()?;
-            match read_kind_from_lease(
-                ctx,
-                (&lease, versions),
-                (header, *input_bytes),
-                (pool.ledger(), ExecutionAuthority::GlobalCoordinator),
-                want.slot,
-            )? {
-                Ok(kind) => kinds.push((position, kind)),
-                Err(Unbuilt::Undecoded) => {
-                    losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
-                        "{} body slot {} state {} has an incomplete or invalid geometry closure",
+        match availability[want.source] {
+            ArchiveAvailability::Unavailable => continue,
+            ArchiveAvailability::Pooled(archive_key) => {
+                let Some(pooled) = pool.lease_by_key(
+                    ctx,
+                    archive_key,
+                    ExecutionAuthority::GlobalCoordinator,
+                    || load_bytes(want.source),
+                )?
+                else {
+                    continue;
+                };
+                let archive = pooled.archive();
+                let Ok(active_count) = i64::try_from(archive.active_count()) else {
+                    continue;
+                };
+                let archived_ids: Vec<i64> = archive.archived_ids().collect();
+                let Some(versions) =
+                    tables.at_archive(position, want, history, active_count, &archived_ids)
+                else {
+                    continue;
+                };
+                let record_count = archive.revision_count();
+                if kinds.len() >= MAX_HISTORY_BODIES
+                    || !work.charge_by(work_units(versions.len()))
+                    || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
+                {
+                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                        "{} body slot {} state {} exceeds the history body cap",
                         want.feature, want.slot, want.state
                     )));
-                }
-                Err(Unbuilt::Bounded(limit)) => {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} body slot {} state {}: {}",
-                        want.feature,
+                } else {
+                    let lease = pooled.lease()?;
+                    match read_kind_from_lease(
+                        ctx,
+                        (&lease, versions),
+                        (header, *input_bytes),
+                        (pool.ledger(), ExecutionAuthority::GlobalCoordinator),
                         want.slot,
-                        want.state,
-                        CodecError::ResourceLimit(limit)
+                    )? {
+                        Ok(kind) => kinds.push((position, kind)),
+                        Err(Unbuilt::Undecoded) => {
+                            losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+                                "{} body slot {} state {} has an incomplete or invalid geometry closure",
+                                want.feature, want.slot, want.state
+                            )));
+                        }
+                        Err(Unbuilt::Bounded(limit)) => {
+                            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                                "{} body slot {} state {}: {}",
+                                want.feature,
+                                want.slot,
+                                want.state,
+                                CodecError::ResourceLimit(limit)
+                            )));
+                        }
+                    }
+                }
+                drop(pooled);
+            }
+            ArchiveAvailability::Legacy(cached) => {
+                let Some(versions) = tables.at_archive(
+                    position,
+                    want,
+                    history,
+                    cached.active_count,
+                    &cached.archived_ids,
+                ) else {
+                    continue;
+                };
+                let record_count = cached.archive.0.len();
+                if kinds.len() >= MAX_HISTORY_BODIES
+                    || !work.charge_by(work_units(versions.len()))
+                    || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
+                {
+                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                        "{} body slot {} state {} exceeds the history body cap",
+                        want.feature, want.slot, want.state
                     )));
+                } else {
+                    match read_kind_from_legacy(
+                        ctx,
+                        (cached, versions),
+                        (header, *input_bytes),
+                        want.slot,
+                    )? {
+                        Ok(kind) => kinds.push((position, kind)),
+                        Err(Unbuilt::Undecoded) => {
+                            losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+                                "{} body slot {} state {} has an incomplete or invalid geometry closure",
+                                want.feature, want.slot, want.state
+                            )));
+                        }
+                        Err(Unbuilt::Bounded(limit)) => {
+                            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                                "{} body slot {} state {}: {}",
+                                want.feature,
+                                want.slot,
+                                want.state,
+                                CodecError::ResourceLimit(limit)
+                            )));
+                        }
+                    }
                 }
             }
         }
-        drop(pooled);
         tables.release(position, want);
     }
     Ok(kinds)
@@ -402,7 +454,6 @@ pub(super) fn archive_subtypes(
         .with_save_format_version(version)
 }
 
-#[cfg(test)]
 pub(super) fn materialize_hashed_table<'a>(
     versions: &FastMap<i64, i64>,
     archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
@@ -590,6 +641,74 @@ fn body_record_closure_from_lease(
     Some(records)
 }
 
+fn decode_kind_table(
+    ctx: &DecodeContext<'_>,
+    table: &[&cadmpeg_asm::sab::Record],
+    (header, subtypes, input_bytes): (
+        &KernelHeader,
+        &cadmpeg_asm::nurbs::toks::SubtypeTable,
+        usize,
+    ),
+    slot: i64,
+) -> Result<Result<Option<Box<Topology>>, Unbuilt>, CodecError> {
+    ctx.scratch(input_bytes, |scratch| {
+        let brep = match cadmpeg_asm::brep::inspect_with_table(
+            scratch,
+            table,
+            (Some(header), subtypes),
+            "f3d:history",
+            cadmpeg_f3d_native::ids::ID_FORMAT,
+        ) {
+            Ok(brep) => brep,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        let Some(body) = brep
+            .bodies
+            .iter()
+            .find(|body| super::body_closures::stable_ref(body.id.as_str()) == Some(slot))
+            .map(|body| body.id.clone())
+        else {
+            return Ok(None);
+        };
+        let graph = cadmpeg_asm::brep::transfer::transfer_inspection(scratch, brep)?;
+        match extract(scratch, &graph.geometry, body.as_str())? {
+            Extract::Nest(topology) => Ok(Some(topology)),
+            Extract::Absent | Extract::NotClosed => Ok(None),
+        }
+    })
+    .map(|decoded| decoded.map_err(Unbuilt::Bounded))
+}
+
+fn read_kind_from_legacy(
+    ctx: &DecodeContext<'_>,
+    (cached, versions): (
+        &cadmpeg_f3d_native::history_records::CachedRecordArchive,
+        &FastMap<i64, i64>,
+    ),
+    (header, input_bytes): (&KernelHeader, usize),
+    slot: i64,
+) -> Result<Result<BodyKind, Unbuilt>, CodecError> {
+    let decoded = match materialize_hashed_table(versions, &cached.archive) {
+        Some(table) => {
+            decode_kind_table(ctx, &table, (header, &cached.subtypes, input_bytes), slot)?
+        }
+        None => Ok(None),
+    };
+    let topology = match decoded {
+        Ok(Some(topology)) => topology,
+        Ok(None) => return Ok(Err(Unbuilt::Undecoded)),
+        Err(unbuilt) => return Ok(Err(unbuilt)),
+    };
+    Ok(ctx
+        .scratch(input_bytes, |scratch| {
+            let kind = topology.bodies.first().map(|body| body.kind);
+            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
+            Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
+        })?
+        .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
+}
+
 fn read_kind_from_lease(
     ctx: &DecodeContext<'_>,
     (lease, versions): (&ArchiveLease<'_>, &FastMap<i64, i64>),
@@ -600,39 +719,10 @@ fn read_kind_from_lease(
     let Ok(subtypes) = subtype_table_from_lease(lease, ledger, authority) else {
         return Ok(Err(Unbuilt::Undecoded));
     };
-    let decode_table = |table: &[&cadmpeg_asm::sab::Record]| {
-        ctx.scratch(input_bytes, |scratch| {
-            let brep = match cadmpeg_asm::brep::inspect_with_table(
-                scratch,
-                table,
-                (Some(header), &subtypes),
-                "f3d:history",
-                cadmpeg_f3d_native::ids::ID_FORMAT,
-            ) {
-                Ok(brep) => brep,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => return Ok(None),
-            };
-            let Some(body) = brep
-                .bodies
-                .iter()
-                .find(|body| super::body_closures::stable_ref(body.id.as_str()) == Some(slot))
-                .map(|body| body.id.clone())
-            else {
-                return Ok(None);
-            };
-            let graph = cadmpeg_asm::brep::transfer::transfer_inspection(scratch, brep)?;
-            match extract(scratch, &graph.geometry, body.as_str())? {
-                Extract::Nest(topology) => Ok(Some(topology)),
-                Extract::Absent | Extract::NotClosed => Ok(None),
-            }
-        })
-        .map(|decoded| decoded.map_err(Unbuilt::Bounded))
-    };
     let decoded = match body_record_closure_from_lease(versions, lease, ledger, authority, slot) {
         Some(subset) => {
             let refs: Vec<&_> = subset.iter().map(ArchivedRecord::as_record).collect();
-            decode_table(&refs)?
+            decode_kind_table(ctx, &refs, (header, &subtypes, input_bytes), slot)?
         }
         None => Ok(None),
     };
@@ -640,7 +730,7 @@ fn read_kind_from_lease(
         Ok(None) => match materialize_hashed_table_from_lease(versions, lease, ledger, authority) {
             Some(table) => {
                 let refs: Vec<&_> = table.iter().map(ArchivedRecord::as_record).collect();
-                decode_table(&refs)?
+                decode_kind_table(ctx, &refs, (header, &subtypes, input_bytes), slot)?
             }
             None => Ok(None),
         },

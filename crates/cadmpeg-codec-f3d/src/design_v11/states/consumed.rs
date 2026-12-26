@@ -93,6 +93,7 @@ pub(crate) struct ConsumedTimeline {
     /// Strictly increasing distinct consumer positions (`len == k`).
     group_consumers: Vec<usize>,
     /// Start index in `events` for each suffix group (`len == k + 1`, last is `events.len()`).
+    #[cfg(test)]
     group_starts: Vec<u32>,
     /// Lexicographic content rank for each suffix group (`len == k + 1`, last is `EMPTY`).
     rank_of_group: Vec<ConsumedRank>,
@@ -173,6 +174,7 @@ impl ConsumedTimeline {
             history_timeline_id,
             events,
             group_consumers,
+            #[cfg(test)]
             group_starts,
             rank_of_group,
             suffix_start_of_rank,

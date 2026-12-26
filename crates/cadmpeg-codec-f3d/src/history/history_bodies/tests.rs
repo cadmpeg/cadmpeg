@@ -359,3 +359,96 @@ fn t3_derived_base_snapshots_rebuilds_tier2_evicted_pooled_archive_and_skips_una
         "Tier-2 rebuild and scratch decode must charge zero permanent entities on ctx"
     );
 }
+
+#[test]
+fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base_snapshots() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+    let pool = Arc::new(HistoryArchivePool::new());
+
+    // 1. Tight retained allowance causes Skipped fallback: must record Event::AllowanceUse
+    //    EXACTLY ONCE (zero duplicate AllowanceUse!) and leave shared pool untouched.
+    let local_arena = DecodeArena::new();
+    let local = ctx.checkpoint().resume(&local_arena);
+    let mut tiny_retained = 1_u64;
+    let shared_pool = std::sync::atomic::AtomicU64::new(1024);
+    let work = WorkBudget::new(1 << 20);
+    let (skipped_history, skipped_key) = super::super::decode_with_budget_from_pool(
+        &local,
+        &bytes,
+        "",
+        "test",
+        RefWidth::Four,
+        0,
+        &pool,
+        &mut super::super::BindingBudget {
+            retained: &mut tiny_retained,
+            work: &work,
+            pool: Some(&shared_pool),
+            workers: 1,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(skipped_history.binding_budget_exceeded);
+    assert!(skipped_key.is_none());
+    assert_eq!(
+        shared_pool.load(std::sync::atomic::Ordering::Relaxed),
+        1024,
+        "skipped fallback must not transiently debit shared retained pool"
+    );
+    let skipped_trace = format!("{:?}", local.take_trace());
+    assert_eq!(
+        skipped_trace.matches("AllowanceUse").count(),
+        1,
+        "skipped fallback must record Event::AllowanceUse exactly once: {skipped_trace}"
+    );
+
+    // 2. Fallback-decoded history (with cached_record_archive and no pooled ArchiveKey)
+    //    decodes derived base snapshots cleanly via ArchiveAvailability::Legacy.
+    let framing = cadmpeg_f3d_native::history_records::framing::HistoryFraming::scan(&bytes, 0);
+    let mut compact = super::super::compact::read_states_compact(
+        &ctx,
+        &bytes,
+        "test",
+        RefWidth::Four,
+        &framing,
+        1,
+        true,
+    )
+    .unwrap();
+    let cached = compact
+        .archive(&ctx, &bytes, RefWidth::Four)
+        .unwrap()
+        .expect("compact fallback produces legacy CachedRecordArchive");
+    let mut fallback_history = AsmHistory::new(
+        framing.history_id("test"),
+        u64::try_from(framing.history_offset()).unwrap(),
+        framing.preamble(&bytes, RefWidth::Four),
+        false,
+        compact.headers,
+    );
+    fallback_history.changes = compact.views;
+    fallback_history.cache_record_archive(cached);
+    let cached = fallback_history
+        .cached_record_archive()
+        .expect("fallback history holds legacy record archive");
+    let wants = [want(0, 0, 12, 1), want(1, 0, 13, 1)];
+    let mut losses = Vec::new();
+    let kinds = read_kinds(
+        &ctx,
+        &pool,
+        &[&fallback_history],
+        &[ArchiveAvailability::Legacy(cached)],
+        |_| Ok(cadmpeg_asm::asm_header::parse(&bytes).map(|header| (header.metadata, bytes.len()))),
+        |_| Ok(Arc::from(bytes.as_slice())),
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+        &mut losses,
+    )
+    .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(kinds, [(0, BodyKind::Solid), (1, BodyKind::Solid)]);
+}

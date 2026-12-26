@@ -1268,6 +1268,7 @@ macro_rules! versions {
         }
 
         impl<'c> Current<'c> {
+            #[cfg(test)]
             pub(crate) fn new(records: &'c Topology) -> Self {
                 Self {
                     records,
@@ -1313,6 +1314,7 @@ macro_rules! versions {
 topology_arenas!(versions);
 
 enum CurrentIndexRef<'c> {
+    #[cfg(test)]
     Owned(Box<CurrentIndex>),
     Borrowed(&'c CurrentIndex),
 }
@@ -1325,6 +1327,7 @@ pub(crate) struct Current<'c> {
 impl<'c> Current<'c> {
     fn index(&self) -> &CurrentIndex {
         match &self.index {
+            #[cfg(test)]
             CurrentIndexRef::Owned(index) => index,
             CurrentIndexRef::Borrowed(index) => index,
         }

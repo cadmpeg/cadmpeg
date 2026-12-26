@@ -432,13 +432,13 @@ impl HistoryArchivePool {
     ///
     /// Never charges `ctx`; `RawSabArchive::build_from_boundary` runs on a
     /// resumed checkpoint and records its admission in `unbound_parse_trace`.
-    pub(crate) fn get_or_build(
+    pub(crate) fn get_or_build<'b>(
         self: &Arc<Self>,
         ctx: &DecodeContext<'_>,
         identity: &ArchiveIdentity,
-        bytes: Arc<[u8]>,
+        bytes: &'b [u8],
         authority: ExecutionAuthority,
-    ) -> Result<PooledArchiveOutcome, CodecError> {
+    ) -> Result<PooledArchiveOutcome<'b>, CodecError> {
         let (key, was_evicted) = {
             let mut inner = self.lock();
             let key = inner.key_for(identity);
@@ -450,7 +450,7 @@ impl HistoryArchivePool {
                     last_used,
                     ..
                 }) => {
-                    if archive.lease(&bytes).is_some() {
+                    if archive.lease(bytes).is_some() {
                         *pins += 1;
                         *last_used = stamp;
                         let archive = Arc::clone(archive);
@@ -459,7 +459,7 @@ impl HistoryArchivePool {
                             pool: Arc::clone(self),
                             key,
                             archive,
-                            bytes: LeasedBytes::Owned(bytes),
+                            bytes: LeasedBytes::Borrowed(bytes),
                             pinned_in_pool: true,
                         }));
                     }
@@ -480,7 +480,7 @@ impl HistoryArchivePool {
         let outcome = RawSabArchive::build_from_boundary(
             ctx,
             key,
-            &bytes,
+            bytes,
             identity.width,
             identity.history_boundary,
         )?;
@@ -488,7 +488,7 @@ impl HistoryArchivePool {
             key,
             was_evicted,
             outcome,
-            LeasedBytes::Owned(bytes),
+            LeasedBytes::Borrowed(bytes),
             authority,
         ))
     }
@@ -502,7 +502,7 @@ impl HistoryArchivePool {
         key: ArchiveKey,
         authority: ExecutionAuthority,
         load_bytes: impl FnOnce() -> Result<Arc<[u8]>, CodecError>,
-    ) -> Result<Option<PooledArchiveLease>, CodecError> {
+    ) -> Result<Option<PooledArchiveLease<'static>>, CodecError> {
         let identity = {
             let inner = self.lock();
             match inner.archives.get(&key) {
@@ -563,14 +563,14 @@ impl HistoryArchivePool {
         }
     }
 
-    fn install_built(
+    fn install_built<'b>(
         self: &Arc<Self>,
         key: ArchiveKey,
         was_evicted: bool,
         outcome: ArchiveOutcome,
-        bytes: LeasedBytes,
+        bytes: LeasedBytes<'b>,
         authority: ExecutionAuthority,
-    ) -> PooledArchiveOutcome {
+    ) -> PooledArchiveOutcome<'b> {
         match outcome {
             ArchiveOutcome::Refused => PooledArchiveOutcome::Refused,
             ArchiveOutcome::Rejected { .. } => {
@@ -764,38 +764,38 @@ impl Drop for RawBufferLease {
     }
 }
 
-enum LeasedBytes {
-    Owned(Arc<[u8]>),
+enum LeasedBytes<'b> {
+    Borrowed(&'b [u8]),
     Raw(RawBufferLease),
 }
 
-impl LeasedBytes {
+impl LeasedBytes<'_> {
     #[inline]
     fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Owned(bytes) => bytes,
+            Self::Borrowed(bytes) => bytes,
             Self::Raw(lease) => lease,
         }
     }
 }
 
 /// Result of acquiring a pooled [`RawSabArchive`].
-pub(crate) enum PooledArchiveOutcome {
-    Built(PooledArchiveLease),
+pub(crate) enum PooledArchiveOutcome<'b> {
+    Built(PooledArchiveLease<'b>),
     Rejected,
     Refused,
 }
 
 /// RAII lease pinning one [`RawSabArchive`] and its matching raw stream bytes.
-pub(crate) struct PooledArchiveLease {
+pub(crate) struct PooledArchiveLease<'b> {
     pool: Arc<HistoryArchivePool>,
     key: ArchiveKey,
     archive: Arc<RawSabArchive>,
-    bytes: LeasedBytes,
+    bytes: LeasedBytes<'b>,
     pinned_in_pool: bool,
 }
 
-impl PooledArchiveLease {
+impl PooledArchiveLease<'_> {
     #[must_use]
     pub(crate) const fn key(&self) -> ArchiveKey {
         self.key
@@ -816,9 +816,14 @@ impl PooledArchiveLease {
     pub(crate) fn ledger(&self) -> &MemoryLedger {
         self.pool.ledger()
     }
+
+    #[cfg(test)]
+    pub(crate) fn bytes_ptr(&self) -> *const u8 {
+        self.bytes.as_slice().as_ptr()
+    }
 }
 
-impl Drop for PooledArchiveLease {
+impl Drop for PooledArchiveLease<'_> {
     fn drop(&mut self) {
         if self.pinned_in_pool {
             self.pool.unpin_archive(self.key);
@@ -890,6 +895,18 @@ pub(crate) fn with_active_pool<R>(
 /// The active session's [`HistoryArchivePool`] and scope on this thread, if any.
 pub(crate) fn active_pool() -> Option<(Arc<HistoryArchivePool>, String)> {
     ACTIVE_POOL.with(|slot| slot.borrow().clone())
+}
+
+/// Re-bind a captured [`active_pool`] on a worker thread (or run `f` directly
+/// when no session pool is active).
+pub(crate) fn with_optional_active_pool<R>(
+    active: Option<&(Arc<HistoryArchivePool>, String)>,
+    f: impl FnOnce() -> R,
+) -> R {
+    match active {
+        Some((pool, scope)) => with_active_pool(pool, scope.as_str(), f),
+        None => f(),
+    }
 }
 
 #[cfg(test)]
@@ -978,13 +995,17 @@ mod tests {
                 .get_or_build(
                     &ctx,
                     &identity,
-                    Arc::from(bytes.as_slice()),
+                    &bytes,
                     ExecutionAuthority::GlobalCoordinator,
                 )
                 .unwrap()
             else {
                 panic!("expected built archive");
             };
+            assert!(
+                std::ptr::eq(pooled.bytes_ptr(), bytes.as_ptr()),
+                "get_or_build must borrow caller slice with zero Arc copy"
+            );
             let lease = pooled.lease().unwrap();
             let first_key = lease.archive().record_key(0).unwrap();
             let _rec = lease
@@ -1121,7 +1142,7 @@ mod tests {
                     width,
                     history_boundary: boundary,
                 },
-                Arc::from(stream_a.as_slice()),
+                &stream_a,
                 ExecutionAuthority::GlobalCoordinator,
             )
             .unwrap();
@@ -1139,7 +1160,7 @@ mod tests {
                     width,
                     history_boundary: 0,
                 },
-                Arc::from(stream_b.as_slice()),
+                &stream_b,
                 ExecutionAuthority::GlobalCoordinator,
             )
             .unwrap();
@@ -1148,5 +1169,79 @@ mod tests {
         assert!(pool
             .header_index("", "b.smbh", width, 0, &stream_b)
             .is_some());
+    }
+
+    #[test]
+    fn t3_parallel_worker_threads_share_active_pool_and_header_cache_zero_rebuilds() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let blob = Blob {
+            bytes: &bytes,
+            stream: "BREP.parallel.smbh",
+            width: RefWidth::Eight,
+            namespace: None,
+            history_boundary: 0,
+        };
+        let pool = Arc::new(HistoryArchivePool::new());
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+
+        with_active_pool(&pool, "member.f3d", || {
+            // Prime both RawSabArchive and HistoryHeaderCache on the coordinator thread.
+            let prime_ids = crate::history::stored_states::state_ids(&blob).expect("state_ids");
+            let prime_same =
+                crate::history::stored_states::same_geometry_since(&ctx, &blob, 1).unwrap();
+            let stats_after_prime = pool.stats();
+            assert_eq!(stats_after_prime.resident_archives, 1);
+
+            // Fan out across 16 parallel tasks using both fork_each_with and Schedule::default().map
+            // with explicit active_pool propagation (matching design_v11::states).
+            let captured = active_pool();
+            let indices: Vec<usize> = (0..16).collect();
+            let forks = ctx.fork_each_with(
+                cadmpeg_core::decode::ForkOptions {
+                    workers: 8,
+                    max_inflight_weight: None,
+                },
+                &indices,
+                |_| 1,
+                |local, _| {
+                    with_optional_active_pool(captured.as_ref(), || {
+                        let same =
+                            crate::history::stored_states::same_geometry_since(local, &blob, 1)
+                                .ok()?;
+                        Some(same)
+                    })
+                },
+            );
+            assert_eq!(forks.len(), 16);
+            for fork in &forks {
+                assert_eq!(fork.value, prime_same);
+            }
+            let mapped = cadmpeg_core::parallelism::Schedule::default().map(16, |_| {
+                with_optional_active_pool(captured.as_ref(), || {
+                    crate::history::stored_states::state_ids(&blob)
+                })
+            });
+            for ids in mapped {
+                assert_eq!(ids.as_ref(), Some(&prime_ids));
+            }
+
+            let stats_after = pool.stats();
+            assert_eq!(stats_after.resident_archives, 1);
+            assert_eq!(stats_after.tier2_rebuilds, 0);
+            assert!(
+                stats_after.archive_hits >= stats_after_prime.archive_hits + 16,
+                "all 16 parallel worker tasks must hit the shared session pool (hits: {} -> {})",
+                stats_after_prime.archive_hits,
+                stats_after.archive_hits
+            );
+        });
     }
 }

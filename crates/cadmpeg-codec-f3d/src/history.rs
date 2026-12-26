@@ -340,12 +340,9 @@ fn decode_framed_in_pool(
         width,
         history_boundary,
     };
-    if let archive_pool::PooledArchiveOutcome::Built(pooled) = pool.get_or_build(
-        ctx,
-        &identity,
-        std::sync::Arc::from(bytes),
-        ExecutionAuthority::GlobalCoordinator,
-    )? {
+    if let archive_pool::PooledArchiveOutcome::Built(pooled) =
+        pool.get_or_build(ctx, &identity, bytes, ExecutionAuthority::GlobalCoordinator)?
+    {
         let archive = pooled.archive();
         if archive.state_count() > 0 && !archive.unbound_parse_trace().is_refused() {
             let views: Vec<DeltaStateView<'static>> = (0..archive.state_count())
@@ -362,74 +359,85 @@ fn decode_framed_in_pool(
                 })
                 .collect();
             let archived_ids: Vec<i64> = archive.archived_ids().collect();
-            let prev_retained = *budget.retained;
-            let skipped = reserve_history_binding(
-                ctx,
+            // Check retained allowance read-only BEFORE accepting the pooled
+            // framing trace so `Skipped` streams jump cleanly to
+            // `compact::read_states_compact` with exact baseline charges and a
+            // single `Event::AllowanceUse`.
+            if !binding_would_skip(
                 &views,
                 Some(archive.active_count()),
                 &archived_ids,
-                budget.retained,
+                *budget.retained,
                 budget.pool,
-            ) == HistoryBindingAdmission::Skipped;
-            if !skipped {
-                if ctx.accept_trace(archive.unbound_parse_trace()) {
-                    let framing = HistoryFraming::scan(bytes, history_boundary);
-                    let history_id = framing.history_id(stream);
-                    let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
-                        .filter_map(|ordinal| {
-                            let header = *archive.state_header(ordinal)?;
-                            Some(delta_state_from_header(
-                                header,
-                                delta_state_record_id(header.offset, stream),
-                                &history_id,
-                                Vec::new(),
-                                Vec::new(),
-                            ))
-                        })
-                        .collect();
-                    let lease = pooled.lease()?;
-                    let state_views = lease.state_views();
-                    let mut edges = Vec::new();
-                    for state in &state_views {
-                        for (row_index, row) in state.records.iter().enumerate() {
-                            let rev = row
-                                .revision_id
-                                .filter(|_| row.name == "edge")
-                                .and_then(|id| u64::try_from(id).ok())
-                                .unwrap_or(0);
-                            edges.push((u64_from_index(row_index), rev));
-                        }
-                    }
-                    binding::bind_with_archive(
-                        ctx,
-                        &mut headers,
-                        &views,
-                        &lease,
-                        pooled.ledger(),
-                        ExecutionAuthority::GlobalCoordinator,
-                        budget.work,
-                        budget.workers,
-                    )?;
-                    let tail = cadmpeg_f3d_native::history_records::tail::compact_lease(&lease);
-                    let mut history = AsmHistory::new(
+            ) && ctx.accept_trace(archive.unbound_parse_trace())
+            {
+                let framing = HistoryFraming::scan(bytes, history_boundary);
+                let history_id = framing.history_id(stream);
+                let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
+                    .filter_map(|ordinal| {
+                        let header = *archive.state_header(ordinal)?;
+                        Some(delta_state_from_header(
+                            header,
+                            delta_state_record_id(header.offset, stream),
+                            &history_id,
+                            Vec::new(),
+                            Vec::new(),
+                        ))
+                    })
+                    .collect();
+                let skipped = reserve_history_binding(
+                    ctx,
+                    &views,
+                    Some(archive.active_count()),
+                    &archived_ids,
+                    budget.retained,
+                    budget.pool,
+                ) == HistoryBindingAdmission::Skipped;
+                if skipped {
+                    let history = AsmHistory::new(
                         history_id,
                         u64_from_index(framing.history_offset()),
                         framing.preamble(bytes, width),
-                        false,
+                        true,
                         headers,
                     );
-                    history.changes = views;
-                    history.snapshot_edges = edges;
-                    history.set_tail_records(tail);
-                    return Ok(Some((history, Some(pooled.key()))));
+                    return Ok(Some((history, None)));
                 }
-                // Trace replay refused under tight limits: undo retained deduction and fall back
-                // to the original bounded framing admission path.
-                let deducted = prev_retained.saturating_sub(*budget.retained);
-                *budget.retained = prev_retained;
-                if let Some(retained_pool) = budget.pool {
-                    retained_pool.fetch_add(deducted, std::sync::atomic::Ordering::Relaxed);
+                let lease = pooled.lease()?;
+                let state_views = lease.state_views();
+                let mut edges = Vec::new();
+                for state in &state_views {
+                    for (row_index, row) in state.records.iter().enumerate() {
+                        let rev = row
+                            .revision_id
+                            .filter(|_| row.name == "edge")
+                            .and_then(|id| u64::try_from(id).ok())
+                            .unwrap_or(0);
+                        edges.push((u64_from_index(row_index), rev));
+                    }
                 }
+                binding::bind_with_archive(
+                    ctx,
+                    &mut headers,
+                    &views,
+                    &lease,
+                    pooled.ledger(),
+                    ExecutionAuthority::GlobalCoordinator,
+                    budget.work,
+                    budget.workers,
+                )?;
+                let tail = cadmpeg_f3d_native::history_records::tail::compact_lease(&lease);
+                let mut history = AsmHistory::new(
+                    history_id,
+                    u64_from_index(framing.history_offset()),
+                    framing.preamble(bytes, width),
+                    false,
+                    headers,
+                );
+                history.changes = views;
+                history.snapshot_edges = edges;
+                history.set_tail_records(tail);
+                return Ok(Some((history, Some(pooled.key()))));
             }
         }
     }
@@ -736,6 +744,39 @@ pub(crate) fn admit_history_binding(
         remaining_retained_bytes,
         None,
     ))
+}
+
+/// Read-only pre-check matching [`reserve_history_binding`] without mutating
+/// `ctx`, `remaining_retained_bytes`, or `pool`.
+fn binding_would_skip(
+    states: &[DeltaStateView<'_>],
+    active_count: Option<usize>,
+    archived_ids: &[i64],
+    remaining_retained_bytes: u64,
+    pool: Option<&std::sync::atomic::AtomicU64>,
+) -> bool {
+    let Some(active_count) = active_count.and_then(|c| i64::try_from(c).ok()) else {
+        return false;
+    };
+    let census = symbolic_binding_census(states, active_count, archived_ids);
+    if !census.complete {
+        return false;
+    }
+    let Some(estimate) = census
+        .changed_slots
+        .and_then(|count| count.checked_mul(HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT))
+    else {
+        return true;
+    };
+    if remaining_retained_bytes < estimate {
+        return true;
+    }
+    if let Some(pool) = pool {
+        if pool.load(std::sync::atomic::Ordering::Relaxed) < estimate {
+            return true;
+        }
+    }
+    false
 }
 
 fn reserve_history_binding(

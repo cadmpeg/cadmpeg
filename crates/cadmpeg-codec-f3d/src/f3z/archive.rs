@@ -197,8 +197,8 @@ impl ArchiveSession {
         path: &str,
         work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let arena = DecodeArena::new();
         let member_bytes: std::sync::Arc<[u8]> = {
+            let arena = DecodeArena::new();
             let root = outer.member_view(&arena, path)?;
             std::sync::Arc::from(root.window())
         };

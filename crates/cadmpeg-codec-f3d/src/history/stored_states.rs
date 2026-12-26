@@ -169,8 +169,8 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
         .take_while(move |want| want.state == state)
 }
 
-enum UnboundHistory {
-    Pooled(super::archive_pool::PooledArchiveLease),
+enum UnboundHistory<'b> {
+    Pooled(super::archive_pool::PooledArchiveLease<'b>),
     Fallback(
         Vec<DeltaStateView<'static>>,
         cadmpeg_f3d_native::history_records::CachedRecordArchive,
@@ -200,11 +200,11 @@ fn state_views_from_raw(
 /// `!unbound_parse_trace.is_refused()`; on trace rejection or failed build,
 /// re-execute the original bounded framing admission inside the real `task(...)`
 /// transaction so resource limits and refusal messages remain exact.
-fn acquire_unbound_history(
+fn acquire_unbound_history<'b>(
     ctx: &DecodeContext<'_>,
-    blob: &Blob<'_>,
+    blob: &Blob<'b>,
     max_workers: usize,
-) -> Result<Result<UnboundHistory, String>, CodecError> {
+) -> Result<Result<UnboundHistory<'b>, String>, CodecError> {
     let (pool, scope) = match super::archive_pool::active_pool() {
         Some((pool, scope)) => (pool, scope),
         None => (
@@ -220,7 +220,7 @@ fn acquire_unbound_history(
     let pooled = match pool.get_or_build(
         ctx,
         &identity,
-        std::sync::Arc::from(blob.bytes),
+        blob.bytes,
         cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
     )? {
         super::archive_pool::PooledArchiveOutcome::Built(lease)
