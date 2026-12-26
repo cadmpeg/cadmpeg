@@ -4,12 +4,12 @@
 use super::{
     complete_section_frame, FeatureSectionTransform, PlacementSources, EPS_PLACEMENT_GEOMETRY,
 };
-use crate::decode::uniqueness::exactly_one;
 use crate::feature::definitions::{
     FeatureDefinition, FeatureParameterFrameKind, FeatureParameterFrameOwner,
 };
 use crate::loss::CreoLossCode;
 use crate::surface::PlaneLocalSystem;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::{cross, dot, local_system_lanes};
 use cadmpeg_ir::report::loss::LossNote;
 
