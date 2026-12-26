@@ -150,6 +150,21 @@ fn a_contour_that_closes_is_joined() {
 }
 
 #[test]
+fn a_contour_with_an_unread_line_gives_no_face_to_the_line_that_no_word_names() {
+    let lines = square();
+    let records = [
+        record(0, 3, Some(lines[0])),
+        record(0, 1, None),
+        record(0, 4, Some(lines[2])),
+        record(0, 0, Some(lines[3])),
+    ];
+    assert_eq!(
+        polygon_faces(&records, &ids(&[1, 2, 3, 4])),
+        [None, Some(3), Some(1), Some(4)]
+    );
+}
+
+#[test]
 fn records_whose_lines_share_no_corner_state_nothing() {
     let lines = square();
     let records = [

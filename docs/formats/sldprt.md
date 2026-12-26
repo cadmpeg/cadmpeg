@@ -1292,7 +1292,7 @@ A Draft feature-input interval uses the lane-scoped `moPlaneRef_w` token for its
 |    +72 | u16 LE    | tagged instance token                                                                                        |
 |    +74 | u32 LE    | role word                                                                                                    |
 |    +78 | u32 LE    | zero                                                                                                         |
-|    +82 | u32 LE    | component-vector cell count in `2..65`                                                                       |
+|    +82 | u32 LE    | component-vector cell count, two or more                                                                     |
 |    +86 | bytes[4]  | component-vector selector: byte 1 is `02` or `03`, byte 0 is a lane-specific subtype, and bytes 2–3 are zero |
 |    +90 | u32 LE    | component selector                                                                                           |
 |    +94 | bytes[16] | duplicated component-vector marker                                                                           |
@@ -1316,7 +1316,7 @@ An addressed Draft face-reference prefix has 128 bytes. Bytes +0 through +62 mat
 
 The addressed normal frame has 128 bytes. Its fields through +23 match the 120-byte declared neutral frame. Four zero bytes at +24 and four `ff` bytes at +28 precede the four bounds at +32, finite origin at +64, signed unit normal at +88, and sixteen zero bytes at +112. A complete frame between the first and second wrappers supplies the pull direction.
 
-A compact parting-line Draft uses direct duplicated component-vector records without a plane-reference wrapper. The 30-byte fixed prefix starts 12 bytes before the duplicated marker: a bounded u32 LE cell field in `1..65`, a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero, a u32 LE selector, the 16-byte duplicated component marker, and a u16 LE zero tail. Each selection contains one or more mixed component paths. The exact eight-byte `ff ff ff ff 00 00 00 00` separator terminates each path. The shortest complete mixed path ending at that separator is one path; a separator followed by no component terminates the selection. One parting-tool record precedes the addressed pull-direction frame. The drafted-face records follow that frame. A complete compact parting-line Draft sets the parting-tool faces, drafted faces, pull direction, and angle. It leaves the neutral plane unresolved and has no outward operand.
+A compact parting-line Draft uses direct duplicated component-vector records without a plane-reference wrapper. The 30-byte fixed prefix starts 12 bytes before the duplicated marker: a nonzero u32 LE cell count, a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero, a u32 LE selector, the 16-byte duplicated component marker, and a u16 LE zero tail. Each selection contains one or more mixed component paths. The exact eight-byte `ff ff ff ff 00 00 00 00` separator terminates each path. The shortest complete mixed path ending at that separator is one path; a separator followed by no component terminates the selection. One parting-tool record precedes the addressed pull-direction frame. The drafted-face records follow that frame. A complete compact parting-line Draft sets the parting-tool faces, drafted faces, pull direction, and angle. It leaves the neutral plane unresolved and has no outward operand.
 
 A planar sketch history name ending in `<N>`, where `N` is one or more decimal digits, aliases the uniquely named unsuffixed sketch when both records have the same XML element tag, resolved feature-input class, ordered content, and complete parameter map. The unsuffixed history feature remains the sole owner of the solved sketch geometry, and the geometry-less alias feature depends on that owner. Feature operands naming the alias bind to the owner's sketch and depend on the unsuffixed owner. A missing base, multiple matching bases, or any record-content difference leaves the alias operand native.
 
@@ -4034,6 +4034,10 @@ side-class generated-surface identities that no +84 value of the profile
 names. The identifiers are not in record order, they can start above 1, and
 each piece of a side face that a later feature cuts keeps its identifier. A
 line after a record whose u32 at +80 is nonzero is not named by the profile.
+Where a line has no known place, the contour is not known to close, and the
+first record sweeps no known side. A +84 value that is no side identifier of
+the feature, or that two records hold, shows records of another contour, and
+the join then names no face.
 
 When the extrusion's curves form a sketch list in an `sgSketch` object (§ *Sketch objects*), the join reads both current-head (`+64`) and legacy-head (`+56`) records across lines and arcs or circles:
 

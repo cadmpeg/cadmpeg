@@ -335,13 +335,15 @@ impl NamedFaces {
     }
 }
 
+fn same_corner(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
+}
+
+/// Whether no two neighbouring records with a place lie apart.
 fn contour_closes(records: &[Record]) -> bool {
-    let same = |a: [f64; 2], b: [f64; 2]| {
-        (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
-    };
     let shares = |left: &Record, right: &Record| match (&left.read, &right.read) {
         (Some((a, b, _)), Some((c, d, _))) => {
-            same(*a, *c) || same(*a, *d) || same(*b, *c) || same(*b, *d)
+            same_corner(*a, *c) || same_corner(*a, *d) || same_corner(*b, *c) || same_corner(*b, *d)
         }
         _ => true,
     };
@@ -353,11 +355,15 @@ fn contour_closes(records: &[Record]) -> bool {
 }
 
 fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
-    if contour_closes(records) {
-        join(records, sides)
-    } else {
-        vec![None; records.len()]
+    if !contour_closes(records) {
+        return vec![None; records.len()];
     }
+    let mut faces = join(records, sides);
+    if records.iter().any(|record| record.read.is_none()) {
+        // The first record takes the unnamed face only of a contour known to close.
+        faces[0] = None;
+    }
+    faces
 }
 
 /// The next-side word an object-linked list reads for a record. A direct-form
@@ -384,14 +390,11 @@ fn linked_polygon_faces(
     let (start, end, _) = records.first()?.read.as_ref()?;
     let mut end = *end;
     visited[0] = true;
-    let same = |a: [f64; 2], b: [f64; 2]| {
-        (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
-    };
     for _ in 1..records.len() {
         let mut next = None;
         for (index, record) in records.iter().enumerate().filter(|(i, _)| !visited[*i]) {
             let (a, b, _) = record.read.as_ref()?;
-            let other = match (same(end, *a), same(end, *b)) {
+            let other = match (same_corner(end, *a), same_corner(end, *b)) {
                 (true, false) => *b,
                 (false, true) => *a,
                 (false, false) => continue,
@@ -405,7 +408,7 @@ fn linked_polygon_faces(
         visited[index] = true;
         end = other;
     }
-    if !same(end, *start)
+    if !same_corner(end, *start)
         || links.iter().any(|(id, _)| *id == 0)
         || links
             .iter()
@@ -419,7 +422,7 @@ fn linked_polygon_faces(
     {
         return None;
     }
-    let faces = join(records, sides);
+    let mut faces = join(records, sides);
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
