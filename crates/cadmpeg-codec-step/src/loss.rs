@@ -132,6 +132,7 @@ pub(crate) enum StepLossCode {
     PcurveCarrierUnwritable,
     PcurveOnFittedHelixSurface,
     PcurveOnEllipticalConeNet,
+    PcurveBeyondTwo,
     AssemblyOccurrenceOmittedNoParentProduct,
     RegionNoShellList,
     WireRegionNoConnectedEdgeSet,
@@ -397,6 +398,7 @@ impl StepLossCode {
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
+            Self::PcurveBeyondTwo => "pcurve.beyond-two",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
             }
@@ -737,6 +739,7 @@ impl StepLossCode {
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
             | Self::PcurveOnEllipticalConeNet
+            | Self::PcurveBeyondTwo
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
             | Self::PcurveUseNativeMetadata => LossTaxonomy::PcurveOmitted,
@@ -982,6 +985,7 @@ mod tests {
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "pcurve.on-elliptical-cone-net",
+                "pcurve.beyond-two",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
                 "topology.wire-region-no-connected-edge-set",

@@ -571,11 +571,29 @@ enum WrittenAnalyticSurface<'a> {
     DegenerateTorus(&'a TorusSurface),
 }
 
+/// The parameters of a surface record against those of its carrier.
+#[derive(Clone, Copy, Default)]
+enum Chart {
+    #[default]
+    Carrier,
+    Unsigned(UnsignedChart),
+    ConeNet(geometry::ConeNetExtent),
+    /// A fit, with no closed map from the parameters of the carrier.
+    Fitted,
+}
+
+/// The chart of a surface record, and whether its normal is the opposite of
+/// that of its carrier.
+#[derive(Clone, Copy, Default)]
+struct Side {
+    chart: Chart,
+    reversed_normal: bool,
+}
+
 #[derive(Clone, Copy)]
 struct WrittenSurface {
     reference: Ref,
-    chart: Option<UnsignedChart>,
-    reversed_normal: bool,
+    side: Side,
 }
 
 mod pcurves;
@@ -692,7 +710,6 @@ pub(crate) struct Builder<'a> {
     fitted_helix_surfaces: BTreeSet<String>,
     failed_helix_fits: BTreeMap<String, &'static str>,
     fitted_surface_pcurves: BTreeSet<String>,
-    elliptical_cone_net_surfaces: BTreeSet<String>,
     elliptical_cone_net_pcurves: BTreeSet<String>,
     sampled_surfaces: BTreeSet<String>,
     sampled_curves: BTreeSet<String>,
@@ -1476,7 +1493,6 @@ impl<'a> Builder<'a> {
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
-            elliptical_cone_net_surfaces: BTreeSet::new(),
             elliptical_cone_net_pcurves: BTreeSet::new(),
             sampled_surfaces: BTreeSet::new(),
             sampled_curves: BTreeSet::new(),
@@ -1747,20 +1763,14 @@ impl<'a> Builder<'a> {
             let native = self
                 .written_procedural_surfaces
                 .contains(procedural.id.as_str());
-            let support = match procedural.definition() {
-                ProceduralSurfaceDefinition::ParallelOffset(payload) if native => {
-                    Some(payload.support())
+            let definition = procedural.definition();
+            let stands = match definition {
+                ProceduralSurfaceDefinition::CurveBounded { .. } => {
+                    self.referenced_surfaces.contains(surface)
                 }
-                ProceduralSurfaceDefinition::Offset(payload) if native => Some(payload.support()),
-                ProceduralSurfaceDefinition::Subset(payload) if native => Some(payload.support()),
-                ProceduralSurfaceDefinition::Replica { source, .. } if native => Some(source),
-                ProceduralSurfaceDefinition::CurveBounded { support, .. }
-                    if self.referenced_surfaces.contains(surface) =>
-                {
-                    Some(support)
-                }
-                _ => None,
+                _ => native,
             };
+            let support = face_emit::support_of(definition).filter(|_| stands);
             pending.extend(support.map(cadmpeg_ir::ids::SurfaceId::as_str));
         }
         used
@@ -3826,11 +3836,7 @@ impl<'a> Builder<'a> {
         if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
             let written = WrittenSurface {
                 reference,
-                chart: self.surface_chart(support_id.as_str()),
-                reversed_normal: face_emit::EmitStore::surface_normal_reversed(
-                    self,
-                    support_id.as_str(),
-                ),
+                side: face_emit::EmitStore::surface_side(self, support_id.as_str()),
             };
             self.surface_refs.insert(face_rec.surface.as_str(), written);
         }
@@ -4177,7 +4183,7 @@ impl<'a> Builder<'a> {
                         reference,
                         ranges,
                         [true, true],
-                        self.surface_chart(&surface_id),
+                        face_emit::EmitStore::surface_side(self, &surface_id).chart,
                     ),
                     None => reference,
                 };
@@ -4532,16 +4538,12 @@ impl<'a> Builder<'a> {
         face_emit::emit_surface_with(self, key)
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
-        face_emit::EmitStore::surface_chart(self, surface_id)
-    }
-
     fn emit_rectangular_trim(
         &mut self,
         surface: Ref,
         ranges: [[f64; 2]; 2],
         same_sense: [bool; 2],
-        chart: Option<UnsignedChart>,
+        chart: Chart,
     ) -> Ref {
         face_emit::emit_rectangular_trim_with(self, surface, ranges, same_sense, chart)
     }
@@ -4895,27 +4897,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.surface_refs.insert(id, written);
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
+    fn surface_side(&self, surface_id: &str) -> Side {
         self.surface_refs
             .get(surface_id)
-            .and_then(|surface| surface.chart)
-    }
-
-    fn surface_normal_reversed(&self, surface_id: &str) -> bool {
-        self.surface_refs
-            .get(surface_id)
-            .is_some_and(|surface| surface.reversed_normal)
-    }
-
-    fn surface_is_fitted_helix(&self, surface_id: &str) -> bool {
-        self.tables
-            .procedural_surfaces
-            .get(surface_id)
-            .is_some_and(|procedural| self.fitted_helix_surfaces.contains(procedural.id.as_str()))
-    }
-
-    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
-        self.elliptical_cone_net_surfaces.contains(surface_id)
+            .map_or_else(Side::default, |surface| surface.side)
     }
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
@@ -5108,10 +5093,6 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn record_fitted_surface_pcurve(&mut self, id: &'a str) {
         self.fitted_surface_pcurves.insert(id.to_owned());
-    }
-
-    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
-        self.elliptical_cone_net_surfaces.insert(id.to_owned());
     }
 
     fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {

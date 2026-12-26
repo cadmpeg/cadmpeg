@@ -1529,12 +1529,17 @@ heights, and the section radius is affine in the height, so the net is the
 surface exactly as a point set. `v` stays the height over the axis. The `u`
 parameter runs over the four quarter arcs and is not the section angle, so
 the pcurves a face stores in the cone's chart are not written for a net
-surface: the writer omits them with `pcurve.on-elliptical-cone-net`, and the
-face boundary stays exact through the 3D edge curves. The heights cover the
-vertices and three interior points of each edge of every face on the cone,
-each end widened by a quarter of the span and by a thousandth of the section
-radius, and stopped halfway between its face and the apex, or at the apex
-itself when the face reaches it. The first pole
+surface or for a surface written over the net: the writer omits them with
+`pcurve.on-elliptical-cone-net`, and the face boundary stays exact through the
+3D edge curves. A `RECTANGULAR_TRIMMED_SURFACE` over the net states the `u`
+parameters of its two section angles, and its heights end where the net ends.
+The heights cover the vertices, sample points and spline poles of each edge of
+every face on the cone and on a surface constructed over it. The writer takes
+the points of a face on a replica back through the transformation, and widens
+the heights by the distance of an offset. A part of the cone without edges gives
+its own range of heights. Each end is widened by a quarter of the span and by a
+thousandth of the section radius, and stopped halfway between its face and the
+apex, or at the apex itself when the face reaches it. The first pole
 keeps clear of the ellipse's axes and of the face vertices. The written
 normal of the net is `du x dv`; it opposes the cone's normal on a span that
 lies beyond the apex.
@@ -1542,6 +1547,11 @@ lies beyond the apex.
 A cone under a placement, and a span that crosses the apex where the section
 radius changes sign, state no net: the writer emits the circular
 `CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
+
+ISO 10303-42 admits one or two members in the `associated_geometry` of a
+`SURFACE_CURVE`. Where three or more pcurves belong to one edge record, as at an
+edge of three faces of a sheet, the writer states the first two and reports the
+others with `pcurve.beyond-two`.
 
 A carrier that only constructs other geometry is not a shape loss when the file
 holds that geometry. The writer charges
@@ -1578,8 +1588,13 @@ values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
 ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
 of at most `degree` at an interior knot. The writer states an interior join of
-multiplicity `degree + 1` between two equal poles, or between two equal rows or
-columns of poles, as one pole and the multiplicity `degree`.
+multiplicity `degree + 1` between two poles at one place, or between two such
+rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
+are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
+such poles with weights in one ratio scale the weights of all poles after the
+join by that ratio. A curve, a surface or a pcurve with an interior join of
+poles further apart, or with a weight that is not positive, has no STEP record:
+the writer leaves the carrier out and reports it.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.

@@ -16,13 +16,13 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
 };
+use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 
-use super::records::TopologyIndex;
-use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
 fn single_vertex(edge: &Edge) -> Option<&VertexId> {
@@ -132,11 +132,10 @@ fn pole_edges<'ir>(
         .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge)?))))
         .collect::<BTreeMap<_, _>>();
     let index = ModelIndex::new_model_only(ir);
-    let topology = TopologyIndex::new(ir);
-    let surfaces = geometry
+    let faces = geometry
         .faces
         .iter()
-        .flat_map(|face| face.loops.stated().map(move |id| (id, &face.surface)))
+        .flat_map(|face| face.loops.stated().map(move |id| (id, face)))
         .collect::<BTreeMap<_, _>>();
     let mut poles = BTreeMap::new();
     let mut others = BTreeSet::new();
@@ -144,18 +143,26 @@ fn pole_edges<'ir>(
         let Some(&(edge, vertex)) = closed.get(&coedge.edge) else {
             continue;
         };
-        let surface = surfaces
-            .get(&coedge.owner_loop)
-            .and_then(|surface| index.surfaces(surface.as_str(), StandardIndex));
-        let stays = match (surface, index.vertex_position(vertex.as_str())) {
-            (Some(surface), Some((point, _))) => uses_stay_at_point(
+        let face = faces.get(&coedge.owner_loop).and_then(|face| {
+            let surface = index.surfaces(face.surface.as_str(), StandardIndex)?;
+            Some((surface, face.tolerance))
+        });
+        let stays = match (face, index.vertex_position(vertex.as_str())) {
+            (Some((surface, tolerance)), Some((point, vertex_tolerance))) => uses_stay_at_point(
                 EvaluationAdmission::Write(ctx),
                 &index,
                 &surface.geometry,
                 &coedge.pcurves,
                 |id| pcurves.get(id).copied(),
                 *point,
-                effective_topology_tolerance(topology_edge_explicit_tolerance(&topology, edge)),
+                binding_allowance(
+                    ir.tolerances.linear,
+                    &[
+                        tolerance.map(PositiveLength::get),
+                        edge.tolerance.map(PositiveLength::get),
+                        *vertex_tolerance,
+                    ],
+                ),
             )?,
             _ => false,
         };

@@ -5,8 +5,9 @@ use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_source, export, written_step};
-use crate::test_support::reports_loss;
+use crate::test_support::{has_loss, reports_loss};
 use crate::StepSchema;
 
 fn whole_patch_sheet() -> CadIr {
@@ -1175,4 +1176,63 @@ fn a_curve_bounded_face_whose_loop_uses_an_edge_twice_is_not_a_set_member() {
     assert_eq!(ir.geometry.edges.len(), 1);
     assert_eq!(ir.geometry.coedges.len(), 2);
     assert_no_set_member_for_an_edge_without_a_vertex(&ir);
+}
+
+/// Three faces that meet at one edge, each with a pcurve for its use.
+#[test]
+fn a_surface_curve_holds_at_most_two_pcurves() {
+    use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId};
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let model = &mut ir.geometry;
+    let (face, loop_) = (model.faces[0].clone(), model.loops[0].clone());
+    let (coedges, pcurve) = (model.coedges.clone(), model.pcurves[0].clone());
+    for copy in 1..=2 {
+        let id = |kind: &str, index: usize| format!("test:model:{kind}#{copy}-{index}");
+        let mut face = face.clone();
+        face.id = FaceId::mint(id("face", 0)).expect("identity grammar");
+        face.name = None;
+        let mut pcurve = pcurve.clone();
+        pcurve.id = PcurveId::mint(id("pcurve", 0)).expect("identity grammar");
+        let mut loop_ = loop_.clone();
+        loop_.id = LoopId::mint(id("loop", 0)).expect("identity grammar");
+        loop_.face = face.id.clone();
+        face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_.id.clone()]);
+        let mut ring = Vec::new();
+        for (index, coedge) in coedges.iter().enumerate() {
+            let mut coedge = coedge.clone();
+            coedge.id = CoedgeId::mint(id("coedge", index)).expect("identity grammar");
+            coedge.radial_next = coedge.id.clone();
+            coedge.owner_loop = loop_.id.clone();
+            for use_ in &mut coedge.pcurves {
+                use_.pcurve = pcurve.id.clone();
+            }
+            ring.push(coedge.id.clone());
+            model.coedges.push(coedge);
+        }
+        loop_
+            .replace_ring(ring, Vec::new())
+            .expect("the ring of a copy");
+        model.faces.push(face);
+        model.loops.push(loop_);
+        model.pcurves.push(pcurve);
+    }
+
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    let curve = text
+        .lines()
+        .find(|line| line.contains("SURFACE_CURVE("))
+        .expect("the curve of the shared edge");
+    assert_eq!(curve.matches('#').count(), 1 + 1 + 2, "{curve}");
+    assert!(
+        has_loss(
+            &report.losses,
+            StepLossCode::PcurveBeyondTwo.kind(),
+            &["test:model:pcurve#2-0"]
+        ),
+        "{:?}",
+        report.losses
+    );
 }
