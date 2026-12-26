@@ -140,6 +140,7 @@ pub(crate) enum F3dLossCode {
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
+    SketchPlacementUnitAssumed,
     SketchOffsetOneOperandAssumed,
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -227,6 +228,10 @@ pub(crate) enum F3dLossCode {
     AssemblyJointMotionAssumedRigid,
     AssemblyJointAngularLimitsNative,
     AssemblyJointLimitsUnread,
+    /// than the joint record, and which state the range of the joint record.
+    /// Also joint features with a range or a rest whose coordinate depends on
+    /// the angle offset or on another freedom, stated as stored, or whose
+    /// frames have no known sense, stated for aligned frames.
     AssemblyJointLimitsAssumed,
     AssemblyJointOffsetAssumed,
     AssemblyJointDriveNative,
@@ -332,6 +337,9 @@ pub(crate) enum F3dLossCode {
     /// The plane selection of a Mirror binds no plane that is read, so the plane
     /// is the frame that the selection stores.
     FeatureMirrorPlaneStoredFrameAssumed,
+    /// The plane faces that a Mirror adds select its plane among the planes of the
+    /// faces that its selection names.
+    FeatureMirrorPlaneResultAssumed,
     /// The plane of a Mirror is not resolved.
     FeatureMirrorPlaneUnresolved,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
@@ -365,8 +373,6 @@ pub(crate) enum F3dLossCode {
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
-    /// A Sweep whose lead flag is zero is read as one whose lead flag is one.
-    FeatureSweepLeadFlagAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
     SurfacePatchUnnamedGroupsAssumedInactive,
@@ -394,6 +400,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved,
     HoleStartFaceAssumed,
     HoleEdgeFractionAssumed,
+    /// Direction control `1` of a Hole of type version 3 or 4 is read as in the
+    /// later versions, as travel along the carrier normal.
+    HoleDirectionControlAssumed,
     HoleTappedDiameterStored,
     HoleThreadMinorDiameterAssumed,
     HoleTaperTappedBoreCylindrical,
@@ -440,6 +449,8 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionAngleSectorUnread,
+    DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
     FeaturePositionOrderAssumed,
     ParameterOwnerTrailerFlagUninterpreted,
@@ -467,6 +478,9 @@ pub(crate) enum F3dLossCode {
     DesignSketchDerivationHistoryAssumed,
     DesignSketchDerivationModeNative,
     SketchDerivationUndecoded,
+    /// Derivation records with different content claim one sketch entity; the
+    /// first record states its derivation.
+    SketchDerivationConflict,
     SketchSpatialConstructionAssumed,
     DesignScopeBodyUnspanned,
     DesignSketchDimensionUnbound,
@@ -514,6 +528,8 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionLeftoverAssumed,
     /// share, or members that share their candidate edges take all of them.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    /// A member whose recipe names several edges takes each one that the step treats.
+    HistoricalEdgeSelectionTreatedPiecesAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     HistoricalEdgeSelectionTwoClauseTailAssumed,
     HistoricalEdgeSelectionUpdatedEdgeAssumed,
@@ -582,9 +598,6 @@ pub(crate) enum F3dLossCode {
     /// along the Sketch: its caps decide no side, or the Sketch is not known to
     /// belong to its component (DR-4697).
     FeatureExtrudeOpposedNormalAssumed,
-    /// An Extrude of a spatial Sketch is assumed to start at the plane of its
-    /// curves, which is not the Sketch plane (DR-4750).
-    FeatureExtrudeSpatialProfileStartAssumed,
     FeatureExtrudeTargetOffsetAssumed,
     /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,
@@ -1071,6 +1084,7 @@ impl F3dLossCode {
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
+            Self::SketchPlacementUnitAssumed => "sketch.placement-unit-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -1312,6 +1326,7 @@ impl F3dLossCode {
             Self::FeatureMirrorPlaneStoredFrameAssumed => {
                 "feature.mirror-plane-stored-frame-assumed"
             }
+            Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
@@ -1357,7 +1372,6 @@ impl F3dLossCode {
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
-            Self::FeatureSweepLeadFlagAssumed => "feature.sweep-lead-flag-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
                 "feature.pipe-path-parameterization-assumed"
             }
@@ -1429,6 +1443,7 @@ impl F3dLossCode {
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
             Self::HoleEdgeFractionAssumed => "feature.hole-edge-fraction-assumed",
+            Self::HoleDirectionControlAssumed => "feature.hole-direction-control-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
             Self::HoleTappedDiameterStored => "feature.hole-tapped-diameter-stored",
             Self::HoleTaperTappedBoreCylindrical => "feature.hole-taper-tapped-bore-cylindrical",
@@ -1459,6 +1474,8 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
+            Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
             Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
@@ -1491,6 +1508,7 @@ impl F3dLossCode {
             }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
+            Self::SketchDerivationConflict => "sketch.derivation-conflict",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
@@ -1560,6 +1578,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
+            }
+            Self::HistoricalEdgeSelectionTreatedPiecesAssumed => {
+                "history.edge-selection-treated-pieces-assumed"
             }
             Self::HistoricalEdgeContinuityAssumedSharp => "history.edge-continuity-assumed-sharp",
             Self::HistoricalEdgeFaceMemberChangedFaceAssumed => {
@@ -1644,9 +1665,6 @@ impl F3dLossCode {
                 "feature.extrude-direction-by-caps-assumed"
             }
             Self::FeatureExtrudeOpposedNormalAssumed => "feature.extrude-opposed-normal-assumed",
-            Self::FeatureExtrudeSpatialProfileStartAssumed => {
-                "feature.extrude-spatial-profile-start-assumed"
-            }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeTargetDirectionAssumed => {
                 "feature.extrude-target-direction-assumed"
@@ -2325,6 +2343,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -2468,6 +2487,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -2492,7 +2512,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
-            | Self::FeatureSweepLeadFlagAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -2512,6 +2531,7 @@ impl F3dLossCode {
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleEdgeFractionAssumed
+            | Self::HoleDirectionControlAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -2562,6 +2582,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -2631,6 +2653,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -2683,7 +2706,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
-            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -2968,6 +2990,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -3090,6 +3113,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3220,6 +3244,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -3245,7 +3270,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
-            | Self::FeatureSweepLeadFlagAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -3286,6 +3310,7 @@ impl F3dLossCode {
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleEdgeFractionAssumed
+            | Self::HoleDirectionControlAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -3335,6 +3360,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -3389,6 +3416,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -3436,7 +3464,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
-            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -3787,6 +3814,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
             | Self::DesignIntentUnreadable => LossTaxonomy::DecodeDiagnostic,
@@ -4007,6 +4035,7 @@ mod tests {
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
+                "sketch.placement-unit-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
@@ -4193,6 +4222,7 @@ mod tests {
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",
+                "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
@@ -4218,7 +4248,6 @@ mod tests {
                 "feature.output-body-unbound",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
-                "feature.sweep-lead-flag-assumed",
                 "feature.pipe-path-parameterization-assumed",
                 "feature.surface-patch-interior-constraint-assumed",
                 "feature.surface-patch-unnamed-groups-assumed-inactive",
@@ -4246,6 +4275,7 @@ mod tests {
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-edge-fraction-assumed",
+                "feature.hole-direction-control-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
                 "feature.hole-taper-tapped-bore-cylindrical",
@@ -4285,6 +4315,8 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.angle-sector-unread",
+                "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
                 "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
@@ -4312,6 +4344,7 @@ mod tests {
                 "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
+                "sketch.derivation-conflict",
                 "sketch.spatial-construction-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
@@ -4358,6 +4391,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-treated-pieces-assumed",
                 "history.edge-selection-side-neighbor-assumed",
                 "history.edge-selection-two-clause-tail-assumed",
                 "history.edge-selection-updated-edge-assumed",
@@ -4415,7 +4449,6 @@ mod tests {
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
                 "feature.extrude-opposed-normal-assumed",
-                "feature.extrude-spatial-profile-start-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",

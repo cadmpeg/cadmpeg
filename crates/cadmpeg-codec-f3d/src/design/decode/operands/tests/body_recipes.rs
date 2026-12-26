@@ -7,6 +7,7 @@ use crate::design::decode::operands::body_recipes::body_recipe_prologue_end;
 use crate::design::decode::operands::body_recipes::parse_body_recipe_operand;
 use crate::design::decode::operands::body_recipes::unique_body_recipe;
 use crate::test_support::indexed_header;
+use crate::test_support::lp_ascii;
 use crate::test_support::lp_utf16;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
@@ -200,6 +201,36 @@ fn body_recipe_envelope_uses_its_structural_record_boundary() {
     );
     assert_eq!(unique_body_recipe(&bytes, &header, &[&early]), Some(&early));
     assert_eq!(unique_body_recipe(&bytes, &header, &[&early, &late]), None);
+}
+
+/// The stream holds no record 104, so the header after the recipe closes the
+/// member.
+#[test]
+fn a_recipe_with_a_further_item_closes_at_its_end_without_a_successor_record() {
+    let mut bytes = Vec::new();
+    for record_index in [100, 100, 101, 102, 103] {
+        indexed_header(&mut bytes, *b"365", record_index);
+    }
+    let prologue_end = bytes.len();
+    bytes.extend_from_slice(&[0; 10]);
+    for word in [1_u32, 3, 1, 1] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    lp_ascii(&mut bytes, "1592");
+    let item = [1_u32, 0, 0, 1, 9000, 0];
+    for word in [11, 0, 0, 1].into_iter().chain(item).chain([16]) {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    let recipe_at = bytes.len();
+    bytes.extend_from_slice(b"body_recipe_data");
+    bytes.extend_from_slice(&[0; 8]);
+    let next_at = bytes.len();
+    indexed_header(&mut bytes, *b"366", 2001);
+
+    assert_eq!(
+        body_recipe_operand_end(&bytes, prologue_end, 100, recipe_at),
+        Some((2001, next_at))
+    );
 }
 
 #[test]

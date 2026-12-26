@@ -120,11 +120,12 @@ pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) operation: FeatureOperation,
     at: Evaluated,
     derived: Vec<FieldName>,
+    geometry_only: Option<(FeatureOperation, Vec<FieldName>)>,
 }
 
 pub(in crate::design_v11) struct BlendUnavailable {
     pub(in crate::design_v11) feature: FeatureId,
-    at: Evaluated,
+    from_active: bool,
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
@@ -166,6 +167,7 @@ impl Between {
                         operation,
                         at: at.clone(),
                         derived,
+                        geometry_only: None,
                     });
                 }
                 (Err(reason), _) => {
@@ -185,10 +187,25 @@ impl Between {
             .filter(|evaluation| evaluation.content.is_some())
             .map(|evaluation| &evaluation.of)
             .collect::<HashSet<_>>();
-        self.resolved
-            .retain(|resolved| !elsewhere.contains(&resolved.at));
+        self.resolved.retain_mut(|resolved| {
+            if !elsewhere.contains(&resolved.at) {
+                return true;
+            }
+            let Some((operation, derived)) = resolved.geometry_only.take() else {
+                return false;
+            };
+            resolved.operation = operation;
+            resolved.derived = derived;
+            true
+        });
+        let active_failures = self
+            .blend_unavailable
+            .iter()
+            .filter(|entry| entry.from_active)
+            .map(|entry| entry.feature.clone())
+            .collect::<HashSet<_>>();
         self.blend_unavailable
-            .retain(|entry| !elsewhere.contains(&entry.at));
+            .retain(|entry| entry.from_active || !active_failures.contains(&entry.feature));
         self.regions.retain(|entry| !elsewhere.contains(&entry.at));
         self.hole_start_carriers
             .retain(|entry| !elsewhere.contains(&entry.at));
@@ -1120,19 +1137,6 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
-    #[cfg(test)]
-    fn resolved(
-        &self,
-        end: &End<'_>,
-        feature: &FeatureId,
-        state: &HeldState,
-        identities: &[NativeIdentity<FaceId>],
-    ) -> Vec<Resolved> {
-        self.resolve_state(end, feature, state, identities)
-            .unwrap()
-            .resolved
-    }
-
     /// The features after `feature` up to and including the first that is not
     /// stateless (§5.4), each where it reads `state`, the active
     /// configuration's, and a pick of it resolves there. A stateless feature
@@ -1146,12 +1150,38 @@ impl Reader<'_, '_> {
         identities: &[NativeIdentity<FaceId>],
     ) -> Result<ResolvedFromState, CodecError> {
         let mut found = ResolvedFromState::default();
-        if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Ok(found);
-        }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
             return Ok(found);
         };
+        let from_active = !matches!(end.base, StateBase::Evaluation(_));
+        if !from_active || end.status != EvaluationStatus::Current {
+            let reason = if from_active {
+                "the stored input state before the feature is not current"
+            } else {
+                "the input state before the feature is stored only in inactive configurations"
+            };
+            for next in self.features.iter().skip(index).skip(1) {
+                if resolved::blend_picks(&next.definition.operation)
+                    .iter()
+                    .any(|pick| {
+                        !pick
+                            .witness
+                            .as_ref()
+                            .is_some_and(resolved::has_source_geometry)
+                    })
+                {
+                    found.blend_unavailable.push(BlendUnavailable {
+                        feature: next.id.clone(),
+                        from_active,
+                        reasons: vec![reason],
+                    });
+                }
+                if !next.is_stateless() {
+                    break;
+                }
+            }
+            return Ok(found);
+        }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
         for next in self.features.iter().skip(index).skip(1) {
@@ -1205,12 +1235,13 @@ impl Reader<'_, '_> {
                     operation,
                     at: at.clone(),
                     derived,
+                    geometry_only: resolution.geometry_only,
                 });
             }
             if !resolution.blend_unavailable.is_empty() {
                 found.blend_unavailable.push(BlendUnavailable {
                     feature: next.id.clone(),
-                    at: at.clone(),
+                    from_active: true,
                     reasons: resolution.blend_unavailable,
                 });
             }

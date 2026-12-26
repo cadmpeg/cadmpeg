@@ -5,6 +5,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
+use crate::design::decode::body_recipe_table;
 use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::RECIPES;
@@ -314,6 +315,7 @@ pub(super) fn decode_stream(
     let mut counters: HashMap<(ConstructionRecipeKind, Option<&str>), u32> = HashMap::new();
     for &(name, kind) in RECIPES {
         let mut cursor = 0;
+        let mut previous_end = 0;
         while let Some(offset) = find_from(bytes, name, cursor) {
             cursor = offset + 1;
             if kind == ConstructionRecipeKind::Face
@@ -330,7 +332,12 @@ pub(super) fn decode_stream(
             if !framed_name {
                 continue;
             }
-            let parsed_design_id = recipe_design_id(bytes, offset, name);
+            let parsed_design_id = (kind == ConstructionRecipeKind::Body)
+                .then(|| body_recipe_table::last_entry(bytes, previous_end, offset))
+                .flatten()
+                .or_else(|| prefix_design_id(bytes, offset))
+                .or_else(|| ascii_id_at(bytes, offset + name.len() + 8));
+            previous_end = offset + name.len();
             let design = parsed_design_id
                 .map(|(value, design_id_at)| -> Result<_, CodecError> {
                     let selector = design_id_at
@@ -396,7 +403,9 @@ pub(super) fn decode_stream(
     Ok(())
 }
 
-fn recipe_design_id<'a>(bytes: &'a [u8], offset: usize, name: &[u8]) -> Option<(&'a str, usize)> {
+/// The Design id whose selector starts 20 bytes before the family name at
+/// `offset`.
+fn prefix_design_id(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
     let id_end = offset.checked_sub(20)?;
     for length in 1..=8usize {
         let Some(length_at) = id_end.checked_sub(4 + length) else {
@@ -414,7 +423,7 @@ fn recipe_design_id<'a>(bytes: &'a [u8], offset: usize, name: &[u8]) -> Option<(
             return Some((std::str::from_utf8(candidate).ok()?, offset - 23));
         }
     }
-    ascii_id_at(bytes, offset + name.len() + 8)
+    None
 }
 
 fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
