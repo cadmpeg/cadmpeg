@@ -687,7 +687,7 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
         (reference.token_integer, reference.discriminator),
         reference.design_reference,
     ) {
-        let tag = &index.topology.persistent_subentity_tags[*tag_index];
+        let tag = &index.topology.persistent_subentity_tags[tag_index];
         match tag.entity_kind {
             AsmHistoricalEntityKind::Face => {
                 reference
@@ -722,15 +722,14 @@ pub(super) fn historical_recipe_faces<'a>(
     let index = recipe_topologies.get(topology);
     let topology = index.topology;
     let mut faces = Vec::new();
-    let tag_indices = index.face_tags(design_reference).to_vec();
-    for tag_index in tag_indices {
+    for tag_index in index.face_tags(design_reference) {
         let tag = &topology.persistent_subentity_tags[tag_index];
         let face = historical_face_id(tag.entity_ref)?;
         let joined = match join {
             ReferenceJoin::Every => true,
-            ReferenceJoin::Plain => !index.discriminated.contains(&tag_index),
+            ReferenceJoin::Plain => !index.is_discriminated(tag_index),
             ReferenceJoin::Named(names) => {
-                !index.discriminated.contains(&tag_index)
+                !index.is_discriminated(tag_index)
                     || names
                         .iter()
                         .any(|name| name.candidate_faces.contains(&face))
