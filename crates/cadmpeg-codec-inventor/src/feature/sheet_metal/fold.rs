@@ -13,8 +13,9 @@ use super::refusal::{require, Refuse};
 use super::{REFOLD_MODE_TYPE, UNFOLD_MODE_TYPE};
 use crate::feature::operation::Operation;
 use crate::feature::{
-    ClassId, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::pmdc::{type_id_string, PmDcReference};
 
 pub(crate) const UNFOLD_CLASS: ClassId = ClassId(NativeBytes::new([

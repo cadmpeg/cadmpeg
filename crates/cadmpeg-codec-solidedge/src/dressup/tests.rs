@@ -14,7 +14,9 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, PickTarget, Picked, Picks, Propagation, Selection, SelectionRule,
+};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 
@@ -494,6 +496,28 @@ fn hole_side(result: &DecodeResult) -> Option<&str> {
     }
 }
 
+/// The edges of a selection that states that the feature stops at them.
+/// `None` is a selection that does not state it.
+#[track_caller]
+fn listed_edges<O: MemberOrder>(selection: &Selection<O>) -> Option<&[Picked]> {
+    match &selection.picks {
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved: None,
+        } => {
+            assert!(excluded.is_empty());
+            let [term] = terms.as_slice() else {
+                panic!("expected one term");
+            };
+            assert_eq!(term.rule, SelectionRule::Explicit);
+            assert_eq!(term.propagation, Some(Propagation::Off));
+            Some(term.seeds.as_slice())
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn a_chamfer_of_four_edges_states_four_picks() {
     const RING: [([f64; 3], [f64; 3], f64); 4] = [
@@ -516,10 +540,16 @@ fn a_chamfer_of_four_edges_states_four_picks() {
                 (156, Dress::Value(Slot::Dim(0.003))),
             ],
         ));
-        let Picks::Named(named) = &chamfer(&result).sets[0].edges.picks else {
-            panic!("expected named edges");
+        let edges = &chamfer(&result).sets[0].edges;
+        let found = if unread {
+            let Picks::Named(named) = &edges.picks else {
+                panic!("expected named picks, found {:?}", edges.picks);
+            };
+            named.as_slice()
+        } else {
+            listed_edges(edges).unwrap()
         };
-        assert_eq!(named.as_slice().len(), picks);
+        assert_eq!(found.len(), picks);
         assert_eq!(
             codes(&result).contains(&"feature.selection-unread".to_owned()),
             unread
@@ -566,10 +596,7 @@ fn a_chamfer_with_several_edge_sets_states_each_set_with_the_setback() {
             let chamfer = chamfer(&result);
             assert_eq!(chamfer.sets.len(), n);
             for (set, stored) in chamfer.sets.iter().zip(SETS) {
-                let Picks::Named(named) = &set.edges.picks else {
-                    panic!("expected named edges");
-                };
-                assert_eq!(named.as_slice().len(), stored.len());
+                assert_eq!(listed_edges(&set.edges).unwrap().len(), stored.len());
                 let first = match set.size.as_ref().unwrap() {
                     ChamferSize::Distance(distance) => Some(distance),
                     ChamferSize::Distances { first, .. } => first.as_ref(),
@@ -601,6 +628,7 @@ fn round_of_a_spline_edge_states_the_edge() {
     let FilletSet::Edges { edges, .. } = &fillet(&result).sets[0] else {
         panic!("expected an edge set");
     };
+    // The feature continues along the edges that are tangent to a spline.
     let Picks::Named(picks) = &edges.picks else {
         panic!("expected a named selection");
     };
@@ -876,6 +904,175 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
         result.ir().design.features[0].definition.operation,
         FeatureOperation::Unresolved { .. }
     ));
+}
+
+/// A topology proxy, frame included, that stores the geometry records
+/// `records`, each a kind and its values.
+fn stored_edges(records: &[(u8, &[f64])]) -> Vec<u8> {
+    counted_edges(u32::try_from(records.len()).unwrap(), records)
+}
+
+/// The proxy of [`stored_edges`] that states `count` geometry records.
+fn counted_edges(count: u32, records: &[(u8, &[f64])]) -> Vec<u8> {
+    let mut bytes = vec![0; 24];
+    bytes[15..19].copy_from_slice(&count.to_le_bytes());
+    for (kind, values) in records {
+        bytes.extend_from_slice(match kind {
+            16 => &[0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a],
+            15 => &[0x92, 0xda, 0x66, 0x66, 0x16, 0x3a],
+            _ => &[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a],
+        });
+        bytes.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 0x02]);
+        bytes.push(*kind);
+        for value in *values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// The bytes of a topology proxy.
+type StoredProxy = fn() -> Vec<u8>;
+
+/// The top edges of a plate: a line, the arc tangent to it and the line
+/// tangent to the arc, in metres.
+const FIRST: (u8, &[f64]) = (3, &[0.0, 0.0, 0.01, 1.0, 0.0, 0.0, 0.0, 0.04]);
+const ARC: (u8, &[f64]) = (
+    16,
+    &[
+        0.04,
+        0.015,
+        0.01,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        -0.015,
+        0.0,
+        1.0,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+    ],
+);
+const LAST: (u8, &[f64]) = (3, &[0.055, 0.015, 0.01, 0.0, 1.0, 0.0, 0.0, 0.03]);
+const CIRCLE: (u8, &[f64]) = (
+    15,
+    &[0.02, 0.02, 0.01, 0.0, 0.0, 1.0, 0.004, 0.0, 0.0, 1.0, 0.0],
+);
+
+#[test]
+fn a_round_stops_at_its_edges_where_each_arc_end_meets_a_stored_edge() {
+    let cases: [(&[StoredProxy], Option<bool>); 8] = [
+        // A straight edge does not take the arc of a convex corner.
+        (&[|| stored_edges(&[FIRST])], Some(true)),
+        (&[|| stored_edges(&[FIRST, LAST])], Some(true)),
+        // An arc takes the straight edges that are tangent to it.
+        (&[|| stored_edges(&[ARC])], None),
+        (&[|| stored_edges(&[FIRST, ARC])], None),
+        (&[|| stored_edges(&[FIRST, ARC, LAST])], Some(true)),
+        // The sets of one round store the edges together.
+        (
+            &[
+                || stored_edges(&[FIRST]),
+                || stored_edges(&[ARC]),
+                || stored_edges(&[LAST]),
+            ],
+            Some(true),
+        ),
+        (&[|| stored_edges(&[FIRST]), || stored_edges(&[ARC])], None),
+        // A closed edge has no end to continue from.
+        (&[|| stored_edges(&[CIRCLE])], Some(false)),
+    ];
+    for (index, (proxies, assumed)) in cases.into_iter().enumerate() {
+        let n = proxies.len();
+        let mut slots = Vec::new();
+        for (k, proxy) in proxies.iter().enumerate() {
+            slots.push((72 + 20 * k, Dress::Proxied(*proxy)));
+            slots.push((84 + 20 * n + 20 * k, Dress::Value(Slot::Double(1.0))));
+            slots.push((96 + 40 * n + 20 * k, Dress::Value(Slot::Dim(0.002))));
+        }
+        let result = decode(dressup_document(ROUND, None, &slots));
+        let fillet = fillet(&result);
+        assert_eq!(fillet.sets.len(), n, "{index}");
+        for set in &fillet.sets {
+            let FilletSet::Edges { edges, .. } = set else {
+                panic!("expected an edge set");
+            };
+            assert_eq!(listed_edges(edges).is_some(), assumed.is_some(), "{index}");
+            assert_eq!(
+                matches!(edges.picks, Picks::Named(_)),
+                assumed.is_none(),
+                "{index}"
+            );
+        }
+        let found = codes(&result);
+        assert!(!found.contains(&"feature.selection-unread".to_owned()));
+        assert_eq!(
+            found.contains(&"feature.edge-stop-assumed".to_owned()),
+            assumed == Some(true),
+            "{index}"
+        );
+    }
+}
+
+#[test]
+fn a_round_or_chamfer_that_states_more_edges_than_it_stores_states_no_stop() {
+    let proxy = Dress::Proxied(|| counted_edges(2, &[FIRST]));
+    let rounded = decode(dressup_document(
+        ROUND,
+        None,
+        &[
+            (72, proxy),
+            (104, Dress::Value(Slot::Double(1.0))),
+            (136, Dress::Value(Slot::Dim(0.002))),
+        ],
+    ));
+    let FilletSet::Edges { edges, .. } = &fillet(&rounded).sets[0] else {
+        panic!("expected an edge set");
+    };
+    assert!(matches!(edges.picks, Picks::Named(_)));
+    let chamfered = decode(dressup_document(
+        CHAMFER,
+        None,
+        &[
+            (68, Dress::Value(Slot::Double(41.0))),
+            (128, proxy),
+            (156, Dress::Value(Slot::Dim(0.003))),
+        ],
+    ));
+    assert!(matches!(
+        chamfer(&chamfered).sets[0].edges.picks,
+        Picks::Named(_)
+    ));
+    for result in [&rounded, &chamfered] {
+        let found = codes(result);
+        assert!(found.contains(&"feature.selection-unread".to_owned()));
+        assert!(!found.contains(&"feature.edge-stop-assumed".to_owned()));
+    }
+}
+
+#[test]
+fn a_chamfer_stops_at_its_edges() {
+    let cases: [StoredProxy; 4] = [
+        || stored_edges(&[FIRST, LAST]),
+        || stored_edges(&[ARC]),
+        || stored_edges(&[ARC, LAST]),
+        || stored_edges(&[LAST, ARC, FIRST]),
+    ];
+    for proxy in cases {
+        let result = decode(dressup_document(
+            CHAMFER,
+            None,
+            &[
+                (68, Dress::Value(Slot::Double(41.0))),
+                (128, Dress::Proxied(proxy)),
+                (156, Dress::Value(Slot::Dim(0.003))),
+            ],
+        ));
+        let edges = &chamfer(&result).sets[0].edges;
+        assert!(listed_edges(edges).is_some());
+        assert!(!codes(&result).contains(&"feature.edge-stop-assumed".to_owned()));
+    }
 }
 
 #[test]

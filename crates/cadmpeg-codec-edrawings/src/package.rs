@@ -12,7 +12,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerKind;
 
-use crate::detect::{has_archive_prefix, ARCHIVE_PREFIX_LEN};
+use crate::layout::archive_prefix;
 use crate::loss::EdrawingsLossCode;
 use crate::stream;
 
@@ -28,6 +28,19 @@ const ATTACHMENT_ARCHIVE_MEMBER: &str = "Attachments.zip";
 const MARKUP_SUFFIX: &str = ".markup";
 const ATTACHMENT_PREVIEW_PREFIX_WIN: &str = "AttachmentPreviews\\";
 const ATTACHMENT_PREVIEW_PREFIX_POSIX: &str = "AttachmentPreviews/";
+
+pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
+
+/// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
+/// eDrawings archive prefix.
+pub(crate) fn has_archive_prefix(bytes: &[u8]) -> bool {
+    bytes.len() >= archive_prefix::LEN
+        && bytes.starts_with(&archive_prefix::MAGIC_VALUE)
+        && bytes
+            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
+            == Some(&archive_prefix::LABEL_VALUE)
+        && View::u32_le_at(bytes, archive_prefix::SENTINEL) == Some(archive_prefix::SENTINEL_VALUE)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
@@ -335,13 +348,13 @@ mod tests {
         let model = emodel(b"body");
         let zip = archive(&[RawEntry::stored("eModel", &model)]);
         let archive_rel = prefixed(&zip);
-        let file_rel = rebased_file_relative(&zip, crate::detect::ARCHIVE_PREFIX_LEN);
+        let file_rel = rebased_file_relative(&zip, crate::package::ARCHIVE_PREFIX_LEN);
         for bytes in [archive_rel, file_rel] {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::default();
             let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
             let package = Package::open(&ctx, root).unwrap();
-            assert_eq!(package.prefix_bytes(), crate::detect::ARCHIVE_PREFIX_LEN);
+            assert_eq!(package.prefix_bytes(), crate::package::ARCHIVE_PREFIX_LEN);
             assert_eq!(package.model(&ctx).unwrap().window(), model.as_slice());
             assert!(package.duplicate_loss().is_none());
         }

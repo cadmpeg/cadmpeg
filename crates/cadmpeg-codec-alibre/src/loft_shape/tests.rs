@@ -9,7 +9,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{distance_between, prove, End, LoftShape, Section};
-use crate::history::{Curve, Frame, Primitive, Sketch, Support, Vec2};
+use crate::frame::{Frame, Vec2};
+use crate::sketch::{Curve, Primitive, Sketch, Support};
 use crate::stored_body::{StoredFace, Unproven};
 
 const LOW: f64 = 10.0;

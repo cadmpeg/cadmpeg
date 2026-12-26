@@ -1122,7 +1122,7 @@ pub(crate) fn lex(
 }
 
 #[inline]
-fn lex_fast<const WIDE: bool>(
+pub(crate) fn lex_fast<const WIDE: bool>(
     bytes: &[u8],
     mut pos: usize,
 ) -> Result<(Lexed<'_>, usize), StreamError> {

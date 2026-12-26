@@ -938,8 +938,8 @@ fn procedural_curve_recursive(
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural curve reference"));
     let owned = toks::OwnedDefs::collect(toks)?;
     let mut present = 0_u32;
-    for &(_, name) in owned.as_slice() {
-        present |= match name {
+    for def in owned.as_slice() {
+        present |= match def.name {
             "offset_int_cur" | "offsetintcur" => B_VEC_OFFSET,
             "subset_int_cur" | "subsetintcur" => B_SUBSET,
             "comp_int_cur" => B_COMPOUND,

@@ -8,10 +8,10 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
 
 use super::configuration_table::Written;
 use super::presentation::{GeneratedDesignRegistry, TypeRow};
