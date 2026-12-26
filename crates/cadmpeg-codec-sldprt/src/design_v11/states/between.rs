@@ -1422,13 +1422,6 @@ const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 
 impl Ahead<'_, '_, '_> {
-    fn finish_scout(&mut self) {
-        if self.scout.take().is_some() {
-            lock(&self.queue.shared).scout_done = true;
-            self.queue.work_signal.notify_all();
-        }
-    }
-
     fn step_one(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1438,17 +1431,17 @@ impl Ahead<'_, '_, '_> {
             return None;
         };
         let Some(delta) = self.deltas.get(self.next) else {
-            self.finish_scout();
+            self.scout = None;
             return None;
         };
         if self.pending.is_empty() {
-            self.finish_scout();
+            self.scout = None;
             return None;
         }
         if let Err(error) = scout.step() {
             let err_index = self.next;
             self.step_error = Some((err_index, error));
-            self.finish_scout();
+            self.scout = None;
             return Some((err_index, error));
         }
         let index = self.next;
@@ -1457,7 +1450,7 @@ impl Ahead<'_, '_, '_> {
         let mark = delta.target().identifier();
         if !self.pending.remove(&mark) || !self.changed {
             if self.pending.is_empty() {
-                self.finish_scout();
+                self.scout = None;
             }
             return None;
         }
@@ -1478,14 +1471,18 @@ impl Ahead<'_, '_, '_> {
             });
         }
         if self.pending.is_empty() {
-            self.finish_scout();
+            self.scout = None;
         }
         None
     }
 
-    fn flush_jobs(&self, jobs: Vec<Job>) {
-        if !jobs.is_empty() {
-            lock(&self.queue.shared).jobs.extend(jobs);
+    fn flush_jobs(&self, jobs: Vec<Job>, scout_done: bool) {
+        if !jobs.is_empty() || scout_done {
+            let mut shared = lock(&self.queue.shared);
+            shared.jobs.extend(jobs);
+            if scout_done {
+                shared.scout_done = true;
+            }
             self.queue.work_signal.notify_all();
         }
     }
@@ -1497,6 +1494,7 @@ impl Ahead<'_, '_, '_> {
             }
             return None;
         }
+        let had_scout = self.scout.is_some();
         let mut jobs = Vec::new();
         let mut target_error = None;
         while self.next <= target && self.scout.is_some() {
@@ -1507,7 +1505,7 @@ impl Ahead<'_, '_, '_> {
                 break;
             }
         }
-        self.flush_jobs(jobs);
+        self.flush_jobs(jobs, had_scout && self.scout.is_none());
         target_error
     }
 
@@ -1593,7 +1591,7 @@ impl Ahead<'_, '_, '_> {
                 break;
             }
         }
-        self.flush_jobs(jobs);
+        self.flush_jobs(jobs, self.scout.is_none());
     }
 }
 
@@ -1633,7 +1631,6 @@ struct Queue {
     pending_bytes: AtomicUsize,
     in_flight: AtomicUsize,
     done_bytes: AtomicUsize,
-    active_workers: AtomicUsize,
     work_signal: Condvar,
     wait_signal: Condvar,
 }
@@ -1642,6 +1639,7 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    active_workers: usize,
     scout_done: bool,
     closed: bool,
     failed: bool,
@@ -1651,7 +1649,11 @@ struct ActiveWorker<'q>(&'q Queue);
 
 impl Drop for ActiveWorker<'_> {
     fn drop(&mut self) {
-        if self.0.active_workers.fetch_sub(1, Ordering::AcqRel) == 1 {
+        let mut shared = lock(&self.0.shared);
+        if let Some(remaining) = shared.active_workers.checked_sub(1) {
+            shared.active_workers = remaining;
+        }
+        if shared.active_workers == 0 {
             self.0.wait_signal.notify_all();
         }
     }
@@ -1665,7 +1667,7 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
-        self.active_workers.fetch_add(1, Ordering::AcqRel);
+        lock(&self.shared).active_workers += 1;
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
@@ -1736,13 +1738,13 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            if self.active_workers.load(Ordering::Acquire) == 0 {
+            if shared.active_workers == 0 {
                 let (guard, timed_out) = self
                     .wait_signal
                     .wait_timeout(shared, std::time::Duration::from_millis(5))
                     .unwrap_or_else(PoisonError::into_inner);
                 shared = guard;
-                if timed_out.timed_out() && self.active_workers.load(Ordering::Acquire) == 0 {
+                if timed_out.timed_out() && shared.active_workers == 0 {
                     if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
                         if let Some(job) = shared.jobs.remove(pos) {
                             self.pending_bytes

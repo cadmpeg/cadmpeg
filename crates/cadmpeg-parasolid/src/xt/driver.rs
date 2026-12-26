@@ -47,7 +47,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK, MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
 use crate::xt::carrier::intersection::chart_samples::ChartSamples;
-use crate::xt::carrier::intersection::native_parameters::{shared_chart_parameters, PointChart};
+use crate::xt::carrier::intersection::native_parameters::{solve_shared_chart_batch, PointChart};
 use crate::xt::carrier::intersection::seam;
 use crate::xt::carrier::intersection::{
     AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
@@ -2583,82 +2583,26 @@ fn set_point_chart_parameters(
             .as_ref()
             .map_or(max_workers, |permit| 1 + permit.count())
             .min(charts.len());
-        let mut results: Vec<Option<std::sync::Arc<[f64]>>> = Vec::with_capacity(charts.len());
-        let shared_projections =
-            crate::xt::carrier::geometry_work::projections::Projections::current();
-        let start_serial = if workers > 1 && charts.len() >= 4 && !budget.exhausted() {
-            let ctx = budget.ctx;
-            let remaining = budget.remaining();
-            let forks = ctx.fork_each(workers, &charts, |fork_ctx, stream_chart| {
-                let supports = stream_chart.supports.map(|support| {
-                    support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
-                });
-                let [Some(first), Some(second)] = supports else {
-                    return Some((None, 0_usize));
-                };
-                crate::xt::carrier::geometry_work::projections::Projections::scoped(
-                    shared_projections.as_ref(),
-                    || {
-                        let _worker_digest_scope =
-                            crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
-                                &state.ir.geometry.surfaces,
-                            );
-                        let fork_budget = GeometryWorkBudget::from_context(fork_ctx, remaining);
-                        let parameters = shared_chart_parameters(
-                            solves,
-                            &index,
-                            [first, second],
-                            &stream_chart.chart,
-                            &fork_budget,
-                        )
-                        .ok()?;
-                        if fork_budget.exhausted()
-                            || !fork_budget.take_blend_section_orders_assumed().is_empty()
-                            || !fork_budget.take_blend_section_orders_read().is_empty()
-                        {
-                            return None;
-                        }
-                        Some((parameters, fork_budget.consumed()))
-                    },
-                )
-            });
-            let mut committed = 0usize;
-            for fork in forks {
-                let work_used = fork.value.1;
-                if budget.exhausted()
-                    || work_used > budget.remaining()
-                    || !ctx.commit_fork(&fork)
-                    || !budget.charge_by(work_used)
-                {
-                    break;
-                }
-                results.push(fork.value.0);
-                committed += 1;
-            }
-            committed
-        } else {
-            0
-        };
-        drop(permit);
-        for (idx, stream_chart) in charts.into_iter().enumerate() {
-            let parameters = if idx < start_serial {
-                results[idx].take()
-            } else {
+        let solved = solve_shared_chart_batch(
+            solves,
+            &index,
+            &state.ir.geometry.surfaces,
+            &charts,
+            |stream_chart| {
                 let supports = stream_chart.supports.map(|support| {
                     support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
                 });
                 match supports {
-                    [Some(first), Some(second)] => shared_chart_parameters(
-                        solves,
-                        &index,
-                        [first, second],
-                        &stream_chart.chart,
-                        budget,
-                    )?,
+                    [Some(first), Some(second)] => Some(([first, second], &stream_chart.chart)),
                     _ => None,
                 }
-            };
-            match parameters {
+            },
+            budget,
+            workers,
+        )?;
+        drop(permit);
+        for (stream_chart, solved_item) in charts.into_iter().zip(solved) {
+            match solved_item.parameters {
                 Some(parameters) => stated.push((stream_chart, parameters)),
                 None => {
                     if stream_chart.chart.is_turned() {
@@ -2666,7 +2610,7 @@ fn set_point_chart_parameters(
                             .turned_chord_charts
                             .insert(stream_chart.curve.clone());
                     }
-                    if budget.exhausted() && read.contains(&stream_chart.curve) {
+                    if solved_item.exhausted && read.contains(&stream_chart.curve) {
                         unsearched += 1;
                     }
                     kept.push(stream_chart.curve);
@@ -4364,6 +4308,11 @@ fn bind_trims_and_surface_curves(
     let mut trim_pcurve_settled = vec![false; view.trimmed_curves.len()];
     let mut sc_pcurve_settled = vec![false; view.surface_curves.len()];
     let mut sc_orig_done = vec![false; view.surface_curves.len()];
+    let mut pcurve_last_tol_si: Vec<Option<usize>> = if pcurve_indices.is_empty() {
+        Vec::new()
+    } else {
+        (0..ir.geometry.pcurves.len()).map(|_| None).collect()
+    };
     loop {
         let mapped =
             bindings.curves.len() + bindings.pcurves.len() + bindings.pcurve_supports.len();
@@ -4383,7 +4332,9 @@ fn bind_trims_and_surface_curves(
                         });
                     bindings.curves.insert(trim.xmt, basis);
                     if let Some(parameters) = parameters {
-                        bindings.trim_ranges.insert(trim.xmt, parameters);
+                        if !trim_pcurve_settled[ti] {
+                            bindings.trim_ranges.insert(trim.xmt, parameters);
+                        }
                     }
                     trim_curve_done[ti] = true;
                 }
@@ -4456,37 +4407,54 @@ fn bind_trims_and_surface_curves(
                         if !normalized {
                             bindings.pcurves.remove(&surface_curve.state.pcurve());
                             bindings.invalid_pcurves.insert(pcurve.clone());
+                            trim_curve_done.fill(false);
                             continue 'curves;
                         }
                         bindings.normalized_pcurves.insert(pcurve.clone());
                     }
-                    if let Some(carrier) = pcurve_indices
-                        .get(&pcurve)
-                        .and_then(|index| ir.geometry.pcurves.get_mut(*index))
-                    {
-                        let fit_tolerance = decoded_tolerance(
-                            surface_curve.state.tolerance().get(),
-                        )
-                        .map(|tolerance| {
-                            cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(
-                                cadmpeg_ir::scalar::NonNegativeReal::from(
-                                    cadmpeg_ir::scalar::PositiveReal::from_assigned_length(
-                                        tolerance,
-                                    ),
-                                ),
+                    if let Some(&pcurve_idx) = pcurve_indices.get(&pcurve) {
+                        if let Some(carrier) = ir.geometry.pcurves.get_mut(pcurve_idx) {
+                            let fit_tolerance = decoded_tolerance(
+                                surface_curve.state.tolerance().get(),
                             )
-                        });
-                        match &mut carrier.metadata {
-                            cadmpeg_ir::geometry::pcurve::PcurveMetadata::General {
-                                form: metadata,
-                            } => {
-                                metadata.set_fit_tolerance(fit_tolerance);
-                            }
-                            cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline {
-                                form: inline,
-                            } => {
-                                if let Some(fit_tolerance) = fit_tolerance {
-                                    inline.set_fit_tolerance(fit_tolerance);
+                            .map(|tolerance| {
+                                cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(
+                                    cadmpeg_ir::scalar::NonNegativeReal::from(
+                                        cadmpeg_ir::scalar::PositiveReal::from_assigned_length(
+                                            tolerance,
+                                        ),
+                                    ),
+                                )
+                            });
+                            let last_si = pcurve_last_tol_si.get_mut(pcurve_idx);
+                            match &mut carrier.metadata {
+                                cadmpeg_ir::geometry::pcurve::PcurveMetadata::General {
+                                    form: metadata,
+                                } => {
+                                    if last_si
+                                        .as_deref()
+                                        .is_none_or(|prev| prev.is_none_or(|p| si >= p))
+                                    {
+                                        metadata.set_fit_tolerance(fit_tolerance);
+                                        if let Some(slot) = last_si {
+                                            *slot = Some(si);
+                                        }
+                                    }
+                                }
+                                cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline {
+                                    form: inline,
+                                } => {
+                                    if let Some(fit_tolerance) = fit_tolerance {
+                                        if last_si
+                                            .as_deref()
+                                            .is_none_or(|prev| prev.is_none_or(|p| si >= p))
+                                        {
+                                            inline.set_fit_tolerance(fit_tolerance);
+                                            if let Some(slot) = last_si {
+                                                *slot = Some(si);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

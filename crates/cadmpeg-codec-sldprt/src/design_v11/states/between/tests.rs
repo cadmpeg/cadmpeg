@@ -1291,7 +1291,9 @@ fn join_pool_replay_matches_serial_under_serially_and_parallel_pool() {
     };
     let serial = run(1, true);
     let parallel_in_serially = run(4, true);
-    let parallel_pool = run(8, false);
     assert_eq!(parallel_in_serially, serial);
-    assert_eq!(parallel_pool, serial);
+    for workers in [2, 4, 8, 2, 8] {
+        let parallel_pool = run(workers, false);
+        assert_eq!(parallel_pool, serial);
+    }
 }
