@@ -1613,6 +1613,13 @@ fn creates<'a>(
             }
             created && set.native_options.is_empty()
         }
+        FeatureOperation::MirrorComponents(mirror) => {
+            let mut created = true;
+            for result in &mirror.results {
+                created &= placed.insert(&result.occurrence);
+            }
+            created
+        }
         operation => matches!(
             role(operation),
             Role::Removal | Role::Outside | Role::Context

@@ -19,6 +19,8 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use std::process::Command;
 
+mod component_mirrors;
+
 fn assembly_cube(nested: bool) -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     let mut ir = design::cube();
     let body = ir.geometry.bodies[0].id.clone();

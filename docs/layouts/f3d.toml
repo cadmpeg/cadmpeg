@@ -26328,8 +26328,22 @@ anchor = "the carrier reference at offset 22"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes occupy offsets 26 through 33."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
 
 [[record.field]]
 name = "second_marker"
@@ -26397,7 +26411,7 @@ name = "first_marker"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26409,15 +26423,29 @@ anchor = "Its first reference names a class-`341` grouped identity carrier"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the same three marked references, separators and state flags"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.field]]
 name = "second_marker"
 offset = 34
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26425,7 +26453,7 @@ name = "second_record_index"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 39
@@ -26437,7 +26465,7 @@ name = "scope_marker"
 offset = 46
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26445,7 +26473,7 @@ name = "scope_record_index"
 offset = 47
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 51
@@ -27269,8 +27297,22 @@ anchor = "The first relation member names the earlier class-`380` component-occu
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
 
 [[record.field]]
 name = "middle_marker"
@@ -34072,11 +34114,18 @@ source = "spec"
 anchor = "typed references at offsets 21, 74, and 126"
 
 [[record.field]]
-name = "zero_after_carrier"
+name = "no_result_flag"
 offset = 72
-type = "bytes[2]"
+type = "u8"
 source = "spec"
-anchor = "Two zero bytes follow the first reference"
+anchor = "The two state flags of the item follow the first reference"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 73
+type = "u8"
+source = "spec"
+anchor = "The two state flags of the item follow the first reference"
 
 [[record.field]]
 name = "companion_reference"
@@ -47143,6 +47192,57 @@ source = "spec"
 anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record]]
+name = "component_mirror_item_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_mirror.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+size = 39
+note = "Offsets are relative to the item's indexed header. The offsets after the placement reference hold when it is the eleven-byte same-segment form."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+
+[[record.gap]]
+offset = 11
+size = 10
+note = "Ten zero bytes follow the indexed header."
+
+[[record.field]]
+name = "placement"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+
+[[record.field]]
+name = "zero_pair"
+offset = 32
+type = "bytes[2]"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+value = [0, 0]
+
+[[record.field]]
+name = "step_marker"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+value = 1
+
+[[record.field]]
+name = "step_count"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+
+[[record]]
 name = "derived_instance_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
@@ -47495,11 +47595,26 @@ source = "spec"
 anchor = "The marked carrier reference starts at offset 21"
 
 [[record.field]]
-name = "separator"
+name = "scope_member_byte"
 offset = 32
-type = "bytes[3]"
+type = "u8"
+value = 1
 source = "spec"
-anchor = "bytes `01 00 00` follow the carrier reference"
+anchor = "the scope-member byte `01` and the two state flags follow the carrier reference"
+
+[[record.field]]
+name = "no_result_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "The state flags are the no-result flag `s0` and the rolled-back flag `s1`"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "The state flags are the no-result flag `s0` and the rolled-back flag `s1`"
 
 [[record.field]]
 name = "middle_reference"

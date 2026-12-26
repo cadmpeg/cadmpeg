@@ -72,3 +72,75 @@ fn an_empty_source_placement_run_suppresses_the_nested_copy() {
         }
     }
 }
+
+#[test]
+fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentMirrorStep;
+    const UNRESOLVED: crate::loss::F3dLossCode =
+        crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved;
+    let (carriers, _) = nested_fixture();
+    let [_, result, child, ..] = carriers.as_slice() else {
+        panic!("carriers")
+    };
+    let key = |digit: &str| {
+        cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(format!(
+            "{}-1111-4111-8111-{}",
+            digit.repeat(8),
+            digit.repeat(12)
+        ))
+        .unwrap()
+    };
+    let step = |record: u32, carrier, path: &[&str]| {
+        let mut construction =
+            derived_construction(carrier, record + 1, record, super::super::IDENTITY);
+        construction.reference.target = 400;
+        construction.component_mirror = Some(DesignComponentMirrorStep {
+            seed_path: path.iter().map(|digit| key(digit)).collect(),
+            plane: None,
+        });
+        derived_scope(record, construction)
+    };
+    let id = |key: &cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey| {
+        crate::record_ids::neutral_component_occurrence_id(key)
+    };
+    let occurrences = [
+        id(&key("2")),
+        id(&key("3")),
+        id(&result.occurrence_guid),
+        id(&child.occurrence_guid),
+    ]
+    .map(|id| cadmpeg_ir::products::Occurrence::new(id, crate::tree::file_root_id(), None));
+    let mut scopes = [step(600, result, &["2"]), step(610, child, &["2", "3"])];
+    let paths = super::super::paths::LocalOccurrencePaths::default();
+    let losses = super::super::placed::tests::placed(&mut scopes, &paths, &occurrences);
+    let unresolved = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+        losses.iter().any(|loss| loss.code == UNRESOLVED.kind())
+    };
+    assert!(!unresolved(&losses));
+    let seed = |scope: &DesignParameterScope| {
+        scope
+            .placed_occurrences
+            .as_ref()
+            .and_then(|placed| placed.mirror_seed.clone())
+    };
+    assert_eq!(seed(&scopes[0]), Some(id(&key("2"))));
+    assert_eq!(seed(&scopes[1]), None);
+    let mut alone = [step(610, child, &["2", "3"])];
+    super::super::placed::tests::placed(&mut alone, &paths, &occurrences);
+    assert_eq!(seed(&alone[0]), Some(id(&key("3"))));
+    for path in [&["4"][..], &[]] {
+        let mut lost = [step(600, result, path)];
+        let losses = super::super::placed::tests::placed(&mut lost, &paths, &occurrences);
+        assert_eq!(seed(&lost[0]), None);
+        assert!(unresolved(&losses));
+    }
+    let mut unplaced = [step(600, result, &[])];
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        Some(stored),
+    ) = unplaced[0].payload_mut()
+    {
+        stored.placements.clear();
+    }
+    let losses = super::super::placed::tests::placed(&mut unplaced, &paths, &occurrences);
+    assert!(!unresolved(&losses));
+}

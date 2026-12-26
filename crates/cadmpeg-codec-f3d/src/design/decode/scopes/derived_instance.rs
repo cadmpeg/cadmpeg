@@ -210,6 +210,7 @@ fn read_construction(
         context_placement,
         trailer_guid,
         sources,
+        component_mirror: None,
     })
 }
 
@@ -335,12 +336,12 @@ fn read_relation(
         let Some(frame) = bytes.get(*origin..end) else {
             continue;
         };
-        match relation_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
-            Ok(value) => {
+        match step_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
+            Ok(step) => {
                 if found.is_some() {
                     return Ok(None);
                 }
-                found = Some(value);
+                found = Some(step.relation);
             }
             Err(ReadError::Form) => {}
             Err(error) => return Err(error),
@@ -388,23 +389,11 @@ fn read_relation(
     Ok(Some(relation))
 }
 
-fn relation_frame(
-    ctx: &DecodeContext<'_>,
-    frame: &[u8],
-    scope_record_index: u32,
-    owner_type: &str,
-) -> ReadResult<DesignDerivedInstanceRelation> {
-    let step = step_frame(ctx, frame, scope_record_index, owner_type)?;
-    if step.flags == [false; 2] {
-        Ok(step.relation)
-    } else {
-        Err(ReadError::Form)
-    }
-}
-
+/// One occurrence step: the relation of the item that creates an occurrence.
 pub(in crate::design::decode) struct OccurrenceStep {
     pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
     pub(in crate::design::decode) member_byte: bool,
+    /// The no-result flag and the rolled-back flag of the item.
     pub(in crate::design::decode) flags: [bool; 2],
 }
 

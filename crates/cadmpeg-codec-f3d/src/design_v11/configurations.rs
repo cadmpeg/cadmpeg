@@ -7,6 +7,8 @@
 //! states no overrides. Every other row states the expression of each
 //! parameter its cells set, with the value the cell caches typed as the
 //! parameter's value, and the suppression of each feature its cells toggle.
+//! [`occurrences`] adds the suppression of the occurrences those features
+//! place.
 //! Its `Part Number` and `Description` property cells are the part number and
 //! the description of the scope's definition (§5.11, Identity carriers); an
 //! empty part-number cell is the configuration's name. The scope's definition
@@ -58,6 +60,7 @@ use crate::design::parameters::Parameter;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::document_prefix;
 
+pub(super) mod occurrences;
 pub(crate) mod rebase;
 #[cfg(test)]
 mod tests;
@@ -452,6 +455,8 @@ struct Scoped<'a> {
     records: &'a BTreeMap<&'a ConfigurationId, &'a DesignConfiguration>,
     stored: &'a BTreeMap<&'a ConfigurationId, &'a Configuration>,
     definitions: &'a [ProductDefinition],
+    /// The occurrences that the features place.
+    placements: &'a occurrences::Placements<'a>,
     tolerances: &'a Tolerances,
 }
 
@@ -548,6 +553,7 @@ pub(crate) fn restate(
         .iter()
         .map(|configuration| (&configuration.id, configuration))
         .collect::<BTreeMap<_, _>>();
+    let placements = occurrences::Placements::new(&design.features, &target.model.occurrences);
     let input = |scope| Scoped {
         scope,
         features: &features,
@@ -560,6 +566,7 @@ pub(crate) fn restate(
         records: &records,
         stored: &stored,
         definitions,
+        placements: &placements,
         tolerances,
     };
     let mut out = Restated {
@@ -691,6 +698,8 @@ pub(crate) fn restate(
 }
 
 fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
+    let mut cells = record.overrides.clone();
+    cells.occurrences.clear();
     record.parent.is_none()
         && record.comment.is_none()
         && record.materials.is_empty()
@@ -703,7 +712,8 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
             input.parameters,
             None,
             &mut Omitted::default(),
-        ) == record.overrides
+        ) == cells
+        && input.placements.follow(&record.overrides)
 }
 
 pub(crate) fn chain<'a>(
@@ -1037,9 +1047,9 @@ fn overlay(
             "a row has no cell for a material".to_owned(),
         ),
         (
-            !resolved.occurrences.is_empty(),
+            !input.placements.follow(&resolved),
             "overrides.occurrences",
-            "a row has no cell for an occurrence".to_owned(),
+            "a row has no cell for an occurrence, and the stated values do not follow from its feature cells".to_owned(),
         ),
     ] {
         if stated {

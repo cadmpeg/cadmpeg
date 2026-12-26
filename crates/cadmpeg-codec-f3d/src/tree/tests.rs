@@ -262,7 +262,7 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
     ];
     scope.placed_occurrences = Some(DesignPlacedOccurrences {
         occurrences: original.clone(),
-        unjoined: Vec::new(),
+        ..DesignPlacedOccurrences::default()
     });
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();

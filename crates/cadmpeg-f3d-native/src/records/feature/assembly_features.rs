@@ -492,13 +492,23 @@ pub struct DesignPlacedOccurrences {
     /// Records of the placed sources that join no projected occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unjoined: Vec<u64>,
+    /// The occurrence whose mirror image a step of a component-mirror item
+    /// places. A step that copies a component inside a mirrored one has none.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_mirror_seed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mirror_seed: Option<OccurrenceId>,
 }
+
+cadmpeg_core::named_optional_field!(deserialize_mirror_seed, OccurrenceId, "mirror_seed");
 
 impl DesignPlacedOccurrences {
     pub fn joined(occurrence: OccurrenceId) -> Self {
         Self {
             occurrences: vec![occurrence],
-            unjoined: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -519,6 +529,58 @@ pub struct DesignDerivedInstanceConstruction {
     pub context_placement: DesignDerivedInstancePlacement,
     pub trailer_guid: DesignRelaxedGuidText,
     pub sources: Vec<DesignDerivedInstanceSource>,
+    /// What the step copies, where the prologue reference names a
+    /// component-mirror item.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_component_mirror",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub component_mirror: Option<DesignComponentMirrorStep>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_component_mirror,
+    DesignComponentMirrorStep,
+    "component_mirror"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_component_mirror_plane,
+    DesignComponentMirrorPlane,
+    "plane"
+);
+cadmpeg_core::named_optional_field!(deserialize_plane_identity, u64, "identity");
+
+/// One step of a component-mirror item: the component occurrence that the
+/// step copies, and the mirror plane of the item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignComponentMirrorStep {
+    /// The keys of the copied occurrence and the occurrences that contain it,
+    /// outermost first. Empty where the step names no such path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seed_path: Vec<DesignOccurrenceKey>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_component_mirror_plane",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub plane: Option<DesignComponentMirrorPlane>,
+}
+
+/// The plane of a component-mirror item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignComponentMirrorPlane {
+    /// The record that selects the plane.
+    pub selection_record_index: u32,
+    /// Entity identity of the selected plane.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_plane_identity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub identity: Option<u64>,
+    /// The frame whose third column is the plane normal, in centimetres.
+    pub placement: SketchPlacementMatrix,
 }
 
 impl DesignDerivedInstanceConstruction {

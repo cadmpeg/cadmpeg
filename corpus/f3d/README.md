@@ -80,6 +80,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 
 ### Component mirror after the removal of a nested component
 
+Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_origin_plane.f3d`). Component `A` holds a `40 × 30 × 10 mm` box. Component `B` holds a `10 mm` cube, and its occurrence lies at `x = 50 mm`. A component mirror of `B:1` across the YZ origin plane follows.
+
 Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
 
 | Occurrence in Fusion | Volume (mm³) |
@@ -128,6 +130,9 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
 | `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
 | `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
+| `component_step_suppressed_nested.f3d` | 9 of 9 | Component `A` holds a box, component `B` a cube at `(50, 0, 0) mm`, and component `D` in `B` a cube; the item that creates `B` is suppressed. The API lists occurrence `A:1` and its body alone, and reports every later item suppressed |
+| `component_mirror_suppressed.f3d` | 7 of 7 | Components `A` and `B` and their mirror about the `YZ` plane; the mirror item is suppressed. The API lists occurrences `A:1` and `B:1` with their bodies |
+| `component_step_rolled_back.f3d` | 3 of 6 | Components `A` and `B`; the marker stands before the item that creates `B`. The API lists occurrence `A:1` and its body alone |
 | `component_cut_paste_rolled_back.f3d` | 5 of 6 | Component `A` holds a `40 × 30 × 10 mm` box, and the empty component `X` stands at `(100, 0, 0) mm`; the item that cuts and pastes `A:1` into `X:1` is rolled back. The API lists occurrences `A:1` at the origin and `X:1`, both in the root |
 | `component_and_cut_paste_rolled_back.f3d` | 3 of 8 | The same design with a `10 mm` cube in `X`; the marker stands before the item that creates `X`. The API lists occurrence `A:1` at the origin of the root and its body alone |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |

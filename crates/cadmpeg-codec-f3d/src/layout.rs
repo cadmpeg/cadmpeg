@@ -6451,6 +6451,8 @@ pub(crate) mod component_insert_relation_345_57 {
     pub(crate) const FIRST_MARKER_VALUE: u8 = 1;
     /// Offset of `first_carrier_record_index` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_CARRIER_RECORD_INDEX: usize = 22;
+    /// Offset of `no_result_flag` (`u8`). Spec §3.1.
+    pub(crate) const NO_RESULT_FLAG: usize = 32;
     /// Offset of `second_marker` (`u8`). Spec §3.1.
     pub(crate) const SECOND_MARKER: usize = 34;
     /// Stated value of `second_marker` (`u8`). Spec §3.1.
@@ -8436,8 +8438,8 @@ pub(crate) mod component_insert_typed_relation_177 {
     pub(crate) const ZERO_PREFIX: usize = 11;
     /// Offset of `carrier_reference` (`bytes[51]`). Spec §3.1.
     pub(crate) const CARRIER_REFERENCE: usize = 21;
-    /// Offset of `zero_after_carrier` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_AFTER_CARRIER: usize = 72;
+    /// Offset of `no_result_flag` (`u8`). Spec §3.1.
+    pub(crate) const NO_RESULT_FLAG: usize = 72;
     /// Offset of `companion_reference` (`bytes[51]`). Spec §3.1.
     pub(crate) const COMPANION_REFERENCE: usize = 74;
     /// Offset of `zero_after_companion` (`u8`). Spec §3.1.
@@ -11285,6 +11287,18 @@ pub(crate) mod constructed_plane_entity_without_id {
     pub(crate) const ORDINAL: usize = 105;
 }
 
+/// Byte offsets for the `component_mirror_item_prefix` record.
+///
+/// Spec §3.1. Record length 39 B.
+///
+/// ```text
+/// Offsets are relative to the item's indexed header. The offsets after the placement reference hold when it is the eleven-byte same-segment form.
+/// ```
+pub(crate) mod component_mirror_item_prefix {
+    /// Offset of `placement` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PLACEMENT: usize = 21;
+}
+
 /// Byte offsets for the `derived_instance_prefix` record.
 ///
 /// Spec §3.1. Record length 36 B.
@@ -12429,6 +12443,68 @@ pub(crate) mod sketch_item_geometry_member_run_head {
     pub(crate) const ZERO_BYTE_VALUE: u8 = 0;
     /// Offset of `member_count` (`u32`, little-endian). Spec §Records of a Sketch item.
     pub(crate) const MEMBER_COUNT: usize = 1;
+}
+
+/// Byte offsets for the `sketch_item_placement_identity` record.
+///
+/// Spec §Records of a Sketch item. Record length 110 B.
+///
+/// ```text
+/// Offsets are relative to the placement's indexed header, for a sketch on `XY`. The base level `sketch_item_placement_base` follows.
+/// ```
+pub(crate) mod sketch_item_placement_identity {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 110;
+    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER: usize = 65;
+    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 1;
+}
+
+/// Byte offsets for the `sketch_item_placement_matrix` record.
+///
+/// Spec §Records of a Sketch item. Record length 238 B.
+///
+/// ```text
+/// Offsets are relative to the placement's indexed header, for a sketch on `XZ` or `YZ`. The base level `sketch_item_placement_base` follows.
+/// ```
+pub(crate) mod sketch_item_placement_matrix {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 238;
+    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER: usize = 65;
+    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 0;
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const MATRIX: usize = 66;
+}
+
+/// Byte offsets for the `sketch_item_placement_base` record.
+///
+/// Spec §Records of a Sketch item. Record length 133 B.
+///
+/// ```text
+/// Offsets are relative to the end of the `values` list: placement offset 110 in the identity form and 238 in the matrix form. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+/// ```
+pub(crate) mod sketch_item_placement_base {
+    /// Stated value of `base_marker` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const BASE_MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `placement_path` (`bytes[11]`). Spec §Records of a Sketch item.
+    pub(crate) const PLACEMENT_PATH: usize = 4;
+    /// Offset of `paired_header` (`bytes[11]`). Spec §Records of a Sketch item.
+    pub(crate) const PAIRED_HEADER: usize = 103;
+}
+
+/// Byte offsets for the `sketch_item_placement_path` record.
+///
+/// Spec §Records of a Sketch item. Record length 312 B.
+///
+/// ```text
+/// Offsets are relative to the path's indexed header. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+/// ```
+pub(crate) mod sketch_item_placement_path {
+    /// Offset of `first_tracked_identity` (`bytes[11]`). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_TRACKED_IDENTITY: usize = 21;
 }
 
 /// Byte offsets for the `sketch_item_placement_transform` record.

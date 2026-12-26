@@ -813,8 +813,17 @@ pub(crate) fn own_once(
             ambiguous_scope_placements.push(scope.id.clone());
             continue;
         }
-        if mapped != placed.occurrences {
+        let seed = placed
+            .mirror_seed
+            .as_ref()
+            .and_then(|seed| identity_map.get(seed.as_str()))
+            .map(|target| OccurrenceId::mint(target.clone()).map_err(CodecError::malformed))
+            .transpose()?;
+        if mapped != placed.occurrences || seed.is_some() {
             placed.occurrences = mapped;
+            if seed.is_some() {
+                placed.mirror_seed = seed;
+            }
             scope_placements.insert(scope.id.clone(), placed.clone());
         }
     }

@@ -768,6 +768,14 @@ fn exact_typed_insert_scope(
     ))
 }
 
+/// Whether a relation stores the no-result and rolled-back flags of its item
+/// at `at`, each `0` or `1`.
+fn stores_state_flags(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at..at + 2)
+        .is_some_and(|flags| flags.iter().all(|flag| *flag <= 1))
+}
+
 /// The carrier record index of the typed 177-byte Component Insert relation
 /// whose third reference names `scope_record_index` with the Component Insert
 /// family type.
@@ -783,10 +791,7 @@ fn typed_component_insert_relation(
             relation_at + typed_relation::ZERO_PREFIX
                 ..relation_at + typed_relation::CARRIER_REFERENCE,
         )? != [0; 10]
-        || bytes.get(
-            relation_at + typed_relation::ZERO_AFTER_CARRIER
-                ..relation_at + typed_relation::COMPANION_REFERENCE,
-        )? != [0; 2]
+        || !stores_state_flags(bytes, relation_at + typed_relation::NO_RESULT_FLAG)
         || bytes.get(relation_at + typed_relation::ZERO_AFTER_COMPANION)
             != Some(&typed_relation::ZERO_AFTER_COMPANION_VALUE)
     {
@@ -832,8 +837,12 @@ fn exact_component_insert_class_426_relation<'a>(
             != Some(&component_insert_relation_345::FIRST_MARKER_VALUE)
         || bytes.get(
             relation_at + component_insert_relation_345::FIRST_CARRIER_RECORD_INDEX + 4
-                ..relation_at + component_insert_relation_345::SECOND_MARKER,
-        )? != [0; 8]
+                ..relation_at + component_insert_relation_345::NO_RESULT_FLAG,
+        )? != [0; 6]
+        || !stores_state_flags(
+            bytes,
+            relation_at + component_insert_relation_345::NO_RESULT_FLAG,
+        )
         || bytes.get(relation_at + component_insert_relation_345::SECOND_MARKER)
             != Some(&component_insert_relation_345::SECOND_MARKER_VALUE)
         || bytes.get(
@@ -1187,10 +1196,34 @@ pub(super) fn unresolved_component_insert_carrier(
     )
 }
 
+/// Whether the relation of the insert `scope` states its item as neither
+/// suppressed nor rolled back.
+pub(super) fn component_insert_is_active(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> bool {
+    (|| {
+        let relation = *scope.reference_members().values().next()?;
+        let relation_at = records.first_at_or_after(0, relation)?;
+        let end = next_indexed_record_offset(bytes, relation_at + 1)?;
+        let state_flags = match end - relation_at {
+            57 => 32,
+            58 => 33,
+            typed_relation::LEN => typed_relation::NO_RESULT_FLAG,
+            _ => return None,
+        };
+        let at = relation_at + state_flags;
+        Some(bytes.get(at..at + 2)? == [0; 2])
+    })()
+    .unwrap_or(false)
+}
+
 /// The carrier that a standard `Component Insert` relation names by its first
 /// marked reference. The relation precedes the scope and names it by its last
 /// marked reference. The 272-, 276-, 400- and 404-byte frames have the 58-byte
-/// relation; every other frame has the 57-byte relation.
+/// relation, which stores the scope-member byte before the state flags of the
+/// item; every other frame has the 57-byte relation.
 fn standard_relation_carrier(
     bytes: &[u8],
     relation_at: usize,
@@ -1200,16 +1233,18 @@ fn standard_relation_carrier(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let wide = matches!(frame_length, 272 | 276 | 400 | 404);
     let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
-    let middle_prefix: &[u8] = if wide {
-        &[0, 0, 0, 0, 0, 0, 1, 0, 0]
+    let state_flags = middle - 2;
+    let before_flags: &[u8] = if wide {
+        &[0, 0, 0, 0, 0, 0, 1]
     } else {
-        &[0; 8]
+        &[0; 6]
     };
     if relation_at >= start
         || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + length
         || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
         || bytes.get(relation_at + 21) != Some(&1)
-        || bytes.get(relation_at + 26..relation_at + middle)? != middle_prefix
+        || bytes.get(relation_at + 26..relation_at + state_flags)? != before_flags
+        || !stores_state_flags(bytes, relation_at + state_flags)
         || bytes.get(relation_at + middle) != Some(&1)
         || bytes.get(relation_at + middle + 5..relation_at + scope_marker)? != [0; 7]
         || bytes.get(relation_at + scope_marker) != Some(&1)

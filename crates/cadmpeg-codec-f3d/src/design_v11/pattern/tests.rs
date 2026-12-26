@@ -660,6 +660,7 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
@@ -698,6 +699,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope.clone())

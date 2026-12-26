@@ -224,7 +224,10 @@ fn samples() -> Vec<(&'static str, Value)> {
         (
             "design_parameter_scopes",
             cadmpeg_core::json!({
-                "placed_occurrences": {"occurrences": ["f3d:model:occurrence#1"]},
+                "placed_occurrences": {
+                    "occurrences": ["f3d:model:occurrence#1"],
+                    "mirror_seed": "f3d:model:occurrence#4"
+                },
                 "swept_selection": {
                     "profile": {
                         "kind": "regions",

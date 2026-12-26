@@ -1395,6 +1395,18 @@ sha256 = "f7a002ad1b73898fccfd2cf83db4f106c31b2f9bcf6f039215c8b3a5be91b1ba"
 notes = "CC0 Fusion API save. Body Mirror of box P1 across its own face with Combine on; box P2 stays separate, and Fusion lists 2 bodies."
 
 [[file]]
+filename = "f3d/mirror_component_origin_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42b12c21546c3d9411cb470087291c1ce44c2003e8b97c7d4efc6b4cbf21e33d"
+notes = "CC0 Fusion API save. Components A and B in the root, B placed at x = 50 mm. A component mirror of B across the YZ origin plane creates B(Mirror)."
+
+[[file]]
 filename = "f3d/mirror_body_root_plane.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -2943,6 +2955,42 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "25de4d3d0bacd372cfea9faca21548255030c9caaaeb7a38abcb9bcdb744b51e"
 notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is suppressed, and the marker is at the end."
+
+[[file]]
+filename = "f3d/component_step_suppressed_nested.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "991befcddd00138666bf33b9d093137aaa6a9a00b11cd7a4bd8365de1f9cea58"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. Component D in B holds a 5 mm cube 20 mm above the origin of B. The item that creates B is suppressed, which suppresses the later items of B and D."
+
+[[file]]
+filename = "f3d/component_mirror_suppressed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "02e69278aedb912cb6477061723e5e62dfbb422c490d40a9e02d98fb1edebd64"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. A component mirror about the YZ plane copies A and B. The mirror item is suppressed."
+
+[[file]]
+filename = "f3d/component_step_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "fcb218fa0cea93f3422855105109aab439fc6aa84883d63b48f711993fa66666"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. The timeline marker stands before the item that creates B."
 
 [[file]]
 filename = "f3d/timeline_group_suppressed.f3d"

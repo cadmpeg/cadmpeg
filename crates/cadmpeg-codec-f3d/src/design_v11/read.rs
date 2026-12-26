@@ -2185,6 +2185,7 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// The root component is the own component of a scope of the document.
     pub(super) fn is_foreign_origin_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2196,10 +2197,15 @@ impl<'a> Read<'a> {
             return false;
         };
         let identity = selection.primary_identity;
+        let own = self.origin_entity(scope, identity).or_else(|| {
+            matches!(scope.product_owner, Some(DesignScopeOwner::Document))
+                .then(|| self.root_origin_entity(scope, identity))
+                .flatten()
+        });
         matches!(
             classify_origin_entity(self.index.design_types, stream, identity),
             OriginClassification::Origin(OriginEntity::Plane(_))
-        ) && self.origin_entity(scope, identity).is_none()
+        ) && own.is_none()
     }
 
     pub(super) fn root_origin_entity(
@@ -2354,6 +2360,47 @@ impl<'a> Read<'a> {
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
             return Some(origin_pick(selection.record_index, entity));
         }
+        self.constructed_plane(scope, stream, identity)
+    }
+
+    /// The pick of the plane that the record `record` selects by its entity
+    /// identity `identity`, in a feature of `component`, or of the definition
+    /// of the scope: an origin plane of that component, or a work plane. A
+    /// component without a naming-space UUID stands for the root component of
+    /// the stream.
+    pub(super) fn identified_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+        identity: u64,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let sole = || self.index.origins.get(stream)?.get(&identity).copied();
+        let entity = match component.and_then(definition_component_uuid) {
+            None => sole().or_else(|| self.root_origin_entity(scope, identity)),
+            Some(uuid) => self
+                .index
+                .component_origins
+                .get(stream)
+                .and_then(|origins| origins.get(&uuid)?.get(&identity).copied())
+                .or_else(sole),
+        };
+        if let Some(entity @ OriginEntity::Plane(_)) = entity {
+            return Some(origin_pick(record, entity));
+        }
+        self.constructed_plane(scope, stream, identity)
+    }
+
+    /// The pick of the work plane at the record after `identity`, where the
+    /// type table lists `identity` as a construction plane and as no origin
+    /// entity.
+    fn constructed_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        stream: &str,
+        identity: u64,
+    ) -> Option<Picked> {
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
             || !is_construction_plane_entity(self.index.design_types, stream, identity)

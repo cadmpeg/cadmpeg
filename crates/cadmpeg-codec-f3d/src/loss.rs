@@ -320,6 +320,10 @@ pub(crate) enum F3dLossCode {
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
+    /// The suppression of an occurrence follows its creating item by an
+    /// assumed reading, or the item or its state is not joined to the
+    /// occurrence.
+    FeatureOccurrenceSuppressionAssumed,
     FeatureDerivedInstanceScopePlacementAssumed,
     FeatureDerivedInstanceContextTransformAssumed,
     FeatureDerivedInstancePlacementUnrepresentable,
@@ -332,6 +336,9 @@ pub(crate) enum F3dLossCode {
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// The plane of a component mirror is read in the component that contains
+    /// the seed, and the axes of seed and copy do not confirm it.
+    FeatureMirrorPlaneFrameAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,
     /// The plane selection of a Mirror binds no plane that is read, so the plane
@@ -1305,6 +1312,7 @@ impl F3dLossCode {
             Self::FeatureDerivedInstanceUnplacedSuppressed => {
                 "feature.derived-instance-unplaced-suppressed"
             }
+            Self::FeatureOccurrenceSuppressionAssumed => "feature.occurrence-suppression-assumed",
             Self::FeatureDerivedInstanceScopePlacementAssumed => {
                 "feature.derived-instance-scope-placement-assumed"
             }
@@ -1325,6 +1333,7 @@ impl F3dLossCode {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorPlaneFrameAssumed => "feature.mirror-plane-frame-assumed",
             Self::FeatureMirrorOriginPlaneFrameAssumed => {
                 "feature.mirror-origin-plane-frame-assumed"
             }
@@ -2484,6 +2493,7 @@ impl F3dLossCode {
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -2494,6 +2504,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -3245,6 +3256,7 @@ impl F3dLossCode {
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -3255,6 +3267,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -4225,6 +4238,7 @@ mod tests {
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
                 "feature.derived-instance-unplaced-suppressed",
+                "feature.occurrence-suppression-assumed",
                 "feature.derived-instance-scope-placement-assumed",
                 "feature.derived-instance-context-transform-assumed",
                 "feature.derived-instance-placement-unrepresentable",
@@ -4237,6 +4251,7 @@ mod tests {
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-plane-frame-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",

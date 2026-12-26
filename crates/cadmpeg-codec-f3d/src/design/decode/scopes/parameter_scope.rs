@@ -500,7 +500,12 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_axial_assembly_operand_targets(
+            bytes,
+            &records,
+            &mut out[stream_scope_start..],
+            &mut losses,
+        )?;
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],
@@ -1481,8 +1486,18 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
+            let mut construction =
                 derived_instance::construction(ctx, bytes, records, &scope, component_occurrences)?;
+            if let Some(construction) = &mut construction {
+                construction.component_mirror = super::component_mirror::step(
+                    ctx,
+                    bytes,
+                    records,
+                    &scope,
+                    stream_types,
+                    construction,
+                )?;
+            }
             if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
                 *slot = construction;
             }
