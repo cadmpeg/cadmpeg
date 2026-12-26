@@ -434,6 +434,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/wire_codec", "minimal", &synthetic_wire_seed())?;
     write_seed("seeds/scdoc_codec", "minimal", &synthetic_scdoc_seed()?)?;
     write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
+    write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1731,4 +1732,23 @@ fn synthetic_scdoc_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         writer.finish()?;
     }
     Ok(cursor.into_inner())
+}
+
+fn synthetic_pln_seed() -> Vec<u8> {
+    // Minimal valid ROF FDB v2 header (32 bytes) followed by a 64-byte root BL (0xFDE8) block.
+    let mut file = vec![0_u8; 0x60];
+    file[0x00..0x08].copy_from_slice(b"ROF FDB ");
+    file[0x08..0x0A].copy_from_slice(&16_u16.to_le_bytes());
+    file[0x0A..0x0C].copy_from_slice(&2_u16.to_le_bytes());
+    file[0x0E] = 0x01;
+    file[0x0F] = 0x01;
+    file[0x20..0x22].copy_from_slice(b"BL");
+    file[0x22..0x26].copy_from_slice(&4_u32.to_le_bytes());
+    file[0x26..0x28].copy_from_slice(&0xFDE8_u16.to_le_bytes());
+    file[0x28] = 0x01;
+    file[0x29] = 0xB1;
+    file[0x2A] = 0x80;
+    file[0x3B..0x3F].copy_from_slice(&0x14_u32.to_le_bytes());
+    file[0x3F..0x43].copy_from_slice(&0x8236_u32.to_le_bytes());
+    file
 }
