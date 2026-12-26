@@ -168,3 +168,34 @@ fn a_parameter_without_a_trailer_is_loose() {
         assert_eq!(super::is_loose(&payload, &name), expected);
     }
 }
+
+/// A dimension sets the bit `10` of the flag byte of its header or leaves it clear. The value
+/// stands at the same place. No other bit of that byte is known.
+#[test]
+fn a_scalar_whose_header_has_the_variant_bit_holds_its_value() {
+    use super::named_scalars;
+
+    let read = |flags: u8| {
+        let mut payload = crate::resolved_features::NAME_MARKER.to_vec();
+        payload.push(10);
+        payload.extend("BossHeight".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut header = *crate::resolved_features::SCALAR_HEADER;
+        header[7] = flags;
+        payload.extend_from_slice(&header);
+        payload.extend(0.00946_f64.to_le_bytes());
+        payload.extend([0; 3]);
+        payload.extend(3698_u32.to_le_bytes());
+        payload.resize(payload.len() + 40, 0);
+        let names = [input_name("name#0", "lane", 0, "BossHeight")];
+        let scalars = named_scalars(&payload, "lane", &names).unwrap();
+        let values = scalars
+            .iter()
+            .map(|scalar| (scalar.value, scalar.object_id));
+        values
+            .map(|(value, object)| (value.map(cadmpeg_ir::scalar::FiniteReal::get), object))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(0x40), [(Some(0.00946), Some(3698))]);
+    assert_eq!(read(0x50), [(Some(0.00946), Some(3698))]);
+    assert!(read(0x60).is_empty());
+}

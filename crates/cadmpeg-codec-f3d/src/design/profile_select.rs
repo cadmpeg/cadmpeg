@@ -583,6 +583,14 @@ fn own_ring_losses(
     contradiction: &str,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut losses = Vec::new();
+    if matches!(
+        coincident,
+        own_rings::Coincident::AssumedWithLengthenedLines
+    ) {
+        losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
+            format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
+        ));
+    }
     if coincident.lines_against_flags() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings; the traversal flags of some lines run against the loops that the rings close and are not used (DR-124).{contradiction}")
@@ -2072,32 +2080,7 @@ fn bind_one_extrude_profile_selection_indexed(
         } else {
             ""
         };
-        if matches!(
-            &*profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-            )
-        ) {
-            if let Some(selected) = own_ring_profile(
-                scope,
-                false,
-                curve_resolution,
-                &resolution,
-                own_rings::Coincident::AssumedWithLengthenedLines,
-            )? {
-                *profile = ProfileRef::Planar(selected);
-                *inferred = true;
-                losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
-                ));
-            }
-        }
-
-        for coincident in [
-            own_rings::Coincident::AssumedWithLinesAgainstFlags,
-            own_rings::Coincident::AssumedWithChangedCurves,
-            own_rings::Coincident::AssumedWithChangedCurvesAndLinesAgainstFlags,
-        ] {
+        for coincident in own_rings::Coincident::OF_EDITED_SKETCH {
             if !matches!(
                 &*profile,
                 ProfileRef::Planar(
@@ -7051,6 +7034,45 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
+/// The profile of a Revolve that its stored rings state by themselves, and the
+/// losses of this reading.
+fn own_ring_revolve_profile(
+    group: &DesignConstructionOperandGroup,
+    operand: Option<&DesignSketchProfileOperand>,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    path: &EntitySelectionPathResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+) -> Result<
+    Option<(
+        crate::design::profiles::PlanarProfileRef,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    )>,
+    CodecError,
+> {
+    for coincident in std::iter::once(own_rings::Coincident::Assumed)
+        .chain(own_rings::Coincident::OF_EDITED_SKETCH)
+    {
+        let work = scoped.profile_work.with_isolated_flags();
+        let isolated = ScopedExtrudeProfileResolution {
+            profile_work: &work,
+            ..scoped
+        };
+        let own = own_rings::of_revolve(group, operand, path, isolated, coincident)?;
+        if work.skipped() {
+            scoped.profile_work.note_skips_of(&work);
+            scoped.profile_work.finish_selection();
+        }
+        if let Some(own) = own {
+            let before = work.coincident_selections();
+            work.finish_selection();
+            let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
+            losses.extend(own_ring_losses(feature_id, coincident, ""));
+            return Ok(Some((own, losses)));
+        }
+    }
+    Ok(None)
+}
+
 fn unresolved_revolve_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::PlanarProfileRef,
@@ -7668,8 +7690,30 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     }
     for revolution in revolutions {
         if let Some((ProfileRef::Planar(profile), operand)) =
-            resolved_revolve_profiles.get(&revolution.group)
+            resolved_revolve_profiles.get_mut(&revolution.group)
         {
+            let group = groups.iter().find(|group| {
+                group.id == revolution.group && group.role() == DesignOperandRole::PROFILE
+            });
+            if let (
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                Some(group),
+            ) = (&*profile, group)
+            {
+                if let Some((own, assumed)) = own_ring_revolve_profile(
+                    group,
+                    operand.as_ref(),
+                    &crate::record_ids::neutral_feature_id(revolution.scope),
+                    &resolution.path_resolution(),
+                    scoped,
+                )? {
+                    *profile = own;
+                    if !assumed.is_empty() {
+                        inferred.insert(revolution.group.clone());
+                    }
+                    losses.extend(assumed);
+                }
+            }
             if let Some(reason) =
                 unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
             {
