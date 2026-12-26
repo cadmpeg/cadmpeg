@@ -470,6 +470,8 @@ pub(crate) enum SldprtLossCode {
     DesignParameterOwnerAssumed,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
+    /// The angles of a body move do not make its stored transform.
+    DesignBodyMoveAnglesDiffer,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -495,6 +497,9 @@ pub(crate) enum SldprtLossCode {
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
     DesignFilletDistanceSideAssumed,
+    /// Split lines whose projection the decoder takes to run both ways or one way
+    /// along the normal of the sketch, by one byte.
+    DesignSplitLineDirectionAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -954,6 +959,7 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
+            Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -971,6 +977,7 @@ impl SldprtLossCode {
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
+            Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1341,6 +1348,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1358,6 +1366,7 @@ impl SldprtLossCode {
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
+            | Self::DesignSplitLineDirectionAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1581,6 +1590,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1598,6 +1608,7 @@ impl SldprtLossCode {
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
+            | Self::DesignSplitLineDirectionAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2248,6 +2259,7 @@ mod tests {
                 "design.parameter-owner-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
+                "design.body-move-angles-differ",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2265,6 +2277,7 @@ mod tests {
                 "design.planar-boundary-defining-paths",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
+                "design.split-line-direction-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

@@ -361,7 +361,10 @@ fn placement(scope: &DesignParameterScope) -> Option<i64> {
 fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() {
     let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
     assert_eq!(placement(&scope), Some(3));
-    assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
+    assert_eq!(
+        hole_start_face(&scope, &HashMap::new()),
+        Some((3, StartFaceEvidence::Placement))
+    );
     let slots = |scope: &DesignParameterScope| {
         scope
             .input_states
@@ -374,6 +377,7 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
+    replaced: true,
 };
 fn start_of_a_replaced_face(
     surface: HistoricalFaceSurface,
@@ -456,6 +460,10 @@ fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
     let start = |carrier, updated| start_of_a_replaced_face(top(), carrier, updated, false);
     assert_eq!(start(40, false), Some((110, PLACED)));
     assert_eq!(start(42, false), None);
-    let updated = DesignPlacementFace { slot: 9, ..PLACED };
+    let updated = DesignPlacementFace {
+        slot: 9,
+        replaced: false,
+        ..PLACED
+    };
     assert_eq!(start(40, true), Some((110, updated)));
 }

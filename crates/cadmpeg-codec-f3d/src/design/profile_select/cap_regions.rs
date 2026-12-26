@@ -28,6 +28,7 @@
 pub(super) mod compact;
 pub(super) mod joined;
 pub(super) mod overlap;
+pub(super) mod placed;
 pub(super) mod spatial;
 
 use std::collections::{HashMap, HashSet};
@@ -82,11 +83,15 @@ pub(super) struct PlaneFrame {
 
 impl PlaneFrame {
     fn of_sketch(sketch: &crate::design::sketches::Sketch) -> Self {
+        Self::of_frame(sketch.frame)
+    }
+
+    fn of_frame(frame: crate::design::sketches::SketchFrame) -> Self {
         let crate::design::sketches::SketchFrame {
             origin,
             normal,
             u_axis: u,
-        } = sketch.frame;
+        } = frame;
         let (normal, u) = (normal.get(), u.get());
         Self {
             origin: origin.get(),

@@ -24,8 +24,8 @@ use super::equations::{
 };
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
-    solve_pcurve_vertex_domains_with_authoritative_points, PcurveEndpointDiagnostics,
-    PcurveEndpointEvidence,
+    solve_pcurve_vertex_domains_with_authoritative_points, stated_accuracy, ContradictedVertex,
+    PcurveEndpointDiagnostics, PcurveEndpointEvidence,
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
 use super::stored_samples::EPS_STORED_SAMPLE;
@@ -91,7 +91,9 @@ fn pcurve_candidate_agrees_with_fixed_points(
         fixed_points.get(&vertex).is_none_or(|known| {
             finite_model_point(*known)
                 .zip(finite_model_point(point))
-                .is_some_and(|(known, point)| model_points_agree(known, point))
+                .is_some_and(|(known, point)| {
+                    model_points_agree_within(known, point, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
@@ -101,7 +103,9 @@ fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
         candidates.iter().skip(1).any(|candidate| {
             !finite_model_point(*first)
                 .zip(finite_model_point(*candidate))
-                .is_some_and(|(first, candidate)| model_points_agree(first, candidate))
+                .is_some_and(|(first, candidate)| {
+                    model_points_agree_within(first, candidate, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
@@ -465,6 +469,9 @@ pub(in crate::decode) struct TopologicalVertexSolveDiagnostics {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(in crate::decode) struct SolvedTopologicalVertices {
     pub(in crate::decode) points: BTreeMap<u32, [f64; 3]>,
+    /// The spread of the stored images of each vertex that only the stated
+    /// accuracy places.
+    pub(in crate::decode) spreads: BTreeMap<u32, f64>,
     pub(in crate::decode) endpoint_evidence: BTreeMap<u32, PcurveEndpointEvidence>,
     pub(in crate::decode) diagnostics: TopologicalVertexSolveDiagnostics,
 }
@@ -696,7 +703,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         constraints.push((vertices, points));
     }
     let mut analytic_curves = BTreeMap::new();
-    for row in topology_rows {
+    for row in &topology_rows {
         let Some(curve) = model_curves.unique(&ir.geometry.curves, row.id) else {
             continue;
         };
@@ -735,16 +742,44 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
     }
     diagnostics.analytic_domain_vertices = analytic_domains.len();
-    let points = solve_pcurve_vertex_domains_with_authoritative_points(
-        &constraints,
-        &fixed_points,
-        &analytic_domains,
-        &incident_curves,
-        &authoritative_points,
-    );
+    let solve = |contradicted_vertex| {
+        solve_pcurve_vertex_domains_with_authoritative_points(
+            &constraints,
+            &fixed_points,
+            &analytic_domains,
+            &incident_curves,
+            &authoritative_points,
+            contradicted_vertex,
+        )
+    };
+    let mut points = solve(ContradictedVertex::OpensNeighbors);
+    let mut spreads = BTreeMap::new();
+    if scan.framing.model_accuracy.is_some()
+        || scan
+            .topology
+            .vertices
+            .iter()
+            .any(|vertex| !points.contains_key(&vertex.id.get()))
+    {
+        let paths = stated_accuracy::chart_paths(
+            ctx,
+            scan,
+            ir,
+            &topology_rows,
+            &edge_start_vertices,
+            source_carriers,
+        )?;
+        spreads = stated_accuracy::settle_vertices(
+            &paths,
+            scan.framing.model_accuracy,
+            solve(ContradictedVertex::StaysApart),
+            &mut points,
+        );
+    }
     diagnostics.solved_vertices = points.len();
     Ok(SolvedTopologicalVertices {
         points,
+        spreads,
         endpoint_evidence,
         diagnostics,
     })

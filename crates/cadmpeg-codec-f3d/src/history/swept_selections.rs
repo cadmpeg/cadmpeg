@@ -36,9 +36,7 @@ use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
@@ -251,9 +249,7 @@ fn limits(
             _ if group.extrude_face_role().is_none() => {
                 body_recipe_faces(scope, group, sources.bodies)
             }
-            Some(target)
-                if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
-            {
+            Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
             _ => group_faces(scope, group, sources.faces),

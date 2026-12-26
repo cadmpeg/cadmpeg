@@ -17,6 +17,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use self::intersection::FoundSteps;
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
 use super::{describe, EmitterProfile};
@@ -52,7 +53,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FinitePoint3;
 
-const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
+pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
 
 const TRANSMIT_SCHEMA: &str = "SCH_999_13006";
 
@@ -325,6 +326,7 @@ struct Sources<'a> {
     owners: Owners<'a>,
     reversed_nurbs_offsets: BTreeSet<SurfaceId>,
     mesh_normals: BTreeMap<SurfaceId, Vec<[f64; 3]>>,
+    found: &'a FoundSteps,
 }
 
 struct Owners<'a> {
@@ -556,7 +558,8 @@ pub fn write_described_transmit_stream(
     profile: &EmitterProfile<'_>,
     description: &str,
 ) -> Result<Vec<u8>, CodecError> {
-    write_stream(ir, profile, &PartStructure::default(), description)
+    let parts = PartStructure::default();
+    write_stream(ir, profile, &parts, description, &FoundSteps::default())
 }
 
 /// The tessellations whose shape a transmit stream of `ir` states in the
@@ -574,14 +577,16 @@ pub fn write_transmit_stream_with_parts(
     profile: &EmitterProfile<'_>,
     parts: &PartStructure,
 ) -> Result<Vec<u8>, CodecError> {
-    write_stream(ir, profile, parts, TRANSMIT_DESCRIPTION)
+    let found = FoundSteps::default();
+    write_stream(ir, profile, parts, TRANSMIT_DESCRIPTION, &found)
 }
 
-fn write_stream(
+pub(super) fn write_stream(
     ir: &CadIr,
     profile: &EmitterProfile<'_>,
     parts: &PartStructure,
     description: &str,
+    found: &FoundSteps,
 ) -> Result<Vec<u8>, CodecError> {
     if let Some(body) = ir
         .geometry
@@ -611,6 +616,7 @@ fn write_stream(
         owners: Owners::new(ir),
         reversed_nurbs_offsets: crate::xt::carrier::offset::reversed_nurbs_offsets(ir),
         mesh_normals: mesh::shading(ir),
+        found,
     };
     sources.indices.next = 2;
     allocate_indices(&mut sources)?;
@@ -825,9 +831,9 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
         sources.surface_plans.insert(surface.id.clone(), plan);
     }
-    let chart_index = intersection::ChartIndex::new(sources.ir);
+    let chart_index = intersection::ChartIndex::new(sources.ir).sharing(sources.found);
     let ir = sources.ir;
-    let index = ModelIndex::new_model_only(ir);
+    let index = chart_index.model();
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let lane_budget = GeometryWorkBudget::from_context(
@@ -860,22 +866,18 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry @ CurveGeometry::Procedural { cache: Some(_), .. } => {
-                let chart = intersection::chart(
-                    &chart_index,
-                    geometry,
-                    intersection::BlendSupports::Admitted,
-                )
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "{} cannot write the {} XT curve carrier of curve {}",
-                        sources.profile.product_label,
-                        describe::curve_kind(sources.ir, &curve.geometry),
-                        curve.id
-                    ))
-                })?;
+                let chart =
+                    intersection::chart(&chart_index, geometry, &context)?.ok_or_else(|| {
+                        CodecError::NotImplemented(format!(
+                            "{} cannot write the {} XT curve carrier of curve {}",
+                            sources.profile.product_label,
+                            describe::curve_kind(sources.ir, &curve.geometry),
+                            curve.id
+                        ))
+                    })?;
                 let chart_xmt = sources.take()?;
                 let limits = [sources.take()?, sources.take()?];
-                let lanes = chart.transferred_lanes(&index, &lane_budget, |surface| {
+                let lanes = chart.transferred_lanes(index, &lane_budget, |surface| {
                     !unattached.contains(&(&curve.id, surface))
                 })?;
                 let data = match support_lane_values(sources, &chart, lanes) {
@@ -890,7 +892,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry => {
-                if let Some(plan) = surface_curve_plan(sources, &index, geometry)? {
+                if let Some(plan) = surface_curve_plan(sources, index, geometry)? {
                     plan
                 } else {
                     return Err(CodecError::NotImplemented(format!(
@@ -909,8 +911,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
         sources.curve_plans.insert(curve.id.clone(), plan);
     }
-    allocate_pcurves(sources, &index)?;
-    allocate_edge_trims(sources, &index)?;
+    allocate_pcurves(sources, index)?;
+    allocate_edge_trims(sources, index)?;
     let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
         let Some(color) = sources.profile.face_colour(&display, &face.id) else {

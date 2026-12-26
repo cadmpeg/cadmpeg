@@ -9,6 +9,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::assembly::ComponentPattern;
 use cadmpeg_ir::design::ops::shared::{LinearLayout, PatternLayout, Spacing};
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
+use cadmpeg_ir::ids::OccurrenceId;
 
 use super::super::occurrence_id;
 use crate::features::feature_id;
@@ -159,8 +160,12 @@ fn rectangular_pattern_states_seed_layout_and_instances() {
     assert_eq!(result.ir().design.scopes.len(), 1);
 }
 
-fn stale_references() -> Vec<OccurrenceSpec> {
-    let mut references = references(&[0.0, 0.04, 0.08, 0.08, 0.04]);
+fn occurrence_ids(result: &DecodeResult) -> Vec<OccurrenceId> {
+    let occurrences = &result.ir().model.occurrences;
+    occurrences.iter().map(|found| found.id.clone()).collect()
+}
+
+fn copy_role(mut references: Vec<OccurrenceSpec>) -> Vec<OccurrenceSpec> {
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
@@ -168,44 +173,19 @@ fn stale_references() -> Vec<OccurrenceSpec> {
 }
 
 #[test]
-fn stale_copy_references_are_not_occurrences() {
+fn every_listed_copy_reference_is_an_occurrence() {
     let pattern = linear_spec([3, 1]);
-    let references = stale_references();
-    let result = decode_copies(
-        &pattern,
-        &references,
-        &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
-        None,
-    );
-    let ids: Vec<_> = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.id.clone())
-        .collect();
-    assert_eq!(
-        ids,
-        vec![occurrence_id(20), occurrence_id(21), occurrence_id(22)]
-    );
-    assert_eq!(component_pattern(&result).instances.len(), 2);
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-    assert_eq!(count(&result, "assembly.pattern-copy-excluded"), 2);
-}
-
-#[test]
-fn copy_reference_without_the_copy_role_stays_an_occurrence() {
-    let pattern = linear_spec([3, 1]);
-    let references = references(&[0.0, 0.04, 0.08, 0.08]);
-    let result = decode_copies(
-        &pattern,
-        &references,
-        &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
-        None,
-    );
-    assert_eq!(result.ir().model.occurrences.len(), 4);
-    assert_eq!(component_pattern(&result).instances.len(), 2);
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
+    let copies = [(1, 0, 21), (2, 0, 22), (2, 0, 23)];
+    let places = [0.0, 0.04, 0.08, 0.08, 0.04];
+    for references in [references(&places), copy_role(references(&places))] {
+        let result = decode_copies(&pattern, &references, &copies, None);
+        assert_eq!(
+            occurrence_ids(&result),
+            [20, 21, 22, 23, 24].map(occurrence_id)
+        );
+        assert_eq!(component_pattern(&result).instances.len(), 2);
+        assert_eq!(count(&result, "assembly.pattern-unread"), 1);
+    }
 }
 
 #[test]
@@ -227,45 +207,19 @@ fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
 #[test]
 fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
     let pattern = linear_spec([3, 1]);
-    let mut references = references(&[0.0, 0.04, 0.08, 0.12]);
-    for spec in references.iter_mut().skip(1) {
-        spec.role = 0x40;
-    }
-    for (layout, stated) in [(None, vec![20, 21]), (Some(20), vec![20, 21, 22, 23])] {
-        let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 0, 22)], layout);
-        let ids: Vec<_> = result
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .map(|occurrence| occurrence.id.clone())
-            .collect();
-        let stated: Vec<_> = stated.into_iter().map(occurrence_id).collect();
-        assert_eq!(ids, stated, "{layout:?}");
-        assert_eq!(
-            count(&result, "assembly.pattern-copy-excluded"),
-            references.len() - ids.len(),
-            "{layout:?}"
-        );
-    }
+    let references = copy_role(references(&[0.0, 0.04, 0.08, 0.12]));
+    let copies = [(1, 0, 21), (1, 0, 22)];
+    let result = decode_copies(&pattern, &references, &copies, Some(20));
+    assert_eq!(occurrence_ids(&result), [20, 21, 22, 23].map(occurrence_id));
 }
 
 #[test]
-fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
+fn circular_copy_repeating_the_first_index_is_no_instance_of_the_pattern() {
     let pattern = three_arc_circle();
-    let mut references = references(&[0.0, 0.04, 0.08]);
-    for spec in references.iter_mut().skip(1) {
-        spec.role = 0x40;
-    }
-    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 1, 22)], None);
-    let ids: Vec<_> = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.id.clone())
-        .collect();
-    assert_eq!(ids, vec![occurrence_id(20), occurrence_id(21)]);
+    let references = copy_role(references(&[0.0, 0.04, 0.08]));
+    let copies = [(1, 0, 21), (1, 1, 22)];
+    let result = decode_copies(&pattern, &references, &copies, None);
+    assert_eq!(occurrence_ids(&result), [20, 21, 22].map(occurrence_id));
     assert_eq!(component_pattern(&result).instances.len(), 1);
 }
 

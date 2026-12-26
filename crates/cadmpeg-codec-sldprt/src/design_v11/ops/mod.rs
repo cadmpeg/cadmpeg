@@ -2,6 +2,7 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
 mod draft_witness;
@@ -54,7 +55,11 @@ pub(super) struct Out {
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    /// The body moves whose stored rotation is not that of their angles.
+    body_move_angles: Vec<FeatureId>,
     thin_corners: Vec<FeatureId>,
+    /// The split lines whose projection is taken to run both ways.
+    split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
@@ -292,6 +297,26 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.split_line_ways.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSplitLineDirectionAssumed.note(format!(
+                "{} split lines state the direction of their projection by one byte: {}. Assumed: \
+                 the sketch is projected both ways along its normal where the byte is 0, and one \
+                 way where it is 1.",
+                self.split_line_ways.len(),
+                NamedCount::of(&self.split_line_ways),
+            )),
+            );
+        }
+        if !self.body_move_angles.is_empty() {
+            let features = self.body_move_angles.iter();
+            notes.push(SldprtLossCode::DesignBodyMoveAnglesDiffer.note(format!(
+                "the angles that {} body moves store do not make the transform that they store, \
+                 which the design states in place of turns: {}",
+                self.body_move_angles.len(),
                 NamedCount::of(features)
             )));
         }
