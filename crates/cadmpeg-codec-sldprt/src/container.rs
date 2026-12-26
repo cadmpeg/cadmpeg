@@ -1980,7 +1980,7 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
-/// Parses a SolidWorks `swVersion` token, trimming ASCII whitespace and
+/// Parses a `SolidWorks` `swVersion` token, trimming ASCII whitespace and
 /// rejecting zero.
 pub(crate) fn parse_sw_version(value: &str) -> Option<std::num::NonZeroU32> {
     value.trim_ascii().parse().ok()
