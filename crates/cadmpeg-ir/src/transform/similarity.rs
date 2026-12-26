@@ -111,6 +111,25 @@ impl Transform {
         Gram::of(self.linear_columns().map(FiniteVector3::get)).deviation_from(1.0)
     }
 
+    /// Classifies whether the linear part is rigid within `tolerance`
+    /// (measured by [`Self::rigid_deviation`]), returning `Some(true)` for a
+    /// reflection and `Some(false)` for a proper rigid motion.
+    #[must_use]
+    pub fn is_rigid_within(self, tolerance: f64) -> Option<bool> {
+        if self.rigid_deviation() > tolerance {
+            return None;
+        }
+        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
+        let determinant = x.cross(y).dot(z);
+        if (determinant - 1.0).abs() <= tolerance {
+            Some(false)
+        } else if (determinant + 1.0).abs() <= tolerance {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// The right-handed rigid transform that this one states with a rounding
     /// of at most `tolerance`, measured by [`Self::rigid_deviation`].
     ///

@@ -735,7 +735,6 @@ where
         let img1 = read_vec()?;
         let img2 = read_vec()?;
         let tr = read_vec()?;
-        let lens = [img0, img1, img2].map(|v| v[0].hypot(v[1]).hypot(v[2]));
         if !view.is_empty()
             || !u0.is_finite()
             || !v0.is_finite()
@@ -744,38 +743,33 @@ where
             || u0 >= u1
             || v0 >= v1
             || ords.contains(&0)
-            || lens.iter().any(|&len| !len.is_finite() || len <= 0.0)
         {
             return None;
         }
-        let unit = |v: [f64; 3], len: f64| v.map(|c| c / len);
-        let units = [
-            unit(img0, lens[0]),
-            unit(img1, lens[1]),
-            unit(img2, lens[2]),
-        ];
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]));
-        let det = units[0][0] * (units[1][1] * units[2][2] - units[1][2] * units[2][1])
-            - units[0][1] * (units[1][0] * units[2][2] - units[1][2] * units[2][0])
-            + units[0][2] * (units[1][0] * units[2][1] - units[1][1] * units[2][0]);
-        let orthogonal = (0..3)
-            .all(|i| (i + 1..3).all(|j| dot(units[i], units[j]).abs() <= ORTHOGONALITY_TOLERANCE));
-        if !orthogonal || !det.is_finite() || det.abs() < 0.5 {
+        let [Some(u0_vec), Some(u1_vec), Some(u2_vec)] = [img0, img1, img2].map(|v| {
+            cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::from(v))
+                .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+        }) else {
             return None;
-        }
+        };
+        let unit_rows = [
+            [u0_vec.x, u1_vec.x, u2_vec.x, 0.0],
+            [u0_vec.y, u1_vec.y, u2_vec.y, 0.0],
+            [u0_vec.z, u1_vec.z, u2_vec.z, 0.0],
+        ];
+        cadmpeg_ir::transform::Transform::affine(unit_rows)?
+            .is_rigid_within(ORTHOGONALITY_TOLERANCE)?;
+        let transform = cadmpeg_ir::transform::Transform::affine([
+            [img0[0], img1[0], img2[0], tr[0]],
+            [img0[1], img1[1], img2[1], tr[1]],
+            [img0[2], img1[2], img2[2], tr[2]],
+        ])?;
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
             return None;
         }
         let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
-        let transform = |p: Point3| {
-            Point3::new(
-                tr[0] + p.x * img0[0] + p.y * img1[0] + p.z * img2[0],
-                tr[1] + p.x * img0[1] + p.y * img1[1] + p.z * img2[1],
-                tr[2] + p.x * img0[2] + p.y * img1[2] + p.z * img2[2],
-            )
-        };
         let (mut surface, turn) = match base {
             Carrier::Tensor(surface) | Carrier::CachedTensor(surface) => (surface.clone(), None),
             Carrier::OwnedTensor(surface) | Carrier::Extrusion(surface) => (*surface, None),
@@ -783,9 +777,7 @@ where
             _ => return None,
         };
         surface
-            .try_map_control_points(|_, point| {
-                cadmpeg_ir::units::FinitePoint3::new(transform(point.get())).ok_or(())
-            })
+            .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
             .ok()?;
         refusal.push_surface_copy_assumed(self.records[support].byte_offset());
         let surface = Box::new(surface);

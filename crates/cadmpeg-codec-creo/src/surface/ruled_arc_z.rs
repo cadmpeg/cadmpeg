@@ -115,19 +115,12 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    if !m.iter().all(|v| v.is_finite()) {
-        return false;
-    }
-    let x = Vector3::new(m[0], m[3], m[6]);
-    let y = Vector3::new(m[1], m[4], m[7]);
-    let z = Vector3::new(m[2], m[5], m[8]);
-    let axes = [x, y, z];
-    axes.iter()
-        .all(|axis| (axis.dot(*axis) - 1.0).abs() <= EPS_FRAME_UNIT)
-        && x.dot(y).abs() <= EPS_FRAME_UNIT
-        && x.dot(z).abs() <= EPS_FRAME_UNIT
-        && y.dot(z).abs() <= EPS_FRAME_UNIT
-        && (x.cross(y).dot(z) - 1.0).abs() <= EPS_FRAME_UNIT
+    cadmpeg_ir::transform::Transform::affine([
+        [m[0], m[1], m[2], m[9]],
+        [m[3], m[4], m[5], m[10]],
+        [m[6], m[7], m[8], m[11]],
+    ])
+    .is_some_and(|transform| transform.is_rigid_within(EPS_FRAME_UNIT) == Some(false))
 }
 
 fn direction_slot_scalar(

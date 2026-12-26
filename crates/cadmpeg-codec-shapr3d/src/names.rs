@@ -45,7 +45,6 @@ pub(crate) const BODY_QUALIFIER: i64 = 4;
 const IDENTITY_TOL: f64 = 1e-12;
 const RIGID_ROW_TOL: f64 = 1e-9;
 const ORTHO_TOL: f64 = 1e-5;
-const DET_TOL: f64 = 1e-5;
 const MM_PER_METER: f64 = 1000.0;
 pub(crate) const SELF_TAG_LEGACY: i64 = 2_147_483_647;
 pub(crate) const SELF_TAG_MODERN: i64 = 0;
@@ -1400,7 +1399,17 @@ pub(crate) fn replay_instances(
                         }
                         PlacementOp::Move { tag, matrix } => {
                             if let Some(inst) = instances.get_mut(tag) {
-                                if let Some(composed) = mul_mat4(*matrix, inst.motion) {
+                                let composed = mat4_to_transform(matrix)
+                                    .zip(mat4_to_transform(&inst.motion))
+                                    .and_then(|(left, right)| left.compose(right).ok())
+                                    .map(|composed| {
+                                        let [r0, r1, r2] = composed.affine_rows();
+                                        [
+                                            r0[0], r1[0], r2[0], 0.0, r0[1], r1[1], r2[1], 0.0,
+                                            r0[2], r1[2], r2[2], 0.0, r0[3], r1[3], r2[3], 1.0,
+                                        ]
+                                    });
+                                if let Some(composed) = composed {
                                     inst.motion = composed;
                                     inst.last_changed_by_step = Some(step_id);
                                 } else {
@@ -1526,18 +1535,6 @@ fn mat4_to_transform(m: &[f64; 16]) -> Option<Transform> {
     ])
 }
 
-/// Multiply two column-major 4x4 affine matrices (`left * right`).
-pub(crate) fn mul_mat4(left: [f64; 16], right: [f64; 16]) -> Option<[f64; 16]> {
-    let composed = mat4_to_transform(&left)?
-        .compose(mat4_to_transform(&right)?)
-        .ok()?;
-    let [r0, r1, r2] = composed.affine_rows();
-    Some([
-        r0[0], r1[0], r2[0], 0.0, r0[1], r1[1], r2[1], 0.0, r0[2], r1[2], r2[2], 0.0, r0[3], r1[3],
-        r2[3], 1.0,
-    ])
-}
-
 /// Validate a column-major 4x4 rigid transform matrix encoded as a `MessagePack` array.
 pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]> {
     let arr = value.as_array()?;
@@ -1559,25 +1556,7 @@ pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]>
     {
         return None;
     }
-    let c0 = [m[0], m[1], m[2]];
-    let c1 = [m[4], m[5], m[6]];
-    let c2 = [m[8], m[9], m[10]];
-    let cols = [c0, c1, c2];
-    for (i, a) in cols.iter().enumerate() {
-        for (j, b) in cols.iter().enumerate() {
-            let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-            let expected = if i == j { 1.0 } else { 0.0 };
-            if (dot - expected).abs() > ORTHO_TOL {
-                return None;
-            }
-        }
-    }
-    let det = c0[0] * (c1[1] * c2[2] - c1[2] * c2[1]) - c1[0] * (c0[1] * c2[2] - c0[2] * c2[1])
-        + c2[0] * (c0[1] * c1[2] - c0[2] * c1[1]);
-    if (det - 1.0).abs() > DET_TOL {
-        return None;
-    }
-    Some(m)
+    (mat4_to_transform(&m)?.is_rigid_within(ORTHO_TOL) == Some(false)).then_some(m)
 }
 
 #[cfg(test)]

@@ -268,9 +268,7 @@ impl Transform {
 
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
-        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
-        self.rigid_deviation() <= similarity::EPS_RIGID
-            && (x.cross(y).dot(z) - 1.0).abs() <= similarity::EPS_RIGID
+        self.is_rigid_within(similarity::EPS_RIGID) == Some(false)
     }
 
     /// Whether `self` agrees with `other`: their translations lie within

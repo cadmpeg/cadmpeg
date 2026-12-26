@@ -3,62 +3,59 @@
 
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
 use super::surface_copy::CopyRecord;
 use super::{B5Profile, B5Record, B5Surface};
 use crate::checked::ExactUnitVector3;
-use crate::families::b5::vecmath::{add, components, coordinates, scale};
 
 pub(super) struct SurfacePlacement {
     pub(super) source: u32,
     bounds: [IncreasingParameterInterval; 2],
-    axes: [[f64; 3]; 3],
-    origin: [f64; 3],
+    placement: Transform,
 }
 
 /// Largest rounding of a stored placement axis.
 const EPS_PLACEMENT_AXIS: f64 = 1.0e-9;
-
-/// Admit three right-handed unit axes and remove their rounding.
-fn orthonormal_axes(stored: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-    let [x, y, z] = stored.map(Vector3::from);
-    let along = z.unit()?;
-    let across = (x - along.scale(x.dot(along))).unit()?;
-    let axes = [across, along.cross(across), along];
-    axes.iter()
-        .zip([x, y, z])
-        .all(|(axis, stored)| (*axis - stored).norm() <= EPS_PLACEMENT_AXIS)
-        .then(|| axes.map(Into::into))
-}
 
 impl SurfacePlacement {
     pub(super) fn parse(record: &B5Record) -> Option<Self> {
         let copy = CopyRecord::read(record)?;
         (copy.ordinals == [[1; 2]; 2]).then_some(())?;
         let [u, v] = copy.bounds.map(IncreasingParameterInterval::new);
+        let axis = |row: usize| {
+            [
+                copy.images[0][row],
+                copy.images[1][row],
+                copy.images[2][row],
+                copy.translation[row],
+            ]
+        };
+        let placement = Transform::affine([axis(0), axis(1), axis(2)])?
+            .nearest_rigid(2.0 * EPS_PLACEMENT_AXIS)?
+            .into();
         Some(Self {
             source: copy.base,
             bounds: [u?, v?],
-            axes: orthonormal_axes(copy.images)?,
-            origin: copy.translation,
+            placement,
         })
     }
 
-    fn rotate(&self, vector: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = self.axes;
-        add(
-            add(scale(x, vector[0]), scale(y, vector[1])),
-            scale(z, vector[2]),
-        )
+    fn rotate(&self, vector: [f64; 3]) -> Option<[f64; 3]> {
+        self.placement
+            .apply_vector(Vector3::from(vector))
+            .map(|value| value.get().into())
     }
 
     fn point(&self, point: FinitePoint3) -> Option<FinitePoint3> {
-        FinitePoint3::new(add(self.origin, self.rotate(coordinates(point))).into())
+        self.placement.apply_point(point.get())
     }
 
     fn direction(&self, direction: &UnitVector3) -> Option<UnitVector3> {
-        UnitVector3::new(Vector3::from(self.rotate(components(direction))))
+        self.placement
+            .apply_vector(*direction.as_raw())
+            .and_then(|value| UnitVector3::new(value.get()))
     }
 
     pub(super) fn surface(&self, source: &B5Surface, profile: u32) -> Option<B5Surface> {
@@ -105,7 +102,7 @@ impl SurfacePlacement {
     }
 
     pub(super) fn profile(&self, source: &B5Profile) -> Option<B5Profile> {
-        let direction = |value: &ExactUnitVector3| ExactUnitVector3::new(self.rotate(value.get()));
+        let direction = |value: &ExactUnitVector3| ExactUnitVector3::new(self.rotate(value.get())?);
         Some(match source {
             B5Profile::Line {
                 point,
@@ -123,7 +120,7 @@ impl SurfacePlacement {
                 parameter_range,
             } => {
                 let direction = |value: &FiniteVector3| {
-                    FiniteVector3::new(self.rotate(value.get().into()).into())
+                    FiniteVector3::new(self.rotate(value.get().into())?.into())
                 };
                 B5Profile::Conic {
                     center: self.point(*center)?,
@@ -146,5 +143,46 @@ impl SurfacePlacement {
                 parameter_range: *parameter_range,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy_record(images: [[f64; 3]; 3], translation: [f64; 3]) -> B5Record {
+        let mut payload = vec![0x81, 0x85];
+        for value in [0.0_f64, 0.0, 1.0, 1.0] {
+            payload.extend(value.to_le_bytes());
+        }
+        payload.extend([0x05, 0x05, 0x05, 0x05]);
+        for value in images.into_iter().flatten().chain(translation) {
+            payload.extend(value.to_le_bytes());
+        }
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x3d,
+            object_id: 10,
+            payload,
+        }
+    }
+
+    #[test]
+    fn symmetrically_perturbed_0x3d_placement_orthonormalizes_symmetrically() {
+        let record = copy_record(
+            [[1.0, 0.6e-9, 0.0], [0.6e-9, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [1.0, 2.0, 3.0],
+        );
+        let placement = SurfacePlacement::parse(&record)
+            .expect("symmetric 0.6e-9 perturbation must be admitted and polar-orthonormalized");
+        let x = placement
+            .direction(&UnitVector3::X_AXIS)
+            .expect("rotated x");
+        let y = placement
+            .direction(&UnitVector3::Y_AXIS)
+            .expect("rotated y");
+        assert!(x.as_raw().y.abs() <= 1.0e-15, "got {:?}", x.as_raw());
+        assert!(y.as_raw().x.abs() <= 1.0e-15, "got {:?}", y.as_raw());
     }
 }

@@ -1067,6 +1067,32 @@ fn orthonormal_pair_repairs_admitted_skew_and_axis_length() {
 }
 
 #[test]
+fn rigid_placement_classifies_proper_reflected_and_non_rigid_transforms() {
+    use cadmpeg_ir::transform::Transform;
+    let proper = Transform::affine([
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .unwrap();
+    let reflected = Transform::affine([
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, -1.0, 3.0],
+    ])
+    .unwrap();
+    let scaled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .unwrap();
+    assert!(!super::rigid_placement(proper).unwrap().reflected);
+    assert!(super::rigid_placement(reflected).unwrap().reflected);
+    assert!(super::rigid_placement(scaled).is_none());
+}
+
+#[test]
 fn generated_reals_round_trip_without_writer_quantization() {
     for value in [
         -std::f64::consts::PI,

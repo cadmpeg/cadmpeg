@@ -8185,31 +8185,15 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
 }
 
 fn rigid_placement(transform: cadmpeg_ir::transform::Transform) -> Option<Placement> {
-    let rows = transform.affine_rows();
-    let reflected = if transform.is_proper_rigid() {
-        false
-    } else {
-        let mut mirrored = rows;
-        for row in &mut mirrored {
-            row[2] = -row[2];
+    const EPS_RIGID_PLACEMENT: f64 = 1.0e-9;
+    let reflected = transform.is_rigid_within(EPS_RIGID_PLACEMENT)?;
+    let raw = transform.affine_rows();
+    let mut rows = [[FiniteReal::ZERO; 4]; 3];
+    for (dst, src) in rows.iter_mut().zip(raw) {
+        for (slot, value) in dst.iter_mut().zip(src) {
+            *slot = FiniteReal::new(value)?;
         }
-        if !cadmpeg_ir::transform::Transform::affine(mirrored)?.is_proper_rigid() {
-            return None;
-        }
-        true
-    };
-    let rows = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|value| FiniteReal::new(*value))
-                .collect::<Option<Vec<_>>>()?
-                .try_into()
-                .ok()
-        })
-        .collect::<Option<Vec<[FiniteReal; 4]>>>()?
-        .try_into()
-        .ok()?;
+    }
     Some(Placement { rows, reflected })
 }
 
