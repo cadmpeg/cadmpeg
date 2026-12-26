@@ -16,16 +16,34 @@ use std::sync::{Arc, OnceLock};
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-struct SortedBoundaryRows<T> {
-    rows: SharedVec<T>,
-    order: OnceLock<Option<Vec<usize>>>,
+struct DenseBlock {
+    first: usize,
+    keys: u64,
 }
 
-impl<T: AsmHistoricalRow> SortedBoundaryRows<T> {
-    fn new(rows: &SharedVec<T>) -> Self {
+struct DenseIndex {
+    first: i64,
+    blocks: Vec<DenseBlock>,
+}
+
+pub(super) enum KeyStatus<T> {
+    Absent,
+    Sole(T),
+    Duplicate,
+}
+
+pub(super) struct SortedTable<T> {
+    pub(super) rows: SharedVec<T>,
+    order: OnceLock<Option<Vec<usize>>>,
+    dense: OnceLock<Option<DenseIndex>>,
+}
+
+impl<T: AsmHistoricalRow> SortedTable<T> {
+    pub(super) fn new(rows: &SharedVec<T>) -> Self {
         Self {
             rows: rows.clone(),
             order: OnceLock::new(),
+            dense: OnceLock::new(),
         }
     }
 
@@ -41,39 +59,135 @@ impl<T: AsmHistoricalRow> SortedBoundaryRows<T> {
             .as_deref()
     }
 
-    fn sole(&self, key: i64) -> Option<&T> {
+    pub(super) fn ensure_dense(&self) {
+        self.dense.get_or_init(|| {
+            if self.rows.len() < 64 || !self.rows.in_key_order() {
+                return None;
+            }
+            let first = self.rows[0].key();
+            let span = self.rows[self.rows.len() - 1].key().abs_diff(first);
+            let count = usize::try_from(span / 64 + 1).ok()?;
+            if count > self.rows.len() / 2 {
+                return None;
+            }
+            let mut blocks = Vec::new();
+            drop(blocks.try_reserve(count));
+            for (rank, row) in self.rows.iter().enumerate() {
+                let offset = row.key().abs_diff(first);
+                let index = usize::try_from(offset / 64).ok()?;
+                while blocks.len() <= index {
+                    blocks.push(DenseBlock {
+                        first: rank,
+                        keys: 0,
+                    });
+                }
+                let bit = 1_u64 << (offset % 64);
+                if blocks[index].keys & bit != 0 {
+                    return None;
+                }
+                blocks[index].keys |= bit;
+            }
+            Some(DenseIndex { first, blocks })
+        });
+    }
+
+    #[inline]
+    pub(super) fn has_dense(&self) -> bool {
+        self.dense.get().is_some_and(Option::is_some)
+    }
+
+    #[inline]
+    pub(super) fn dense_rank(&self, key: i64) -> Option<usize> {
+        let dense = self.dense.get()?.as_ref()?;
+        if key < dense.first {
+            return None;
+        }
+        let offset = key.abs_diff(dense.first);
+        let block = usize::try_from(offset / 64)
+            .ok()
+            .and_then(|idx| dense.blocks.get(idx))?;
+        let bit = 1_u64 << (offset % 64);
+        if block.keys & bit == 0 {
+            return None;
+        }
+        let preceding = usize::try_from((block.keys & (bit - 1)).count_ones()).ok()?;
+        Some(block.first + preceding)
+    }
+
+    #[inline]
+    pub(super) fn sole_status(&self, key: i64) -> KeyStatus<&T> {
+        if let Some(Some(dense)) = self.dense.get() {
+            if key < dense.first {
+                return KeyStatus::Absent;
+            }
+            let offset = key.abs_diff(dense.first);
+            let Some(block) = usize::try_from(offset / 64)
+                .ok()
+                .and_then(|idx| dense.blocks.get(idx))
+            else {
+                return KeyStatus::Absent;
+            };
+            let bit = 1_u64 << (offset % 64);
+            if block.keys & bit == 0 {
+                return KeyStatus::Absent;
+            }
+            let Ok(preceding) = usize::try_from((block.keys & (bit - 1)).count_ones()) else {
+                return KeyStatus::Absent;
+            };
+            return KeyStatus::Sole(&self.rows[block.first + preceding]);
+        }
         if let Some(order) = self.order() {
-            let pos = order
-                .binary_search_by_key(&key, |&index| self.rows[index].key())
-                .ok()?;
-            let unique = (pos == 0 || self.rows[order[pos - 1]].key() != key)
-                && (pos + 1 == order.len() || self.rows[order[pos + 1]].key() != key);
-            return unique.then(|| &self.rows[order[pos]]);
+            let Ok(pos) = order.binary_search_by_key(&key, |&index| self.rows[index].key()) else {
+                return KeyStatus::Absent;
+            };
+            let dup_left = pos > 0 && self.rows[order[pos - 1]].key() == key;
+            let dup_right = pos + 1 < order.len() && self.rows[order[pos + 1]].key() == key;
+            return if dup_left || dup_right {
+                KeyStatus::Duplicate
+            } else {
+                KeyStatus::Sole(&self.rows[order[pos]])
+            };
         }
-        if let [flat] = self.rows.pages() {
-            let idx = flat
-                .binary_search_by_key(&key, AsmHistoricalRow::key)
-                .ok()?;
-            let unique = (idx == 0 || flat[idx - 1].key() != key)
-                && (idx + 1 == flat.len() || flat[idx + 1].key() != key);
-            return unique.then(|| &flat[idx]);
+        let pages = self.rows.pages();
+        if let [flat] = pages {
+            let Ok(idx) = flat.binary_search_by_key(&key, AsmHistoricalRow::key) else {
+                return KeyStatus::Absent;
+            };
+            let dup_left = idx > 0 && flat[idx - 1].key() == key;
+            let dup_right = idx + 1 < flat.len() && flat[idx + 1].key() == key;
+            return if dup_left || dup_right {
+                KeyStatus::Duplicate
+            } else {
+                KeyStatus::Sole(&flat[idx])
+            };
         }
-        let idx = self
-            .rows
-            .binary_search_by_key(&key, AsmHistoricalRow::key)
-            .ok()?;
-        let unique = (idx == 0 || self.rows[idx - 1].key() != key)
-            && (idx + 1 == self.rows.len() || self.rows[idx + 1].key() != key);
-        unique.then(|| &self.rows[idx])
+        let Ok(idx) = self.rows.binary_search_by_key(&key, AsmHistoricalRow::key) else {
+            return KeyStatus::Absent;
+        };
+        let dup_left = idx > 0 && self.rows[idx - 1].key() == key;
+        let dup_right = idx + 1 < self.rows.len() && self.rows[idx + 1].key() == key;
+        if dup_left || dup_right {
+            KeyStatus::Duplicate
+        } else {
+            KeyStatus::Sole(&self.rows[idx])
+        }
+    }
+
+    #[inline]
+    pub(super) fn sole(&self, key: i64) -> Option<&T> {
+        match self.sole_status(key) {
+            KeyStatus::Sole(row) => Some(row),
+            KeyStatus::Absent | KeyStatus::Duplicate => None,
+        }
     }
 }
 
 struct LazyBoundarySource {
     faces: PagedSlots,
     faces_order: OnceLock<Option<Vec<usize>>>,
-    face_loops: SortedBoundaryRows<AsmHistoricalRelation>,
-    loop_coedges: SortedBoundaryRows<AsmHistoricalRelation>,
-    coedges: SortedBoundaryRows<AsmHistoricalCoedge>,
+    face_loops: SortedTable<AsmHistoricalRelation>,
+    loop_coedges: SortedTable<AsmHistoricalRelation>,
+    coedges: SortedTable<AsmHistoricalCoedge>,
 }
 
 impl LazyBoundarySource {
@@ -81,10 +195,16 @@ impl LazyBoundarySource {
         Self {
             faces: topology.faces.clone(),
             faces_order: OnceLock::new(),
-            face_loops: SortedBoundaryRows::new(&topology.face_loops),
-            loop_coedges: SortedBoundaryRows::new(&topology.loop_coedges),
-            coedges: SortedBoundaryRows::new(&topology.coedge_topology),
+            face_loops: SortedTable::new(&topology.face_loops),
+            loop_coedges: SortedTable::new(&topology.loop_coedges),
+            coedges: SortedTable::new(&topology.coedge_topology),
         }
+    }
+
+    fn ensure_dense(&self) {
+        self.face_loops.ensure_dense();
+        self.loop_coedges.ensure_dense();
+        self.coedges.ensure_dense();
     }
 
     fn faces_order(&self) -> Option<&[usize]> {
@@ -175,8 +295,10 @@ impl BoundaryEdges {
         match &self.inner {
             BoundaryEdgesInner::Lazy { source, slots } => {
                 let rank = source.face_rank(face)?;
-                let slots = slots
-                    .get_or_init(|| (0..source.faces.len()).map(|_| OnceLock::new()).collect());
+                let slots = slots.get_or_init(|| {
+                    source.ensure_dense();
+                    (0..source.faces.len()).map(|_| OnceLock::new()).collect()
+                });
                 slots[rank]
                     .get_or_init(|| source.compute_edges(face))
                     .as_deref()

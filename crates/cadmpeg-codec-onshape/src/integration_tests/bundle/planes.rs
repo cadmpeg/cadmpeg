@@ -606,7 +606,7 @@ fn malformed_stored_matrices_keep_the_support_frame_with_named_assumption() {
 
 #[test]
 fn sketch_response_row_count_is_bounded() {
-    let response = json!({"sketches":vec![json!({}); crate::reader::ROWS + 1]});
+    let response = json!({"sketches":vec![json!({}); crate::archive::ROWS + 1]});
     let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
     assert_support_frame_kept(&model, "row-limit");
     assert!(has_loss(

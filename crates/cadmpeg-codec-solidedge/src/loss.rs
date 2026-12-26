@@ -247,6 +247,7 @@ pub(crate) enum SolidEdgeLossCode {
     DisplayMeshVertexColorUnread,
     DisplayMeshFaceUnbound,
     DisplayMeshSizeOverstated,
+    FeatureEdgeStopAssumed,
     FeatureNotAppliedAssumed,
 }
 }
@@ -1047,6 +1048,9 @@ impl SolidEdgeLossCode {
                 "display.mesh-size-overstated",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureEdgeStopAssumed => {
+                ("feature.edge-stop-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureNotAppliedAssumed => (
                 "feature.not-applied-assumed",
                 LossTaxonomy::DecodeDiagnostic,

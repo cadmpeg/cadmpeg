@@ -180,6 +180,29 @@ pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
     }
 }
 
+/// A driven parameter of `scope` that states nothing else.
+#[must_use]
+pub fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
+    DesignParameter {
+        id,
+        scope,
+        owner: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Driven,
+        value: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }
+}
+
 /// A feature of `operation` that states nothing beside its identity.
 pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
     Feature {

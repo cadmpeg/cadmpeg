@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A `DerivedContext` record as a timeline item, from its stream bytes to the
+//! A derive record as a timeline item, from its stream bytes to the
 //! linked feature.
 
 use std::io::{Cursor, Read, Write};
@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
+use crate::design::decode::derived_context::tests::component_operation_body;
 use crate::design::decode::derived_context::CONTEXT_TYPE;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
@@ -398,5 +399,45 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
                 assert_eq!(apart(&result), [in_archive]);
             }
         }
+    }
+}
+
+#[test]
+fn a_derive_of_components_of_version_3_links_its_document_and_names_what_it_leaves_out() {
+    let mut records = RecordArchive::new();
+    records.append_unpaired(
+        (EXTERNAL_DERIVE_TYPE, 3),
+        RECORD,
+        &component_operation_body(),
+    );
+    let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
+    let result = decode(&design, DecodeDemand::everything());
+    assert_eq!(linked(&result), [NAME]);
+    assert_eq!(assumed(&result).0, 1);
+    let messages = |code: F3dLossCode| {
+        let losses = result.report().losses.iter();
+        losses
+            .filter(|loss| loss.code == code.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>()
+    };
+    let [layout] = messages(F3dLossCode::HistoryExternalDeriveLayoutAssumed)[..] else {
+        panic!("one layout loss");
+    };
+    assert!(layout.contains("design-derived-context#"), "{layout}");
+    let sources = messages(F3dLossCode::FeatureDerivedSourceAssumed);
+    assert!(
+        sources.iter().any(|loss| loss.contains("DR-4548")),
+        "{sources:?}"
+    );
+    let omitted = messages(F3dLossCode::FeatureDesignOperandOmitted);
+    for named in [
+        "the source occurrences and the scopes that insert them",
+        "the source components and joints that the derive record lists",
+    ] {
+        assert!(
+            omitted.iter().any(|loss| loss.contains(named)),
+            "{omitted:?}"
+        );
     }
 }
