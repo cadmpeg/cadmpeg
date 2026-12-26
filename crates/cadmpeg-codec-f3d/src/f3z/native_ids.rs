@@ -94,6 +94,7 @@ fn identity_fields(arena: &str) -> &'static [&'static str] {
             "alternate_selector_edges",
             ".form_cages",
             ".output_bodies",
+            ".unbound_outputs",
             "placed_occurrences/occurrences",
             "captured_positions/occurrence",
             "product_owner/value",

@@ -137,6 +137,13 @@ pub(crate) enum F3dLossCode {
     ConstructionClosingFlagAssumed,
     SketchFixedPointAssumed,
     SketchCurveTailConstructionAssumed,
+    /// Sketch splines whose references, or whose u32 after the fit tolerance, no
+    /// settled form has, or that hold a value that is not usable at its place, are
+    /// read in the form that their other values fit.
+    SketchSplineLayoutAssumed,
+    /// Sketch lines, circles, arcs, and ellipses with an inline-typed reference after
+    /// their identity properties take their values from the bytes after it.
+    SketchTypedReferenceCurveAssumed,
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
@@ -371,6 +378,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeWallBlockUnparsed,
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
+    /// An affected body slot has no unique active body in the selected BREP. A
+    /// slot whose body the state directly after the feature holds is not
+    /// reported, unless that state is an inference.
     FeatureOutputBodyUnbound,
     FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,
@@ -1095,6 +1105,8 @@ impl F3dLossCode {
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchSplineLayoutAssumed => "sketch.spline-layout-assumed",
+            Self::SketchTypedReferenceCurveAssumed => "sketch.typed-reference-curve-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -2357,6 +2369,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -3133,6 +3147,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -4064,6 +4080,8 @@ mod tests {
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.spline-layout-assumed",
+                "sketch.typed-reference-curve-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
