@@ -333,7 +333,9 @@ impl WalkArena {
         let Some(stop) = steps.stops_at else {
             return false;
         };
-        let keep = stop.saturating_add(1);
+        let Some(keep) = stop.checked_add(1) else {
+            return false;
+        };
         if steps.changes.len() <= keep {
             return false;
         }
@@ -388,11 +390,12 @@ impl WalkArena {
                 continue;
             }
             if let Some(walk) = slot.as_ref() {
-                let bytes = usize::try_from(walk.reservation.bytes()).unwrap_or(usize::MAX);
-                if is_mandatory {
-                    mandatory = mandatory.saturating_add(bytes);
-                } else if is_memo {
-                    memo = memo.saturating_add(bytes);
+                if let Ok(bytes) = usize::try_from(walk.reservation.bytes()) {
+                    if is_mandatory {
+                        add_usize(&mut mandatory, bytes);
+                    } else if is_memo {
+                        add_usize(&mut memo, bytes);
+                    }
                 }
             }
         }
@@ -498,11 +501,11 @@ impl HistoryWalkMemo {
     }
 
     pub(crate) fn record_hit(&mut self) {
-        self.hits = self.hits.saturating_add(1);
+        add_usize(&mut self.hits, 1);
     }
 
     pub(crate) fn record_miss(&mut self) {
-        self.misses = self.misses.saturating_add(1);
+        add_usize(&mut self.misses, 1);
     }
 
     #[cfg(test)]
@@ -532,10 +535,12 @@ impl HistoryWalkMemo {
         walk_id: WalkId,
         arena: &WalkArena,
     ) -> bool {
-        let entry_bytes = arena
+        let Some(entry_bytes) = arena
             .get(walk_id)
             .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
-            .unwrap_or(usize::MAX);
+        else {
+            return false;
+        };
         if entry_bytes > self.cap_bytes {
             return false;
         }
@@ -547,10 +552,14 @@ impl HistoryWalkMemo {
                 .get(existing)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes = self.memo_bytes.saturating_sub(old_bytes);
+            sub_usize(&mut self.memo_bytes, old_bytes);
             self.order.retain(|queued| queued != &key);
         }
-        while self.memo_bytes.saturating_add(entry_bytes) > self.cap_bytes {
+        while self
+            .memo_bytes
+            .checked_add(entry_bytes)
+            .is_none_or(|total| total > self.cap_bytes)
+        {
             let Some(evicted_key) = self.order.pop_front() else {
                 break;
             };
@@ -559,16 +568,20 @@ impl HistoryWalkMemo {
                     .get(evicted_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes = self.memo_bytes.saturating_sub(evicted_bytes);
-                self.evictions = self.evictions.saturating_add(1);
+                sub_usize(&mut self.memo_bytes, evicted_bytes);
+                add_usize(&mut self.evictions, 1);
             }
         }
-        if self.memo_bytes.saturating_add(entry_bytes) > self.cap_bytes {
+        if self
+            .memo_bytes
+            .checked_add(entry_bytes)
+            .is_none_or(|total| total > self.cap_bytes)
+        {
             return false;
         }
         self.entries.insert(key.clone(), walk_id);
         self.order.push_back(key);
-        self.memo_bytes = self.memo_bytes.saturating_add(entry_bytes);
+        add_usize(&mut self.memo_bytes, entry_bytes);
         true
     }
 
@@ -583,7 +596,7 @@ impl HistoryWalkMemo {
         self.entries.retain(|_, id| {
             if *id == walk_id {
                 removed = true;
-                self.memo_bytes = self.memo_bytes.saturating_sub(walk_bytes);
+                sub_usize(&mut self.memo_bytes, walk_bytes);
                 false
             } else {
                 true
@@ -607,8 +620,8 @@ impl HistoryWalkMemo {
                     .get(*walk_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes = self.memo_bytes.saturating_sub(walk_bytes);
-                self.evictions = self.evictions.saturating_add(1);
+                sub_usize(&mut self.memo_bytes, walk_bytes);
+                add_usize(&mut self.evictions, 1);
                 false
             } else {
                 true
@@ -639,8 +652,8 @@ impl HistoryWalkMemo {
                 .get(walk_id)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes = self.memo_bytes.saturating_sub(walk_bytes);
-            self.evictions = self.evictions.saturating_add(1);
+            sub_usize(&mut self.memo_bytes, walk_bytes);
+            add_usize(&mut self.evictions, 1);
             evicted += 1;
         }
         self.order = kept_order;
@@ -736,7 +749,8 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    let needed = change.change.saturating_add(1);
+                    let mut needed = change.change;
+                    add_usize(&mut needed, 1);
                     max_used
                         .entry(change.walk)
                         .and_modify(|cur| *cur = (*cur).max(needed))
@@ -753,18 +767,22 @@ impl DeferredScopeProjection {
 
     pub(crate) fn estimated_overhead_bytes(&self) -> usize {
         let mut total = std::mem::size_of::<Self>();
-        total = total.saturating_add(self.items.len() * std::mem::size_of::<DeferredItem>());
-        total = total.saturating_add(self.stated_bodies.len() * std::mem::size_of::<BodyId>());
+        add_usize(
+            &mut total,
+            self.items.len() * std::mem::size_of::<DeferredItem>(),
+        );
+        add_usize(
+            &mut total,
+            self.stated_bodies.len() * std::mem::size_of::<BodyId>(),
+        );
         for unknown in &self.carried {
-            total = total
-                .saturating_add(std::mem::size_of::<UnknownRecord>())
-                .saturating_add(unknown.id().as_str().len())
-                .saturating_add(unknown.data().map_or(0, <[u8]>::len));
+            add_usize(&mut total, std::mem::size_of::<UnknownRecord>());
+            add_usize(&mut total, unknown.id().as_str().len());
+            add_usize(&mut total, unknown.data().map_or(0, <[u8]>::len));
         }
         for loss in &self.losses {
-            total = total
-                .saturating_add(std::mem::size_of::<LossNote>())
-                .saturating_add(loss.message.len());
+            add_usize(&mut total, std::mem::size_of::<LossNote>());
+            add_usize(&mut total, loss.message.len());
         }
         total
     }
@@ -1003,10 +1021,11 @@ impl PendingScope {
 
     pub(crate) fn mandatory_bytes(&self) -> usize {
         match &self.outcome {
-            PendingOutcome::Resident { projection, .. } => self
-                .arena
-                .mandatory_bytes()
-                .saturating_add(projection.estimated_overhead_bytes()),
+            PendingOutcome::Resident { projection, .. } => {
+                let mut total = self.arena.mandatory_bytes();
+                add_usize(&mut total, projection.estimated_overhead_bytes());
+                total
+            }
             PendingOutcome::Spilled(_) | PendingOutcome::Unread(_) => 0,
         }
     }
@@ -1109,6 +1128,7 @@ pub(crate) fn digest_losses(losses: &[LossNote]) -> u64 {
     let mix = |hash: &mut u64, bytes: &[u8]| {
         for &byte in bytes {
             *hash ^= u64::from(byte);
+            // wrapping-exception: FNV-1a 64-bit modular hash multiplication.
             *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
@@ -1134,55 +1154,96 @@ pub(crate) fn state_delta_is_empty(delta: &StateDelta) -> bool {
     empty
 }
 
+fn add_usize(acc: &mut usize, delta: usize) {
+    if let Some(next) = acc.checked_add(delta) {
+        *acc = next;
+    }
+}
+
+fn sub_usize(acc: &mut usize, delta: usize) {
+    if let Some(next) = acc.checked_sub(delta) {
+        *acc = next;
+    } else {
+        *acc = 0;
+    }
+}
+
+fn add_u64(acc: &mut u64, delta: u64) {
+    if let Some(next) = acc.checked_add(delta) {
+        *acc = next;
+    }
+}
+
+fn add_mul_u64(acc: &mut u64, count: u64, scale: u64) {
+    if let Some(prod) = count.checked_mul(scale) {
+        add_u64(acc, prod);
+    }
+}
+
 pub(crate) fn estimate_topology_bytes(topology: &Topology) -> u64 {
     let mut total = 0_u64;
     let mut records = 0_usize;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
             $(
-                total = total.saturating_add(u64_from_index(std::mem::size_of_val(
-                    topology.$field.as_slice(),
-                )));
-                records = records.saturating_add(topology.$field.len());
+                add_u64(
+                    &mut total,
+                    u64_from_index(std::mem::size_of_val(topology.$field.as_slice())),
+                );
+                add_usize(&mut records, topology.$field.len());
             )*
         };
     }
     topology_arenas!(add);
     // Include approximate payload overhead for non-empty records (IDs, curves, etc.).
-    total.saturating_add(u64_from_index(records).saturating_mul(64))
+    add_mul_u64(&mut total, u64_from_index(records), 64);
+    total
 }
 
 pub(crate) fn estimate_delta_bytes(delta: &StateDelta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<StateDelta>());
-    total = total.saturating_add(estimate_topology_bytes(&delta.records));
-    total = total.saturating_add(u64_from_index(delta.removed.len()).saturating_mul(
+    add_u64(&mut total, estimate_topology_bytes(&delta.records));
+    add_mul_u64(
+        &mut total,
+        u64_from_index(delta.removed.len()),
         u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
-    ));
-    total = total.saturating_add(u64_from_index(delta.owners.len()).saturating_mul(64));
-    total = total.saturating_add(u64_from_index(delta.names.len()).saturating_mul(96));
+    );
+    add_mul_u64(&mut total, u64_from_index(delta.owners.len()), 64);
+    add_mul_u64(&mut total, u64_from_index(delta.names.len()), 96);
     total
 }
 
 pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<StoredTargetMeta>());
-    total = total.saturating_add(
-        u64_from_index(target.bodies.len())
-            .saturating_mul(u64_from_index(std::mem::size_of::<BodyId>()) + 32),
+    add_mul_u64(
+        &mut total,
+        u64_from_index(target.bodies.len()),
+        u64_from_index(std::mem::size_of::<BodyId>()) + 32,
     );
     for name in &target.named {
-        total = total.saturating_add(u64_from_index(name.len()).saturating_add(24));
+        add_u64(&mut total, u64_from_index(name.len()));
+        add_u64(&mut total, 24);
     }
     if let Some(source) = &target.source {
-        total = total.saturating_add(u64_from_index(std::mem::size_of::<StoredSourceMeta>()));
+        add_u64(
+            &mut total,
+            u64_from_index(std::mem::size_of::<StoredSourceMeta>()),
+        );
         for unknown in &source.unknowns {
-            total = total
-                .saturating_add(u64_from_index(std::mem::size_of::<UnknownRecord>()))
-                .saturating_add(u64_from_index(unknown.id().as_str().len()))
-                .saturating_add(u64_from_index(unknown.data().map_or(0, <[u8]>::len)));
+            add_u64(
+                &mut total,
+                u64_from_index(std::mem::size_of::<UnknownRecord>()),
+            );
+            add_u64(&mut total, u64_from_index(unknown.id().as_str().len()));
+            add_u64(
+                &mut total,
+                u64_from_index(unknown.data().map_or(0, <[u8]>::len)),
+            );
         }
-        total = total.saturating_add(
-            u64_from_index(source.notes.len())
-                .saturating_mul(u64_from_index(std::mem::size_of::<Note>()) + 32),
+        add_mul_u64(
+            &mut total,
+            u64_from_index(source.notes.len()),
+            u64_from_index(std::mem::size_of::<Note>()) + 32,
         );
     }
     total
@@ -1192,36 +1253,47 @@ pub(crate) fn estimate_walk_bytes_with_trace_estimate(
     outcome: &Result<StoredWalkSteps, String>,
     trace_bytes: u64,
 ) -> u64 {
-    let base = u64_from_index(std::mem::size_of::<StoredWalk>()).saturating_add(trace_bytes);
+    let mut base = u64_from_index(std::mem::size_of::<StoredWalk>());
+    add_u64(&mut base, trace_bytes);
     match outcome {
-        Err(reason) => base.saturating_add(u64_from_index(reason.len())),
+        Err(reason) => {
+            add_u64(&mut base, u64_from_index(reason.len()));
+            base
+        }
         Ok(steps) => {
-            let mut total =
-                base.saturating_add(u64_from_index(std::mem::size_of::<StoredWalkSteps>()));
-            total = total.saturating_add(
+            let mut total = base;
+            add_u64(
+                &mut total,
+                u64_from_index(std::mem::size_of::<StoredWalkSteps>()),
+            );
+            add_mul_u64(
+                &mut total,
                 u64_from_index(
                     steps.read.head_consumed.len()
                         + steps.read.head_unnamed.len()
                         + steps.read.head_working.len()
                         + steps.read.head_key_lost.len(),
-                )
-                .saturating_mul(64),
+                ),
+                64,
             );
             if let Some(unread) = &steps.read.head_unread {
-                total = total.saturating_add(u64_from_index(unread.len()));
+                add_u64(&mut total, u64_from_index(unread.len()));
             }
-            total = total.saturating_add(estimate_target_bytes(&steps.first));
+            add_u64(&mut total, estimate_target_bytes(&steps.first));
             for change in &steps.changes {
-                total = total.saturating_add(u64_from_index(std::mem::size_of::<StoredChange>()));
+                add_u64(
+                    &mut total,
+                    u64_from_index(std::mem::size_of::<StoredChange>()),
+                );
                 match change {
                     StoredChange::Stepped { delta, target } => {
                         if let Some(delta) = delta {
-                            total = total.saturating_add(estimate_delta_bytes(delta));
+                            add_u64(&mut total, estimate_delta_bytes(delta));
                         }
-                        total = total.saturating_add(estimate_target_bytes(target));
+                        add_u64(&mut total, estimate_target_bytes(target));
                     }
                     StoredChange::Failed(reason) => {
-                        total = total.saturating_add(u64_from_index(reason.len()));
+                        add_u64(&mut total, u64_from_index(reason.len()));
                     }
                 }
             }

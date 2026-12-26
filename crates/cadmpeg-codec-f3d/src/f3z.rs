@@ -745,8 +745,7 @@ fn finalize_result(
                                 ir_ref,
                                 &records,
                                 &walk,
-                                scope,
-                                &tails,
+                                (scope, &tails),
                                 (workers, &shared_ids),
                                 scope_index,
                             )
@@ -972,8 +971,7 @@ fn finalize_result(
                             // Deterministically drop uncommitted later-index member payloads
                             // (highest index first) if ledger pressure persists, so dropped
                             // later members re-queue cleanly into subsequent parallel waves.
-                            let spill_threshold =
-                                (pool_ledger.budget_bytes() / 4).saturating_mul(3);
+                            let spill_threshold = (pool_ledger.budget_bytes() / 4) * 3;
                             let evict_threshold = pool_ledger.budget_bytes() / 2;
                             for (_, pending) in &mut held {
                                 if pool_ledger.live_bytes() < spill_threshold {

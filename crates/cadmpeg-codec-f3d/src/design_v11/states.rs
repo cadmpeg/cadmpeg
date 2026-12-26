@@ -245,7 +245,11 @@ pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> u
         }
         let before = pending.mandatory_bytes();
         if pending.spill(false) {
-            total = total.saturating_sub(before);
+            if let Some(next) = total.checked_sub(before) {
+                total = next;
+            } else {
+                total = 0;
+            }
             spilled += 1;
         }
     }
@@ -410,20 +414,24 @@ pub(crate) struct PreparedScope {
 impl PreparedScope {
     fn projected(
         projection: PreparedScopeProjection,
-        _scope_index: Option<Arc<ScopeCurrentIndex>>,
+        scope_index: Option<Arc<ScopeCurrentIndex>>,
     ) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Projected(projection),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index,
         }
     }
 
-    fn unread(loss: LossNote, _scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+    fn unread(loss: LossNote, scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Unread(loss),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index,
         }
     }
 
@@ -489,7 +497,7 @@ pub(crate) fn prepare_projection(
         (Some(0), pending),
     )?;
     settled.materialize(|receipt, scope_index| {
-        replay_spilled_pass1(receipt, ir, records, walk, scope, tails, run, scope_index)
+        replay_spilled_pass1(receipt, ir, records, walk, (scope, tails), run, scope_index)
     })
 }
 
@@ -625,18 +633,20 @@ pub(crate) fn prepare_pending_projection(
         walk,
         (scope, tails, &owned),
         run,
-        &mut scope_index,
-        &mut arena,
-        &mut memo,
-        &mut ReadsConfig {
-            authority: options.authority,
-            ledger: &options.ledger,
-            memo_enabled: options.memo_enabled,
-            protected_roots: &empty_protected,
-            protected_max_changes: None,
-            pass1_spilled: false,
-            on_pressure: &mut no_pressure,
-        },
+        (
+            &mut scope_index,
+            &mut arena,
+            &mut memo,
+            &mut ReadsConfig {
+                authority: options.authority,
+                ledger: &options.ledger,
+                memo_enabled: options.memo_enabled,
+                protected_roots: &empty_protected,
+                protected_max_changes: None,
+                pass1_spilled: false,
+                on_pressure: &mut no_pressure,
+            },
+        ),
     ) {
         Ok((_, read)) => read,
         Err(ReadAbort::ReservationDenied) => return Ok(MemberOutcome::ReservationDenied),
@@ -766,18 +776,20 @@ pub(crate) fn add_owned_states_pending(
             walk,
             (scope, tails, owned_items),
             run,
-            &mut pending.scope_index,
-            &mut pending.arena,
-            &mut pending.memo,
-            &mut ReadsConfig {
-                authority: ExecutionAuthority::GlobalCoordinator,
-                ledger: &ledger,
-                memo_enabled: true,
-                protected_roots: &protected_roots,
-                protected_max_changes: protected_max_changes.as_ref(),
-                pass1_spilled: false,
-                on_pressure: &mut on_pressure,
-            },
+            (
+                &mut pending.scope_index,
+                &mut pending.arena,
+                &mut pending.memo,
+                &mut ReadsConfig {
+                    authority: ExecutionAuthority::GlobalCoordinator,
+                    ledger: &ledger,
+                    memo_enabled: true,
+                    protected_roots: &protected_roots,
+                    protected_max_changes: protected_max_changes.as_ref(),
+                    pass1_spilled: false,
+                    on_pressure: &mut on_pressure,
+                },
+            ),
         ) {
             Ok(out) => out,
             Err(ReadAbort::Codec(err)) => return Err(err),
@@ -856,14 +868,12 @@ pub(crate) fn add_owned_states_pending(
 
 /// Replays a spilled Pass-1 candidate cleanly on `receipt.pre_checkpoint.resume(&arena)`
 /// without re-committing its trace to the outer decode context.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn replay_spilled_pass1(
     receipt: &ReplayReceipt,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
-    scope: &Scope,
-    tails: &Tails<'_>,
+    (scope, tails): (&Scope, &Tails<'_>),
     run: (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
 ) -> Result<PreparedScope, CodecError> {
@@ -1054,6 +1064,13 @@ impl From<CodecError> for ReadAbort {
     }
 }
 
+struct ArenaReadInputs<'a, 'b> {
+    histories: &'a [History<'b>],
+    held: &'a [BTreeSet<BodyId>],
+    heads: &'a [Option<i64>],
+    consumed: &'a [Consumed],
+}
+
 struct ReadsConfig<'a> {
     authority: ExecutionAuthority,
     ledger: &'a MemoryLedger,
@@ -1064,7 +1081,6 @@ struct ReadsConfig<'a> {
     on_pressure: &'a mut dyn FnMut(&mut WalkArena, &mut HistoryWalkMemo, &FastSet<WalkId>) -> bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attempt_deferred(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1072,10 +1088,12 @@ fn attempt_deferred(
     walk: &Inputs<'_>,
     (scope, tails, owned): (&Scope, &Tails<'_>, &owned::Items<'_>),
     (workers, shared_ids): (usize, &SharedDocumentIds),
-    scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-    arena: &mut WalkArena,
-    memo: &mut HistoryWalkMemo,
-    config: &mut ReadsConfig<'_>,
+    (scope_index, arena, memo, config): (
+        &mut Option<Arc<ScopeCurrentIndex>>,
+        &mut WalkArena,
+        &mut HistoryWalkMemo,
+        &mut ReadsConfig<'_>,
+    ),
 ) -> Result<(BTreeMap<usize, String>, DeferredAttempt), ReadAbort> {
     let decode_arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&decode_arena);
@@ -1109,9 +1127,7 @@ fn attempt_deferred(
         arena,
         memo,
         config,
-        &mut items,
-        &mut stated_bodies_set,
-        &mut carried,
+        (&mut items, &mut stated_bodies_set, &mut carried),
     );
     let projected_ends = reader.projected_ends;
     let pairs = BodyRows::new(&records.design_body_bindings)
@@ -3807,7 +3823,6 @@ fn target_meta<'a>(
 }
 
 impl<'r> Reader<'r, '_> {
-    #[allow(clippy::too_many_arguments)]
     fn read_deferred(
         &mut self,
         source: HistorySource<'_>,
@@ -3815,9 +3830,11 @@ impl<'r> Reader<'r, '_> {
         arena: &mut WalkArena,
         memo: &mut HistoryWalkMemo,
         config: &mut ReadsConfig<'_>,
-        items_out: &mut Vec<DeferredItem>,
-        stated_bodies_out: &mut FastSet<BodyId>,
-        carried: &mut Vec<UnknownRecord>,
+        (items_out, stated_bodies_out, carried): (
+            &mut Vec<DeferredItem>,
+            &mut FastSet<BodyId>,
+            &mut Vec<UnknownRecord>,
+        ),
     ) -> Result<Result<(), String>, ReadAbort> {
         let scope = self.scope;
         let ir = self.ir;
@@ -3972,15 +3989,15 @@ impl<'r> Reader<'r, '_> {
             .extend(inherited_bodies(&scope.definition, &inherited));
         let planned_wants = wants(&entries, &planned, &consumed)?;
         let walk_ids = self.reads_into_arena(
-            &histories,
-            &held,
-            &heads,
-            &consumed,
+            ArenaReadInputs {
+                histories: &histories,
+                held: &held,
+                heads: &heads,
+                consumed: &consumed,
+            },
             &planned_wants,
             &current,
-            arena,
-            memo,
-            config,
+            (arena, memo, config),
         )?;
         self.unread.extend(unread_owned_arena(
             &entries,
@@ -4055,9 +4072,7 @@ impl<'r> Reader<'r, '_> {
             arena,
             configuration,
             &mut marks,
-            items_out,
-            stated_bodies_out,
-            carried,
+            (items_out, stated_bodies_out, carried),
         )?;
         let stopped_emit = stop.is_some();
         if let Some(stop) = stop {
@@ -4703,23 +4718,27 @@ impl<'r> Reader<'r, '_> {
         let mut no_pressure =
             |_: &mut WalkArena, _: &mut HistoryWalkMemo, _: &FastSet<WalkId>| false;
         let walk_ids = match self.reads_into_arena(
-            histories,
-            held,
-            heads,
-            consumed,
+            ArenaReadInputs {
+                histories,
+                held,
+                heads,
+                consumed,
+            },
             planned_wants,
             current,
-            &mut arena,
-            &mut memo,
-            &mut ReadsConfig {
-                authority: ExecutionAuthority::GlobalCoordinator,
-                ledger: &ledger,
-                memo_enabled: false,
-                protected_roots: &protected,
-                protected_max_changes: None,
-                pass1_spilled: false,
-                on_pressure: &mut no_pressure,
-            },
+            (
+                &mut arena,
+                &mut memo,
+                &mut ReadsConfig {
+                    authority: ExecutionAuthority::GlobalCoordinator,
+                    ledger: &ledger,
+                    memo_enabled: false,
+                    protected_roots: &protected,
+                    protected_max_changes: None,
+                    pass1_spilled: false,
+                    on_pressure: &mut no_pressure,
+                },
+            ),
         ) {
             Ok(ids) => ids,
             Err(ReadAbort::Codec(err)) => return Err(err),
@@ -4747,18 +4766,17 @@ impl<'r> Reader<'r, '_> {
     /// 3. Commit in strict `0..histories.len()` order (memo hits omit old `items`
     ///    check; accepted forks use `commit_fork_with_trace`; serial replays use
     ///    deterministic later-fork eviction + `record_trace` + `WorkAccounting`).
-    #[allow(clippy::too_many_arguments)]
     fn reads_into_arena(
         &self,
-        histories: &[History<'_>],
-        held: &[BTreeSet<BodyId>],
-        heads: &[Option<i64>],
-        consumed: &[Consumed],
+        ArenaReadInputs {
+            histories,
+            held,
+            heads,
+            consumed,
+        }: ArenaReadInputs<'_, '_>,
         planned_wants: &PlannedWants,
         current: &ScopeCurrentView<'_>,
-        arena: &mut WalkArena,
-        memo: &mut HistoryWalkMemo,
-        config: &mut ReadsConfig<'_>,
+        (arena, memo, config): (&mut WalkArena, &mut HistoryWalkMemo, &mut ReadsConfig<'_>),
     ) -> Result<Vec<WalkId>, ReadAbort> {
         const WINDOW: u64 = 64 << 20;
         const NORMAL_WINDOW: u64 = 16 << 20;
@@ -4850,14 +4868,15 @@ impl<'r> Reader<'r, '_> {
                               index: usize|
          -> usize {
             let head = heads[index].map(RankedWant::empty);
+            let none_stop = Reach::default().0;
             match outcome {
                 Ok(steps) => steps
                     .stops_at
-                    .map_or(usize::MAX, |change| live_items[change]),
+                    .map_or(none_stop, |change| live_items[change]),
                 Err(_) => wants
                     .iter()
                     .position(|wants| wants[index] != head)
-                    .unwrap_or(usize::MAX),
+                    .unwrap_or(none_stop),
             }
         };
 
@@ -4957,7 +4976,7 @@ impl<'r> Reader<'r, '_> {
         // Reserve COMMIT_REPLAY_HEADROOM under GlobalCoordinator before speculation.
         let headroom_target = if config.authority == ExecutionAuthority::GlobalCoordinator {
             let budget = config.ledger.budget_bytes();
-            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM.saturating_mul(4) {
+            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM * 4 {
                 COMMIT_REPLAY_HEADROOM
             } else {
                 budget / 8
@@ -5280,6 +5299,7 @@ impl<'r> Reader<'r, '_> {
                     && pending_misses > 1
                 {
                     if headroom_target > 0 && headroom.bytes() < headroom_target {
+                        // discarded-value: headroom resize is best-effort before speculation.
                         let _ = headroom.resize(headroom_target);
                     }
                     let wave_cap = if first_wave {
@@ -5369,8 +5389,14 @@ impl<'r> Reader<'r, '_> {
                 )
             });
             let rerun = rerun_result?;
-            let state_used = reader.work.consumed().saturating_sub(state_before);
-            let rev_used = revision_work.consumed().saturating_sub(rev_before);
+            let mut state_used = 0;
+            if let Some(delta) = reader.work.consumed().checked_sub(state_before) {
+                state_used = delta;
+            }
+            let mut rev_used = 0;
+            if let Some(delta) = revision_work.consumed().checked_sub(rev_before) {
+                rev_used = delta;
+            }
             let stored_outcome = rerun.walk.map(StoredWalkSteps::from_walk);
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
@@ -5467,7 +5493,6 @@ impl<'r> Reader<'r, '_> {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn plan_emit(
         &mut self,
         chain: &Chain<'_, '_>,
@@ -5475,9 +5500,11 @@ impl<'r> Reader<'r, '_> {
         arena: &WalkArena,
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
-        items_out: &mut Vec<DeferredItem>,
-        stated_bodies_out: &mut FastSet<BodyId>,
-        carried: &mut Vec<UnknownRecord>,
+        (items_out, stated_bodies_out, carried): (
+            &mut Vec<DeferredItem>,
+            &mut FastSet<BodyId>,
+            &mut Vec<UnknownRecord>,
+        ),
     ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
         let scope = self.scope;
         let current = chain.current;
@@ -5776,8 +5803,7 @@ impl<'r> Reader<'r, '_> {
                 self.names_deferred(
                     arena,
                     &change_refs,
-                    &mut names_delta,
-                    &mut named,
+                    (&mut names_delta, &mut named),
                     current,
                     &holds,
                     &delta_id,
@@ -6418,13 +6444,14 @@ impl<'r> Reader<'r, '_> {
         Ok(Ok(rewrites))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn names_deferred(
         &mut self,
         arena: &WalkArena,
         change_refs: &[ChangeRef],
-        names_delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
-        named: &mut BTreeSet<EntityRef>,
+        (names_delta, named): (
+            &mut BTreeMap<EntityRef, Option<NameEntry>>,
+            &mut BTreeSet<EntityRef>,
+        ),
         current: &ScopeCurrentView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
