@@ -1299,7 +1299,7 @@ fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
     assert_eq!(
         loss.message,
         format!(
-            "1 extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK})."
+            "1 extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES (256) choices of pieces."
         )
     );
 }

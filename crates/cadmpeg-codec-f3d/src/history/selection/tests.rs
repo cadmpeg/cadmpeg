@@ -366,15 +366,13 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         &[],
         &recipe_scopes,
         BindingHistories::Release(&mut release_histories),
-    )
-    .unwrap();
+    );
     bind_body_recipe_operand_history_candidates(
         &mut serial_recipes,
         &[],
         &recipe_scopes,
         BindingHistories::Shared(&histories),
-    )
-    .unwrap();
+    );
     assert_eq!(parallel_recipes, serial_recipes);
     assert!(parallel_recipes
         .iter()
@@ -429,4 +427,45 @@ fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
         .expect("an axis with a length")
     };
     assert!(same_axis_line(axis(0.0), axis(5.0)));
+}
+
+#[test]
+fn edge_context_index_preserves_fifo_order_for_tied_coedge_slots() {
+    use super::EdgeContextIndex;
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+
+    let rel = |owner_ref, member_refs: &[i64]| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: member_refs.to_vec(),
+    };
+    let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
+        coedge,
+        owner_loop,
+        edge,
+        next: coedge,
+        previous: coedge,
+        radial_next: coedge,
+    };
+    let topology = AsmHistoricalTopology {
+        face_loops: vec![rel(1000, &[100]), rel(2000, &[200])].into(),
+        loop_coedges: vec![rel(100, &[10, 11]), rel(200, &[10, 12])].into(),
+        coedge_topology: vec![
+            coedge(10, 100, 5),
+            coedge(10, 200, 5),
+            coedge(11, 100, 6),
+            coedge(12, 200, 7),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let index = EdgeContextIndex::new(&topology);
+    let context = index.context(5);
+    let loops: Vec<(i64, i64, i64)> = context
+        .incident_loops
+        .iter()
+        .map(|entry| (entry.coedge_slot, entry.loop_slot, entry.face_slot))
+        .collect();
+    assert_eq!(loops, vec![(10, 100, 1000), (10, 200, 2000)]);
 }

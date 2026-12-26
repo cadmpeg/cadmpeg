@@ -459,6 +459,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                         sides: TravelSides::Unread,
                     },
                     absent_curves: None,
+                    profile_places: None,
                     properties: Default::default(),
                 };
                 for role in [

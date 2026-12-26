@@ -10,10 +10,17 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
+use super::row_snapshot::RequestedSnapshot;
 use super::{
-    state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
-    StateDecoder, StateRecords, Want,
+    state_task_snapshot, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink,
+    SlotVersions, StateDecoder, StepVersions, Want,
 };
+
+pub(super) struct PredecodedWaveStep<'a> {
+    pub(super) output: &'a cadmpeg_asm::brep::incremental::AsmStepOutput,
+    pub(super) checkpoint: &'a cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
+    pub(super) accepted: &'a mut bool,
+}
 
 pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
@@ -25,7 +32,56 @@ pub(super) struct HeadState<'h> {
 #[derive(Clone, Copy)]
 pub(super) struct WantRead<'w> {
     pub(super) want: &'w Want,
-    pub(super) projection: bool,
+    pub(super) role: RequestRole,
+}
+
+/// Which request a read of a wanted state serves: the plain head of a
+/// projected history, or a state of the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RequestRole {
+    /// The plain head, read again because the head omits bodies.
+    ProjectedHead,
+    /// A state that the timeline wants.
+    OrdinaryState,
+}
+
+impl RequestRole {
+    pub(super) const fn of(projection: bool) -> Self {
+        if projection {
+            Self::ProjectedHead
+        } else {
+            Self::OrdinaryState
+        }
+    }
+
+    pub(super) const fn is_projection(self) -> bool {
+        matches!(self, Self::ProjectedHead)
+    }
+}
+
+/// What the read of one wanted state leaves the walk with.
+///
+/// A projected head that does not read leaves the earlier states readable and
+/// the initial head in place; any other state that does not read stops the
+/// history. Resource and codec errors stay outside, in the `CodecError` of the
+/// read.
+pub(super) enum StepDisposition<T> {
+    /// The state reads.
+    Committed(T),
+    /// The projected plain head does not read.
+    ProjectedHeadUnread(String),
+    /// A state does not read, and no later state is read.
+    HistoryStopped(String),
+}
+
+impl<T> StepDisposition<T> {
+    pub(super) fn of(outcome: Result<T, String>, role: RequestRole) -> Self {
+        match (outcome, role) {
+            (Ok(records), _) => Self::Committed(records),
+            (Err(reason), RequestRole::ProjectedHead) => Self::ProjectedHeadUnread(reason),
+            (Err(reason), RequestRole::OrdinaryState) => Self::HistoryStopped(reason),
+        }
+    }
 }
 
 impl HeadState<'_> {
@@ -44,9 +100,9 @@ impl HeadState<'_> {
         wants_at(wanted, state)
             .map(move |want| WantRead {
                 want,
-                projection: at_head && want.consumed.is_empty(),
+                role: RequestRole::of(at_head && want.consumed.is_empty()),
             })
-            .filter(move |read| omits || !read.projection)
+            .filter(move |read| omits || !read.role.is_projection())
     }
 
     pub(super) fn into_read(self, refusals: Refusals) -> Read {
@@ -71,11 +127,27 @@ pub(super) struct Refusals {
 }
 
 impl Refusals {
-    pub(super) fn note(&mut self, reason: &str, projection: bool) {
-        if projection {
-            self.unread = Some(reason.to_owned());
-        } else {
-            self.stopped = Some(format!("a later state is not read ({reason})"));
+    pub(super) fn note(&mut self, reason: &str, role: RequestRole) {
+        match role {
+            RequestRole::ProjectedHead => self.unread = Some(reason.to_owned()),
+            RequestRole::OrdinaryState => {
+                self.stopped = Some(format!("a later state is not read ({reason})"));
+            }
+        }
+    }
+
+    /// Notes what a read left and hands back its outcome.
+    pub(super) fn settle<T>(&mut self, disposition: StepDisposition<T>) -> Result<T, String> {
+        match disposition {
+            StepDisposition::Committed(records) => Ok(records),
+            StepDisposition::ProjectedHeadUnread(reason) => {
+                self.note(&reason, RequestRole::ProjectedHead);
+                Err(reason)
+            }
+            StepDisposition::HistoryStopped(reason) => {
+                self.note(&reason, RequestRole::OrdinaryState);
+                Err(reason)
+            }
         }
     }
 
@@ -85,7 +157,7 @@ impl Refusals {
         }
         let (slot, by) = ambiguous.first()?;
         let reason = format!("slot {slot} is updated twice by state {}", stored_id(by));
-        self.note(&reason, false);
+        self.note(&reason, RequestRole::OrdinaryState);
         Some(reason)
     }
 }
@@ -154,13 +226,13 @@ impl StateDecoder<'_> {
             #[cfg(test)]
             self.check_state(ctx, |ctx| {
                 Ok(self
-                    .head(ctx, versions, held)?
-                    .map(|(head, records)| (head, records.stated())))
+                    .head_snapshot(ctx, versions, held)?
+                    .map(|(head, snap)| (head, snap.rows.to_state_records(snap.sequence).stated())))
             });
-            self.head(ctx, versions, held)
+            self.head_snapshot(ctx, versions, held)
         })?;
-        Ok(head.map(|(found, records)| {
-            sink.head_records(records);
+        Ok(head.map(|(found, snapshot)| {
+            sink.head_snapshot(snapshot);
             HeadState {
                 held,
                 id,
@@ -174,51 +246,62 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        versions: &SlotVersions,
-        read: WantRead<'_>,
-        prior: Option<StateRecords>,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
-        *self.prior.borrow_mut() = prior;
-        let WantRead { want, projection } = read;
-        let state = |ctx: &DecodeContext<'_>| {
-            self.state(
+        (head, versions, read): (&HeadState<'_>, StepVersions<'_>, WantRead<'_>),
+        prior: Option<RequestedSnapshot>,
+        mut predecoded: Option<PredecodedWaveStep<'_>>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
+        let follows = prior.is_some();
+        let WantRead { want, role } = read;
+        #[cfg(test)]
+        let has_predecoded = predecoded.is_some();
+        let snapshot = state_task_snapshot(ctx, sink.kept(), |ctx| {
+            #[cfg(test)]
+            if !has_predecoded {
+                self.check_state(ctx, |ctx| {
+                    Ok(self
+                        .state_snapshot(
+                            ctx,
+                            versions,
+                            (head.held, &head.found, &want.consumed),
+                            !role.is_projection(),
+                            follows,
+                            None,
+                        )?
+                        .map(|snap| snap.to_state_records().stated()))
+                });
+            }
+            self.state_snapshot(
                 ctx,
                 versions,
-                head.held,
-                &head.found,
-                &want.consumed,
-                !projection,
+                (head.held, &head.found, &want.consumed),
+                !role.is_projection(),
+                follows,
+                predecoded.take(),
             )
-        };
-        let records = state_task(ctx, sink.kept(), |ctx| {
-            #[cfg(test)]
-            self.check_state(ctx, |ctx| Ok(state(ctx)?.map(StateRecords::stated)));
-            state(ctx)
         });
-        if let Some(prior) = self.prior.take() {
-            sink.restore(prior);
+        if let Some(prior) = prior {
+            sink.restore_snapshot(prior);
         }
-        records
+        snapshot
     }
 
     pub(super) fn step(
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        (versions, ambiguous): (&SlotVersions, &Ambiguous),
-        read: WantRead<'_>,
+        (head, (versions, ambiguous), read): (
+            &HeadState<'_>,
+            (StepVersions<'_>, &Ambiguous),
+            WantRead<'_>,
+        ),
         refusals: &mut Refusals,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
+        predecoded: Option<PredecodedWaveStep<'_>>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
         if let Some(reason) = refusals.next(ambiguous) {
             return Ok(Err(reason));
         }
-        let prior = sink.release(read.want);
-        let records = self.read_state(ctx, sink, head, versions, read, prior)?;
-        if let Err(reason) = &records {
-            refusals.note(reason, read.projection);
-        }
-        Ok(records)
+        let prior = sink.release_snapshot(read.want);
+        let records = self.read_state(ctx, sink, (head, versions, read), prior, predecoded)?;
+        Ok(refusals.settle(StepDisposition::of(records, read.role)))
     }
 }

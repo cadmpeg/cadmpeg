@@ -12,6 +12,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_iter};
@@ -131,6 +132,52 @@ impl Instance {
     }
 }
 
+fn write_list(f: &mut fmt::Formatter<'_>, items: &[Value]) -> fmt::Result {
+    f.write_str("(")?;
+    for (at, item) in items.iter().enumerate() {
+        if at > 0 {
+            f.write_str(",")?;
+        }
+        write!(f, "{item}")?;
+    }
+    f.write_str(")")
+}
+
+/// The Part 21 form of the value, with the characters of a text unescaped.
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("$"),
+            Self::Int(value) => write!(f, "{value}"),
+            Self::Real(value) => write!(f, "{value:?}"),
+            Self::Str(text) => write!(f, "'{}'", text.replace('\'', "''")),
+            Self::Enum(word) => write!(f, ".{word}."),
+            Self::Ref(id) => write!(f, "#{id}"),
+            Self::List(items) => write_list(f, items),
+            Self::Typed(name, items) => {
+                f.write_str(name)?;
+                write_list(f, items)
+            }
+        }
+    }
+}
+
+/// The right side of the statement of the instance.
+impl fmt::Display for Instance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.is_complex() {
+            f.write_str(&self.name)?;
+            return write_list(f, &self.args);
+        }
+        f.write_str("(")?;
+        for (name, args) in &self.parts {
+            f.write_str(name)?;
+            write_list(f, args)?;
+        }
+        f.write_str(")")
+    }
+}
+
 /// The statements that do not read and that the reader leaves out, each with
 /// its reason.
 #[derive(Debug)]
@@ -192,6 +239,37 @@ impl Part21 {
             }
         }
         missing
+    }
+
+    /// The records that `from` reaches through references, `from` included,
+    /// over the records that `admits` holds for.
+    pub(crate) fn reached(
+        &self,
+        from: impl IntoIterator<Item = u32>,
+        admits: impl Fn(&Instance) -> bool,
+    ) -> BTreeMap<u32, &Instance> {
+        let mut found = BTreeMap::new();
+        let mut open: Vec<u32> = from.into_iter().collect();
+        while let Some(id) = open.pop() {
+            let Some(instance) = self.get(id).filter(|instance| admits(instance)) else {
+                continue;
+            };
+            if found.insert(id, instance).is_some() {
+                continue;
+            }
+            let parts = instance.parts.iter().map(|(_, args)| args.as_slice());
+            let mut values: Vec<&[Value]> = parts.chain([instance.args.as_slice()]).collect();
+            while let Some(items) = values.pop() {
+                for value in items {
+                    match value {
+                        Value::Ref(id) => open.push(*id),
+                        Value::List(items) | Value::Typed(_, items) => values.push(items),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        found
     }
 
     pub(crate) fn is_alibre(&self) -> bool {

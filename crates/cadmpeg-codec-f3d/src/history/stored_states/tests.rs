@@ -11,10 +11,13 @@ use cadmpeg_ir::units::Tolerances;
 
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
+use super::{
+    engine, Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK,
+};
 
 mod null_keys;
 mod serial_parity;
+mod shadow_oracle;
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -555,7 +558,8 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
         })
         .collect::<Result<BTreeSet<_>, _>>()
         .expect("qualified body ids");
-    let states = crate::test_support::with_decode_context(|ctx| {
+    let (states, transfers) = crate::test_support::with_decode_context(|ctx| {
+        let _ = engine::take_observed();
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut states = Collected::default();
         let read = reader
@@ -579,7 +583,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             )
             .expect("no ceiling");
         assert!(read.is_ok(), "{:?}", read.err());
-        states.0
+        (states.0, engine::take_observed().transfers)
     });
     assert_eq!(states.len(), CHANGES.states);
     for (want, records) in &states {
@@ -593,8 +597,14 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             "state {} holds an unqualified face",
             want.state
         );
-        assert!(records.dirty.is_some() || records.sequence == 1);
     }
+    assert!(
+        transfers.len() >= CHANGES.states
+            && transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+        "namespaced blob must stay on the incremental hot path without Fresh fallback: {transfers:?}"
+    );
 }
 
 #[test]
@@ -783,11 +793,22 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                     .map(drop)
             })
         };
+        let _ = engine::take_observed();
         let mut built = Releasing::default();
         assert_eq!(read(&mut built), Ok(()));
+        let built_transfers = engine::take_observed().transfers;
         let mut decoded = Collected::default();
         assert_eq!(read(&mut decoded), Ok(()));
-        assert!(built.built > 0);
+        assert!(
+            built_transfers.contains(&engine::TransferEligibility::LivePatch),
+            "releasing sink must exercise LivePatch on the incremental hot path: {built_transfers:?}"
+        );
+        assert!(
+            built_transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+            "releasing sink must not fall back to Fresh: {built_transfers:?}"
+        );
         let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
             states
                 .into_iter()
@@ -845,11 +866,13 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
 
 #[test]
 fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
-    use crate::design_v11::states::steps::{Current, Source, StepStop, Stepper, Steps};
+    use crate::design_v11::states::steps::{
+        CompactChangeDelta, Current, Source, StepStop, Stepper, Steps,
+    };
 
     struct StopAt(usize);
     impl StepStop for StopAt {
-        fn stops(&mut self, _: &cadmpeg_ir::design::evaluation::StateDelta, _: &Source) -> bool {
+        fn stops(&mut self, _: &CompactChangeDelta, _: &Source) -> bool {
             if self.0 == 0 {
                 return true;
             }
@@ -1436,11 +1459,17 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             archive: super::table::StateArchive::Legacy(&archive),
             tolerances: &tolerances,
             budget: &budget,
+            engine: std::cell::RefCell::new(super::engine::F3dIncrementalDecoder::new(
+                b.namespace,
+                tolerances,
+            )),
+            pending_delta_slots: std::cell::RefCell::new(None),
             table: std::cell::RefCell::default(),
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
             unit_workers: 1,
+            oracle: std::cell::RefCell::new(None),
             last: std::cell::RefCell::default(),
             shadow: std::cell::Cell::new(None),
         };
@@ -1452,7 +1481,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p0 = patch
             .records(ctx, &decoder, &asm0, Some(&orig0), &selected, 0)
             .unwrap();
-        let r0 = patch.commit(asm0, p0);
+        let r0 = patch.commit(asm0, p0, Some(&orig0));
         assert_eq!(r0.records.procedural_curves.len(), 2);
         let before0 = r0.records.clone();
 
@@ -1473,7 +1502,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p1 = patch
             .records(ctx, &decoder, &asm1, Some(&orig1), &selected, 1)
             .unwrap();
-        let r1 = patch.commit(asm1, p1);
+        let r1 = patch.commit(asm1, p1, Some(&orig1));
         assert_eq!(r1.records.procedural_curves.len(), 3);
         let dirty1 = r1.dirty.as_ref().expect("dirty1");
         super::patch::verify(dirty1, &before0, &r1.records);
@@ -1496,7 +1525,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p2 = patch
             .records(ctx, &decoder, &asm2, Some(&orig2), &selected, 2)
             .unwrap();
-        let r2 = patch.commit(asm2, p2);
+        let r2 = patch.commit(asm2, p2, Some(&orig2));
         assert_eq!(r2.records.procedural_curves.len(), 2);
         let dirty2 = r2.dirty.as_ref().expect("dirty2");
         super::patch::verify(dirty2, &before1, &r2.records);
@@ -1520,7 +1549,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p3 = patch
             .records(ctx, &decoder, &asm3, Some(&orig3), &selected, 3)
             .unwrap();
-        let r3 = patch.commit(asm3, p3);
+        let r3 = patch.commit(asm3, p3, Some(&orig3));
         assert!(
             r3.dirty.is_none(),
             "duplicate entity key must disable dirty mode"
@@ -1543,7 +1572,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p4 = patch
             .records(ctx, &decoder, &asm4, Some(&orig4), &selected, 4)
             .unwrap();
-        let r4 = patch.commit(asm4, p4);
+        let r4 = patch.commit(asm4, p4, Some(&orig4));
         assert!(
             r4.dirty.is_none(),
             "first unique state after non-unique decodes full"
@@ -1567,7 +1596,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p5 = patch
             .records(ctx, &decoder, &asm5, Some(&orig5), &selected, 5)
             .unwrap();
-        let r5 = patch.commit(asm5, p5);
+        let r5 = patch.commit(asm5, p5, Some(&orig5));
         let dirty5 = r5
             .dirty
             .as_ref()
