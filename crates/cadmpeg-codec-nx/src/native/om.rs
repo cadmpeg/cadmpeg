@@ -4135,8 +4135,8 @@ pub(super) fn data_block_references(
                     CodecError::malformed("NX data block reference ordinal overflows u32")
                 })?;
                 let key = (entry.name.as_str(), reference.object_index.value());
-                let unique = |candidate: Option<&Option<&str>>| {
-                    candidate.copied().flatten().map(str::to_owned)
+                let unique = |map: &HashMap<(&str, u32), Option<&str>>| {
+                    map.get(&key).copied().flatten().map(str::to_owned)
                 };
                 let source_offset = entry_offset
                     .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
@@ -4154,8 +4154,8 @@ pub(super) fn data_block_references(
                     data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
                     ordinal: ordinal_u32,
                     object: reference.object_index,
-                    target_record: unique(target_records.get(&key)),
-                    target_expression_declaration: unique(declarations.get(&key)),
+                    target_record: unique(&target_records),
+                    target_expression_declaration: unique(&declarations),
                     source_offset,
                 });
             }

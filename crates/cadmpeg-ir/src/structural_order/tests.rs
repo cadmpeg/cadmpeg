@@ -102,8 +102,8 @@ fn cfg_attr_serde_skip_matches_serde_visibility() {
         written: 6,
     };
     assert_eq!(
-        serde_json::to_value(&first).expect("writes"),
-        serde_json::to_value(&second).expect("writes")
+        cadmpeg_core::serde_erase::json::to_value(&first).expect("writes"),
+        cadmpeg_core::serde_erase::json::to_value(&second).expect("writes")
     );
     assert_eq!(first.structural_cmp(&second), Ordering::Equal);
     assert_eq!(first.structural_cmp(&third), Ordering::Less);
