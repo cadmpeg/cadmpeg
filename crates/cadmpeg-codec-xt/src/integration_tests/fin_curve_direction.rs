@@ -5,7 +5,7 @@
 //! turns an edge along its curve afterwards.
 
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_parasolid::test_support::{parasolid::parasolid_with_body, xt_nodes::XtNodes};
+use cadmpeg_parasolid::test_support::{transmit::transmit_prefix, xt_nodes::XtNodes};
 
 use super::decode;
 use crate::test_support::transmit_file;
@@ -48,8 +48,8 @@ const AT_50: [f64; 2] = [0.0, 0.0];
 const AT_51: [f64; 2] = [1.0, 0.0];
 
 /// Decode two planar triangles that share the tolerant EDGE 41. `owner` names
-/// an SP_CURVE of the sense `forward` over the pcurve from `from` to `to`,
-/// through a TRIMMED_CURVE where `trim` states one.
+/// an `SP_CURVE` of the sense `forward` over the pcurve from `from` to `to`,
+/// through a `TRIMMED_CURVE` where `trim` states one.
 fn direction(
     owner: Owner,
     forward: bool,
@@ -113,11 +113,8 @@ fn direction(
         };
         nodes.trimmed_curve(75, 70, trim.map(at), trim);
     }
-    let stream = parasolid_with_body(
-        ": TRANSMIT FILE created by test",
-        "SCH_3201255_32001_13006",
-        &nodes.stream_body(),
-    );
+    let mut stream = transmit_prefix(b": TRANSMIT FILE", b"SCH_3201255_32001_13006");
+    stream.extend(nodes.stream_body());
     let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
     let model = &decoded.ir().geometry;
     let edge = model
