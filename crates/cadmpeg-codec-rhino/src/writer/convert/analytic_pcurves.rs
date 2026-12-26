@@ -309,10 +309,13 @@ fn beside_each_other(
     Ok(traces)
 }
 
+/// The identity and the spline that the coedge of an identity gets.
+type MintedPcurve = (String, (PcurveId, HomogeneousSpline));
+
 fn patch_identities(
     index: &ModelIndex<'_>,
     pcurves: Vec<PatchPcurve>,
-) -> Result<Vec<(String, (PcurveId, HomogeneousSpline))>, String> {
+) -> Result<Vec<MintedPcurve>, String> {
     pcurves
         .into_iter()
         .map(|(coedge, edge, spline)| {
