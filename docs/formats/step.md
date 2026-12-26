@@ -1751,7 +1751,8 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a similarity that keeps the sense of a turn. A conic record states its first axis
+conic pcurve under a similarity that keeps the sense of a turn. A trimmed
+pcurve is placed with its basis. A conic record states its first axis
 alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
 that has other points at its parameters, such as one that runs clockwise, one
 under another placement, one with skew axes, or a parabola without a trim that

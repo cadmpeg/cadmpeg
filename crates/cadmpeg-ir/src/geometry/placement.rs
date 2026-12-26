@@ -18,6 +18,7 @@ use super::analytic::{
 };
 use super::pcurve::{
     CirclePcurve, EllipsePcurve, HyperbolaPcurve, LinePcurve, ParabolaPcurve, PcurveGeometry,
+    TrimmedPcurve,
 };
 use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::Point2;
@@ -346,7 +347,8 @@ fn placed_axis_2d(
 /// `geometry` placed by `transform`, with nested placements composed into it.
 ///
 /// An affine map keeps the parameterization of a line and of a NURBS curve, so
-/// either is placed under any finite `transform`. A conic is written from its
+/// either is placed under any finite `transform`. A trimmed curve is placed
+/// where its basis is. A conic is written from its
 /// center, axes and radii, so it is placed only under a similarity that keeps
 /// the sense of a turn.
 #[must_use]
@@ -359,6 +361,14 @@ pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option
         PcurveGeometry::Transformed(placed) => {
             return placed_pcurve(compose_2d(transform, *placed.transform())?, placed.basis());
         }
+        PcurveGeometry::Trimmed(trimmed) => PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new(
+                trimmed.parameter_range().endpoints(),
+                trimmed.same_sense(),
+                Box::new(placed_pcurve(transform, trimmed.basis())?),
+            )
+            .ok()?,
+        ),
         PcurveGeometry::Line(line) => PcurveGeometry::Line(LinePcurve::new(
             center(line.origin())?,
             NonzeroPoint2::new(transform.apply_vector(*line.direction().as_raw()))?,

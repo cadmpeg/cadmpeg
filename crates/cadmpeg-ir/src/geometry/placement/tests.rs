@@ -3,7 +3,9 @@
 
 use super::{composed, placed_curve, placed_pcurve, placed_plane, placed_surface};
 use crate::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface, TorusSurface};
-use crate::geometry::pcurve::{CirclePcurve, EllipsePcurve, LinePcurve, PcurveGeometry};
+use crate::geometry::pcurve::{
+    CirclePcurve, EllipsePcurve, LinePcurve, PcurveGeometry, TrimmedPcurve,
+};
 use crate::geometry::{PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2};
@@ -84,6 +86,27 @@ fn an_affine_map_places_a_line_pcurve() {
     };
     assert_eq!(placed.origin().get(), Point2::new(3.0, 0.0));
     assert_eq!(*placed.direction().as_raw(), Point2::new(0.0, 3.0));
+}
+
+#[test]
+fn an_affine_map_places_the_basis_of_a_trimmed_pcurve() {
+    let line =
+        LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)).expect("a line pcurve");
+    let trimmed = TrimmedPcurve::try_new([2.0, 5.0], false, Box::new(PcurveGeometry::Line(line)))
+        .expect("a trimmed line");
+    let map = Transform2::affine([[1.0, 0.0, 0.0], [0.0, 10.0, 0.0]]).expect("affine");
+    let Some(PcurveGeometry::Trimmed(placed)) =
+        placed_pcurve(map, &PcurveGeometry::Trimmed(trimmed))
+    else {
+        panic!("an affine map places a trimmed line");
+    };
+    assert_eq!(placed.parameter_range().endpoints(), [2.0, 5.0]);
+    assert!(!placed.same_sense());
+    let PcurveGeometry::Line(line) = placed.basis() else {
+        panic!("the basis stays a line");
+    };
+    assert_eq!(line.origin().get(), Point2::new(1.0, 0.0));
+    assert_eq!(*line.direction().as_raw(), Point2::new(0.0, 10.0));
 }
 
 #[test]
