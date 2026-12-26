@@ -123,9 +123,17 @@ impl NodePositions {
     }
 }
 
+/// The references at the top of a stream, each with its place and the map index that it names, and
+/// the objects of the features in the stream.
+type ObjectOrder = (Vec<(usize, u32)>, Vec<crate::carchive::NumberedObject>);
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
+    /// What the walk of each `Config-N` stream reads, by its lane.
+    pub(crate) config_walks: HashMap<String, Option<crate::carchive::Walk>>,
+    /// The references at the top of the stream of each lane and the objects of its features.
+    object_orders: HashMap<String, ObjectOrder>,
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
     planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
     pub(crate) texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
@@ -478,6 +486,50 @@ impl ExactProfiles {
             spans.push(last);
         }
         spans
+    }
+
+    pub(crate) fn insert_object_order(
+        &mut self,
+        lane: &str,
+        references: Vec<(usize, u32)>,
+        numbered: Vec<crate::carchive::NumberedObject>,
+    ) {
+        self.object_orders
+            .insert(lane.to_owned(), (references, numbered));
+    }
+
+    /// The places in the lane `lane` of the features whose objects the lane `config` holds, by
+    /// their numbers. The place of such a feature is that of the reference to its object. A
+    /// feature without one stands after the feature that holds it, by the place of its own object.
+    pub(crate) fn referenced_places(&self, lane: &str, config: &str) -> HashMap<u32, (u64, u64)> {
+        let (Some((references, _)), Some((_, objects))) =
+            (self.object_orders.get(lane), self.object_orders.get(config))
+        else {
+            return HashMap::new();
+        };
+        let mut places = HashMap::new();
+        for (at, index) in references {
+            let mut named = objects.iter().filter(|object| object.index == *index);
+            if let Some(object) = named.next() {
+                places
+                    .entry(object.number)
+                    .or_insert((u64_from_index(*at), 0));
+            }
+        }
+        for (owner, children) in self.children.get(config).into_iter().flatten() {
+            let Some(&(place, _)) = places.get(owner) else {
+                continue;
+            };
+            for child in children {
+                let mut own = objects.iter().filter(|object| object.number == *child);
+                if let Some(object) = own.next() {
+                    places
+                        .entry(*child)
+                        .or_insert((place, u64_from_index(object.at)));
+                }
+            }
+        }
+        places
     }
 
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
