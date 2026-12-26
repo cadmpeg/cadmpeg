@@ -12,7 +12,6 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
-use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
@@ -31,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn is_drawing<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
 ) -> Result<bool, CodecError> {
     let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
         return Ok(false);
@@ -110,19 +109,14 @@ fn projection_preference(body: &[u8]) -> Option<ProjectionAngle> {
         .enumerate()
         .filter(|(_, bytes)| *bytes == key.as_slice())
     {
-        let count_at = start.checked_sub(4)?;
-        let count = View::u32_le_at(body, count_at)?;
-        if count % 2 != 0 {
+        let (name, name_end) = crate::counted_span(body, start.checked_sub(4)?, 1)?;
+        if name.len() % 2 != 0 {
             return None;
         }
-        let length = bounded_len(u64::from(count), 1, body.get(start..)?.len())?;
-        let name = body.get(start..start.checked_add(length)?)?;
         if name.get(key.len()..)?.iter().any(|byte| *byte != 0) {
             return None;
         }
-        let suffix = body
-            .get(start.checked_add(length)?..)?
-            .get(..preference::LEN)?;
+        let suffix = body.get(name_end..)?.get(..preference::LEN)?;
         if View::u32_le_at(suffix, preference::KIND)? != 6 {
             return None;
         }
@@ -176,16 +170,12 @@ fn view_sources(
             continue;
         };
         let Some(source) = View::u32_le_at(body, typed_relation::SOURCE)
-            .and_then(|object| cluster.object(object))
-            .filter(|object| types.class_name(object.form, object.flags) == Some(class))
+            .and_then(|object| cluster.object_of_class(types, object, class))
         else {
             continue;
         };
         let Some(target) = View::u32_le_at(body, typed_relation::TARGET)
-            .and_then(|object| cluster.object(object))
-            .filter(|object| {
-                types.class_name(object.form, object.flags) == Some("CLSID_JDrawingView3d")
-            })
+            .and_then(|object| cluster.object_of_class(types, object, "CLSID_JDrawingView3d"))
         else {
             continue;
         };
@@ -213,12 +203,7 @@ fn model_references<'a>(
             .object(occurrence)
             .and_then(|object| object.bytes.get(crate::layout::object_frame::LEN..))
             .and_then(|body| View::u32_le_at(body, model_occurrence::SITE))
-            .and_then(|object| cluster.object(object))
-            .filter(|object| {
-                types
-                    .class_name(object.form, object.flags)
-                    .is_some_and(|name| SITE_CLASSES.contains(&name))
-            })
+            .and_then(|object| cluster.object_of_classes(types, object, &SITE_CLASSES))
         else {
             continue;
         };
@@ -296,8 +281,7 @@ fn transfer(
         let entries = count.min(room);
         for index in 0..entries {
             let Some(target) = View::u32_le_at(object.bytes, group::LEN + index * 4)
-                .and_then(|n| cluster.object(n))
-                .filter(|o| types.class_name(o.form, o.flags) == Some("JSheet Object"))
+                .and_then(|sheet| cluster.object_of_class(types, sheet, "JSheet Object"))
             else {
                 losses.push(
                     Loss::DrawingSheetReferenceUnresolved
@@ -359,19 +343,12 @@ use crate::layout::{
 };
 
 fn view_prefix(body: &[u8]) -> Option<[usize; 6]> {
-    let label_count = View::u32_le_at(body, header::LABEL_BYTES)?;
-    if label_count % 2 != 0 {
+    let (label, scale_count_at) = crate::counted_span(body, header::LABEL_BYTES, 1)?;
+    let (scale, after_scale) = crate::counted_span(body, scale_count_at, 1)?;
+    if label.len() % 2 != 0 || scale.len() % 2 != 0 {
         return None;
     }
-    let label_bytes = bounded_len(u64::from(label_count), 1, body.get(header::LEN..)?.len())?;
-    let scale_count_at = header::LEN.checked_add(label_bytes)?;
-    let scale_count = View::u32_le_at(body, scale_count_at)?;
-    if scale_count % 2 != 0 {
-        return None;
-    }
-    let scale_start = scale_count_at.checked_add(4)?;
-    let scale_bytes = bounded_len(u64::from(scale_count), 1, body.get(scale_start..)?.len())?;
-    let base = scale_start.checked_add(scale_bytes)?.checked_add(4)?;
+    let base = after_scale.checked_add(4)?;
     let prefix = body.get(base..base.checked_add(numeric::LEN)?)?;
     if ![
         numeric::DIAGONAL_X,
@@ -505,10 +482,7 @@ fn views(
             );
         }
         let direct = View::u32_le_at(body, link::TABLE)
-            .and_then(|target| cluster.object(target))
-            .filter(|target| {
-                types.class_name(target.form, target.flags) == Some("CLSID_ViewTable")
-            });
+            .and_then(|target| cluster.object_of_class(types, target, "CLSID_ViewTable"));
         let related = related.get(&object.id).and_then(|tables| {
             let mut tables = tables.iter();
             match (tables.next(), tables.next()) {
@@ -711,14 +685,6 @@ fn view_member_entries(body: &[u8], losses: &mut Vec<LossNote>) -> Option<Vec<(u
     )
 }
 
-fn broker_identifiers(body: &[u8]) -> Option<Vec<u32>> {
-    let count = View::u32_le_at(body, broker::COUNT)?;
-    let count = bounded_len(u64::from(count), 4, body.get(broker::LEN..)?.len())?;
-    (0..count)
-        .map(|index| View::u32_le_at(body, broker::LEN.checked_add(index.checked_mul(4)?)?))
-        .collect()
-}
-
 use crate::layout::{
     drawing_dimension_legacy_end as legacy_end, drawing_dimension_legacy_header as legacy_dim,
 };
@@ -726,38 +692,34 @@ use crate::layout::{
 fn dimension_shift(body: &[u8]) -> Option<usize> {
     let kind = View::u16_le_at(body, dh::KIND)?;
     let shift = if kind == 258 { 4 } else { 0 };
-    if View::u32_le_at(body, dh::REFERENCE_COUNT - shift).is_some_and(|count| {
-        body.get(dh::LEN - shift..)
-            .is_some_and(|rest| bounded_len(u64::from(count), dr::LEN, rest.len()).is_some())
-    }) {
+    if dimension_references(body, shift).is_some() {
         return Some(shift);
     }
     if kind != 257 {
         return None;
     }
-    let count = View::u32_le_at(body, legacy_dim::COUNT)?;
-    if count == 0 {
-        return None;
-    }
-    let count = bounded_len(
-        u64::from(count),
-        dr::LEN,
-        body.get(legacy_dim::LEN..)?.len(),
-    )?;
-    let at = legacy_dim::LEN.checked_add(count.checked_mul(dr::LEN)?)?;
+    let shift = dh::LEN - legacy_dim::LEN;
+    let (references, at) = dimension_references(body, shift)?;
     let value = View::f64_le_at(body, at)?;
-    (value.is_finite() && value > 0.0).then_some(dh::LEN - legacy_dim::LEN)
+    (!references.is_empty() && value.is_finite() && value > 0.0).then_some(shift)
+}
+
+/// The reference entries of a dimension whose header is `shift` bytes shorter
+/// than the current header, and the offset after them.
+fn dimension_references(body: &[u8], shift: usize) -> Option<(&[u8], usize)> {
+    crate::counted_rows(
+        body,
+        dh::REFERENCE_COUNT.checked_sub(shift)?,
+        dh::LEN.checked_sub(shift)?,
+        dr::LEN,
+    )
 }
 
 fn dimension_members(body: &[u8]) -> Option<Vec<u32>> {
     let shift = dimension_shift(body)?;
     let mut members = vec![View::u32_le_at(body, dh::MEMBER.checked_sub(shift)?)?];
-    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
-    let start = dh::LEN.checked_sub(shift)?;
-    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
-    for index in 0..count {
-        let entry = start.checked_add(index.checked_mul(dr::LEN)?)?;
-        let member = View::u32_le_at(body, entry.checked_add(dr::MEMBER)?)?;
+    for entry in dimension_references(body, shift)?.0.chunks_exact(dr::LEN) {
+        let member = View::u32_le_at(entry, dr::MEMBER)?;
         if member != 0 {
             members.push(member);
         }
@@ -827,7 +789,7 @@ impl Attachments {
                     }
                 }
                 Some("CLSID_EdgeBroker") => {
-                    if let Some(identifiers) = broker_identifiers(body) {
+                    if let Some((identifiers, _)) = crate::counted_words(body, broker::COUNT) {
                         links.brokers.insert(object.id, identifiers);
                     }
                 }
@@ -908,10 +870,7 @@ fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
         _ => return None,
     };
     let shift = dimension_shift(body)?;
-    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
-    let start = dh::LEN.checked_sub(shift)?;
-    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
-    let at = start.checked_add(count.checked_mul(dr::LEN)?)?;
+    let (_, at) = dimension_references(body, shift)?;
     let value = PmiValue::new(View::f64_le_at(body, at + dv::MEASURED)? * factor, quantity)?;
     Some((kind, value, at))
 }
@@ -937,9 +896,8 @@ fn dimensions(
     let links = Attachments::new(cluster, types, losses);
     let is_member = |object: u32| {
         cluster
-            .object(object)
-            .and_then(|record| types.class_name(record.form, record.flags))
-            == Some("CLSID_JMembassy")
+            .object_of_class(types, object, "CLSID_JMembassy")
+            .is_some()
     };
     for object in cluster
         .objects()
@@ -1170,16 +1128,8 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
             _ => return None,
         };
         let n = d.checked_add(skip)?;
-        let count =
-            usize::try_from(View::u32_le_at(bytes, n.checked_add(name::CODE_UNITS)?)?).ok()?;
-        let start = n.checked_add(name::LEN)?;
-        let raw = bytes.get(start..start.checked_add(count.checked_mul(2)?)?)?;
-        let units: Vec<_> = (0..count)
-            .map(|i| View::u16_le_at(raw, i * 2))
-            .collect::<Option<Vec<_>>>()?;
-        String::from_utf16(&units)
-            .ok()
-            .map(|s| s.trim_end_matches('\0').to_owned())
+        let (text, _) = crate::counted_utf16(bytes, n.checked_add(name::CODE_UNITS)?)?;
+        Some(text.trim_end_matches('\0').to_owned())
     })();
     if text.is_none() {
         losses.push(Loss::DrawingSheetNameUnread.note("sheet name is unread"));
@@ -1208,15 +1158,11 @@ struct CurveTable {
 }
 
 fn curve_groups(body: &[u8]) -> Option<(usize, u32)> {
-    let entries = bounded_len(
-        u64::from(View::u32_le_at(body, ct::ENTRY_COUNT)?),
-        cte::LEN,
-        body.get(ct::LEN..)?.len(),
-    )?;
-    let list = ct::LEN.checked_add(entries.checked_mul(cte::LEN)?)?;
-    let count = View::u32_le_at(body, list.checked_add(cgl::GROUP_COUNT)?)?;
+    let (_, list) = crate::counted_rows(body, ct::ENTRY_COUNT, ct::LEN, cte::LEN)?;
+    let count_at = list.checked_add(cgl::GROUP_COUNT)?;
     let first = list.checked_add(cgl::LEN)?;
-    bounded_len(u64::from(count), cg::LEN, body.get(first..)?.len())?;
+    crate::counted_rows(body, count_at, first, cg::LEN)?;
+    let count = View::u32_le_at(body, count_at)?;
     Some((first, count))
 }
 
@@ -1230,12 +1176,7 @@ fn curve_group_end(body: &[u8], at: usize) -> Option<usize> {
     if View::u32_le_at(tail, cgt::FIRST)? != 0 || View::u32_le_at(tail, cgt::SECOND)? != 0 {
         return None;
     }
-    let pairs = bounded_len(
-        u64::from(View::u32_le_at(tail, cgt::PAIR_COUNT)?),
-        8,
-        tail.get(cgt::LEN..)?.len(),
-    )?;
-    let last = cgt::LEN.checked_add(pairs.checked_mul(8)?)?;
+    let (_, last) = crate::counted_rows(tail, cgt::PAIR_COUNT, cgt::LEN, 8)?;
     (View::u32_le_at(tail, last)? == 0).then(|| at.checked_add(last)?.checked_add(4))?
 }
 
@@ -1464,19 +1405,13 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             }
         }
         0x7f => {
-            let count = bounded_len(
-                u64::from(View::u32_le_at(raw, sp::COUNT)?),
-                16,
-                raw.get(sp::LEN..)?.len(),
-            )?;
-            let (weights, knot_count_at) = spline_weights(raw, count)?;
-            let knots_at = knot_count_at.checked_add(4)?;
-            let knot_count = bounded_len(
-                u64::from(View::u32_le_at(raw, knot_count_at)?),
-                8,
-                raw.get(knots_at..)?.len(),
-            )?;
-            let tail = knots_at.checked_add(knot_count.checked_mul(8)?)?;
+            let SplineSpans {
+                count,
+                weights,
+                knots_at,
+                knot_count,
+                tail,
+            } = spline_spans(raw)?;
             size = tail.checked_add(st::LEN)?;
             raw.get(..size)?;
             let order = u32::from(*raw.get(tail + st::ORDER)?);
@@ -1522,19 +1457,37 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     Some((size, curves))
 }
 
-fn spline_weights(raw: &[u8], poles: usize) -> Option<(Option<Vec<f64>>, usize)> {
-    let word = sp::LEN.checked_add(poles.checked_mul(16)?)?;
+struct SplineSpans {
+    count: usize,
+    weights: Option<Vec<f64>>,
+    knots_at: usize,
+    knot_count: usize,
+    tail: usize,
+}
+
+fn spline_spans(raw: &[u8]) -> Option<SplineSpans> {
+    let (poles, word) = crate::counted_rows(raw, sp::COUNT, sp::LEN, 16)?;
+    let count = poles.len() / 16;
     let first = word.checked_add(4)?;
-    if View::u32_le_at(raw, word)? == 0 {
-        return Some((None, first));
-    }
-    let bytes = poles.checked_mul(8)?;
-    let end = first.checked_add(bytes)?;
-    raw.get(first..end)?;
-    let weights = (0..poles)
-        .map(|i| View::f64_le_at(raw, first + i * 8).filter(|w| w.is_finite() && *w > 0.0))
-        .collect::<Option<Vec<_>>>()?;
-    Some((Some(weights), end))
+    let (weights, knot_count_at) = if View::u32_le_at(raw, word)? == 0 {
+        (None, first)
+    } else {
+        let end = first.checked_add(count.checked_mul(8)?)?;
+        let weights = raw
+            .get(first..end)?
+            .chunks_exact(8)
+            .map(|weight| View::f64_le_at(weight, 0).filter(|w| w.is_finite() && *w > 0.0))
+            .collect::<Option<Vec<_>>>()?;
+        (Some(weights), end)
+    };
+    let (knots, tail) = crate::counted_span(raw, knot_count_at, 8)?;
+    Some(SplineSpans {
+        count,
+        weights,
+        knots_at: knot_count_at.checked_add(4)?,
+        knot_count: knots.len() / 8,
+        tail,
+    })
 }
 
 fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
@@ -1572,23 +1525,9 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
         0x67 => cl::LEN.checked_sub(4)?,
         0x73 => cc::LEN.checked_sub(4)?,
         0x74 => ca::LEN.checked_sub(4)?,
-        0x7f => {
-            let poles = bounded_len(
-                u64::from(View::u32_le_at(raw, sp::COUNT)?),
-                16,
-                raw.get(sp::LEN..)?.len(),
-            )?;
-            let (_, knot_count_at) = spline_weights(raw, poles)?;
-            let knots_at = knot_count_at.checked_add(4)?;
-            let knots = bounded_len(
-                u64::from(View::u32_le_at(raw, knot_count_at)?),
-                8,
-                raw.get(knots_at..)?.len(),
-            )?;
-            knots_at
-                .checked_add(knots.checked_mul(8)?)?
-                .checked_add(st::LEN.checked_sub(4)?)?
-        }
+        0x7f => spline_spans(raw)?
+            .tail
+            .checked_add(st::LEN.checked_sub(4)?)?,
         _ => return None,
     };
     let selector = *raw.get(edge.checked_sub(1)?)?;
@@ -1601,16 +1540,12 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
         }
         return Some((size, curves));
     }
-    let count = bounded_len(
-        u64::from(View::u32_le_at(raw, edge)?),
-        1,
-        raw.get(edge.checked_add(4)?..)?.len(),
-    )?;
+    let (display_bytes, parameters) = crate::counted_span(raw, edge, 1)?;
+    let count = display_bytes.len();
     if count < 2 {
         return None;
     }
     let display = edge.checked_add(4)?;
-    let parameters = display.checked_add(count)?;
     let identifier = parameters.checked_add(count.checked_sub(1)?.checked_mul(8)?)?;
     let size = identifier.checked_add(4)?;
     raw.get(..size)?;
@@ -1723,23 +1658,20 @@ const BALLOON_CLASS: &str = "CLSID_JBalloon";
 /// The counted UTF-16 text of a text box or a balloon (§14.7).
 fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
     use crate::layout::{drawing_balloon_text as balloon, drawing_note_text as note};
-    let (start, count) = match class {
-        TEXT_BOX_CLASS => (note::LEN, View::u32_le_at(bytes, note::COUNT)?),
-        BALLOON_CLASS => (
-            balloon::LEN,
-            u32::from(View::u16_le_at(bytes, balloon::COUNT)?),
-        ),
+    let text = match class {
+        TEXT_BOX_CLASS => crate::counted_utf16(bytes, note::COUNT)?.0,
+        BALLOON_CLASS => {
+            let size = usize::from(View::u16_le_at(bytes, balloon::COUNT)?).checked_mul(2)?;
+            let raw = bytes.get(balloon::LEN..)?.get(..size)?;
+            let text = crate::utf16le(raw)?.strip_suffix('\0')?.to_owned();
+            if text.contains('\0') {
+                return None;
+            }
+            text
+        }
         _ => return None,
     };
-    let count = bounded_len(u64::from(count), 2, bytes.get(start..)?.len())?;
-    let mut units = (0..count)
-        .map(|index| View::u16_le_at(bytes, start + 2 * index))
-        .collect::<Option<Vec<_>>>()?;
-    if class == BALLOON_CLASS && (units.pop() != Some(0) || units.contains(&0)) {
-        return None;
-    }
-    let text = String::from_utf16(&units)
-        .ok()?
+    let text = text
         .trim_end_matches('\0')
         .replace("\r\n", "\n")
         .replace('\r', "\n");
@@ -1772,8 +1704,7 @@ fn background_owners(
             wrapper.bytes,
             crate::layout::drawing_background_wrapper::SHEET,
         )
-        .and_then(|id| cluster.object(id))
-        .filter(|object| types.class_name(object.form, object.flags) == Some("JSheet Object")) else {
+        .and_then(|id| cluster.object_of_class(types, id, "JSheet Object")) else {
             continue;
         };
         for reference in sheet_references(background.bytes) {

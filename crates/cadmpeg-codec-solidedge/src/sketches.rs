@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -87,25 +87,16 @@ pub(crate) struct SweepProfiles {
 }
 
 fn sweep_list(bytes: &[u8], at: usize) -> Option<(Vec<u32>, usize)> {
-    let count = usize::try_from(View::u32_le_at(
+    let (rows, next) = crate::counted_rows(
         bytes,
         at.checked_add(sweep_list_header::COUNT)?,
-    )?)
-    .ok()?;
-    let first = at.checked_add(sweep_list_header::LEN)?;
-    let next = first.checked_add(count.checked_mul(sweep_list_entry::LEN)?)?;
-    if next > bytes.len() {
-        return None;
-    }
-    let mut ids = Vec::new();
-    for index in 0..count {
-        ids.push(View::u32_le_at(
-            bytes,
-            first
-                .checked_add(index.checked_mul(sweep_list_entry::LEN)?)?
-                .checked_add(sweep_list_entry::PROFILE)?,
-        )?);
-    }
+        at.checked_add(sweep_list_header::LEN)?,
+        sweep_list_entry::LEN,
+    )?;
+    let ids = rows
+        .chunks_exact(sweep_list_entry::LEN)
+        .map(|row| View::u32_le_at(row, sweep_list_entry::PROFILE))
+        .collect::<Option<_>>()?;
     Some((ids, next))
 }
 
@@ -700,22 +691,21 @@ fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool 
 /// A spline: its poles, then its distinct knots with their multiplicities
 /// (§5.2).
 fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
-    let count_at = |at: usize, size: usize, from: usize| {
-        let remaining = bytes.len().checked_sub(from)?;
-        bounded_len(u64::from(View::u32_le_at(bytes, at)?), size, remaining)
-    };
-    let pole_count = count_at(
+    let (pole_rows, poles_end) = crate::counted_rows(
+        bytes,
         bsp_curve_2d::POLE_COUNT,
-        2 * REAL,
         bsp_curve_2d::FIRST_POLE_X,
+        2 * REAL,
     )?;
+    let pole_count = pole_rows.len() / (2 * REAL);
     let mut poles = Vec::new();
     for index in 0..pole_count {
         poles.push(point(bytes, bsp_curve_2d::FIRST_POLE_X + 2 * REAL * index)?);
     }
-    let knot_count_at = bsp_curve_2d::FIRST_POLE_X + 2 * REAL * pole_count + SPLINE_KNOT_COUNT;
+    let knot_count_at = poles_end + SPLINE_KNOT_COUNT;
     let multiplicities_at = knot_count_at + WORD;
-    let knot_count = count_at(knot_count_at, WORD + REAL, multiplicities_at)?;
+    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, WORD + REAL)?;
+    let knot_count = knot_rows.len() / (WORD + REAL);
     let values_at = multiplicities_at + WORD * knot_count;
     let mut knots = Vec::new();
     let mut order = 0;
@@ -810,11 +800,7 @@ fn profile_list<'a>(
     types: &TypeTable,
     object: &Object<'a>,
 ) -> Result<(Object<'a>, bool, Option<u32>), String> {
-    let find = |id| {
-        cluster
-            .object(id)
-            .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))
-    };
+    let find = |id| cluster.object_of_class(types, id, PROFILE_2D_CLASS);
     let current = View::u32_le_at(object.bytes, profile::PROFILE_2D)
         .ok_or_else(|| "the profile object is too short".to_owned())?;
     if let Some(list) = find(current) {
@@ -1081,31 +1067,12 @@ pub(crate) fn profile_is_closed_complete(
     has_curve
 }
 
-pub(super) fn read_u32_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, usize)> {
-    let raw_count = View::u32_le_at(bytes, count_at)?;
-    let first = count_at.checked_add(WORD)?;
-    let remaining = bytes.len().checked_sub(first)?;
-    let count = bounded_len(u64::from(raw_count), WORD, remaining)?;
-    let mut ids = Vec::with_capacity(count);
-    for index in 0..count {
-        let at = first.checked_add(index.checked_mul(WORD)?)?;
-        ids.push(View::u32_le_at(bytes, at)?);
-    }
-    let end = first.checked_add(count.checked_mul(WORD)?)?;
-    Some((ids, end))
-}
-
 fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
-    read_u32_list(list.bytes, profile_2d::MEMBER_COUNT).map(|(ids, _)| ids)
+    crate::counted_words(list.bytes, profile_2d::MEMBER_COUNT).map(|(ids, _)| ids)
 }
 
 fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Option<Object<'a>> {
-    let object = cluster.object(id)?;
-    matches!(
-        types.class_name(object.form, object.flags),
-        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
-    )
-    .then_some(object)
+    cluster.object_of_classes(types, id, &[PROFILE_CLASS, PATTERN_PROFILE_CLASS])
 }
 
 pub(crate) fn profile_members(
@@ -1160,9 +1127,7 @@ pub(crate) fn loft_section_words(
     };
     let is_section = |id: u32| {
         pattern_profile::names_profile(cluster, types, id)
-            || cluster
-                .object(id)
-                .is_some_and(|obj| types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS))
+            || cluster.object_of_class(types, id, PROXY_CLASS).is_some()
     };
     let Some(first) = word_at(0) else {
         return vec![Err(())];
@@ -1176,6 +1141,13 @@ pub(crate) fn loft_section_words(
         }
     }
     words
+}
+
+fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
+    SolidEdgeLossCode::SketchUnread.note(format!(
+        "profile object {profile:#x} of feature object {owner:#x} does not read: {reason}; \
+         no sketch is stated"
+    ))
 }
 
 fn profile_words(
@@ -1208,11 +1180,7 @@ fn profile_words(
             Some(lists) => lists
                 .traces
                 .into_iter()
-                .filter(|&id| {
-                    cluster.object(id).is_none_or(|trace| {
-                        types.class_name(trace.form, trace.flags) != Some(PROXY_CLASS)
-                    })
-                })
+                .filter(|&id| cluster.object_of_class(types, id, PROXY_CLASS).is_none())
                 .chain(lists.sections)
                 .map(Ok)
                 .collect(),
@@ -1225,9 +1193,7 @@ fn profile_words(
         let mut words: Vec<Result<u32, ()>> = raw_sections
             .into_iter()
             .filter(|word| match word {
-                Ok(id) => cluster
-                    .object(*id)
-                    .is_none_or(|obj| types.class_name(obj.form, obj.flags) != Some(PROXY_CLASS)),
+                Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
                 Err(()) => true,
             })
             .collect();
@@ -1796,15 +1762,12 @@ pub(crate) fn project(
                 continue;
             }
             if !direct && !pattern_profile::names_profile(cluster, types, profile_id) {
-                if let Err(reason) = read_profile(cluster, types, profile_id, &mut None) {
-                    state
-                        .losses
-                        .push(SolidEdgeLossCode::SketchUnread.note(format!(
-                        "profile object {profile_id:#x} of feature object {:#x} does not read: \
-                         {reason}; no sketch is stated",
-                        entry.object
-                    )));
-                }
+                let reason = read_profile(cluster, types, profile_id, &mut None)
+                    .err()
+                    .unwrap_or_else(|| "it is no profile object".to_owned());
+                state
+                    .losses
+                    .push(profile_unread(profile_id, entry.object, &reason));
                 continue;
             }
             if let Some(&first_feature) = claimed.get(&profile_id) {
@@ -1862,10 +1825,9 @@ pub(crate) fn project(
                         .map(|c| c.feature_object)
                         .or(group.set_id)
                         .unwrap_or(profile_id);
-                    state.losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                        "profile object {profile_id:#x} of feature object {owner:#x} does not read: \
-                         {reason}; no sketch is stated"
-                    )));
+                    state
+                        .losses
+                        .push(profile_unread(profile_id, owner, &reason));
                 }
             }
         }
@@ -2030,8 +1992,7 @@ pub(crate) fn name_untyped_profiles(
         let id = feature_id(entry.object);
         let mut word_profiles = Vec::new();
         for profile in cluster
-            .object(entry.object)
-            .filter(|object| types.class_name(object.form, object.flags) == Some(PART_CLASS))
+            .object_of_class(types, entry.object, PART_CLASS)
             .map(|object| profile_words(cluster, types, &object))
             .unwrap_or_default()
             .into_iter()

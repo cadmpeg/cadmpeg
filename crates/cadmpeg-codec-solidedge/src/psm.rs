@@ -285,30 +285,25 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         if index != expected {
             return None;
         }
-        let cid_count = usize::try_from(View::u32_le_at(
+        let (cids_raw, name_at) = crate::counted_rows(
             bytes,
             at.checked_add(cluster_table_entry::CLUSTER_COUNT)?,
-        )?)
-        .ok()?;
-        let cids_at = at.checked_add(cluster_table_entry::LEN)?;
-        let cid_bytes = cid_count.checked_mul(4)?;
-        let name_at = cids_at.checked_add(cid_bytes)?;
+            at.checked_add(cluster_table_entry::LEN)?,
+            4,
+        )?;
         let name_end = name_at.checked_add(name_len)?;
         let name_raw = bytes.get(name_at..name_end)?;
         if name_raw.get(name_len - 2..) != Some(&[0, 0]) {
             return None;
         }
-        let units = (0..name_len / 2 - 1)
-            .map(|unit| View::u16_le_at(name_raw, unit * 2))
-            .collect::<Option<Vec<u16>>>()?;
-        if units.contains(&0) {
+        let name = crate::utf16le(&name_raw[..name_len - 2])?;
+        if name.contains('\0') {
             return None;
         }
-        let name = String::from_utf16(&units).ok()?;
         let mut cids = Vec::new();
         let mut seen = BTreeSet::new();
-        for idx in 0..cid_count {
-            let cid = View::u32_le_at(bytes, cids_at.checked_add(idx.checked_mul(4)?)?)?;
+        for cid in cids_raw.chunks_exact(4) {
+            let cid = View::u32_le_at(cid, 0)?;
             if !seen.insert(cid) {
                 return None;
             }
@@ -418,8 +413,20 @@ impl<'a> Cluster<'a> {
         id: u32,
         class: &str,
     ) -> Option<Object<'a>> {
-        self.object(id)
-            .filter(|object| types.class_name(object.form, object.flags) == Some(class))
+        self.object_of_classes(types, id, &[class])
+    }
+
+    pub(crate) fn object_of_classes(
+        &self,
+        types: &TypeTable,
+        id: u32,
+        classes: &[&str],
+    ) -> Option<Object<'a>> {
+        self.object(id).filter(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| classes.contains(&name))
+        })
     }
 
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {

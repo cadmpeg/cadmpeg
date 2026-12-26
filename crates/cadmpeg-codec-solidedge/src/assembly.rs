@@ -226,17 +226,10 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     let site = View::u32_le_at(bytes, assembly_reference::SITE)
         .ok_or_else(|| "the site identifier is unreadable".to_owned())?;
     let site_check = |site| {
-        let object = cluster
-            .object(site)
-            .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-        if types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| SITE_CLASSES.contains(&name))
-        {
-            Ok(())
-        } else {
-            Err(format!("the object {site:#x} is not a site"))
-        }
+        cluster
+            .object_of_classes(types, site, &SITE_CLASSES)
+            .map(|_| ())
+            .ok_or_else(|| format!("the object {site:#x} is not a site of the cluster"))
     };
     let (site, transform, shifted_tail) = match site_check(site) {
         Ok(()) => (
@@ -326,14 +319,9 @@ pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<Moniker
     if !up_ok {
         return None;
     }
-    let length = usize::try_from(View::u32_le_at(
-        bytes,
-        at.checked_add(file_moniker::PATH_LEN)?,
-    )?)
-    .ok()?;
-    let start = at.checked_add(file_moniker::LEN)?;
-    let end = start.checked_add(length)?;
-    let (terminator, text) = bytes.get(start..end)?.split_last()?;
+    let (text, end) = crate::counted_span(bytes, at.checked_add(file_moniker::PATH_LEN)?, 1)?;
+    let length = text.len();
+    let (terminator, text) = text.split_last()?;
     if *terminator != 0 || text.contains(&0) {
         return None;
     }
@@ -400,28 +388,21 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::SIZE)?,
     )?)
     .ok()?;
-    let count = usize::try_from(View::u32_le_at(
+    let (raw, end) = crate::counted_rows(
         bytes,
         base.checked_add(file_moniker_extension::PATH_BYTES)?,
-    )?)
-    .ok()?;
-    if size != count.checked_add(EXTENSION_FIXED)? || count % 2 != 0 {
+        base.checked_add(file_moniker_extension::LEN)?,
+        1,
+    )?;
+    if size != raw.len().checked_add(EXTENSION_FIXED)? || raw.len() % 2 != 0 {
         return None;
     }
-    let start = base.checked_add(file_moniker_extension::LEN)?;
-    let end = start.checked_add(count)?;
-    let raw = bytes.get(start..end)?;
-    let mut units = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
-        units.push(View::u16_le_at(pair, 0)?);
-    }
-    while units.last() == Some(&0) {
-        units.pop();
-    }
-    if units.contains(&0) {
+    let text = crate::utf16le(raw)?;
+    let text = text.trim_end_matches('\0');
+    if text.contains('\0') {
         return None;
     }
-    let path = NonBlankString::new(String::from_utf16(&units).ok()?)?;
+    let path = NonBlankString::new(text)?;
     Some((path, end))
 }
 
@@ -686,11 +667,9 @@ pub(crate) fn project(
     }
     let use_collection = listing.entries.len() == listing.declared
         && listing.entries.iter().all(|entry| {
-            cluster.object(entry.object).is_some_and(|object| {
-                types
-                    .class_name(object.form, object.flags)
-                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
-            })
+            cluster
+                .object_of_classes(types, entry.object, &REFERENCE_CLASSES)
+                .is_some()
         });
     let mut names = BTreeMap::new();
     for entry in &listing.entries {

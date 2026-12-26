@@ -29,7 +29,7 @@ use super::{
 };
 use crate::extents::ScalarSlot::{self, Double, JDim};
 use crate::extents::{is, named, named_of_class, slot, FeatureSlots, MM_PER_M};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
@@ -165,20 +165,15 @@ impl<'a, 'b> Slots<'a, 'b> {
         let Some(header_at) = end.checked_add(flange_slots::EDGE - 12) else {
             return 1;
         };
-        let (Some(tag), Some(count), Some(mark)) = (
+        let (Some(tag), Some((rows, _)), Some(mark)) = (
             View::u32_le_at(bytes, header_at),
-            View::u32_le_at(bytes, header_at + 4).and_then(|c| usize::try_from(c).ok()),
+            crate::counted_rows(bytes, header_at + 4, header_at + 12, EDGE_SLOT_STRIDE),
             View::u32_le_at(bytes, header_at + 8),
         ) else {
             return 1;
         };
-        if tag == EDGE_LIST_TAG
-            && mark == EDGE_LIST_MARK
-            && (2..=MAX_FLANGE_EDGES).contains(&count)
-            && end
-                .checked_add(flange_slots::EDGE)
-                .and_then(|start| start.checked_add(count.checked_mul(EDGE_SLOT_STRIDE)?))
-                .is_some_and(|list_end| list_end <= bytes.len())
+        let count = rows.len() / EDGE_SLOT_STRIDE;
+        if tag == EDGE_LIST_TAG && mark == EDGE_LIST_MARK && (2..=MAX_FLANGE_EDGES).contains(&count)
         {
             count
         } else {
@@ -771,32 +766,28 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let mut bound = None;
-    for (object_id, _, object, end) in
-        part_functions(cluster, types, listed, |function| function == FUNCTION)
-    {
-        let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
-        let slots = Slots::new(cluster, types, &object, end);
-        let mut found = Losses {
-            notes: losses,
-            dropped: false,
-        };
-        let operation = FeatureOperation::SheetMetal(Box::new(flange(
-            &slots, object_id, ir, bound, &mut found,
-        )));
-        let dropped = found.dropped;
-        let id = feature_id(object_id);
-        if let Some(feature) = feature_indices
-            .get(&id)
-            .and_then(|&index| ir.design.features.get_mut(index))
-        {
-            feature.definition.operation = operation;
-            if dropped {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-            }
-        }
-    }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |name| name == FUNCTION,
+        ir,
+        losses,
+        |_, _, object, end, ir, losses| {
+            let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
+            let slots = Slots::new(cluster, types, object, end);
+            let mut found = Losses {
+                notes: losses,
+                dropped: false,
+            };
+            let flange = flange(&slots, object.id, ir, bound, &mut found);
+            Ok((
+                FeatureOperation::SheetMetal(Box::new(flange)),
+                found.dropped,
+            ))
+        },
+    );
 }
 
 #[cfg(test)]

@@ -29,7 +29,7 @@ use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
     entity_pick_filter, is, slot, FeatureSlots, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
-use crate::features::{feature_id, project_part_functions, Listed, ProjectedFeature};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -434,22 +434,19 @@ pub(crate) fn project_base_tabs(
         |function| function == BASE_TAB_FUNCTION,
         ir,
         losses,
-        |object_id, _, object, end, ir| {
-            let id = feature_id(object_id);
-            match wall(cluster, types, object, end, ir, &id, false) {
-                Ok(operation) => Ok(ProjectedFeature {
-                    operation,
-                    incomplete: false,
-                    losses: Vec::new(),
-                }),
-                Err(reason) => Err((
-                    SolidEdgeLossCode::SheetMetalBaseTabUnread,
-                    format!(
-                        "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
-                         unresolved"
-                    ),
-                )),
-            }
+        |feature, _, object, end, ir, _| {
+            wall(cluster, types, object, end, ir, &feature.id, false)
+                .map(|operation| (operation, false))
+                .map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::SheetMetalBaseTabUnread,
+                        format!(
+                            "the base tab of feature object {:#x} does not read: {reason}; the feature stays \
+                             unresolved",
+                            object.id
+                        ),
+                    )
+                })
         },
     );
 }
@@ -468,23 +465,21 @@ pub(crate) fn project_tabs(
         |function| function == TAB_FUNCTION,
         ir,
         losses,
-        |object_id, _, object, end, ir| {
-            let id = feature_id(object_id);
-            match wall(cluster, types, object, end, ir, &id, true) {
-                Ok(operation) => Ok(ProjectedFeature {
-                    operation,
-                    incomplete: false,
-                    losses: vec![SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
-                        "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
-                    ))],
-                }),
-                Err(reason) => Err((
-                    SolidEdgeLossCode::SheetMetalBaseTabUnread,
-                    format!(
-                        "the tab of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
-                    ),
-                )),
-            }
+        |feature, _, object, end, ir, losses| {
+            let object_id = object.id;
+            let operation =
+                wall(cluster, types, object, end, ir, &feature.id, true).map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::SheetMetalBaseTabUnread,
+                        format!(
+                            "the tab of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+                        ),
+                    )
+                })?;
+            losses.push(SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
+                "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
+            )));
+            Ok((operation, false))
         },
     );
 }
@@ -644,34 +639,26 @@ pub(crate) fn project_insert_bends(
         |function| function == INSERT_BEND_FUNCTION,
         ir,
         losses,
-        |object_id, _, object, end, ir| {
-            let id = feature_id(object_id);
-            match insert_bend(cluster, types, object, end, ir, &id) {
-                Ok((operation, unread_options)) => {
-                    let mut notes: Vec<LossNote> = unread_options
-                        .into_iter()
-                        .map(|detail| {
-                            SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
-                                "the insert bend of feature object {object_id:#x} does not read {detail}"
-                            ))
-                        })
-                        .collect();
-                    notes.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
-                        "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
-                    )));
-                    Ok(ProjectedFeature {
-                        operation,
-                        incomplete: true,
-                        losses: notes,
-                    })
-                }
-                Err(reason) => Err((
-                    SolidEdgeLossCode::SheetMetalBendOperandUnread,
-                    format!(
-                        "the insert bend of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
-                    ),
-                )),
-            }
+        |feature, _, object, end, ir, losses| {
+            let object_id = object.id;
+            let (operation, unread_options) =
+                insert_bend(cluster, types, object, end, ir, &feature.id).map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::SheetMetalBendOperandUnread,
+                        format!(
+                            "the insert bend of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+                        ),
+                    )
+                })?;
+            losses.extend(unread_options.into_iter().map(|detail| {
+                SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
+                    "the insert bend of feature object {object_id:#x} does not read {detail}"
+                ))
+            }));
+            losses.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
+                "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
+            )));
+            Ok((operation, true))
         },
     );
 }

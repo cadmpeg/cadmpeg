@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{id_list, table_end, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
+use super::{table_end, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
 use crate::layout::{
     part_owner_function_end as function_end, part_owner_older_body_ones as ones,
     part_owner_older_body_record as record, part_owner_older_body_start as start,
@@ -55,7 +55,7 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
         }
         next = next.checked_add(ones::LEN)?;
     }
-    let (features, next) = id_list(bytes, next)?;
+    let (features, next) = crate::counted_words(bytes, next)?;
     Some((design.then_some(DesignBody { creator, features }), next))
 }
 

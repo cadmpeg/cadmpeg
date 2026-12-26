@@ -40,7 +40,7 @@ use crate::extents::{
     is, named, named_of_class, real_at, simple_limit, slot, FeatureSlots, DOUBLE_CLASS,
     KIND_AFTER_NAME_HOLE, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
@@ -252,12 +252,9 @@ fn profile_bore_diameter(
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut found: Option<f64> = None;
     for id in members {
-        let Some(member) = cluster.object(id) else {
+        let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
-            continue;
-        }
         if member.bytes.len() <= hole_2d::BORE_DIAMETER {
             continue;
         }
@@ -419,12 +416,9 @@ fn positions(
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut count = 0_usize;
     for id in members {
-        let Some(member) = cluster.object(id) else {
+        let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
-            continue;
-        }
         for at in [hole_2d::X, hole_2d::Y] {
             let value = real_at(&member, at, "hole position")?;
             if !value.is_finite() {
@@ -852,7 +846,6 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let sketch_frames: BTreeMap<SketchId, FrameValue> = ir
         .design
         .sketches
@@ -866,76 +859,73 @@ pub(crate) fn project(
     let mut threads = 0_usize;
     let mut depths = 0_usize;
     let mut radii = 0_usize;
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        matches!(
-            function,
-            "JMHoleFunction"
-                | "JMRoundFunction"
-                | "JMChamferFunction"
-                | "JMThinwallAssocFunctionNew"
-        )
-    }) {
-        let id = feature_id(object_id);
-        let read = match function {
-            "JMHoleFunction" => frame_of(ir, &sketch_frames, &id, &object, end)
-                .ok_or_else(|| "its profile is not a stated sketch".to_owned())
-                .and_then(|frame| hole(ir, &id, cluster, types, &object, end, &frame)),
-            "JMRoundFunction" => round(cluster, types, &object, end),
-            "JMChamferFunction" => chamfer(cluster, types, &object, end),
-            _ => thinwall(cluster, types, &object, end),
-        };
-        match read {
-            Ok(read) => {
-                let second_side_unstated = matches!(
-                    &read.operation,
-                    FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
-                );
-                if second_side_unstated {
-                    losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
-                        "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
-                    )));
-                }
-                if read.thread.standard_absent {
-                    losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
-                        "feature object {object_id:#x}: no thread standard name is stored; the \
-                         designation is placed in standard with size omitted"
-                    )));
-                }
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    let selection_unstated = read.selection_unread
-                        && matches!(
-                            read.operation,
-                            FeatureOperation::Fillet(_)
-                                | FeatureOperation::Chamfer(_)
-                                | FeatureOperation::Shell(_)
-                        );
-                    feature.definition.operation = read.operation;
-                    if read.thread.unread || second_side_unstated || selection_unstated {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                    selections += usize::from(read.selection_unread);
-                    threads += usize::from(read.thread.unread);
-                    depths += usize::from(read.thread.depth_assumed);
-                    radii += read.radii_assumed;
-                }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| {
+            matches!(
+                function,
+                "JMHoleFunction"
+                    | "JMRoundFunction"
+                    | "JMChamferFunction"
+                    | "JMThinwallAssocFunctionNew"
+            )
+        },
+        ir,
+        losses,
+        |feature, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let id = &feature.id;
+            let read = match function {
+                "JMHoleFunction" => frame_of(ir, &sketch_frames, id, object, end)
+                    .ok_or_else(|| "its profile is not a stated sketch".to_owned())
+                    .and_then(|frame| hole(ir, id, cluster, types, object, end, &frame)),
+                "JMRoundFunction" => round(cluster, types, object, end),
+                "JMChamferFunction" => chamfer(cluster, types, object, end),
+                _ => thinwall(cluster, types, object, end),
             }
-            Err(reason) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
-                    "feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays \
-                     unresolved"
+            .map_err(|reason| {
+                (
+                    SolidEdgeLossCode::FeatureDressupUnread,
+                    format!(
+                        "feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays \
+                         unresolved"
+                    ),
+                )
+            })?;
+            let second_side_unstated = matches!(
+                &read.operation,
+                FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
+            );
+            if second_side_unstated {
+                losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
+                    "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
                 )));
             }
-        }
-    }
+            if read.thread.standard_absent {
+                losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
+                    "feature object {object_id:#x}: no thread standard name is stored; the \
+                     designation is placed in standard with size omitted"
+                )));
+            }
+            let selection_unstated = read.selection_unread
+                && matches!(
+                    read.operation,
+                    FeatureOperation::Fillet(_)
+                        | FeatureOperation::Chamfer(_)
+                        | FeatureOperation::Shell(_)
+                );
+            selections += usize::from(read.selection_unread);
+            threads += usize::from(read.thread.unread);
+            depths += usize::from(read.thread.depth_assumed);
+            radii += read.radii_assumed;
+            Ok((
+                read.operation,
+                read.thread.unread || second_side_unstated || selection_unstated,
+            ))
+        },
+    );
     if selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
             "{selections} feature(s) select edges or faces that are not read; each states an \

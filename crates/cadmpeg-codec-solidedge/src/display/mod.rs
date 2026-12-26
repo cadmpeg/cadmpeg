@@ -297,7 +297,7 @@ pub(crate) fn attach(
     }
     if state.missing_style_keys > 0 {
         losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "{} style key reference(s) did not resolve in the style library",
+            "{} style key reference(s) name no record or conflicting records of the style library",
             state.missing_style_keys
         )));
     }

@@ -14,12 +14,12 @@ use cadmpeg_ir::design::selection::{Picks, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::{
-    double_object, typed_slot, SlotHeader, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST, TAG_ONE,
+    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
+    TAG_ONE,
 };
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
@@ -81,12 +81,8 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
             return (next <= bytes.len()).then_some(next);
         }
         if View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF {
-            let count = usize::try_from(second).ok()?;
-            let head = at.checked_add(12)?;
-            if count > bytes.len().checked_sub(head)? / 20 {
-                return None;
-            }
-            return head.checked_add(count.checked_mul(20)?);
+            return crate::counted_rows(bytes, at.checked_add(4)?, at.checked_add(12)?, 20)
+                .map(|(_, end)| end);
         }
     }
     None
@@ -95,21 +91,14 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
 /// The counted printable ASCII text at `at`, two bytes a character, and the
 /// offset after it.
 pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let units = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let byte_len = units.checked_mul(2)?;
-    let end = start.checked_add(byte_len)?;
-    if end > bytes.len() {
-        return None;
-    }
-    let mut text = String::with_capacity(units);
-    for index in 0..units {
-        let unit = View::u16_le_at(bytes, start.checked_add(index.checked_mul(2)?)?)?;
-        if !ASCII_UNITS.contains(&unit) {
-            return None;
-        }
-        text.push(char::from(u8::try_from(unit).ok()?));
-    }
+    let (raw, end) = crate::counted_span(bytes, at, 2)?;
+    let text = raw
+        .chunks_exact(2)
+        .map(|unit| {
+            let unit = View::u16_le_at(unit, 0).filter(|unit| ASCII_UNITS.contains(unit))?;
+            Some(char::from(u8::try_from(unit).ok()?))
+        })
+        .collect::<Option<String>>()?;
     Some((text, end))
 }
 
@@ -145,13 +134,7 @@ fn parse_standard_after_designation(
     {
         return Err(());
     }
-    let entry_count =
-        usize::try_from(View::u32_le_at(bytes, at.checked_add(8).ok_or(())?).ok_or(())?)
-            .map_err(|_| ())?;
-    at = at
-        .checked_add(12)
-        .and_then(|base| base.checked_add(entry_count.checked_mul(6)?))
-        .ok_or(())?;
+    (_, at) = crate::counted_span(bytes, at.checked_add(8).ok_or(())?, 6).ok_or(())?;
     let (standard, _) = read_utf16_counted(bytes, at).ok_or(())?;
     Ok((!standard.is_empty()).then_some(standard))
 }
@@ -266,24 +249,16 @@ fn read_thread(
     object: &Object<'_>,
     end: usize,
 ) -> Result<ThreadRead, String> {
-    let prop_id = typed_slot(
-        object.bytes,
-        end.checked_add(PROP_SLOT).ok_or("overflow")?,
-        SlotHeader::One,
-    )
-    .ok_or("missing properties slot")?;
+    let prop_id = typed_one_slot(object.bytes, end.checked_add(PROP_SLOT).ok_or("overflow")?)
+        .ok_or("missing properties slot")?;
     let prop = cluster
         .object_of_class(types, prop_id, PROP_DATA_CLASS)
         .ok_or("properties object is absent or has another class")?;
     let parsed = parse_hole_prop_thread(prop.bytes)
         .ok_or("thread properties object does not match the thread layout")?;
 
-    let face_id = typed_slot(
-        object.bytes,
-        end.checked_add(FACE_SLOT).ok_or("overflow")?,
-        SlotHeader::List1,
-    )
-    .ok_or("missing face slot")?;
+    let face_id = typed_list1_slot(object.bytes, end.checked_add(FACE_SLOT).ok_or("overflow")?)
+        .ok_or("missing face slot")?;
     let face_obj = cluster
         .object_of_class(types, face_id, PROXY_CLASS)
         .ok_or("face proxy object is absent or has another class")?;
@@ -306,7 +281,7 @@ fn read_thread(
     }
     match end
         .checked_add(DIRECTION_SLOT)
-        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::List1))
+        .and_then(|at| typed_list1_slot(object.bytes, at))
     {
         Some(0) => {}
         Some(dir_id) => {
@@ -325,7 +300,7 @@ fn read_thread(
     let selection_incomplete = !face_complete;
     match end
         .checked_add(START_SLOT)
-        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::List1))
+        .and_then(|at| typed_list1_slot(object.bytes, at))
     {
         Some(0) => {}
         Some(start_id) => {
@@ -355,12 +330,8 @@ fn read_thread(
         None => unread_fields.push("start slot"),
     }
 
-    let depth_id = typed_slot(
-        object.bytes,
-        end.checked_add(DEPTH_SLOT).ok_or("overflow")?,
-        SlotHeader::One,
-    )
-    .ok_or("missing depth slot")?;
+    let depth_id = typed_one_slot(object.bytes, end.checked_add(DEPTH_SLOT).ok_or("overflow")?)
+        .ok_or("missing depth slot")?;
     let length = if depth_id == 0 {
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
@@ -408,52 +379,44 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let mut unread_selections = 0_usize;
-    for (id, _function, object, end) in
-        part_functions(cluster, types, listed, |name| name == THREAD_FUNCTION)
-    {
-        let Some(feature) = feature_indices
-            .get(&feature_id(id))
-            .and_then(|&index| ir.design.features.get_mut(index))
-        else {
-            continue;
-        };
-        match read_thread(cluster, types, &object, end) {
-            Ok(read) => {
-                let has_length = read.thread.spec.length.is_some();
-                let has_unread = !read.unread_fields.is_empty();
-                feature.definition.operation = FeatureOperation::Thread(Box::new(read.thread));
-                if !has_length || has_unread {
-                    feature.unstated = Some(Unstated::Members);
-                }
-                if has_unread {
-                    losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
-                        "thread feature {id:#x}: unreadable or incomplete {}",
-                        read.unread_fields.join(", ")
-                    )));
-                }
-                let standard_note = if read.standard_absent {
-                    "; no thread standard name is stored, so the designation is placed in \
-                     standard with size omitted and metric scale is assumed"
-                } else {
-                    ""
-                };
-                unread_selections += usize::from(read.selection_incomplete);
-                losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
-                    "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
-                     direction code unread{standard_note}"
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |name| name == THREAD_FUNCTION,
+        ir,
+        losses,
+        |_, _, object, end, _, losses| {
+            let id = object.id;
+            let read = read_thread(cluster, types, object, end).map_err(|reason| {
+                (
+                    SolidEdgeLossCode::FeatureThreadUnread,
+                    format!("thread feature {id:#x}: {reason}"),
+                )
+            })?;
+            let has_unread = !read.unread_fields.is_empty();
+            if has_unread {
+                losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
+                    "thread feature {id:#x}: unreadable or incomplete {}",
+                    read.unread_fields.join(", ")
                 )));
             }
-            Err(reason) => {
-                feature.unstated = Some(Unstated::Members);
-                losses.push(
-                    SolidEdgeLossCode::FeatureThreadUnread
-                        .note(format!("thread feature {id:#x}: {reason}")),
-                );
-            }
-        }
-    }
+            let standard_note = if read.standard_absent {
+                "; no thread standard name is stored, so the designation is placed in \
+                 standard with size omitted and metric scale is assumed"
+            } else {
+                ""
+            };
+            unread_selections += usize::from(read.selection_incomplete);
+            losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
+                "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
+                 direction code unread{standard_note}"
+            )));
+            let incomplete = has_unread || read.thread.spec.length.is_none();
+            Ok((FeatureOperation::Thread(Box::new(read.thread)), incomplete))
+        },
+    );
     if unread_selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
             "{unread_selections} thread feature(s) name a face proxy that does not resolve completely"
@@ -467,8 +430,10 @@ mod tests {
 
     use super::*;
     use crate::extents::DOUBLE_CLASS;
+    use crate::features::feature_id;
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
+    use cadmpeg_ir::topology::Unstated;
 
     fn utf16_counted(text: &str) -> Vec<u8> {
         let mut out = Vec::new();

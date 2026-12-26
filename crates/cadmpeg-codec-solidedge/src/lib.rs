@@ -98,13 +98,46 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
-/// The payload slice and end offset of a `u32`-counted span of `stride`-byte
-/// elements starting at `at`.
-pub(crate) fn counted_span(bytes: &[u8], at: usize, stride: usize) -> Option<(&[u8], usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let start = at.checked_add(4)?;
+/// The rows from `start` that the `u32` at `count_at` counts, each `stride`
+/// bytes long, and the offset after them.
+pub(crate) fn counted_rows(
+    bytes: &[u8],
+    count_at: usize,
+    start: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let end = start.checked_add(count.checked_mul(stride)?)?;
     Some((bytes.get(start..end)?, end))
+}
+
+/// The [`counted_rows`] that follow their count at `at`.
+pub(crate) fn counted_span(bytes: &[u8], at: usize, stride: usize) -> Option<(&[u8], usize)> {
+    counted_rows(bytes, at, at.checked_add(4)?, stride)
+}
+
+/// The counted `u32` words at `at` and the offset after them.
+pub(crate) fn counted_words<C: FromIterator<u32>>(bytes: &[u8], at: usize) -> Option<(C, usize)> {
+    let (words, end) = counted_span(bytes, at, 4)?;
+    let words = words
+        .chunks_exact(4)
+        .map(|word| View::u32_le_at(word, 0))
+        .collect::<Option<C>>()?;
+    Some((words, end))
+}
+
+/// The UTF-16LE text at `at`, counted in code units, and the offset after it.
+pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let (raw, end) = counted_span(bytes, at, 2)?;
+    Some((utf16le(raw)?, end))
+}
+
+pub(crate) fn utf16le(bytes: &[u8]) -> Option<String> {
+    let units = bytes
+        .chunks_exact(2)
+        .map(|unit| View::u16_le_at(unit, 0))
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf16(&units).ok()
 }
 
 #[cfg(test)]

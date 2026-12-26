@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
@@ -730,18 +730,16 @@ fn project_offset(
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    let Some(remaining) = b.len().checked_sub(OFFSET_MIN_LEN) else {
+    let Some((rows, _)) = crate::counted_rows(
+        b,
+        offset_cns_2d::COUNT,
+        OFFSET_FIRST_ENTRY,
+        OFFSET_ENTRY_LEN,
+    )
+    .filter(|(rows, _)| !rows.is_empty() && rows.len() + OFFSET_MIN_LEN == b.len()) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let Some(raw_count) = View::u32_le_at(b, offset_cns_2d::COUNT) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    let Some(count) = bounded_len(u64::from(raw_count), OFFSET_ENTRY_LEN, remaining) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    if count == 0 || count * OFFSET_ENTRY_LEN != remaining {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
+    let count = rows.len() / OFFSET_ENTRY_LEN;
     let mut pairs = Vec::with_capacity(count);
     let mut sources = BTreeSet::new();
     let mut results = BTreeSet::new();

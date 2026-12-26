@@ -2,7 +2,7 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    double_object, has_slot_header, is, scalar_object, typed_slot, vec3_at, SlotHeader, MM_PER_M,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
     SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, feature_indices, Kind, Listed, ListedIndex};
@@ -188,10 +188,7 @@ pub(crate) fn plane_pick_target(
     owner_id: u32,
     rp_id: u32,
 ) -> Option<(PickTarget, PlaneValue, bool)> {
-    let obj = cluster.object(rp_id)?;
-    if types.class_name(obj.form, obj.flags) != Some(REF_PLANE_CLASS) {
-        return None;
-    }
+    let obj = cluster.object_of_class(types, rp_id, REF_PLANE_CLASS)?;
     let resolved = plane(&obj).ok()?.resolved?;
     if listed_index.contains(rp_id) {
         let is_ref_plane = matches!(
@@ -409,7 +406,7 @@ fn slot_scalar_at(
     offset: usize,
 ) -> Option<f64> {
     let header_at = offset.checked_sub(SLOT_HEADER_BYTES)?;
-    let target_id = typed_slot(bytes, header_at, SlotHeader::One)?;
+    let target_id = typed_one_slot(bytes, header_at)?;
     scalar_object(cluster, types, target_id)
 }
 
@@ -542,7 +539,7 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
             unread.push(slot_name);
             continue;
         };
-        match typed_slot(object.bytes, header_at, SlotHeader::One) {
+        match typed_one_slot(object.bytes, header_at) {
             None => unread.push(slot_name),
             Some(0) => {}
             Some(target) => {

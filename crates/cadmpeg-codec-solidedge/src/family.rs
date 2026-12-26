@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::View;
 
 use crate::layout::{
-    family_block, family_excluded_entry, family_member_header, family_occurrence_entry,
-    family_replacement_entry, family_replacement_tail,
+    family_block, family_member_header, family_occurrence_entry, family_replacement_entry,
+    family_replacement_tail,
 };
 
 pub(crate) const MEMBERS_PATH: &str = "Master\u{1}/Family of Assemblies Members";
@@ -23,15 +23,9 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 fn name_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let count = usize::try_from(u32_at(bytes, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let mut units = (0..count)
-        .map(|unit| View::u16_le_at(bytes, start.checked_add(unit.checked_mul(2)?)?))
-        .collect::<Option<Vec<u16>>>()?;
-    if units.pop() != Some(0) || units.is_empty() || units.contains(&0) {
-        return None;
-    }
-    Some((String::from_utf16(&units).ok()?, 4 + count * 2))
+    let (text, end) = crate::counted_utf16(bytes, at)?;
+    let name = text.strip_suffix('\0')?;
+    (!name.is_empty() && !name.contains('\0')).then(|| (name.to_owned(), end))
 }
 
 pub(crate) fn active_name(bytes: &[u8]) -> Option<String> {
@@ -65,26 +59,14 @@ pub(crate) struct Selection {
     pub(crate) has_replacements: bool,
 }
 
-fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
-    (count <= record.len().checked_sub(at)? / 4).then_some(())?;
-    (0..count)
-        .map(|entry| u32_at(record, at.checked_add(entry * 4)?))
-        .collect()
-}
-
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
-    let (_, name_len) = name_at(table, start + family_member_header::LEN)?;
+    let (_, name_end) = name_at(table, start + family_member_header::LEN)?;
     let record = table.get(start..end)?;
-    let after_name = family_member_header::LEN + name_len;
-    let prefix = usize::try_from(u32_at(record, after_name)?).ok()?;
-    let first_at = after_name.checked_add(4)?;
-    let excluded = words_at(record, first_at, prefix)?;
-    let replacement_at = first_at.checked_add(prefix.checked_mul(family_excluded_entry::LEN)?)?;
-    let replacements = usize::try_from(u32_at(record, replacement_at)?).ok()?;
-    let blocks = replacement_at
-        .checked_add(4)?
-        .checked_add(replacements.checked_mul(family_replacement_entry::LEN)?)?
-        .checked_add(family_replacement_tail::LEN)?;
+    let after_name = name_end - start;
+    let (excluded, replacement_at) = crate::counted_words(record, after_name)?;
+    let (replacements, replacements_end) =
+        crate::counted_span(record, replacement_at, family_replacement_entry::LEN)?;
+    let blocks = replacements_end.checked_add(family_replacement_tail::LEN)?;
     for block in 0..2 {
         let at = blocks.checked_add(block * family_block::LEN)?;
         (u32_at(record, at)? == family_block::OPENING_VALUE
@@ -93,26 +75,19 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
             .then_some(())?;
     }
     let count_at = blocks.checked_add(2 * family_block::LEN)?;
-    let count = usize::try_from(u32_at(record, count_at)?).ok()?;
-    let first = count_at.checked_add(4)?;
-    let room = record.len().checked_sub(first)? / family_occurrence_entry::LEN;
-    (count <= room).then_some(())?;
-    let listed = (0..count)
-        .map(|entry| {
-            u32_at(
-                record,
-                first.checked_add(entry * family_occurrence_entry::LEN)?,
-            )
-        })
+    let (occurrences, after_list) =
+        crate::counted_span(record, count_at, family_occurrence_entry::LEN)?;
+    let listed = occurrences
+        .chunks_exact(family_occurrence_entry::LEN)
+        .map(|entry| u32_at(entry, 0))
         .collect::<Option<BTreeSet<u32>>>()?;
-    let after_list = first.checked_add(count * family_occurrence_entry::LEN)?;
     let word = u32_at(record, record.len().checked_sub(4)?)?;
     (record.len() >= after_list.checked_add(4)?).then_some(())?;
     Some(Record {
         excluded,
         listed,
         word,
-        has_replacements: replacements != 0,
+        has_replacements: !replacements.is_empty(),
     })
 }
 

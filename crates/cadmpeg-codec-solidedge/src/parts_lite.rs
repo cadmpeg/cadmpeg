@@ -127,12 +127,9 @@ fn next_entry(bytes: &[u8], mut from: usize) -> Option<(usize, Form)> {
 fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
     let word =
         |offset: usize| -> Option<u32> { View::u32_le_at(bytes, start.checked_add(offset)?) };
-    let feature_name_end = |count_at: usize, len: usize| -> Option<usize> {
-        let count = usize::try_from(word(count_at)?).ok()?;
-        let name_at = start.checked_add(len)?;
-        let name = bytes.get(name_at..name_at.checked_add(count.checked_mul(2)?)?)?;
-        (count > 0 && name.ends_with(&[0, 0])).then_some(())?;
-        name_at.checked_add(name.len())
+    let feature_name_end = |count_at: usize| -> Option<usize> {
+        let (name, end) = crate::counted_span(bytes, start.checked_add(count_at)?, 2)?;
+        name.ends_with(&[0, 0]).then_some(end)
     };
     match form {
         Form::Current => {
@@ -140,7 +137,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
             matches!(kind, KIND_DESIGN | KIND_CONSTRUCTION | KIND_ADDED_DESIGN).then_some(())?;
             let flags = word(entry::FLAGS)?;
             (flags & FULL_ENTRY != 0).then_some(())?;
-            let tail = feature_name_end(entry::NAME_COUNT, entry::LEN)?;
+            let tail = feature_name_end(entry::NAME_COUNT)?;
             Some((
                 word(entry::BODY_ID)?,
                 Entry {
@@ -158,7 +155,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
                 _ => return None,
             };
             let flags = word(older::FLAGS)?;
-            feature_name_end(older::NAME_COUNT, older::LEN)?;
+            feature_name_end(older::NAME_COUNT)?;
             Some((
                 word(older::BODY_ID)?,
                 Entry {
@@ -173,13 +170,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
 }
 
 fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
-    let count =
-        usize::try_from(View::u32_le_at(bytes, tail.checked_add(body_name::COUNT)?)?).ok()?;
-    (1..=NAME_LIMIT).contains(&count).then_some(())?;
-    let at = tail.checked_add(body_name::LEN)?;
-    let text = bytes.get(at..at.checked_add(count.checked_mul(2)?)?)?;
-    let units = (0..count)
-        .map(|unit| View::u16_le_at(text, unit * 2))
-        .collect::<Option<Vec<u16>>>()?;
-    String::from_utf16(&units).ok()
+    let (name, _) = crate::counted_span(bytes, tail.checked_add(body_name::COUNT)?, 2)?;
+    (1..=NAME_LIMIT).contains(&(name.len() / 2)).then_some(())?;
+    crate::utf16le(name)
 }

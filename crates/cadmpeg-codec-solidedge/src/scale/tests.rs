@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::features::{feature_id, function_span, Kind};
 use crate::psm::SpaceMap;
 
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {

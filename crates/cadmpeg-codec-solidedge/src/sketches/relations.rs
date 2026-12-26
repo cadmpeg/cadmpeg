@@ -84,9 +84,8 @@ impl RelationCtx<'_, '_> {
             "null operand"
         } else if ids.iter().any(|&id| {
             self.cluster
-                .object(id)
-                .and_then(|object| self.types.class_name(object.form, object.flags))
-                == Some(PROXY_CLASS)
+                .object_of_class(self.types, id, PROXY_CLASS)
+                .is_some()
         }) {
             "proxy operand"
         } else {

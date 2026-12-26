@@ -241,9 +241,8 @@ pub(crate) fn project(
         };
         if let Some(read) = &item.read {
             let is_jdim = cluster
-                .object(item.entry.object_id)
-                .and_then(|object| types.class_name(object.form, object.flags))
-                .is_some_and(|class| DIMENSION_CLASSES.contains(&class));
+                .object_of_classes(types, item.entry.object_id, &DIMENSION_CLASSES)
+                .is_some();
             if is_jdim {
                 if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
                     read.kind

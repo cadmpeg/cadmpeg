@@ -269,32 +269,18 @@ pub(crate) fn dummy_fast_pattern(group: &Object<'_>) -> DummyFastPattern {
     }
 }
 
-/// Read `count` consecutive little-endian `u32` values starting at `at`.
-fn read_u32_list(bytes: &[u8], at: usize, count: usize) -> Option<Vec<u32>> {
-    let size = count.checked_mul(WORD)?;
-    let end = at.checked_add(size)?;
-    bytes
-        .get(at..end)?
-        .chunks_exact(WORD)
-        .map(|chunk| View::u32_le_at(chunk, 0))
-        .collect()
-}
-
 /// The seed identifiers and copy-list identifier of a `JMMirrorCopyFunction`
 /// group (§8.2, §8.3). `None` for a group of another form.
 pub(crate) fn mirror_copy_operands(group: &Object<'_>) -> Option<(Vec<u32>, u32)> {
-    let count = usize::try_from(View::u32_le_at(group.bytes, mirror_group::SEED_COUNT)?).ok()?;
-    if count == 0 {
+    let (seeds, seeds_end) = crate::counted_words::<Vec<_>>(group.bytes, mirror_group::SEED_COUNT)?;
+    if seeds.is_empty() {
         return None;
     }
-    let seeds_size = count.checked_mul(WORD)?;
+    let seeds_size = seeds_end.checked_sub(mirror_group::FIRST_SEED)?;
     let length_at = FUNCTION_LENGTH_BASE.checked_add(seeds_size)?;
-    let name_at = length_at.checked_add(WORD)?;
-    let length = usize::try_from(View::u32_le_at(group.bytes, length_at)?).ok()?;
-    if group.bytes.get(name_at..name_at.checked_add(length)?)? != MIRROR_FUNCTION {
+    if crate::counted_span(group.bytes, length_at, 1)?.0 != MIRROR_FUNCTION {
         return None;
     }
-    let seeds = read_u32_list(group.bytes, mirror_group::FIRST_SEED, count)?;
     let copy_list = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(seeds_size)?)?;
     Some((seeds, copy_list))
 }
@@ -314,19 +300,16 @@ pub(crate) fn smart_pattern_operands(group: &Object<'_>) -> Option<SmartPattern>
     {
         return None;
     }
-    let (_, mut at) = read_separator_names(
+    let (_, seeds_at) = read_separator_names(
         group.bytes,
         smart_pattern_group::LEN,
         occurrences,
         LIST_TERMINATOR,
     )?;
-    let seed_count = usize::try_from(View::u32_le_at(group.bytes, at)?).ok()?;
-    at = at.checked_add(WORD)?;
-    if seed_count == 0 || seed_count > group.bytes.len().checked_sub(at)? / WORD {
+    let (seeds, at) = crate::counted_words::<Vec<_>>(group.bytes, seeds_at)?;
+    if seeds.is_empty() {
         return None;
     }
-    let seeds = read_u32_list(group.bytes, at, seed_count)?;
-    at = at.checked_add(seed_count.checked_mul(WORD)?)?;
     if View::u32_le_at(group.bytes, at)? != SMART_RESULTS_SEPARATOR {
         return None;
     }
@@ -379,8 +362,8 @@ fn read_result_group<'a>(
         .iter()
         .all(|&part_id| {
             cluster
-                .object(part_id)
-                .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+                .object_of_class(types, part_id, PART_CLASS)
+                .is_some()
         })
         .then_some((names, parts))
 }
@@ -393,9 +376,7 @@ pub(crate) fn smart_pattern_result_parts(
     id: u32,
     seed_count: usize,
 ) -> Option<Vec<u32>> {
-    let result = cluster
-        .object(id)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(GROUP_CLASS))?;
+    let result = cluster.object_of_class(types, id, GROUP_CLASS)?;
     read_result_group(cluster, types, &result, Some(seed_count)).map(|(_, parts)| parts)
 }
 
@@ -445,11 +426,7 @@ fn referenced<'a>(
     let mut at = 0_usize;
     while at < bytes.len() {
         let id = reference_triple_id(bytes, at);
-        if let Some(curve) = id.and_then(|id| cluster.object(id)) {
-            if types.class_name(curve.form, curve.flags) == Some(class) {
-                found.push(curve);
-            }
-        }
+        found.extend(id.and_then(|id| cluster.object_of_class(types, id, class)));
         let step = if id.is_some() { TRIPLE } else { 1 };
         let Some(next) = at.checked_add(step) else {
             break;
@@ -548,11 +525,9 @@ fn pattern_2d_of_profile<'a>(
         .ok_or_else(|| "its profile frame does not read".to_owned())?;
     let members = profile_members(cluster, types, profile)
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
-    let mut parameters = members.into_iter().filter_map(|id| {
-        cluster
-            .object(id)
-            .filter(|member| types.class_name(member.form, member.flags) == Some(PATTERN_2D_CLASS))
-    });
+    let mut parameters = members
+        .into_iter()
+        .filter_map(|id| cluster.object_of_class(types, id, PATTERN_2D_CLASS));
     let (Some(object), None) = (parameters.next(), parameters.next()) else {
         return Err("its profile has no single pattern-2d member".to_owned());
     };
@@ -900,17 +875,12 @@ impl Seeds<'_, '_> {
 /// The stored seed identifiers of a mirror group and the offset of the plane
 /// identifier that follows them (§8.2).
 fn mirror_seeds(group: &Object<'_>) -> Result<(Vec<u32>, usize), String> {
-    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
-        .map_err(|_| "the seed count does not fit".to_owned())?;
-    if count == 0 {
+    let (stored, seeds_end) = crate::counted_words::<Vec<_>>(group.bytes, mirror_group::SEED_COUNT)
+        .ok_or_else(|| "the seed list of the group object does not read".to_owned())?;
+    if stored.is_empty() {
         return Err("the mirror has no seed".to_owned());
     }
-    let plane_at = count
-        .checked_mul(WORD)
-        .and_then(|bytes| MIRROR_PLANE_BASE.checked_add(bytes))
-        .ok_or_else(|| "a seed offset overflows".to_owned())?;
-    let stored = read_u32_list(group.bytes, mirror_group::FIRST_SEED, count)
-        .ok_or_else(|| "the group object is too short for the seed".to_owned())?;
+    let plane_at = seeds_end - mirror_group::FIRST_SEED + MIRROR_PLANE_BASE;
     Ok((stored, plane_at))
 }
 
@@ -1083,23 +1053,15 @@ fn carrier_seed_list(part: &Object<'_>, end: usize, layout: CarrierSeedLayout) -
     let Some(first) = end.checked_add(layout.first_seed) else {
         return CarrierSeedList::Invalid;
     };
-    let Some(avail) = part.bytes.len().checked_sub(first) else {
+    let seeds = crate::counted_rows(part.bytes, end + layout.count, first, FAST_SEED_STRIDE)
+        .and_then(|(rows, _)| {
+            rows.chunks_exact(FAST_SEED_STRIDE)
+                .map(|row| View::u32_le_at(row, 0))
+                .collect::<Option<Vec<_>>>()
+        });
+    let Some(seeds) = seeds else {
         return CarrierSeedList::Invalid;
     };
-    let Some(count) = bounded_len(u64::from(count_raw), FAST_SEED_STRIDE, avail) else {
-        return CarrierSeedList::Invalid;
-    };
-    let mut seeds = Vec::with_capacity(count);
-    for idx in 0..count {
-        let Some(id) = idx
-            .checked_mul(FAST_SEED_STRIDE)
-            .and_then(|offset| first.checked_add(offset))
-            .and_then(|at| View::u32_le_at(part.bytes, at))
-        else {
-            return CarrierSeedList::Invalid;
-        };
-        seeds.push(id);
-    }
     CarrierSeedList::Seeds(seeds)
 }
 
@@ -1129,9 +1091,7 @@ pub(crate) fn mirror_copy_entries(
     if listed_ids.contains(&copy_list_id) {
         return None;
     }
-    let copies_obj = cluster
-        .object(copy_list_id)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(GROUP_CLASS))?;
+    let copies_obj = cluster.object_of_class(types, copy_list_id, GROUP_CLASS)?;
     let (names, copies) = read_result_group(cluster, types, &copies_obj, Some(seeds.len()))?;
     let mut pairs = Vec::with_capacity(seeds.len());
     for ((&seed_id, &copy_id), entry_name) in seeds.iter().zip(&copies).zip(&names) {

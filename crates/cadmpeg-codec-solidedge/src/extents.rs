@@ -39,7 +39,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::features::feature_id;
-use crate::features::part_functions;
+use crate::features::project_part_functions;
 use crate::features::Kind;
 use crate::features::Listed;
 use crate::layout::{
@@ -93,21 +93,10 @@ const DRAFT_CODE_MARK_AFTER_NAME: usize = 452;
 const DRAFT_CODE_AFTER_NAME: usize = 456;
 const DRAFT_ANGLE_AFTER_NAME: usize = 476;
 
-#[derive(Clone, Copy)]
-enum Shape {
-    Extrude { cut: bool },
-    Revolve { cut: bool },
-}
-
-fn shape(function: &str) -> Option<Shape> {
-    Some(match function {
-        "JMProtrusionFunction" => Shape::Extrude { cut: false },
-        "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION => Shape::Extrude { cut: true },
-        "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
-        "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
-        _ => return None,
-    })
-}
+const PROTRUSION_FUNCTION: &str = "JMProtrusionFunction";
+const CUTOUT_FUNCTION: &str = "JMCutoutFunction";
+const REVOLVED_PROTRUSION_FUNCTION: &str = "JMRevolvedProtrusionFunction";
+const REVOLVED_CUTOUT_FUNCTION: &str = "JMRevolvedCutoutFunction";
 
 /// The frame and the curves of the selected part of a sketch, in millimetres,
 /// without its construction curves, which bound no profile (§5.1).
@@ -154,31 +143,19 @@ pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
             == Some(MARK_REF)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum SlotHeader {
-    One,
-    List1,
+/// The identifier of the slot `(TAG_ONE, mark, id)` at `at`.
+pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
+    (View::u32_le_at(bytes, at)? == TAG_ONE && matches!(mark, MARK_REF | MARK_ALT))
+        .then(|| View::u32_le_at(bytes, at.checked_add(8)?))?
 }
 
-pub(crate) fn typed_slot(bytes: &[u8], at: usize, kind: SlotHeader) -> Option<u32> {
-    let word = |index: usize| {
-        at.checked_add(index.checked_mul(4)?)
-            .and_then(|offset| View::u32_le_at(bytes, offset))
-    };
-    match kind {
-        SlotHeader::One => {
-            if word(0)? != TAG_ONE || !matches!(word(1)?, MARK_REF | MARK_ALT) {
-                return None;
-            }
-            word(2)
-        }
-        SlotHeader::List1 => {
-            if word(0)? != TAG_LIST || word(1)? != 1 || word(2)? != MARK_REF {
-                return None;
-            }
-            word(3)
-        }
-    }
+/// The identifier of the one-entry list `(TAG_LIST, 1, MARK_REF, id)` at `at`.
+pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    (View::u32_le_at(bytes, at)? == TAG_LIST
+        && View::u32_le_at(bytes, at.checked_add(4)?)? == 1
+        && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF)
+        .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
 }
 
 pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
@@ -1173,7 +1150,6 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
     let sketch_indices = ir
         .design
         .sketches
@@ -1194,20 +1170,32 @@ pub(crate) fn project(
             .or_default()
             .push(i);
     }
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |_| true) {
-        let Some(shape) = shape(function) else {
-            continue;
-        };
-        let id = feature_id(object_id);
-        let mut unread = 0_usize;
-        let read = match shape {
-            Shape::Extrude { cut } => (|| {
-                let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| {
+            matches!(
+                function,
+                PROTRUSION_FUNCTION
+                    | CUTOUT_FUNCTION
+                    | crate::features::SHEET_CUTOUT_FUNCTION
+                    | REVOLVED_PROTRUSION_FUNCTION
+                    | REVOLVED_CUTOUT_FUNCTION
+            )
+        },
+        ir,
+        losses,
+        |feature, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let id = &feature.id;
+            let cut = !matches!(function, PROTRUSION_FUNCTION | REVOLVED_PROTRUSION_FUNCTION);
+            let extruded = |losses: &mut Vec<LossNote>| {
+                let profiles = crate::sketches::extrusion_profiles(cluster, types, object, end)?;
                 let mut stated_profiles = Vec::new();
                 let mut sketches = Vec::new();
                 for &profile in &profiles {
-                    if let Ok(sketch) =
-                        crate::sketches::stated_sketch(ir, &id, profile, "extrusion")
+                    if let Ok(sketch) = crate::sketches::stated_sketch(ir, id, profile, "extrusion")
                     {
                         stated_profiles.push(profile);
                         if !sketches.contains(&sketch) {
@@ -1222,7 +1210,7 @@ pub(crate) fn project(
                     ir,
                     cluster,
                     types,
-                    &id,
+                    id,
                     &stated_profiles,
                     false,
                     "extrusion",
@@ -1252,7 +1240,7 @@ pub(crate) fn project(
                     profile_side_unread,
                     limit_note,
                     draft_note,
-                } = extrude(cluster, types, &object, end, selection, &run)?;
+                } = extrude(cluster, types, object, end, selection, &run)?;
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);
@@ -1263,14 +1251,14 @@ pub(crate) fn project(
                     losses.extend(sheet_cut::state(
                         cluster,
                         types,
-                        &object,
+                        object,
                         shifted,
                         ir,
-                        &id,
+                        id,
                         &mut operation,
                     ));
                 }
-                let side = open_side::read(ir, cluster, types, &object, end, &profiles, &run);
+                let side = open_side::read(ir, cluster, types, object, end, &profiles, &run);
                 let all_closed = profiles.len() > 1
                     && profiles.len() == stated_profiles.len()
                     && !profile_side_unread
@@ -1287,7 +1275,7 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
-                unread = profiles.len() - stated_profiles.len();
+                let unread = profiles.len() - stated_profiles.len();
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \
@@ -1302,7 +1290,7 @@ pub(crate) fn project(
                         .and_then(|shift| end.checked_add(shift))
                         .ok_or_else(|| "the parameter offset overflows".to_owned())
                         .and_then(|shifted| {
-                            slot(&object, shifted, multi_profile_slots::PROFILE_SIDE)
+                            slot(object, shifted, multi_profile_slots::PROFILE_SIDE)
                         })?
                         == 0
                 {
@@ -1345,18 +1333,17 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                unread += usize::from(profile_side_unread) + usize::from(has_draft);
-                Ok(operation)
-            })(),
-            Shape::Revolve { cut } => (|| {
+                Ok((operation, unread > 0 || profile_side_unread || has_draft))
+            };
+            let revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
                     .and_then(|at| View::u32_le_at(object.bytes, at));
                 let sketch = stored
                     .and_then(|profile| {
-                        crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
+                        crate::sketches::stated_sketch(ir, id, profile, "revolution").ok()
                     })
-                    .or_else(|| sketch_by_owner.get(&id).cloned())
+                    .or_else(|| sketch_by_owner.get(id).cloned())
                     .ok_or_else(|| "the revolution has no stated sketch".to_owned())?;
                 let selection = stored
                     .and_then(|profile| {
@@ -1364,7 +1351,7 @@ pub(crate) fn project(
                             ir,
                             cluster,
                             types,
-                            &id,
+                            id,
                             &[profile],
                             false,
                             "revolution",
@@ -1389,46 +1376,38 @@ pub(crate) fn project(
                     cut,
                     keys,
                 };
-                revolve(cluster, types, &object, end, selection, &run, losses).map(
+                revolve(cluster, types, object, end, selection, &run, losses).map(
                     |mut operation| {
                         if let FeatureOperation::Revolve(ref mut definition) = operation {
                             let profiles = stored.as_slice();
                             let side =
-                                open_side::read(ir, cluster, types, &object, end, profiles, &run);
+                                open_side::read(ir, cluster, types, object, end, profiles, &run);
                             let target = &mut definition.native_options;
                             open_side::state(side, object.id, true, target, losses);
                         }
-                        operation
+                        (operation, false)
                     },
                 )
-            })(),
-        };
-        match read {
-            Ok(operation) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.definition.operation = operation;
-                    if unread > 0 {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                }
-            }
-            Err(reason) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+            };
+            let read = if matches!(
+                function,
+                REVOLVED_PROTRUSION_FUNCTION | REVOLVED_CUTOUT_FUNCTION
+            ) {
+                revolved(losses)
+            } else {
+                extruded(losses)
+            };
+            read.map_err(|reason: String| {
+            (
+                SolidEdgeLossCode::FeatureExtentUnread,
+                format!(
                     "the extent of feature object {object_id:#x} ({function}) does not read: {reason}; the \
                      feature stays unresolved"
-                )));
-            }
-        }
-    }
+                ),
+            )
+        })
+        },
+    );
 }
 
 #[cfg(test)]

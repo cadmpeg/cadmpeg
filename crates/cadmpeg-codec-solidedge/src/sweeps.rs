@@ -26,9 +26,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::features::{
-    feature_id, project_part_functions, Kind, Listed, ListedIndex, ProjectedFeature,
-};
+use crate::features::{feature_id, project_part_functions, Kind, Listed, ListedIndex};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -58,12 +56,6 @@ fn scale(
 const SMOOTH_EDGES_NAME: &[u8] = b"JMGetSmoothEdgeSeq\0";
 const SE_SMOOTH_EDGES_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
 const CONNECTED_EDGES_NAME: &[u8] = b"JMConnectedEdgeSeqBindFunc\0";
-
-struct Swept {
-    operation: FeatureOperation,
-    losses: Vec<LossNote>,
-    incomplete: bool,
-}
 
 struct Trace {
     selection: OrderedSelection,
@@ -159,7 +151,8 @@ fn sweep(
     object: &Object<'_>,
     end: usize,
     cut: bool,
-) -> Result<Swept, String> {
+    losses: &mut Vec<LossNote>,
+) -> Result<(FeatureOperation, bool), String> {
     let owner = &feature_id(object.id);
     let lists = sweep_profiles(object, end)
         .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
@@ -223,11 +216,8 @@ fn sweep(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    Ok(Swept {
-        operation,
-        losses: dropped,
-        incomplete,
-    })
+    losses.extend(dropped);
+    Ok((operation, incomplete))
 }
 
 pub(crate) fn project(
@@ -245,22 +235,18 @@ pub(crate) fn project(
         |function| matches!(function, SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION),
         ir,
         losses,
-        |object_id, function, object, end, ir| {
+        |_, function, object, end, ir, losses| {
             let cut = function == SWEEP_CUTOUT_FUNCTION;
-            match sweep(cluster, types, &index, ir, object, end, cut) {
-                Ok(swept) => Ok(ProjectedFeature {
-                    operation: swept.operation,
-                    incomplete: swept.incomplete,
-                    losses: swept.losses,
-                }),
-                Err(reason) => Err((
+            sweep(cluster, types, &index, ir, object, end, cut, losses).map_err(|reason| {
+                (
                     SolidEdgeLossCode::FeatureExtentUnread,
                     format!(
-                        "the sweep of feature object {object_id:#x} ({function}) does not read: {reason}; the \
-                         feature stays unresolved"
+                        "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \
+                         feature stays unresolved",
+                        object.id
                     ),
-                )),
-            }
+                )
+            })
         },
     );
 }

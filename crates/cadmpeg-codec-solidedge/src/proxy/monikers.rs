@@ -2,8 +2,6 @@
 //! Sequential `0x93`-tagged moniker header framing for `CLSID_JMTopologyProxy`
 //! objects (`docs/formats/solidedge.md` §7.6).
 
-use std::ops::Range;
-
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::text::{guid_bytes, swap_guid_fields};
 
@@ -112,13 +110,6 @@ fn header_start(bytes: &[u8]) -> Option<usize> {
     (bytes.get(start) == Some(&topology_proxy::MARKER_VALUE)).then_some(start)
 }
 
-fn counted_span(bytes: &[u8], pos: usize, limit: usize, width: usize) -> Option<Range<usize>> {
-    let count = u64::from(View::u32_le_at(bytes, pos)?);
-    let start = pos.checked_add(WORD)?;
-    let count = bounded_len(count, width, limit.checked_sub(start)?)?;
-    Some(start..start.checked_add(count.checked_mul(width)?)?)
-}
-
 fn read_pair_list(
     bytes: &[u8],
     pos: usize,
@@ -126,15 +117,14 @@ fn read_pair_list(
     guid_count: usize,
     require_nonempty: bool,
 ) -> Option<(Vec<(u32, u32)>, usize)> {
-    let span = counted_span(bytes, pos, limit, PAIR_BYTES)?;
-    if require_nonempty && span.is_empty() {
+    let (rows, end) = crate::counted_span(bytes.get(..limit)?, pos, PAIR_BYTES)?;
+    if require_nonempty && rows.is_empty() {
         return None;
     }
-    let end = span.end;
-    let mut pairs = Vec::with_capacity(span.len() / PAIR_BYTES);
-    for pair_at in span.step_by(PAIR_BYTES) {
-        let guid_index = View::u32_le_at(bytes, pair_at)?;
-        let face_index = View::u32_le_at(bytes, pair_at.checked_add(WORD)?)?;
+    let mut pairs = Vec::with_capacity(rows.len() / PAIR_BYTES);
+    for pair in rows.chunks_exact(PAIR_BYTES) {
+        let guid_index = View::u32_le_at(pair, 0)?;
+        let face_index = View::u32_le_at(pair, WORD)?;
         if usize::try_from(guid_index).ok()? >= guid_count {
             return None;
         }
@@ -146,9 +136,8 @@ fn read_pair_list(
 /// Read the GUID count and GUID array after the 13-byte `0x01`/`0x02` prefix,
 /// returning `(guids, next_offset)`.
 fn read_guids(bytes: &[u8], pos: usize, limit: usize) -> Option<(Vec<[u8; GUID_BYTES]>, usize)> {
-    let span = counted_span(bytes, pos, limit, GUID_BYTES)?;
-    let end = span.end;
-    let (guids, []) = bytes.get(span)?.as_chunks() else {
+    let (rows, end) = crate::counted_span(bytes.get(..limit)?, pos, GUID_BYTES)?;
+    let (guids, []) = rows.as_chunks() else {
         return None;
     };
     (!guids.is_empty()).then(|| (guids.to_vec(), end))
@@ -206,16 +195,14 @@ fn walk_node<'a>(
         let sub2 = *bytes.get(pos.checked_add(3)?)?;
         let after_tag = pos.checked_add(4)?;
         if kind == 0x07 && sub == 0x20 && sub2 == 0x00 {
-            let name_len = usize::try_from(View::u32_le_at(bytes, after_tag)?).ok()?;
-            let name_start = after_tag.checked_add(WORD)?;
-            let name_end = name_start.checked_add(name_len)?;
+            let (name, name_end) = crate::counted_span(bytes, after_tag, 1)?;
             let next = name_end.checked_add(2)?;
             if next > limit {
                 return None;
             }
             let flags = bytes.get(name_end..next)?;
             selector = if selector.is_none() && flags == SELECTOR_WRAPPER_FLAGS {
-                bytes.get(name_start..name_end)
+                Some(name)
             } else {
                 None
             };
@@ -238,12 +225,8 @@ fn walk_node<'a>(
             if View::u32_le_at(bytes, after_tag)? != 1 {
                 return None;
             }
-            let name_len =
-                usize::try_from(View::u32_le_at(bytes, after_tag.checked_add(WORD)?)?).ok()?;
-            let next = after_tag
-                .checked_add(2 * WORD)?
-                .checked_add(name_len)?
-                .checked_add(VIRTUAL_WRAPPER_TAIL_BYTES)?;
+            let (_, name_end) = crate::counted_span(bytes, after_tag.checked_add(WORD)?, 1)?;
+            let next = name_end.checked_add(VIRTUAL_WRAPPER_TAIL_BYTES)?;
             if next > limit {
                 return None;
             }

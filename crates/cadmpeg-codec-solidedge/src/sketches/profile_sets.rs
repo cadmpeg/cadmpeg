@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::current_members::TRAILING_LIST_MARKER;
-use super::{read_u32_list, PROFILE_CLASS, WORD};
+use super::{PROFILE_CLASS, WORD};
 use cadmpeg_ir::design::construction::FrameValue;
 
 use crate::layout::profile_set;
@@ -51,8 +51,9 @@ pub(super) fn parse(
     {
         return None;
     }
-    let (mut profiles, after_first) = read_u32_list(bytes, profile_set::FIRST_COUNT)?;
-    let (second, after_second) = read_u32_list(bytes, after_first)?;
+    let (mut profiles, after_first) =
+        crate::counted_words::<Vec<_>>(bytes, profile_set::FIRST_COUNT)?;
+    let (second, after_second) = crate::counted_words::<Vec<_>>(bytes, after_first)?;
     profiles.extend(second);
     let after = bytes.get(after_second..)?;
     let trailer = if after.get(..WORD) == Some(&[0, 0, 0, 0]) {

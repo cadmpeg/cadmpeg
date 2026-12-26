@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::{code_of, millimetres, option_key};
 use crate::extents::FeatureSlots;
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -30,78 +30,77 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
-        let loss_start = losses.len();
-        let slots = FeatureSlots::new(cluster, types, &object, end);
-        let code = |after: usize, what: &str| {
-            let stored = slots.scalar(after, what, Double)?;
-            code_of(stored)
-                .map(|code| NativeOption::Integer(Dimension::Literal(code)))
-                .ok_or_else(|| format!("the {what} {stored} is not an integer"))
-        };
-        let length = |after: usize, what: &str| {
-            let metres = slots.scalar(after, what, Measure)?;
-            millimetres(metres)
-                .filter(|_| metres >= 0.0)
-                .map(|length| NativeOption::Length(Dimension::Literal(length)))
-                .ok_or_else(|| format!("the {what} {metres} is not a length"))
-        };
-        let ratio = |after: usize, what: &str| {
-            let stored = slots.scalar(after, what, Double)?;
-            FiniteReal::new(stored)
-                .map(|ratio| NativeOption::Real(Dimension::Literal(ratio)))
-                .ok_or_else(|| format!("the {what} {stored} is not finite"))
-        };
-        let mut found = Vec::new();
-        for (name, value) in [
-            (
-                "corner_closure_code",
-                code(corner_slots::CLOSURE, "closure code"),
-            ),
-            (
-                "corner_relief_code",
-                code(corner_slots::RELIEF, "treatment code"),
-            ),
-            (
-                "corner_relief_size",
-                length(corner_slots::SIZE, "relief size"),
-            ),
-            ("corner_gap", length(corner_slots::GAP, "corner gap")),
-            (
-                "corner_overlap_ratio",
-                ratio(corner_slots::OVERLAP, "overlap ratio"),
-            ),
-        ] {
-            match value {
-                Ok(value) => found.push((name, value)),
-                Err(reason) => {
-                    losses.push(SolidEdgeLossCode::SheetMetalCornerFieldUnread.note(format!(
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |name| name == FUNCTION,
+        ir,
+        losses,
+        |feature, _, object, end, _, losses| {
+            let entry = object.id;
+            let loss_start = losses.len();
+            let slots = FeatureSlots::new(cluster, types, object, end);
+            let code = |after: usize, what: &str| {
+                let stored = slots.scalar(after, what, Double)?;
+                code_of(stored)
+                    .map(|code| NativeOption::Integer(Dimension::Literal(code)))
+                    .ok_or_else(|| format!("the {what} {stored} is not an integer"))
+            };
+            let length = |after: usize, what: &str| {
+                let metres = slots.scalar(after, what, Measure)?;
+                millimetres(metres)
+                    .filter(|_| metres >= 0.0)
+                    .map(|length| NativeOption::Length(Dimension::Literal(length)))
+                    .ok_or_else(|| format!("the {what} {metres} is not a length"))
+            };
+            let ratio = |after: usize, what: &str| {
+                let stored = slots.scalar(after, what, Double)?;
+                FiniteReal::new(stored)
+                    .map(|ratio| NativeOption::Real(Dimension::Literal(ratio)))
+                    .ok_or_else(|| format!("the {what} {stored} is not finite"))
+            };
+            let mut operation = feature.definition.operation.clone();
+            let mut native_options = match &mut operation {
+                FeatureOperation::Native { native_options, .. } => Some(native_options),
+                _ => None,
+            };
+            for (name, value) in [
+                (
+                    "corner_closure_code",
+                    code(corner_slots::CLOSURE, "closure code"),
+                ),
+                (
+                    "corner_relief_code",
+                    code(corner_slots::RELIEF, "treatment code"),
+                ),
+                (
+                    "corner_relief_size",
+                    length(corner_slots::SIZE, "relief size"),
+                ),
+                ("corner_gap", length(corner_slots::GAP, "corner gap")),
+                (
+                    "corner_overlap_ratio",
+                    ratio(corner_slots::OVERLAP, "overlap ratio"),
+                ),
+            ] {
+                match value {
+                    Ok(value) => {
+                        if let (Some(options), Some(key)) = (&mut native_options, option_key(name))
+                        {
+                            options.insert(key, value);
+                        }
+                    }
+                    Err(reason) => {
+                        losses.push(SolidEdgeLossCode::SheetMetalCornerFieldUnread.note(format!(
                     "the {name} of the close corner of feature object {entry:#x} does not read: {reason}"
                 )));
+                    }
                 }
             }
-        }
-        let id = feature_id(entry);
-        let Some(feature) = feature_indices
-            .get(&id)
-            .and_then(|&index| ir.design.features.get_mut(index))
-        else {
-            continue;
-        };
-        if losses.len() != loss_start {
-            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        }
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
-            continue;
-        };
-        for (name, value) in found {
-            if let Some(key) = option_key(name) {
-                native_options.insert(key, value);
-            }
-        }
-    }
+            Ok((operation, losses.len() != loss_start))
+        },
+    );
 }
 
 #[cfg(test)]

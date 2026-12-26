@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::FrameValue;
 
 use super::{
@@ -29,21 +29,11 @@ pub(super) fn members(types: &TypeTable, object: &Object<'_>) -> Option<Vec<u32>
         return None;
     }
     let bytes = object.bytes;
-    let stored = View::u32_le_at(bytes, pattern_profile::MEMBER_COUNT)?;
-    let remaining = bytes.len().checked_sub(pattern_profile::FIRST_MEMBER)?;
-    let count = bounded_len(u64::from(stored), WORD, remaining)?;
-    if count == 0 {
-        return None;
-    }
-    let repeat = WORD
-        .checked_mul(count)?
-        .checked_add(pattern_profile::FIRST_MEMBER)?;
-    if View::u32_le_at(bytes, repeat)? != stored {
-        return None;
-    }
-    (0..count)
-        .map(|index| View::u32_le_at(bytes, pattern_profile::FIRST_MEMBER + WORD * index))
-        .collect()
+    let (members, repeat) = crate::counted_words::<Vec<_>>(bytes, pattern_profile::MEMBER_COUNT)?;
+    (!members.is_empty()
+        && View::u32_le_at(bytes, repeat)?
+            == View::u32_le_at(bytes, pattern_profile::MEMBER_COUNT)?)
+    .then_some(members)
 }
 
 pub(super) fn frame(object: &Object<'_>, members: usize) -> Result<FrameValue, String> {

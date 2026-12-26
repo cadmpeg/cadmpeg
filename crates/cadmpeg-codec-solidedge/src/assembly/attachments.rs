@@ -67,21 +67,12 @@ fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn utf16_block(bytes: &[u8], at: usize, expected: Option<&str>) -> Option<(u32, usize)> {
     let outer = View::u32_le_at(bytes, at)?;
-    let byte_len = usize::try_from(View::u32_le_at(bytes, at.checked_add(4)?)?).ok()?;
-    if byte_len % 2 != 0 {
+    let (raw, end) = crate::counted_span(bytes, at.checked_add(4)?, 1)?;
+    if raw.len() % 2 != 0 {
         return None;
     }
-    let start = at.checked_add(8)?;
-    let end = start.checked_add(byte_len)?;
-    let raw = bytes.get(start..end)?;
-    let units = raw
-        .chunks_exact(2)
-        .filter_map(|pair| View::u16_le_at(pair, 0));
-    if let Some(want) = expected {
-        if !char::decode_utf16(units).eq(want.chars().map(Ok)) {
-            return None;
-        }
-    } else if char::decode_utf16(units).any(|ch| ch.is_err()) {
+    let text = crate::utf16le(raw)?;
+    if expected.is_some_and(|want| text != want) {
         return None;
     }
     Some((outer, end))
@@ -106,10 +97,8 @@ fn skip_occ_tail(bytes: &[u8], at: usize, version: u32) -> Option<usize> {
     if version != VERSION_SEVEN || word == 0 {
         return None;
     }
-    let len = usize::try_from(word).ok()?;
-    let text_start = at.checked_add(4)?;
-    let text_end = text_start.checked_add(len)?;
-    let (terminator, text) = bytes.get(text_start..text_end)?.split_last()?;
+    let (text, text_end) = crate::counted_span(bytes, at, 1)?;
+    let (terminator, text) = text.split_last()?;
     if *terminator != 0 || !text.iter().all(|&b| (0x20..0x7f).contains(&b)) {
         return None;
     }
@@ -230,14 +219,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
     if version == VERSION_SEVEN && footer_flag == 0 {
         count_at = count_at.checked_add(4)?;
     }
-    let footer_occs = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    if footer_occs != occ_count_total {
-        return None;
-    }
-    let ids_end = count_at
-        .checked_add(4)?
-        .checked_add(footer_occs.checked_mul(4)?)?;
-    (ids_end <= bytes.len()).then_some(Attachments { paths })
+    let (ids, _) = crate::counted_span(bytes, count_at, 4)?;
+    (ids.len() / 4 == occ_count_total).then_some(Attachments { paths })
 }
 
 #[cfg(test)]

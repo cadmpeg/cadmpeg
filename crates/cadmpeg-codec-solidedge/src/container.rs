@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use cadmpeg_container::compound::ledger::{undecoded_streams, unopened};
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
     CompoundStreamId,
@@ -14,6 +15,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::outcome::PartOutcome;
+use cadmpeg_ir::unknown::part::Part;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect;
@@ -67,7 +70,9 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
             Confidence::High
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
-            Ok(snapshot) if crate::drawing::is_drawing(ctx, &snapshot)? => Confidence::High,
+            Ok(snapshot) if crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
+                Confidence::High
+            }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             _ => Confidence::No,
         },
@@ -80,7 +85,7 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
-        && !crate::drawing::is_drawing(ctx, &snapshot)?
+        && !crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
@@ -120,7 +125,8 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         }
     }
 
-    pub(crate) fn record_opened(&self, id: CompoundStreamId) {
+    /// Keeps a stream out of [`DocStreams::undecoded_streams_loss`].
+    pub(crate) fn account_for(&self, id: CompoundStreamId) {
         self.opened.borrow_mut().insert(id);
     }
 
@@ -285,38 +291,43 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         ctx: &DecodeContext<'a>,
         entry: &CompoundStreamEntry,
     ) -> Result<View<'a>, CodecError> {
-        self.record_opened(entry.id());
+        self.account_for(entry.id());
         self.snapshot.open(ctx, entry)
+    }
+
+    /// Opens a stream whose failure costs that stream alone.
+    pub(crate) fn open_part(
+        &self,
+        ctx: &DecodeContext<'a>,
+        entry: &CompoundStreamEntry,
+    ) -> Result<Result<View<'a>, CodecError>, CodecError> {
+        self.account_for(entry.id());
+        ctx.run_part(|| self.snapshot.open_part(ctx, entry))
+    }
+
+    /// The outcome of a stream that [`DocStreams::open_part`] refuses.
+    pub(crate) fn unopened(
+        &self,
+        entry: &CompoundStreamEntry,
+        part: impl FnOnce(&'a [u8]) -> Part<'a>,
+        error: &CodecError,
+    ) -> Result<PartOutcome<'a>, CodecError> {
+        unopened(self.snapshot, entry, part, error)
     }
 
     pub(crate) fn undecoded_streams_loss(&self) -> Option<LossNote> {
         let opened = self.opened.borrow();
-        let names: Vec<&str> = self
-            .snapshot
-            .entries()
-            .iter()
-            .filter_map(|entry| match entry {
-                CompoundEntry::Stream(stream)
-                    if !opened.contains(&stream.id())
-                        && !matches!(
-                            stream.path(),
-                            SITES_LIST
-                                | PSM_ROOTS
-                                | FAMILY_PUBLISH
-                                | "JDraftViewerInfo/JDraftDocumentInfo"
-                        )
-                        && !stream.path().ends_with("/PSMroots")
-                        && !stream.path().ends_with("/JSitesList") =>
-                {
-                    Some(stream.path())
-                }
-                _ => None,
-            })
-            .collect();
-        (!names.is_empty()).then(|| {
-            SolidEdgeLossCode::ContainerStreamsUndecoded
-                .note(format!("streams without a decoder: {}", names.join(", ")))
+        undecoded_streams(self.snapshot, |stream| {
+            let path = stream.path();
+            opened.contains(&stream.id())
+                || matches!(
+                    path,
+                    SITES_LIST | PSM_ROOTS | FAMILY_PUBLISH | "JDraftViewerInfo/JDraftDocumentInfo"
+                )
+                || path.ends_with("/PSMroots")
+                || path.ends_with("/JSitesList")
         })
+        .map(|text| SolidEdgeLossCode::ContainerStreamsUndecoded.note(text))
     }
 }
 

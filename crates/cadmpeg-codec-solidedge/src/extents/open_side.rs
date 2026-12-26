@@ -15,7 +15,7 @@ use super::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
-use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor, ChainSideError};
+use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor};
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
@@ -93,13 +93,7 @@ fn chain_side(
         let Chain::Open(links) = chain else {
             return Err("profile members branch at an endpoint".into());
         };
-        let orientation = orient_open_chain(&links, &member_keys, written, clockwise).map_err(
-            |err| match err {
-                ChainSideError::EmptyChain => "empty chain",
-                ChainSideError::NoWrittenMember => "the sketch states no curve of an open chain",
-                ChainSideError::DirectionUnread => "chain direction does not read",
-            },
-        )?;
+        let orientation = orient_open_chain(&links, &member_keys, written, clockwise)?;
         let settled = links.iter().all(|link| {
             matches!(
                 members[link.curve].1,

@@ -59,13 +59,6 @@ pub(crate) struct OpenChainOrientation {
     pub(crate) anchor: ChainAnchor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChainSideError {
-    EmptyChain,
-    NoWrittenMember,
-    DirectionUnread,
-}
-
 /// Orient an open sketch chain anchored at its lowest-indexed [`FirstMember`],
 /// walking from a free end or towards the stored start when the first member
 /// has neighbours at both ends (`docs/formats/solidedge.md` §6.2, §15.5).
@@ -74,8 +67,8 @@ pub(crate) fn orient_open_chain(
     member_keys: &[u32],
     written: &[u32],
     clockwise: &BTreeSet<u32>,
-) -> Result<OpenChainOrientation, ChainSideError> {
-    let first = FirstMember::of(links).ok_or(ChainSideError::EmptyChain)?;
+) -> Result<OpenChainOrientation, &'static str> {
+    let first = FirstMember::of(links).ok_or("empty chain")?;
     let (first_against, anchor) = match first.beside {
         [None, None] => (false, ChainAnchor::SingleCurve),
         [None, Some(_)] => (false, ChainAnchor::FreeEnd),
@@ -88,10 +81,10 @@ pub(crate) fn orient_open_chain(
             let link = links.iter().find(|link| member_keys[link.curve] == *key)?;
             Some((link.curve, clockwise.contains(key)))
         })
-        .ok_or(ChainSideError::NoWrittenMember)?;
+        .ok_or("the sketch states no curve of an open chain")?;
     let against = first
         .runs_against(links, first_against, stated)
-        .ok_or(ChainSideError::DirectionUnread)?;
+        .ok_or("chain direction does not read")?;
     Ok(OpenChainOrientation {
         reverse: against ^ is_clockwise,
         anchor,

@@ -152,6 +152,23 @@ impl<'a> StreamLedger<'a> {
     }
 }
 
+/// The text that names the streams of `snapshot` that are not `read`, if there
+/// is one.
+pub fn undecoded_streams(
+    snapshot: &CompoundSnapshot<'_>,
+    read: impl Fn(&CompoundStreamEntry) -> bool,
+) -> Option<String> {
+    let names: Vec<_> = snapshot
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            CompoundEntry::Stream(stream) if !read(stream) => Some(stream.path()),
+            _ => None,
+        })
+        .collect();
+    (!names.is_empty()).then(|| format!("streams without a decoder: {}", names.join(", ")))
+}
+
 /// The outcome of the stream `entry`, which `error` keeps closed.
 ///
 /// # Errors

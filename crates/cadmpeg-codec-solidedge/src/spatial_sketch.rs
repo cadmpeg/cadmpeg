@@ -41,6 +41,7 @@ const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
 
 const SKETCH_3D_BITMAP: usize = sketch_3d::LEN;
 const POINT_SET_POINTS: usize = point_set::LEN;
+const POINT_LEN: usize = 24;
 
 const EPS_DIR_UNIT: f64 = 1e-6;
 const EPS_CLOSED_MM: f64 = 1e-6;
@@ -219,31 +220,22 @@ fn read_curve_by_table(
     if class != POINT_SET_CLASS {
         return Ok(Err(format!("the point-set object is of class {class}")));
     }
-    let count = match View::u32_le_at(set_obj.bytes, point_set::COUNT)
-        .ok_or_else(|| "the point set has no point count".to_owned())
-        .and_then(|c| usize::try_from(c).map_err(|_| "the point count overflows".to_owned()))
-    {
-        Ok(count) => count,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let Some(data_end) = count
-        .checked_mul(24)
-        .and_then(|bytes| POINT_SET_POINTS.checked_add(bytes))
+    let Some((rows, _)) =
+        crate::counted_rows(set_obj.bytes, point_set::COUNT, POINT_SET_POINTS, POINT_LEN)
+            .filter(|(rows, _)| rows.len() >= 2 * POINT_LEN)
     else {
-        return Ok(Err("the point list overflows".to_owned()));
-    };
-    if count < 2 || data_end > set_obj.bytes.len() {
         return Ok(Err(
             "the point set does not hold a valid point list".to_owned()
         ));
-    }
+    };
+    let count = rows.len() / POINT_LEN;
     ctx.charge_entities(
         u64_from_index(count),
         "project Solid Edge curve-by-table points",
     )?;
     let mut raw_points = Vec::with_capacity(count);
-    for index in 0..count {
-        let Some(pt) = vec3_at(set_obj.bytes, POINT_SET_POINTS + index * 24) else {
+    for row in rows.chunks_exact(POINT_LEN) {
+        let Some(pt) = vec3_at(row, 0) else {
             return Ok(Err("a point in the table is not finite".to_owned()));
         };
         raw_points.push(Point3::new(

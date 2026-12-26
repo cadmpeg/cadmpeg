@@ -176,11 +176,10 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     if View::u32_le_at(bytes, 8)? != ASM_REF_PLANE_TAG {
         return None;
     }
-    let name_units = usize::try_from(View::u32_le_at(bytes, 12)?).ok()?;
-    if name_units > ASM_REF_PLANE_NAME_UNITS_MAX {
+    let (name, header_at) = crate::counted_span(bytes, 12, 2)?;
+    if name.len() > 2 * ASM_REF_PLANE_NAME_UNITS_MAX {
         return None;
     }
-    let header_at = 16usize.checked_add(name_units.checked_mul(2)?)?;
     if bytes.get(header_at..header_at.checked_add(ASM_REF_PLANE_HEADER.len())?)?
         != ASM_REF_PLANE_HEADER
     {

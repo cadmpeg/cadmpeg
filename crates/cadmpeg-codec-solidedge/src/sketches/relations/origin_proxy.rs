@@ -16,7 +16,7 @@ use cadmpeg_ir::math::Vector3;
 
 use crate::assembly::placement;
 use crate::coord_system::CSYS_CLASS;
-use crate::extents::{typed_slot, SlotHeader};
+use crate::extents::typed_one_slot;
 use crate::features::ListedIndex;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
@@ -88,10 +88,9 @@ fn ref_plane_source_id(bytes: &[u8]) -> Option<u32> {
     if bytes.len() >= REF_PLANE_SLOT_FIRST_FROM_END {
         let slot1 = bytes.len() - REF_PLANE_SLOT_FIRST_FROM_END;
         let slot2 = bytes.len() - REF_PLANE_SLOT_SECOND_FROM_END;
-        if let (Some(first), Some(second)) = (
-            typed_slot(bytes, slot1, SlotHeader::One),
-            typed_slot(bytes, slot2, SlotHeader::One),
-        ) {
+        if let (Some(first), Some(second)) =
+            (typed_one_slot(bytes, slot1), typed_one_slot(bytes, slot2))
+        {
             if first != 0 && first == second {
                 return Some(first);
             }
@@ -167,12 +166,9 @@ pub(super) fn resolves_to_frame_origin(
     member_id: u32,
     selector: u32,
 ) -> bool {
-    let Some(proxy) = cluster.object(member_id) else {
+    let Some(proxy) = cluster.object_of_class(types, member_id, PROXY_CLASS) else {
         return false;
     };
-    if types.class_name(proxy.form, proxy.flags) != Some(PROXY_CLASS) {
-        return false;
-    }
     let bytes = proxy.bytes;
     let Some(header) = bytes.get(HEADER_OFFSET..HEADER_OFFSET + 5) else {
         return false;
@@ -187,12 +183,9 @@ pub(super) fn resolves_to_frame_origin(
         if first == 0 || first != second {
             return false;
         }
-        let Some(csys) = cluster.object(first) else {
+        let Some(csys) = cluster.object_of_class(types, first, CSYS_CLASS) else {
             return false;
         };
-        if types.class_name(csys.form, csys.flags) != Some(CSYS_CLASS) {
-            return false;
-        }
         let Some(origin) = csys_origin_mm(csys.bytes) else {
             return false;
         };
@@ -208,12 +201,9 @@ pub(super) fn resolves_to_frame_origin(
         if first == 0 || first != second {
             return false;
         }
-        let Some(plane_obj) = cluster.object(first) else {
+        let Some(plane_obj) = cluster.object_of_class(types, first, REF_PLANE_CLASS) else {
             return false;
         };
-        if types.class_name(plane_obj.form, plane_obj.flags) != Some(REF_PLANE_CLASS) {
-            return false;
-        }
         let Ok(construction) = reference_planes::plane(&plane_obj) else {
             return false;
         };

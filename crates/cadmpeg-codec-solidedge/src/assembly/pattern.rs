@@ -160,8 +160,7 @@ fn pattern_layout(
 ) -> Result<PatternLayout, String> {
     let parameters = word(object, asm_pattern::LAYOUT, "layout")?;
     let parameters = cluster
-        .object(parameters)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(PATTERN_2D_CLASS))
+        .object_of_class(types, parameters, PATTERN_2D_CLASS)
         .ok_or_else(|| format!("the layout object {parameters:#x} is not a {PATTERN_2D_CLASS}"))?;
     let profile = layout_profile(cluster, types, parameters.id)
         .ok_or_else(|| "no layout profile holds the pattern parameters".to_owned())?;
@@ -206,8 +205,7 @@ fn read_copy(
     circular: bool,
 ) -> Result<(u32, [u32; 2]), String> {
     let copy = cluster
-        .object(id)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
+        .object_of_class(types, id, COPY_CLASS)
         .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
     let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
     let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;

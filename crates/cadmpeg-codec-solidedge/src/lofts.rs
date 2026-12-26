@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::extents::ScalarSlot::Double;
 use crate::extents::{is, output, slot, FeatureSlots};
-use crate::features::{feature_id, project_part_functions, Listed, ProjectedFeature};
+use crate::features::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_selection, PROXY_CLASS};
@@ -192,34 +192,28 @@ pub(crate) fn project(
         |function| matches!(function, LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION),
         ir,
         losses,
-        |object_id, function, object, end, ir| {
+        |_, function, object, end, ir, losses| {
+            let object_id = object.id;
             let cut = function == LOFT_CUTOUT_FUNCTION;
-            let mut local_losses = Vec::new();
-            let (operation, incomplete) =
-                loft(cluster, types, ir, object, end, cut, &mut local_losses).map_err(
-                    |reason| {
-                        (
-                            SolidEdgeLossCode::FeatureExtentUnread,
-                            format!(
-                                "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"
-                            ),
-                        )
-                    },
-                )?;
+            let (operation, incomplete) = loft(cluster, types, ir, object, end, cut, losses)
+                .map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::FeatureExtentUnread,
+                        format!(
+                            "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"
+                        ),
+                    )
+                })?;
             let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
                 if loft.shape.closed.is_none()
                     && names_extent(object, end, loft.sections.len()));
             if extent_unread {
-                local_losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                     "the extent objects of loft feature object {object_id:#x} state neither an open \
                      nor a closed loft"
                 )));
             }
-            Ok(ProjectedFeature {
-                operation,
-                incomplete: incomplete || extent_unread,
-                losses: local_losses,
-            })
+            Ok((operation, incomplete || extent_unread))
         },
     );
 }
