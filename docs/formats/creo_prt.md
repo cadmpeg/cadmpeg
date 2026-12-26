@@ -191,12 +191,13 @@ In legacy ASCII geometry persistence, `Sld_VisGeom.active_geom.srf_array` is
 the visible surface-row namespace and `Sld_NonVisGeom.inactive_geom.srf_array`
 is the non-visible namespace. The direct elements of each complete array are
 the rows. A complete row has one scalar child for each of `geom_type`,
-`geom_id`, `feat_id`, `boundary_type`, `next_geom_ptr`, and `orient`. The
-`geom_type` values `0x22`, `0x24`, `0x25`, `0x26`, `0x28`, `0x29`, `0x2a`, and
-`0x2c` select plane, cylinder, cone, torus-or-sphere, spline, fillet, and
-linear-extrusion families, respectively; `0x2a` and `0x2c` select the same
+`geom_id`, `feat_id`, `boundary_type`, `next_geom_ptr`, and `orient`. The `geom_type` values `0x22`, `0x24`, `0x25`, `0x26`, `0x28`, `0x29`, `0x2a`,
+`0x2b`, and `0x2c` select plane, cylinder, cone, torus-or-sphere, spline,
+fillet, linear-extrusion, surface-of-revolution (`srf_rev`), and
+tabulated-cylinder families, respectively; `0x2a` and `0x2c` select the same
 linear-extrusion family. A row is complete only when `boundary_type` is a
-defined surface-boundary value and `orient` is `1` or `-1`.
+defined surface-boundary value (`-1` maps to binary `0xf6`) and `orient` is `1`
+or `-1`.
 
 A plane or cylinder row in either surface namespace has one direct
 `srf_prim_ptr(plane)` or
@@ -855,7 +856,7 @@ to a trim or intersection curve; the spline surface therefore supplies no
 pcurve endpoint witness or face-loop admission witness until that join is
 present.
 
-In legacy ASCII persistence, three additional surface primitives also define
+In legacy ASCII persistence, four additional surface primitives also define
 model-space NURBS carriers when their fields are complete and finite:
 
 - A `geom_type = 0x29` row with direct `srf_prim_ptr(fillet_srf)`, complete
@@ -867,19 +868,28 @@ model-space NURBS carriers when their fields are complete and finite:
   same construction as binary `fillet_srf`.
 - A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(tab_cyl)`,
   complete `envlp [2][2]` with `v_max > v_min`, a right-handed orthonormal
-  `local_sys [4][3]`, and a `curve(spline)` child (`type = 12`, strictly
-  increasing `params`, and matching `i_pnts` and `tangts` of length at least
-  two) defines a degree-(3, 1) NURBS surface formed by extruding the piecewise
-  cubic Hermite directrix (reparameterized onto `u` in `[0, 1]`) along the
-  local-system axis over `[v_min, v_max]`.
+  `local_sys [4][3]`, and a `curve(spline)` child (`type = 12`, `flip` absent
+  or in `{1, -1}`, strictly increasing `params`, and matching `i_pnts` and
+  `tangts` of length at least two; `flip = -1` reverses the point and parameter
+  order and negates the tangents) defines a degree-(3, 1) NURBS surface formed
+  by extruding the piecewise cubic Hermite directrix (reparameterized onto `u`
+  in `[0, 1]`) along the local-system axis over `[v_min, v_max]`.
 - A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(ruled_srf)`,
   complete `envlp [2][2]`, a right-handed orthonormal `local_sys [4][3]`,
   `height = 0`, and `curve_1(spline)` and `curve_2(spline)` children
-  (`type = 12`, strictly increasing `params`, and matching `i_pnts` and
-  `tangts` of length at least two) defines a degree-(3, 1) NURBS surface formed
-  by linearly lofting `(1 - v) * C1(u) + v * C2(u)` in local coordinates over
-  the merged normalized `u` knots in `[0, 1]` and `v` in
-  `[min(v_min, 0), max(v_max, 1)]`.
+  (`type = 12`, `flip` absent or in `{1, -1}`, strictly increasing `params`,
+  and matching `i_pnts` and `tangts` of length at least two) defines a
+  degree-(3, 1) NURBS surface formed by linearly lofting
+  `(1 - v) * C1(u) + v * C2(u)` in local coordinates over the merged normalized
+  `u` knots in `[0, 1]` and `v` in `[min(v_min, 0), max(v_max, 1)]`.
+- A `geom_type = 0x2b` (decimal 43) row with direct `srf_prim_ptr(srf_rev)`,
+  complete `envlp [2][2]` with `u_max > u_min`, a right-handed orthonormal
+  `local_sys [4][3]`, and a `curve(spline)` child (`type = 12`, `flip` absent
+  or in `{1, -1}`, strictly increasing `params`, and matching `i_pnts` and
+  `tangts` of length at least two) defines a rational degree-(2, 3) NURBS
+  surface formed by revolving the piecewise cubic Hermite profile
+  (reparameterized onto `v` in `[0, 1]`) about the local-system axis over the
+  angular sweep `[u_min, u_max]` using rational-quadratic arc spans.
 
 When an edge incident on an extrusion NURBS surface supplies pcurve endpoints
 on its incident faces, an untrimmed surface boundary iso-curve is admitted as
@@ -4681,7 +4691,7 @@ this construction.
 
 A cylinder coaxial with a torus intersects it in one tangent circle when the cylinder radius equals the torus outer radius `R + r` or its positive inner radius `|R - r|`. The circle lies in the torus central plane, has the common axis, and has the cylinder radius. A cylinder radius strictly between the torus radial extrema produces two circles at axial offsets `±sqrt(r² - (Rc - R)²)` from the torus center. The edge's paired solved endpoint orbits select one circle when exactly one candidate contains both endpoints. Radii outside the torus radial interval do not intersect it. A cylinder whose axis is perpendicular to the torus axis, lies in the torus central plane at distance `R` from the torus center, and has radius `Rc = r` is tangent to the torus along one meridian circle centered at the closest point on the cylinder axis to the torus center, with the cylinder axis as normal and radius `Rc`.
 
-When a multi-sample (`N > 2`) two-chart pcurve between two placed surfaces holds one parameter (`u` or `v`) constant on an incident NURBS surface and the extracted NURBS isoline agrees pointwise with both incident surface charts at every stored sample within stored-sample tolerance, that isoline supplies the curve carrier. Stored pcurve sample agreement against a solved circle or ellipse compares both out-of-plane distance and linear in-plane radial distance against the stored-sample tolerance scaled by the larger of unity, the carrier radius, and the sample coordinate magnitude.
+When a multi-sample (`N > 2`) two-chart pcurve between two placed surfaces holds one parameter (`u` or `v`) constant on an incident NURBS surface and the extracted NURBS isoline agrees pointwise with both incident surface charts at every stored sample within stored-sample tolerance, that isoline supplies the curve carrier; when both incident surfaces are NURBS surfaces whose isolines both agree at every stored sample and segment midpoint, they name one shared carrier rather than a conflict. A single-face (`face_0` or `face_1` zero) multi-sample (`N > 2`) NURBS boundary pcurve with one constant parameter likewise extracts that NURBS isoline when every sample agrees with the surface chart, and a two-sample (`N = 2`) pcurve extracts a NURBS isoline when both endpoints match both charts and interior samples along the isoline satisfy the companion analytic surface's signed distance or an agreeing companion NURBS isoline within stored-sample tolerance. Stored pcurve sample agreement against a solved circle or ellipse compares both out-of-plane distance and linear in-plane radial distance against the stored-sample tolerance scaled by the larger of unity, the carrier radius, and the sample coordinate magnitude. Sampled planar arcs (`N >= 4`) are fitted by least-squares circle estimation within stored-sample tolerance when their chord sagitta exceeds ten times that tolerance.
 
 A sphere whose center lies on a torus axis reduces their intersection to two circles in the axial meridian plane: one centered on the axis with the sphere radius and one centered at the torus major radius with the tube radius. External tangency or non-concentric internal tangency of those meridian circles produces one point with positive radial coordinate and therefore one model-space circle about the torus axis. A strict secant produces two meridian points and therefore two model-space circles. The edge's paired solved endpoint orbits select one circle when exactly one candidate contains both endpoints.
 

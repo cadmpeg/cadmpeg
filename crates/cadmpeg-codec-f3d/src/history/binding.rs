@@ -4,8 +4,11 @@
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use crate::clock::Instant;
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
-use cadmpeg_asm::history::DeltaStateView;
-use cadmpeg_asm::sab::{Record, Token, TokenSlice};
+use cadmpeg_asm::history::{
+    ArchiveLease, ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, ChunkSummary, DeltaStateView,
+    ExecutionAuthority, MemoryLedger, RevisionMeta,
+};
+use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
@@ -38,6 +41,320 @@ pub(crate) struct Statistics {
     pub(crate) elapsed: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum BindSource<'a> {
+    Lease {
+        lease: ArchiveLease<'a>,
+        ledger: &'a MemoryLedger,
+        authority: ExecutionAuthority,
+    },
+    Legacy(&'a HistoricalRecordArchive),
+}
+
+impl<'a> BindSource<'a> {
+    #[inline]
+    fn record_count(self) -> usize {
+        match self {
+            Self::Lease { lease, .. } => lease.archive().revision_count(),
+            Self::Legacy(archive) => archive.0.len(),
+        }
+    }
+
+    #[inline]
+    fn get(self, revision: i64) -> Option<LiveRec<'a>> {
+        match self {
+            Self::Lease { lease, .. } => {
+                let archive = lease.archive();
+                let key = archive.record_key(revision)?;
+                let meta = archive.meta(key)?;
+                Some(LiveRec::Archive { lease, key, meta })
+            }
+            Self::Legacy(archive) => archive.get(revision).map(LiveRec::Legacy),
+        }
+    }
+
+    fn validate_batch(self, revisions: Vec<i64>) -> Option<StepBatch> {
+        match self {
+            Self::Lease { lease, .. } => lease
+                .archive()
+                .validate_batch(&revisions)
+                .map(StepBatch::Archive),
+            Self::Legacy(_) => Some(StepBatch::Legacy(revisions)),
+        }
+    }
+
+    fn with_materialized_batch<R>(
+        self,
+        batch: &StepBatch,
+        f: impl FnOnce(&[&Record]) -> R,
+    ) -> Option<R> {
+        match (self, batch) {
+            (
+                Self::Lease {
+                    lease,
+                    ledger,
+                    authority,
+                },
+                StepBatch::Archive(revisions),
+            ) => {
+                let bound = lease.bind(revisions)?;
+                let mut records = Vec::with_capacity(bound.len());
+                for pos in 0..bound.len() {
+                    records.push(bound.materialize_at_as(pos, ledger, authority).ok()?);
+                }
+                let refs: Vec<&Record> = records.iter().map(ArchivedRecord::as_record).collect();
+                Some(f(&refs))
+            }
+            (Self::Legacy(archive), StepBatch::Legacy(revisions)) => {
+                let refs: Vec<&Record> = revisions
+                    .iter()
+                    .filter_map(|&revision| archive.get(revision))
+                    .collect();
+                Some(f(&refs))
+            }
+            _ => None,
+        }
+    }
+
+    fn transition_unchanged<V: SlotVersions>(
+        self,
+        transition: &AsmHistoricalTransition,
+        older: &V,
+        newer: &V,
+    ) -> bool {
+        match self {
+            Self::Lease { lease, .. } => {
+                transition_geometry::unchanged_lease(transition, older, newer, &lease)
+            }
+            Self::Legacy(archive) => {
+                transition_geometry::unchanged(transition, older, newer, archive)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LiveRec<'a> {
+    Archive {
+        lease: ArchiveLease<'a>,
+        key: ArchiveRecordKey,
+        meta: &'a RevisionMeta,
+    },
+    Legacy(&'a Record),
+}
+
+impl<'a> LiveRec<'a> {
+    #[inline]
+    fn index(self) -> usize {
+        match self {
+            Self::Archive { meta, .. } => meta.resolved_slot().index().unwrap_or(0),
+            Self::Legacy(record) => record.index,
+        }
+    }
+
+    #[inline]
+    fn name(self) -> &'a str {
+        match self {
+            Self::Archive { lease, meta, .. } => lease.archive().kind_name(meta.kind()),
+            Self::Legacy(record) => record.name.as_str(),
+        }
+    }
+
+    #[inline]
+    fn head(self) -> &'a str {
+        match self {
+            Self::Archive { .. } => self.name().split('-').next().unwrap_or(""),
+            Self::Legacy(record) => record.head(),
+        }
+    }
+
+    #[inline]
+    fn is_attribute(self) -> bool {
+        match self {
+            Self::Archive { meta, .. } => meta.has(RevisionMeta::IS_ATTRIBUTE),
+            Self::Legacy(record) => record.is_attribute(),
+        }
+    }
+
+    #[inline]
+    fn attr_owner(self) -> Option<i64> {
+        match self {
+            Self::Archive { lease, key, .. } => lease
+                .archive()
+                .attr_owner(key)
+                .ok()
+                .flatten()
+                .map(cadmpeg_asm::history::SlotId::get),
+            Self::Legacy(record) => attribute_owner(record),
+        }
+    }
+
+    #[inline]
+    fn attr_next(self) -> Option<i64> {
+        match self {
+            Self::Archive { lease, key, .. } => lease
+                .archive()
+                .attr_next(key)
+                .ok()
+                .flatten()
+                .map(cadmpeg_asm::history::SlotId::get),
+            Self::Legacy(record) => attribute_next(record),
+        }
+    }
+
+    #[inline]
+    fn ref_at(self, idx: usize) -> Option<i64> {
+        match self {
+            Self::Archive { lease, key, .. } => lease
+                .chunk(key, idx)
+                .ok()
+                .flatten()
+                .and_then(ChunkSummary::as_slot)
+                .map(cadmpeg_asm::history::SlotId::get),
+            Self::Legacy(record) => record.ref_at(idx),
+        }
+    }
+
+    #[inline]
+    fn chunk_is_long(self, idx: usize) -> bool {
+        match self {
+            Self::Archive { lease, key, .. } => lease
+                .chunk(key, idx)
+                .ok()
+                .flatten()
+                .and_then(ChunkSummary::as_long)
+                .is_some(),
+            Self::Legacy(record) => matches!(record.chunk(idx), Some(Token::Long(_))),
+        }
+    }
+
+    #[inline]
+    fn has_nonneg_ref(self) -> bool {
+        match self {
+            Self::Archive { lease, key, .. } => !lease.archive().nonneg_refs(key).is_empty(),
+            Self::Legacy(record) => record.tokens.has_ref(),
+        }
+    }
+
+    #[inline]
+    fn for_each_ref(self, mut f: impl FnMut(i64)) {
+        match self {
+            Self::Archive { lease, key, .. } => {
+                for &slot in lease.archive().nonneg_refs(key) {
+                    f(slot.get());
+                }
+            }
+            Self::Legacy(record) => {
+                for reference in record_refs(record) {
+                    f(reference);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn same_identity(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Archive { key: a, .. }, Self::Archive { key: b, .. }) => a == b,
+            (Self::Legacy(a), Self::Legacy(b)) => std::ptr::eq(a, b),
+            _ => false,
+        }
+    }
+
+    fn same_content(self, other: Self) -> bool {
+        match (self, other) {
+            (
+                Self::Archive {
+                    lease,
+                    key: left_key,
+                    ..
+                },
+                Self::Archive { key: right_key, .. },
+            ) => {
+                if self.name() != other.name() {
+                    return false;
+                }
+                if left_key == right_key {
+                    return true;
+                }
+                let (Some(mut left), Some(mut right)) =
+                    (lease.cursor(left_key), lease.cursor(right_key))
+                else {
+                    return false;
+                };
+                loop {
+                    match (left.next(), right.next()) {
+                        (Some(Ok(a)), Some(Ok(b))) if same_token(&a, &b) => {}
+                        (None, None) => return true,
+                        _ => return false,
+                    }
+                }
+            }
+            (Self::Legacy(left), Self::Legacy(right)) => {
+                left.name == right.name && same_tokens(&left.tokens, &right.tokens)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Owned batch of revisions for one planned binding step.
+/// Production [`BindSource::Lease`] plans own validated [`ArchiveRevisions`];
+/// synthetic test fixtures use `Legacy`.
+enum StepBatch {
+    Archive(ArchiveRevisions),
+    Legacy(Vec<i64>),
+}
+
+impl StepBatch {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Archive(batch) => batch.len(),
+            Self::Legacy(revisions) => revisions.len(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bind_with_archive(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    states: &mut [AsmDeltaState],
+    views: &[DeltaStateView<'_>],
+    lease: &ArchiveLease<'_>,
+    ledger: &MemoryLedger,
+    authority: ExecutionAuthority,
+    work: &WorkBudget,
+    workers: usize,
+) -> Result<Statistics, cadmpeg_core::CodecError> {
+    let archive = lease.archive();
+    let Ok(active_count) = i64::try_from(archive.active_count()) else {
+        return Ok(Statistics::default());
+    };
+    let archived_ids: Vec<i64> = archive.archived_ids().collect();
+    let Ok(source_subtypes) =
+        super::archive_pool::subtype_table_from_lease(lease, ledger, authority)
+    else {
+        return Ok(Statistics::default());
+    };
+    bind_with_source(
+        ctx,
+        states,
+        views,
+        lease.bytes(),
+        BindSource::Lease {
+            lease: *lease,
+            ledger,
+            authority,
+        },
+        active_count,
+        &archived_ids,
+        &source_subtypes,
+        work,
+        workers,
+    )
+}
+
 pub(super) fn bind_with_views(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
@@ -47,12 +364,35 @@ pub(super) fn bind_with_views(
     work: &WorkBudget,
     workers: usize,
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
+    bind_with_source(
+        ctx,
+        states,
+        views,
+        bytes,
+        BindSource::Legacy(&cached.archive),
+        cached.active_count,
+        cached.archived_ids.as_slice(),
+        &cached.subtypes,
+        work,
+        workers,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bind_with_source(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    states: &mut [AsmDeltaState],
+    views: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    source: BindSource<'_>,
+    active_count: i64,
+    archived_ids: &[i64],
+    source_subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
+    work: &WorkBudget,
+    workers: usize,
+) -> Result<Statistics, cadmpeg_core::CodecError> {
     let started = Instant::now();
     let mut stats = Statistics::default();
-    let archive = &cached.archive;
-    let active_count = cached.active_count;
-    let archived_ids = cached.archived_ids.as_slice();
-    let source_subtypes = &cached.subtypes;
     let parsed_header = cadmpeg_asm::asm_header::parse(bytes).map(|header| header.metadata);
     let saved_limit = parsed_header
         .as_ref()
@@ -61,11 +401,11 @@ pub(super) fn bind_with_views(
     let parallel = workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
     let upper = states
         .len()
-        .checked_mul(work_units(archive.0.len()))
+        .checked_mul(work_units(source.record_count()))
         .and_then(|units| units.checked_mul(2));
     if states.len() > 1 && (parallel || upper.is_none_or(|units| units > work.remaining())) {
         let env = ParallelBindEnv {
-            archive,
+            source,
             active_count,
             archived_ids,
             source_subtypes,
@@ -87,7 +427,7 @@ pub(super) fn bind_with_views(
             return Ok(stats);
         }
     }
-    let mut binder = Binder::new(archive, saved_limit, work);
+    let mut binder = Binder::new_with_source(source, saved_limit, work);
     binder.source_subtypes = Some(source_subtypes);
     binder.header = parsed_header.as_ref();
     let mut newer_index: Option<usize> = None;
@@ -111,9 +451,9 @@ pub(super) fn bind_with_views(
                         binder.live_record_at(*slot),
                         versions
                             .get(*slot)
-                            .and_then(|revision| archive.get(revision)),
+                            .and_then(|revision| source.get(revision)),
                     ) {
-                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (Some(current), Some(next)) => !current.same_identity(next),
                         (None, None) => false,
                         _ => true,
                     }
@@ -152,7 +492,7 @@ pub(super) fn bind_with_views(
                 break;
             };
             transition.geometry_unchanged =
-                transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
+                source.transition_unchanged(&transition, versions, &newer_versions);
             transitions.push((index, transition));
             for &slot in &changed {
                 if let Some(revision) = versions.get(slot) {
@@ -292,21 +632,29 @@ impl Subtypes {
     }
 }
 
+/// Compare two tokens by float bits so signed zeros and NaN payloads stay distinct.
+fn same_token(left: &Token, right: &Token) -> bool {
+    match (left, right) {
+        (Token::Float(left), Token::Float(right)) => left.to_bits() == right.to_bits(),
+        (Token::Double(left), Token::Double(right)) => left.to_bits() == right.to_bits(),
+        (Token::Position(left), Token::Position(right))
+        | (Token::Vector3(left), Token::Vector3(right)) => {
+            left.map(f64::to_bits) == right.map(f64::to_bits)
+        }
+        (Token::Vector2(left), Token::Vector2(right)) => {
+            left.map(f64::to_bits) == right.map(f64::to_bits)
+        }
+        (left, right) => left == right,
+    }
+}
+
 /// Compare floats by bits so signed zeros and NaN payloads stay distinct.
 fn same_tokens(left: &[Token], right: &[Token]) -> bool {
     left.len() == right.len()
-        && left.iter().zip(right).all(|pair| match pair {
-            (Token::Float(left), Token::Float(right)) => left.to_bits() == right.to_bits(),
-            (Token::Double(left), Token::Double(right)) => left.to_bits() == right.to_bits(),
-            (Token::Position(left), Token::Position(right))
-            | (Token::Vector3(left), Token::Vector3(right)) => {
-                left.map(f64::to_bits) == right.map(f64::to_bits)
-            }
-            (Token::Vector2(left), Token::Vector2(right)) => {
-                left.map(f64::to_bits) == right.map(f64::to_bits)
-            }
-            (left, right) => left == right,
-        })
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same_token(left, right))
 }
 
 type Slots = BTreeSet<i64>;
@@ -317,13 +665,13 @@ fn sorted_mark_i64(slots: &MarkSet<SlotId>, interner: &SlotInterner) -> Vec<i64>
     out
 }
 
-fn sorted_mark_records<'a>(
+fn sorted_mark_revisions(
     slots: &MarkSet<SlotId>,
-    live: &Live<'a>,
+    live: &Live<'_>,
     interner: &SlotInterner,
-) -> Vec<&'a Record> {
+) -> Vec<i64> {
     if interner.has_overflow() {
-        sorted_slice_records(slots.items(), live, interner)
+        sorted_slice_revisions(slots.items(), live, interner)
     } else {
         let mut ids: Vec<SlotId> = slots
             .items()
@@ -332,15 +680,13 @@ fn sorted_mark_records<'a>(
             .filter(|&id| live.contains(id))
             .collect();
         ids.sort_unstable();
-        ids.into_iter()
-            .filter_map(|id| live.table_get(id))
-            .collect()
+        ids.into_iter().map(|id| live.revision(id)).collect()
     }
 }
 
 #[inline]
 fn edge_dependencies<'a>(
-    record: &'a Record,
+    record: LiveRec<'a>,
     interner: &'a SlotInterner,
 ) -> impl Iterator<Item = SlotId> + 'a {
     [3, 5, 8]
@@ -955,7 +1301,7 @@ impl Units {
     }
 }
 
-fn is_container_or_wire(record: &Record) -> bool {
+fn is_container_or_wire(record: LiveRec<'_>) -> bool {
     matches!(
         record.head(),
         "body" | "lump" | "region" | "shell" | "subshell" | "wire"
@@ -983,7 +1329,7 @@ fn record_kind_index(head: &str) -> Option<usize> {
 }
 
 struct Live<'a> {
-    records: Vec<Option<&'a Record>>,
+    records: Vec<Option<LiveRec<'a>>>,
     revisions: Vec<i64>,
     count: usize,
     kinds: [CompactSet; RECORD_KIND_COUNT],
@@ -1046,7 +1392,7 @@ impl<'a> Live<'a> {
     }
 
     #[inline]
-    fn table_get(&self, id: SlotId) -> Option<&'a Record> {
+    fn table_get(&self, id: SlotId) -> Option<LiveRec<'a>> {
         self.records.get(id.idx()).copied().flatten()
     }
 
@@ -1061,7 +1407,7 @@ impl<'a> Live<'a> {
     }
 
     #[inline]
-    fn restamp(&mut self, id: SlotId, revision: i64, record: &'a Record) -> Option<()> {
+    fn restamp(&mut self, id: SlotId, revision: i64, record: LiveRec<'a>) -> Option<()> {
         let slot = self.records.get_mut(id.idx())?.as_mut()?;
         *slot = record;
         if let Some(rev_slot) = self.revisions.get_mut(id.idx()) {
@@ -1113,7 +1459,7 @@ impl<'a> Live<'a> {
         }
         self.non_attrib_ref0_targets.remove(id);
         if record.is_attribute() {
-            if let Some(owner) = attribute_owner(record).and_then(|slot| interner.get(slot)) {
+            if let Some(owner) = record.attr_owner().and_then(|slot| interner.get(slot)) {
                 if let Some(slots) = self.attributes.get_mut(&owner) {
                     slots.swap_remove(&id);
                     if slots.is_empty() {
@@ -1123,11 +1469,11 @@ impl<'a> Live<'a> {
                 }
             }
         }
-        for reference in record_refs(record) {
+        record.for_each_ref(|reference| {
             if let Some(target) = interner.get(reference) {
                 self.incoming[target.idx()].swap_remove(&id);
             }
-        }
+        });
         if let Some(target) = record.ref_at(0).and_then(|slot| interner.get(slot)) {
             if let Some(owners) = self.ref0_owners.get_mut(&target) {
                 owners.swap_remove(&id);
@@ -1160,19 +1506,30 @@ impl<'a> Live<'a> {
         &mut self,
         id: SlotId,
         revision: i64,
-        record: &'a Record,
+        record: LiveRec<'a>,
         references: std::sync::Arc<[Option<usize>]>,
         interner: &mut SlotInterner,
     ) -> Option<()> {
         self.seen_refs.clear();
-        for reference in record_refs(record) {
-            let target = interner.intern(reference)?;
-            if !self.seen_refs.contains(&target) {
-                self.seen_refs.push(target);
+        let mut overflow = false;
+        record.for_each_ref(|reference| {
+            if overflow {
+                return;
             }
+            match interner.intern(reference) {
+                Some(target) => {
+                    if !self.seen_refs.contains(&target) {
+                        self.seen_refs.push(target);
+                    }
+                }
+                None => overflow = true,
+            }
+        });
+        if overflow {
+            return None;
         }
         let attr_owner = if record.is_attribute() {
-            match attribute_owner(record) {
+            match record.attr_owner() {
                 Some(slot) => Some(interner.intern(slot)?),
                 None => None,
             }
@@ -1236,11 +1593,17 @@ impl<'a> Live<'a> {
 
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
         changed.iter().all(|&id| match self.table_get(id) {
-            Some(record) => record_refs(record).all(|reference| {
-                interner
-                    .get(reference)
-                    .is_some_and(|target| self.contains(target))
-            }),
+            Some(record) => {
+                let mut valid = true;
+                record.for_each_ref(|reference| {
+                    if valid {
+                        valid = interner
+                            .get(reference)
+                            .is_some_and(|target| self.contains(target));
+                    }
+                });
+                valid
+            }
             None => self.incoming.get(id.idx()).is_none_or(SmallList::is_empty),
         })
     }
@@ -1289,7 +1652,7 @@ fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> Bui
     slots.sort_unstable();
     let mut attribs = SmallList::Empty;
     for &id in &slots {
-        if live.table_get(id).is_some_and(Record::is_attribute) {
+        if live.table_get(id).is_some_and(LiveRec::is_attribute) {
             attribs.push_unchecked(id);
         }
     }
@@ -1451,7 +1814,7 @@ fn owned_chain(
     live: &Live<'_>,
     interner: &SlotInterner,
     face: SlotId,
-    record: &Record,
+    record: LiveRec<'_>,
     seen: &mut MarkSet<SlotId>,
     chain: &mut Vec<SlotId>,
 ) -> bool {
@@ -1482,7 +1845,7 @@ fn split_face_unit(
     live: &Live<'_>,
     interner: &SlotInterner,
     face: SlotId,
-    record: &Record,
+    record: LiveRec<'_>,
     scratch: &mut FaceUnitScratch,
 ) -> BuiltFaceUnit {
     let chain = std::mem::take(&mut scratch.chain);
@@ -1507,7 +1870,7 @@ fn split_face_unit(
     context.dedup();
     let mut context_attribs = SmallList::Empty;
     for &id in &context {
-        if live.table_get(id).is_some_and(Record::is_attribute) {
+        if live.table_get(id).is_some_and(LiveRec::is_attribute) {
             context_attribs.push_unchecked(id);
         }
     }
@@ -1560,7 +1923,7 @@ fn split_face_unit(
 fn ring_unit(
     live: &Live<'_>,
     interner: &SlotInterner,
-    lp: &Record,
+    lp: LiveRec<'_>,
     walking: bool,
     scratch: &mut FaceUnitScratch,
 ) {
@@ -1585,11 +1948,7 @@ fn ring_unit(
             }
         }
         coedges = ce.ref_at(3).and_then(|s| interner.get(s));
-        let pcurve_field = if matches!(ce.chunk(9), Some(Token::Long(_))) {
-            10
-        } else {
-            9
-        };
+        let pcurve_field = if ce.chunk_is_long(9) { 10 } else { 9 };
         if let Some(id) = ce.ref_at(pcurve_field).and_then(|s| interner.get(s)) {
             carriers.push(id);
         }
@@ -1607,12 +1966,7 @@ fn ring_unit(
                         unit.insert(vi);
                         if let Some(vertex) = live.table_get(vi) {
                             if matches!(vertex.head(), "vertex" | "tvertex") {
-                                let point_field = if matches!(vertex.chunk(4), Some(Token::Long(_)))
-                                {
-                                    5
-                                } else {
-                                    4
-                                };
+                                let point_field = if vertex.chunk_is_long(4) { 5 } else { 4 };
                                 if let Some(pi) =
                                     vertex.ref_at(point_field).and_then(|s| interner.get(s))
                                 {
@@ -1645,7 +1999,7 @@ fn close_carriers(
             continue;
         }
         if let Some(record) = live.table_get(slot) {
-            if !is_topology(record) && record.tokens.has_ref() {
+            if !is_topology(record) && record.has_nonneg_ref() {
                 let rev = live.revision(slot);
                 if let Some(cached) = carrier_refs.get(&(slot, rev)) {
                     for r in cached.iter() {
@@ -1655,12 +2009,12 @@ fn close_carriers(
                     }
                 } else {
                     let mut extracted = SmallList::Empty;
-                    for r in record_refs(record) {
+                    record.for_each_ref(|r| {
                         extracted.push_unchecked(r);
                         if let Some(id) = interner.get(r) {
                             carriers.push(id);
                         }
-                    }
+                    });
                     carrier_refs.insert((slot, rev), extracted);
                 }
             }
@@ -1692,7 +2046,7 @@ fn close_attributes(
             unit.insert(slot);
             if let Some(next) = live
                 .table_get(slot)
-                .and_then(attribute_next)
+                .and_then(LiveRec::attr_next)
                 .and_then(|s| interner.get(s))
             {
                 pending.push(next);
@@ -1702,16 +2056,12 @@ fn close_attributes(
     }
 }
 
-fn vertex_point(vertex: &Record) -> Option<i64> {
-    let field = if matches!(vertex.chunk(4), Some(Token::Long(_))) {
-        5
-    } else {
-        4
-    };
+fn vertex_point(vertex: LiveRec<'_>) -> Option<i64> {
+    let field = if vertex.chunk_is_long(4) { 5 } else { 4 };
     vertex.ref_at(field)
 }
 
-fn is_topology(record: &Record) -> bool {
+fn is_topology(record: LiveRec<'_>) -> bool {
     matches!(
         record.head(),
         "body"
@@ -1731,7 +2081,7 @@ fn is_topology(record: &Record) -> bool {
     )
 }
 
-fn face_container_links(face: &Record) -> [Option<i64>; 3] {
+fn face_container_links(face: LiveRec<'_>) -> [Option<i64>; 3] {
     [3, 5, 7].map(|field| face.ref_at(field))
 }
 
@@ -1867,11 +2217,11 @@ fn container_unit(
                 }
             }
         } else {
-            for r in record_refs(record) {
+            record.for_each_ref(|r| {
                 if let Some(child_id) = interner.get(r) {
                     pending.push(child_id);
                 }
-            }
+            });
         }
     }
     let mut slots: Vec<SlotId> = unit.items().to_vec();
@@ -1927,7 +2277,7 @@ fn container_unit(
                     .and_then(|surface| interner.get(surface))
                     .is_some_and(|surface| live.contains(surface))
             {
-                if let Ok(face_idx) = i64::try_from(record.index) {
+                if let Ok(face_idx) = i64::try_from(record.index()) {
                     kept_faces.push(face_idx);
                 }
             }
@@ -1975,28 +2325,28 @@ fn decode_record_refs(
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
 
-enum ParallelContainerPlan<'a> {
+enum ParallelContainerPlan {
     None,
     Fast {
-        records: Vec<&'a Record>,
+        records: StepBatch,
         kept_faces: Vec<i64>,
     },
     Complex {
-        records: Vec<&'a Record>,
+        records: StepBatch,
     },
 }
 
-enum ParallelStepPlan<'a> {
+enum ParallelStepPlan {
     Initial {
         ordinal: usize,
-        records: Vec<&'a Record>,
+        records: StepBatch,
     },
     ReplaceFull {
         ordinal: usize,
         newer_ordinal: usize,
         changed: Slots,
         reason: &'static str,
-        records: Vec<&'a Record>,
+        records: StepBatch,
         diff: Vec<(i64, Option<i64>)>,
     },
     Incremental {
@@ -2004,15 +2354,15 @@ enum ParallelStepPlan<'a> {
         newer_ordinal: usize,
         changed: Slots,
         restamped: Vec<i64>,
-        input_records: Vec<&'a Record>,
-        container: ParallelContainerPlan<'a>,
+        input_records: StepBatch,
+        container: ParallelContainerPlan,
         ordered_keys: Vec<i64>,
         ordered_container_keys: Vec<i64>,
         diff: Vec<(i64, Option<i64>)>,
     },
 }
 
-impl ParallelStepPlan<'_> {
+impl ParallelStepPlan {
     fn work_cost(&self) -> usize {
         match self {
             Self::Initial { records, .. } | Self::ReplaceFull { records, .. } => {
@@ -2094,7 +2444,7 @@ impl SlotVersions for StepVersions<'_> {
 }
 
 struct ParallelBindEnv<'a> {
-    archive: &'a HistoricalRecordArchive,
+    source: BindSource<'a>,
     active_count: i64,
     archived_ids: &'a [i64],
     source_subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
@@ -2106,9 +2456,9 @@ struct ParallelBindEnv<'a> {
     started: Instant,
 }
 
-enum Planned<'a> {
+enum Planned {
     Fits {
-        plans: Vec<ParallelStepPlan<'a>>,
+        plans: Vec<ParallelStepPlan>,
         initial_versions: cadmpeg_asm::history::SlotVersions,
         stats: Statistics,
         total_work: usize,
@@ -2119,9 +2469,9 @@ enum Planned<'a> {
 
 struct OverBudget;
 
-type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
+type PlanStep = Result<ParallelStepPlan, OverBudget>;
 
-fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
+fn plan_steps(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -> Planned {
     let min_states = if env.active_count > 100_000 { 48 } else { 24 };
     if states.len() >= min_states && env.active_count <= 400_000 && env.workers >= 2 {
         if let Some(planned) = plan_steps_parallel(states, env) {
@@ -2131,10 +2481,10 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     plan_steps_serial(states, env)
 }
 
-fn plan_steps_parallel<'a>(
+fn plan_steps_parallel(
     states: &[DeltaStateView<'_>],
-    env: &ParallelBindEnv<'a>,
-) -> Option<Planned<'a>> {
+    env: &ParallelBindEnv<'_>,
+) -> Option<Planned> {
     let target_k = if states.len() >= 120 {
         env.workers.min(12)
     } else if states.len() >= 72 {
@@ -2194,7 +2544,7 @@ fn plan_steps_parallel<'a>(
     }
 
     let work_left = env.work.remaining();
-    let archive = env.archive;
+    let source = env.source;
     let source_subtypes = env.source_subtypes;
     let header = env.header;
     let saved_limit = env.saved_limit;
@@ -2207,12 +2557,12 @@ fn plan_steps_parallel<'a>(
             snapshots[seg_idx].3.clone(),
         );
         let local_work = WorkBudget::new(work_left);
-        let mut binder = Binder::new(archive, saved_limit, &local_work);
+        let mut binder = Binder::new_with_source(source, saved_limit, &local_work);
         binder.source_subtypes = Some(source_subtypes);
         binder.header = header;
 
         let mut stats = Statistics::default();
-        let mut plans: Vec<ParallelStepPlan<'a>> = Vec::with_capacity(end - start);
+        let mut plans: Vec<ParallelStepPlan> = Vec::with_capacity(end - start);
         let mut initial_versions = None;
         let mut total_work = 0_usize;
 
@@ -2232,7 +2582,7 @@ fn plan_steps_parallel<'a>(
             initial_versions = Some(versions.clone());
             plans.push(ParallelStepPlan::Initial {
                 ordinal,
-                records: binder.ordered_records(),
+                records: binder.ordered_batch()?,
             });
             total_work += cost;
             newer_index = Some(ordinal);
@@ -2253,9 +2603,9 @@ fn plan_steps_parallel<'a>(
                         binder.live_record_at(*slot),
                         versions
                             .get(*slot)
-                            .and_then(|revision| archive.get(revision)),
+                            .and_then(|revision| source.get(revision)),
                     ) {
-                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (Some(current), Some(next)) => !current.same_identity(next),
                         (None, None) => false,
                         _ => true,
                     }
@@ -2307,9 +2657,9 @@ fn plan_steps_parallel<'a>(
     })
 }
 
-fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
+fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -> Planned {
     let ParallelBindEnv {
-        archive,
+        source,
         active_count,
         archived_ids,
         source_subtypes,
@@ -2320,11 +2670,11 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
     } = *env;
 
     let mut stats = Statistics::default();
-    let mut binder = Binder::new(archive, saved_limit, work);
+    let mut binder = Binder::new_with_source(source, saved_limit, work);
     binder.source_subtypes = Some(source_subtypes);
     binder.header = header;
 
-    let mut plans: Vec<ParallelStepPlan<'_>> = Vec::with_capacity(states.len());
+    let mut plans: Vec<ParallelStepPlan> = Vec::with_capacity(states.len());
     let mut initial_versions = cadmpeg_asm::history::SlotVersions::new(0);
     let mut newer_index: Option<usize> = None;
     let work_left = work.remaining();
@@ -2348,9 +2698,9 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
                         binder.live_record_at(*slot),
                         versions
                             .get(*slot)
-                            .and_then(|revision| archive.get(revision)),
+                            .and_then(|revision| source.get(revision)),
                     ) {
-                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (Some(current), Some(next)) => !current.same_identity(next),
                         (None, None) => false,
                         _ => true,
                     }
@@ -2384,14 +2734,20 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
             }
             binder.rebuild_units();
             let cost = work_units(binder.live.len());
-            (cost <= left).then(|| {
+            if cost <= left {
+                let Some(batch) = binder.ordered_batch() else {
+                    broke = true;
+                    break;
+                };
                 initial_versions = versions.clone();
                 plans.push(ParallelStepPlan::Initial {
                     ordinal,
-                    records: binder.ordered_records(),
+                    records: batch,
                 });
-                cost
-            })
+                Some(cost)
+            } else {
+                None
+            }
         };
         match cost.filter(|&cost| cost <= left) {
             Some(cost) => total_work += cost,
@@ -2440,11 +2796,11 @@ struct Fold<'s> {
 impl Fold<'_> {
     fn steps(
         &mut self,
-        plans: Vec<ParallelStepPlan<'_>>,
+        plans: Vec<ParallelStepPlan>,
         outputs: Vec<Option<ParallelStepOutput>>,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
-        archive: &HistoricalRecordArchive,
+        source: BindSource<'_>,
     ) -> Option<()> {
         let states = self.states;
         for (plan, output) in plans.into_iter().zip(outputs) {
@@ -2548,7 +2904,7 @@ impl Fold<'_> {
                 _ => return None,
             }
             if flush_now {
-                self.transitions(workers, initial_versions, archive)?;
+                self.transitions(workers, initial_versions, source)?;
             }
         }
         Some(())
@@ -2558,7 +2914,7 @@ impl Fold<'_> {
         &mut self,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
-        archive: &HistoricalRecordArchive,
+        source: BindSource<'_>,
     ) -> Option<()> {
         if self.jobs.is_empty() {
             return Some(());
@@ -2585,7 +2941,7 @@ impl Fold<'_> {
                 &job.changed,
             )?;
             transition.geometry_unchanged =
-                transition_geometry::unchanged(&transition, &older, &newer, archive);
+                source.transition_unchanged(&transition, &older, &newer);
             Some((job.newer_ordinal, transition))
         };
         let schedule = Schedule {
@@ -2605,11 +2961,11 @@ fn try_bind_parallel(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
     env: &ParallelBindEnv<'_>,
-    planned: Planned<'_>,
+    planned: Planned,
 ) -> Option<Statistics> {
     const WAVE_RECORD_BUDGET: usize = 200_000;
     let ParallelBindEnv {
-        archive,
+        source,
         bytes,
         header,
         source_subtypes,
@@ -2635,13 +2991,16 @@ fn try_bind_parallel(
         return None;
     }
     let workers = workers.min(plans.len());
-    let decode_step = |local: &cadmpeg_core::decode::DecodeContext<'_>,
-                       plan: &ParallelStepPlan<'_>| {
-        let decode = |records: &[&Record]| {
-            decode_record_refs(local, records, bytes, header, source_subtypes)
-                .ok()
+    let decode_step = |local: &cadmpeg_core::decode::DecodeContext<'_>, plan: &ParallelStepPlan| {
+        let decode = |batch: &StepBatch| {
+            source
+                .with_materialized_batch(batch, |records| {
+                    decode_record_refs(local, records, bytes, header, source_subtypes)
+                        .ok()
+                        .flatten()
+                        .map(Box::new)
+                })
                 .flatten()
-                .map(Box::new)
         };
         let output = match plan {
             ParallelStepPlan::Initial { records, .. }
@@ -2660,7 +3019,13 @@ fn try_bind_parallel(
                         records,
                         kept_faces,
                     } => Some(Box::new(
-                        container_rows_precollected(local, records, kept_faces, bytes).ok()??,
+                        source
+                            .with_materialized_batch(records, |records| {
+                                container_rows_precollected(local, records, kept_faces, bytes)
+                                    .ok()
+                                    .flatten()
+                            })
+                            .flatten()?,
                     )),
                     ParallelContainerPlan::Complex { records } => Some(decode(records)?),
                 };
@@ -2746,8 +3111,8 @@ fn try_bind_parallel(
                     .collect();
                 (outputs, wave_steps)
             };
-        fold.steps(wave, outputs, workers, &initial_versions, archive)?;
-        fold.transitions(workers, &initial_versions, archive)?;
+        fold.steps(wave, outputs, workers, &initial_versions, source)?;
+        fold.transitions(workers, &initial_versions, source)?;
         traces.extend(wave_traces);
     }
     let Fold {
@@ -2809,7 +3174,15 @@ fn decode_slots(
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let records: Vec<&Record> = slots
         .iter()
-        .filter_map(|&slot| interner.get(slot).and_then(|id| live.table_get(id)))
+        .filter_map(|&slot| {
+            interner
+                .get(slot)
+                .and_then(|id| live.table_get(id))
+                .and_then(|rec| match rec {
+                    LiveRec::Legacy(record) => Some(record),
+                    LiveRec::Archive { .. } => None,
+                })
+        })
         .collect();
     decode_record_list(
         ctx,
@@ -2956,20 +3329,21 @@ fn sorted_slice_i64(slots: &[SlotId], interner: &SlotInterner) -> Vec<i64> {
     out
 }
 
-fn sorted_slice_records<'a>(
-    slots: &[SlotId],
-    live: &Live<'a>,
-    interner: &SlotInterner,
-) -> Vec<&'a Record> {
+fn sorted_slice_revisions(slots: &[SlotId], live: &Live<'_>, interner: &SlotInterner) -> Vec<i64> {
     if interner.has_overflow() {
-        let mut pairs: Vec<(i64, &'a Record)> = slots
+        let mut pairs: Vec<(i64, i64)> = slots
             .iter()
-            .filter_map(|&id| live.table_get(id).map(|rec| (interner.slot(id), rec)))
+            .filter(|&&id| live.contains(id))
+            .map(|&id| (interner.slot(id), live.revision(id)))
             .collect();
         pairs.sort_unstable_by_key(|&(slot, _)| slot);
-        pairs.into_iter().map(|(_, rec)| rec).collect()
+        pairs.into_iter().map(|(_, rev)| rev).collect()
     } else {
-        slots.iter().filter_map(|&id| live.table_get(id)).collect()
+        slots
+            .iter()
+            .filter(|&&id| live.contains(id))
+            .map(|&id| live.revision(id))
+            .collect()
     }
 }
 
@@ -2987,7 +3361,7 @@ fn built_units_slot_set<'a>(
 }
 
 struct Definition {
-    tokens: TokenSlice,
+    revision: i64,
     position: usize,
 }
 
@@ -3012,7 +3386,7 @@ struct PreparedIncremental {
 struct Binder<'a, 'w> {
     interner: SlotInterner,
     live: Live<'a>,
-    archive: &'a HistoricalRecordArchive,
+    source: BindSource<'a>,
     units: Units,
     containers: FastMap<SlotId, ContainerUnit>,
     container_reverse: Vec<SmallList<SlotId>>,
@@ -3066,20 +3440,69 @@ struct Binder<'a, 'w> {
 }
 
 impl<'a, 'w> Binder<'a, 'w> {
+    #[cfg(test)]
     fn new(
         archive: &'a HistoricalRecordArchive,
+        saved_limit: Option<i64>,
+        work: &'w WorkBudget,
+    ) -> Self {
+        Self::new_with_source(BindSource::Legacy(archive), saved_limit, work)
+    }
+
+    fn new_with_source(
+        source: BindSource<'a>,
         saved_limit: Option<i64>,
         work: &'w WorkBudget,
     ) -> Self {
         let mut record_count = 0_usize;
         let mut max_slot = 0_usize;
         let mut revision_subtypes = FastMap::default();
-        for (revision, record) in archive.iter() {
-            record_count += 1;
-            max_slot = max_slot.max(record.index);
-            let meta = Subtypes::of(record);
-            if !meta.definitions.is_empty() || !meta.references.is_empty() {
-                revision_subtypes.insert(revision, meta);
+        match source {
+            BindSource::Lease { lease, .. } => {
+                let archive = lease.archive();
+                for index in 0..archive.revision_count() {
+                    let Ok(revision) = i64::try_from(index) else {
+                        break;
+                    };
+                    let Some(key) = archive.record_key(revision) else {
+                        continue;
+                    };
+                    let Some(meta) = archive.meta(key) else {
+                        continue;
+                    };
+                    record_count += 1;
+                    max_slot = max_slot.max(meta.resolved_slot().index().unwrap_or(0));
+                    let raw = archive.binder_subtype_meta(key);
+                    if !raw.definitions.is_empty() || !raw.references.is_empty() {
+                        let definitions = raw
+                            .definitions
+                            .iter()
+                            .filter_map(|&pos| usize::try_from(pos).ok())
+                            .collect();
+                        let references: Vec<Option<usize>> = raw
+                            .references
+                            .iter()
+                            .map(|&target| target.and_then(|v| usize::try_from(v).ok()))
+                            .collect();
+                        revision_subtypes.insert(
+                            revision,
+                            Subtypes {
+                                definitions,
+                                references: std::sync::Arc::from(references),
+                            },
+                        );
+                    }
+                }
+            }
+            BindSource::Legacy(archive) => {
+                for (revision, record) in archive.iter() {
+                    record_count += 1;
+                    max_slot = max_slot.max(record.index);
+                    let meta = Subtypes::of(record);
+                    if !meta.definitions.is_empty() || !meta.references.is_empty() {
+                        revision_subtypes.insert(revision, meta);
+                    }
+                }
             }
         }
         let direct_cap = if record_count > 0
@@ -3099,7 +3522,7 @@ impl<'a, 'w> Binder<'a, 'w> {
         Self {
             interner,
             live: Live::new(cap),
-            archive,
+            source,
             units: Units::with_capacity(cap),
             containers: FastMap::default(),
             container_reverse,
@@ -3164,7 +3587,7 @@ impl<'a, 'w> Binder<'a, 'w> {
     }
 
     #[inline]
-    fn live_record_at(&self, slot: i64) -> Option<&'a Record> {
+    fn live_record_at(&self, slot: i64) -> Option<LiveRec<'a>> {
         let id = self.interner.get(slot)?;
         self.live.table_get(id)
     }
@@ -3215,11 +3638,13 @@ impl<'a, 'w> Binder<'a, 'w> {
         if !self.free_vertices.insert(id) {
             return;
         }
-        for reference in record_refs(record) {
-            if let Some(target) = self.interner.get(reference) {
-                refcount_inc(&mut self.free_vertex_targets, target);
+        let interner = &self.interner;
+        let targets = &mut self.free_vertex_targets;
+        record.for_each_ref(|reference| {
+            if let Some(target) = interner.get(reference) {
+                refcount_inc(targets, target);
             }
-        }
+        });
     }
 
     fn remove_free_vertex(&mut self, id: SlotId) {
@@ -3229,11 +3654,13 @@ impl<'a, 'w> Binder<'a, 'w> {
         let Some(record) = self.live.table_get(id) else {
             return;
         };
-        for reference in record_refs(record) {
-            if let Some(target) = self.interner.get(reference) {
-                refcount_dec(&mut self.free_vertex_targets, target);
+        let interner = &self.interner;
+        let targets = &mut self.free_vertex_targets;
+        record.for_each_ref(|reference| {
+            if let Some(target) = interner.get(reference) {
+                refcount_dec(targets, target);
             }
-        }
+        });
     }
 
     fn add_free_saved_edge(&mut self, id: SlotId) -> bool {
@@ -3304,8 +3731,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         for &id in restamped {
             let slot = self.interner.slot(id);
             let rev = versions.revision_of(slot)?;
-            let next = self.archive.get(rev)?;
-            if i64::try_from(next.index).ok() != Some(slot) {
+            let next = self.source.get(rev)?;
+            if i64::try_from(next.index()).ok() != Some(slot) {
                 return None;
             }
             self.live.restamp(id, rev, next)?;
@@ -3328,19 +3755,14 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let new_defs = versions
                     .revision_of(slot)
                     .and_then(|revision| {
-                        Some((
-                            self.archive.get(revision)?,
-                            self.revision_subtypes.get(&revision)?,
-                        ))
+                        let _ = self.source.get(revision)?;
+                        Some((revision, self.revision_subtypes.get(&revision)?))
                     })
                     .filter(|(_, meta)| !meta.definitions.is_empty())
-                    .map(|(record, meta)| {
+                    .map(|(revision, meta)| {
                         meta.definitions
                             .iter()
-                            .map(|&position| Definition {
-                                tokens: record.tokens.clone(),
-                                position,
-                            })
+                            .map(|&position| Definition { revision, position })
                             .collect::<Vec<_>>()
                     });
                 match new_defs {
@@ -3369,8 +3791,8 @@ impl<'a, 'w> Binder<'a, 'w> {
             self.live.remove(id, &self.interner);
             let slot = self.interner.slot(id);
             if let Some(revision) = versions.revision_of(slot) {
-                let record = self.archive.get(revision)?;
-                if i64::try_from(record.index).ok() != Some(slot) {
+                let record = self.source.get(revision)?;
+                if i64::try_from(record.index()).ok() != Some(slot) {
                     return None;
                 }
                 let references = self.revision_subtypes.get(&revision).map_or_else(
@@ -3799,7 +4221,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             let slot = self.interner.slot(id);
             let next = versions
                 .revision_of(slot)
-                .and_then(|rev| self.archive.get(rev));
+                .and_then(|rev| self.source.get(rev));
             if self
                 .container_reverse
                 .get(id.idx())
@@ -3940,7 +4362,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .live
                 .table_get(id)
                 .filter(|record| record.is_attribute())
-                .and_then(attribute_owner)
+                .and_then(LiveRec::attr_owner)
                 .and_then(|s| self.interner.get(s))
             else {
                 continue;
@@ -3953,7 +4375,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                     .live
                     .table_get(next_owner)
                     .filter(|record| record.is_attribute())
-                    .and_then(attribute_owner)
+                    .and_then(LiveRec::attr_owner)
                     .and_then(|s| self.interner.get(s))
                 else {
                     break;
@@ -3972,7 +4394,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             return false;
         }
         let subshells = !self.live.kind("subshell").is_empty();
-        let roots = |record: Option<&Record>| match record {
+        let roots = |record: Option<LiveRec<'_>>| match record {
             Some(record) if record.head() == "shell" => (record.ref_at(4), record.ref_at(6)),
             _ => (None, None),
         };
@@ -3981,8 +4403,8 @@ impl<'a, 'w> Binder<'a, 'w> {
             let old = self.live.table_get(id);
             let new = versions
                 .revision_of(slot)
-                .and_then(|revision| self.archive.get(revision));
-            let walks = |record: Option<&Record>| {
+                .and_then(|revision| self.source.get(revision));
+            let walks = |record: Option<LiveRec<'_>>| {
                 record.is_some_and(|record| {
                     record.head() == "subshell" || (subshells && record.head() == "shell")
                 })
@@ -3996,16 +4418,14 @@ impl<'a, 'w> Binder<'a, 'w> {
             self.live.table_get(id),
             versions
                 .revision_of(slot)
-                .and_then(|revision| self.archive.get(revision)),
+                .and_then(|revision| self.source.get(revision)),
         ) {
-            (Some(current), Some(next)) => {
-                current.name == next.name && same_tokens(&current.tokens, &next.tokens)
-            }
+            (Some(current), Some(next)) => current.same_content(next),
             _ => false,
         }
     }
 
-    fn inert_id(&self, record: &Record, covered: impl Fn(SlotId) -> bool) -> bool {
+    fn inert_id(&self, record: LiveRec<'_>, covered: impl Fn(SlotId) -> bool) -> bool {
         match record.head() {
             "body" | "lump" | "region" | "shell" | "subshell" | "wire" | "face" => false,
             "edge" | "tedge" => record
@@ -4643,7 +5063,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                         .ref_at(0)
                                         .and_then(|attr| self.interner.get(attr))
                                         .and_then(|attr| self.live.table_get(attr))
-                                        .is_none_or(Record::is_attribute)
+                                        .is_none_or(LiveRec::is_attribute)
                                 })
                             }))
                 }
@@ -4669,7 +5089,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                 .ref_at(0)
                                 .and_then(|attribute| self.interner.get(attribute))
                                 .and_then(|attribute| self.live.table_get(attribute))
-                                .is_none_or(Record::is_attribute)
+                                .is_none_or(LiveRec::is_attribute)
                     })
                 }),
             };
@@ -4689,7 +5109,7 @@ impl<'a, 'w> Binder<'a, 'w> {
         versions: &FastMap<i64, i64>,
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
-    ) -> Option<PlanStep<'a>> {
+    ) -> Option<PlanStep> {
         self.plan_incremental_versions(ordinal, newer_ordinal, all, versions, diff, left)
     }
 
@@ -4701,7 +5121,7 @@ impl<'a, 'w> Binder<'a, 'w> {
         versions: &V,
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
-    ) -> Option<PlanStep<'a>> {
+    ) -> Option<PlanStep> {
         let prepared = self.prepare_incremental_versions(&all, versions)?;
         if let Some(reason) = prepared.reason {
             return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
@@ -4741,19 +5161,27 @@ impl<'a, 'w> Binder<'a, 'w> {
         {
             return Some(Err(OverBudget));
         }
-        let input_records = self.input_and_admit_records();
+        let input_records = self.input_and_admit_batch()?;
         let container = match prepared.container {
             ContainerOutcome::None => ParallelContainerPlan::None,
             ContainerOutcome::Borrowed(body) => {
                 let unit = &self.containers[&body];
                 if prepared.fast_containers {
                     ParallelContainerPlan::Fast {
-                        records: sorted_slice_records(&unit.row_slots, &self.live, &self.interner),
+                        records: self.source.validate_batch(sorted_slice_revisions(
+                            &unit.row_slots,
+                            &self.live,
+                            &self.interner,
+                        ))?,
                         kept_faces: unit.kept_faces.clone(),
                     }
                 } else {
                     ParallelContainerPlan::Complex {
-                        records: sorted_slice_records(&unit.slots, &self.live, &self.interner),
+                        records: self.source.validate_batch(sorted_slice_revisions(
+                            &unit.slots,
+                            &self.live,
+                            &self.interner,
+                        ))?,
                     }
                 }
             }
@@ -4761,43 +5189,18 @@ impl<'a, 'w> Binder<'a, 'w> {
                 if self.container_keys_scratch.is_empty() {
                     ParallelContainerPlan::None
                 } else if prepared.fast_containers {
-                    let all_records = sorted_mark_records(
-                        &self.container_keys_scratch,
-                        &self.live,
-                        &self.interner,
-                    );
-                    let records: Vec<&'a Record> = all_records
-                        .into_iter()
-                        .filter(|record| {
-                            matches!(
-                                record.head(),
-                                "body" | "lump" | "region" | "shell" | "subshell" | "face"
-                            ) || record.is_attribute()
-                        })
-                        .collect();
-                    let kept_faces: Vec<i64> = records
-                        .iter()
-                        .filter(|record| {
-                            record.head() == "face"
-                                && record.ref_at(5).is_some()
-                                && record
-                                    .ref_at(7)
-                                    .and_then(|surface| self.interner.get(surface))
-                                    .is_some_and(|surface| self.live.contains(surface))
-                        })
-                        .filter_map(|record| i64::try_from(record.index).ok())
-                        .collect();
+                    let (revs, kept_faces) = self.multi_fast_container_revisions();
                     ParallelContainerPlan::Fast {
-                        records,
+                        records: self.source.validate_batch(revs)?,
                         kept_faces,
                     }
                 } else {
                     ParallelContainerPlan::Complex {
-                        records: sorted_mark_records(
+                        records: self.source.validate_batch(sorted_mark_revisions(
                             &self.container_keys_scratch,
                             &self.live,
                             &self.interner,
-                        ),
+                        ))?,
                     }
                 }
             }
@@ -4838,59 +5241,95 @@ impl<'a, 'w> Binder<'a, 'w> {
         reason: &'static str,
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
-    ) -> PlanStep<'a> {
+    ) -> PlanStep {
         if work_units(self.live.len()) > left {
             return Err(OverBudget);
         }
+        let records = self.ordered_batch().ok_or(OverBudget)?;
         Ok(ParallelStepPlan::ReplaceFull {
             ordinal,
             newer_ordinal,
             changed,
             reason,
-            records: self.ordered_records(),
+            records,
             diff,
         })
     }
 
-    fn input_and_admit_records(&self) -> Vec<&'a Record> {
-        if self.inert_subtype_admit_scratch.is_empty() {
-            return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+    fn multi_fast_container_revisions(&self) -> (Vec<i64>, Vec<i64>) {
+        let all_revs =
+            sorted_mark_revisions(&self.container_keys_scratch, &self.live, &self.interner);
+        let mut revs = Vec::new();
+        let mut kept_faces = Vec::new();
+        for rev in all_revs {
+            let Some(record) = self.source.get(rev) else {
+                continue;
+            };
+            if matches!(
+                record.head(),
+                "body" | "lump" | "region" | "shell" | "subshell" | "face"
+            ) || record.is_attribute()
+            {
+                revs.push(rev);
+                if record.head() == "face"
+                    && record.ref_at(5).is_some()
+                    && record
+                        .ref_at(7)
+                        .and_then(|surface| self.interner.get(surface))
+                        .is_some_and(|surface| self.live.contains(surface))
+                {
+                    if let Ok(face_idx) = i64::try_from(record.index()) {
+                        kept_faces.push(face_idx);
+                    }
+                }
+            }
         }
-        let mut records: Vec<(i64, &'a Record)> = self
-            .input_scratch
-            .items()
-            .iter()
-            .chain(
-                self.inert_subtype_admit_scratch
-                    .iter()
-                    .filter(|&&id| !self.input_scratch.contains(id)),
-            )
-            .filter_map(|&id| {
-                self.live
-                    .table_get(id)
-                    .map(|record| (self.interner.slot(id), record))
-            })
-            .collect();
-        records.sort_unstable_by_key(|&(slot, _)| slot);
-        records.into_iter().map(|(_, record)| record).collect()
+        (revs, kept_faces)
     }
 
-    fn ordered_records(&self) -> Vec<&'a Record> {
-        if self.interner.has_overflow() {
-            let mut ordered: Vec<(i64, &'a Record)> = (0..self.interner.len())
+    fn input_and_admit_batch(&self) -> Option<StepBatch> {
+        let revisions = if self.inert_subtype_admit_scratch.is_empty() {
+            sorted_mark_revisions(&self.input_scratch, &self.live, &self.interner)
+        } else {
+            let mut pairs: Vec<(i64, i64)> = self
+                .input_scratch
+                .items()
+                .iter()
+                .chain(
+                    self.inert_subtype_admit_scratch
+                        .iter()
+                        .filter(|&&id| !self.input_scratch.contains(id)),
+                )
+                .filter(|&&id| self.live.contains(id))
+                .map(|&id| (self.interner.slot(id), self.live.revision(id)))
+                .collect();
+            pairs.sort_unstable_by_key(|&(slot, _)| slot);
+            pairs.into_iter().map(|(_, rev)| rev).collect()
+        };
+        self.source.validate_batch(revisions)
+    }
+
+    fn ordered_batch(&self) -> Option<StepBatch> {
+        let revisions = if self.interner.has_overflow() {
+            let mut ordered: Vec<(i64, i64)> = (0..self.interner.len())
                 .filter_map(|idx| {
                     let id = SlotId::from_idx(idx)?;
-                    let record = self.live.table_get(id)?;
-                    Some((self.interner.slot(id), record))
+                    self.live
+                        .contains(id)
+                        .then(|| (self.interner.slot(id), self.live.revision(id)))
                 })
                 .collect();
             ordered.sort_unstable_by_key(|&(slot, _)| slot);
-            ordered.into_iter().map(|(_, record)| record).collect()
+            ordered.into_iter().map(|(_, rev)| rev).collect()
         } else {
             (0..self.interner.len())
-                .filter_map(|idx| SlotId::from_idx(idx).and_then(|id| self.live.table_get(id)))
+                .filter_map(|idx| {
+                    let id = SlotId::from_idx(idx)?;
+                    self.live.contains(id).then(|| self.live.revision(id))
+                })
                 .collect()
-        }
+        };
+        self.source.validate_batch(revisions)
     }
 
     fn incremental<V: SlotVersions>(
@@ -4915,7 +5354,21 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .definitions
                 .values()
                 .flatten()
-                .map(|definition| (definition.tokens.clone(), definition.position))
+                .filter_map(|definition| match self.source {
+                    BindSource::Legacy(archive) => Some((
+                        archive.get(definition.revision)?.tokens.clone(),
+                        definition.position,
+                    )),
+                    BindSource::Lease {
+                        lease,
+                        ledger,
+                        authority,
+                    } => {
+                        let key = lease.archive().record_key(definition.revision)?;
+                        let rec = lease.materialize_as(key, ledger, authority).ok()?;
+                        Some((rec.as_record().tokens.clone(), definition.position))
+                    }
+                })
                 .collect();
             let version = self.header.and_then(|h| h.save_format_version).or_else(|| {
                 cadmpeg_asm::asm_header::parse(bytes).and_then(|h| h.metadata.save_format_version)
@@ -4925,18 +5378,21 @@ impl<'a, 'w> Binder<'a, 'w> {
                     .with_save_format_version(version),
             );
         }
-        let input_records = self.input_and_admit_records();
-        let Some(part) = decode_record_list(
-            ctx,
-            &input_records,
-            bytes,
-            &DecodeSlotsEnv {
-                header: self.header,
-                work: self.work,
-                subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
-            },
-            stats,
-        )?
+        let Some(input_batch) = self.input_and_admit_batch() else {
+            return Ok(None);
+        };
+        let env = DecodeSlotsEnv {
+            header: self.header,
+            work: self.work,
+            subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
+        };
+        let Some(part) = self
+            .source
+            .with_materialized_batch(&input_batch, |records| {
+                decode_record_list(ctx, records, bytes, &env, stats)
+            })
+            .transpose()?
+            .flatten()
         else {
             *stats.fallbacks.entry("subset-decode").or_default() += 1;
             return self.replace_full(ctx, previous, bytes, stats);
@@ -4953,37 +5409,29 @@ impl<'a, 'w> Binder<'a, 'w> {
                 ContainerOutcome::None => Ok(None),
                 ContainerOutcome::Borrowed(body) => {
                     let unit = &self.containers[&body];
-                    let records = sorted_slice_records(&unit.row_slots, &self.live, &self.interner);
-                    container_rows_precollected(ctx, &records, &unit.kept_faces, bytes)
-                }
-                ContainerOutcome::Multi => {
-                    let all_records = sorted_mark_records(
-                        &self.container_keys_scratch,
+                    let Some(batch) = self.source.validate_batch(sorted_slice_revisions(
+                        &unit.row_slots,
                         &self.live,
                         &self.interner,
-                    );
-                    let records: Vec<&'a Record> = all_records
-                        .into_iter()
-                        .filter(|record| {
-                            matches!(
-                                record.head(),
-                                "body" | "lump" | "region" | "shell" | "subshell" | "face"
-                            ) || record.is_attribute()
+                    )) else {
+                        return Ok(None);
+                    };
+                    self.source
+                        .with_materialized_batch(&batch, |records| {
+                            container_rows_precollected(ctx, records, &unit.kept_faces, bytes)
                         })
-                        .collect();
-                    let kept_faces: Vec<i64> = records
-                        .iter()
-                        .filter(|record| {
-                            record.head() == "face"
-                                && record.ref_at(5).is_some()
-                                && record
-                                    .ref_at(7)
-                                    .and_then(|surface| self.interner.get(surface))
-                                    .is_some_and(|surface| self.live.contains(surface))
+                        .unwrap_or(Ok(None))
+                }
+                ContainerOutcome::Multi => {
+                    let (revs, kept_faces) = self.multi_fast_container_revisions();
+                    let Some(batch) = self.source.validate_batch(revs) else {
+                        return Ok(None);
+                    };
+                    self.source
+                        .with_materialized_batch(&batch, |records| {
+                            container_rows_precollected(ctx, records, &kept_faces, bytes)
                         })
-                        .filter_map(|record| i64::try_from(record.index).ok())
-                        .collect();
-                    container_rows_precollected(ctx, &records, &kept_faces, bytes)
+                        .unwrap_or(Ok(None))
                 }
             };
             match res {
@@ -4999,26 +5447,32 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .fallbacks
                 .entry("container-complex-decode")
                 .or_default() += 1;
-            let records = match prepared.container {
+            let revs = match prepared.container {
                 ContainerOutcome::None => Vec::new(),
-                ContainerOutcome::Borrowed(body) => {
-                    sorted_slice_records(&self.containers[&body].slots, &self.live, &self.interner)
-                }
+                ContainerOutcome::Borrowed(body) => sorted_slice_revisions(
+                    &self.containers[&body].slots,
+                    &self.live,
+                    &self.interner,
+                ),
                 ContainerOutcome::Multi => {
-                    sorted_mark_records(&self.container_keys_scratch, &self.live, &self.interner)
+                    sorted_mark_revisions(&self.container_keys_scratch, &self.live, &self.interner)
                 }
             };
-            let Some(part) = decode_record_list(
-                ctx,
-                &records,
-                bytes,
-                &DecodeSlotsEnv {
-                    header: self.header,
-                    work: self.work,
-                    subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
-                },
-                stats,
-            )?
+            let Some(batch) = self.source.validate_batch(revs) else {
+                return Ok(None);
+            };
+            let env = DecodeSlotsEnv {
+                header: self.header,
+                work: self.work,
+                subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
+            };
+            let Some(part) = self
+                .source
+                .with_materialized_batch(&batch, |records| {
+                    decode_record_list(ctx, records, bytes, &env, stats)
+                })
+                .transpose()?
+                .flatten()
             else {
                 *stats.fallbacks.entry("container-decode").or_default() += 1;
                 return self.replace_full(ctx, previous, bytes, stats);
@@ -5132,7 +5586,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             });
         let p4_free_attr = free_union.is_some_and(|slots| {
             slots.iter().any(|&id| {
-                self.live.table_get(id).is_some_and(Record::is_attribute)
+                self.live.table_get(id).is_some_and(LiveRec::is_attribute)
                     && self
                         .live
                         .incoming
@@ -5228,29 +5682,30 @@ impl<'a, 'w> Binder<'a, 'w> {
         bytes: &[u8],
         stats: &mut Statistics,
     ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-        let ordered = self.ordered_records();
-        decode_record_list(
-            ctx,
-            &ordered,
-            bytes,
-            &DecodeSlotsEnv {
-                header: self.header,
-                work: self.work,
-                subtypes: self.source_subtypes,
-            },
-            stats,
-        )
+        let Some(ordered) = self.ordered_batch() else {
+            return Ok(None);
+        };
+        let env = DecodeSlotsEnv {
+            header: self.header,
+            work: self.work,
+            subtypes: self.source_subtypes,
+        };
+        self.source
+            .with_materialized_batch(&ordered, |records| {
+                decode_record_list(ctx, records, bytes, &env, stats)
+            })
+            .transpose()
+            .map(Option::flatten)
     }
 }
 
-fn edge_refers_to(edge: &Record, slot: i64) -> bool {
-    edge.chunks().take(9).enumerate().any(|(field, token)| {
-        matches!(field, 3 | 5 | 8)
-            && matches!(token, Token::Ref(target) if *target >= 0 && *target == slot)
-    })
+fn edge_refers_to(edge: LiveRec<'_>, slot: i64) -> bool {
+    [3, 5, 8]
+        .into_iter()
+        .any(|field| edge.ref_at(field) == Some(slot))
 }
 
-fn shell_nonempty(live: &Live<'_>, interner: &SlotInterner, shell: &Record) -> bool {
+fn shell_nonempty(live: &Live<'_>, interner: &SlotInterner, shell: LiveRec<'_>) -> bool {
     let mut face_roots = shell
         .ref_at(5)
         .and_then(|s| interner.get(s))
@@ -5373,7 +5828,7 @@ fn wire_slots_into(
             "coedge" | "tcoedge" => &[0, 3, 6],
             "edge" | "tedge" => &[0, 3, 5, 8],
             "vertex" | "tvertex" => {
-                if matches!(record.chunk(4), Some(Token::Long(_))) {
+                if record.chunk_is_long(4) {
                     &[0, 5]
                 } else {
                     &[0, 4]
@@ -5381,11 +5836,11 @@ fn wire_slots_into(
             }
             "body" | "lump" | "region" | "shell" | "subshell" | "face" | "loop" => &[],
             _ => {
-                for slot in record_refs(record) {
+                record.for_each_ref(|slot| {
                     if let Some(target) = interner.get(slot) {
                         pending.push(target);
                     }
-                }
+                });
                 &[]
             }
         };

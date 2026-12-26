@@ -269,8 +269,31 @@ fn bounded_definition_members_do_not_become_ordinary_geometry_after_metadata_fai
         }
         let reread = CadIr::from_json(&json::to_string(decoded.ir()).unwrap()).unwrap();
         for ir in [decoded.ir(), &reread] {
-            assert_eq!(ir.geometry.points.len(), 1, "{metadata:?}");
-            assert_eq!(ir.geometry.points[0].position().get().x, 9.0);
+            // A definition that reads and that no reference names holds its
+            // member itself. The root holds only the ordinary point.
+            let stated = usize::from(matches!(metadata, Metadata::Valid));
+            let (root, definitions): (Vec<_>, Vec<_>) = ir
+                .model
+                .product_definitions
+                .iter()
+                .partition(|definition| definition.is_root());
+            let holds = |product: &cadmpeg_ir::products::ProductDefinition, object: [u8; 16]| {
+                let [body] = product.bodies.as_slice() else {
+                    panic!("{metadata:?}: one body");
+                };
+                body.as_str().contains(&Uuid::from_wire(object).to_string())
+            };
+            assert!(holds(root[0], ordinary), "{metadata:?}");
+            assert_eq!(definitions.len(), stated, "{metadata:?}");
+            assert!(definitions.iter().all(|block| holds(block, member)));
+            let mut stored: Vec<_> = ir
+                .geometry
+                .points
+                .iter()
+                .map(|point| point.position().get().x)
+                .collect();
+            stored.sort_by(f64::total_cmp);
+            assert_eq!(stored, [3.0, 9.0][1 - stated..], "{metadata:?}");
         }
         assert!(
             scan.definitions

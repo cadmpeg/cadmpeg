@@ -24,6 +24,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
+use crate::features::ListedIndex;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -56,6 +57,7 @@ pub(super) struct RelationCtx<'a, 'c> {
     pub(super) ctx: &'a DecodeContext<'c>,
     pub(super) cluster: &'a Cluster<'c>,
     pub(super) types: &'a TypeTable,
+    pub(super) listed_index: &'a ListedIndex<'a>,
     pub(super) sketch: &'a SketchContext,
     pub(super) source_profile: u32,
     pub(super) keypoints: &'a mut Keypoints,
@@ -95,6 +97,7 @@ impl RelationCtx<'_, '_> {
 
 pub(super) struct SketchContext {
     pub(super) profile: u32,
+    pub(super) owner_object: u32,
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
@@ -351,6 +354,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
+    listed_index: &ListedIndex<'_>,
     sketches: &[SketchContext],
 ) -> Result<ProjectedRelations, CodecError> {
     let mut out = ProjectedRelations {
@@ -381,6 +385,7 @@ pub(super) fn project(
                 ctx,
                 cluster,
                 types,
+                listed_index,
                 sketch,
                 source_profile,
                 keypoints: &mut keypoints,
@@ -580,28 +585,55 @@ fn project_point_on(
     ) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let (true, Some((curve_id, _))) = (
-        rctx.sketch.curves.contains_key(&owner),
-        rctx.sketch.curves.get(&curve),
-    ) else {
-        return Ok(MemberOutcome::Unread(
-            rctx.missing_operand_reason(&[owner, curve]),
-        ));
-    };
-    let curve_id = curve_id.clone();
     let Some(plan_a) = rctx.keypoints.plan(rctx.sketch, owner, sel) else {
+        if !rctx.sketch.curves.contains_key(&owner) {
+            return Ok(MemberOutcome::Unread(
+                rctx.missing_operand_reason(&[owner, curve]),
+            ));
+        }
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
-    rctx.emit(
-        constraint_id(rctx.source_profile, object.id),
-        "project Solid Edge sketch point-on constraint",
-        SketchRelation::Coincident {
-            a: Operand::Entity(a),
-            b: Operand::Entity(curve_id),
-        },
-    )?;
-    Ok(MemberOutcome::Emitted)
+    if let Some((curve_id, _)) = rctx.sketch.curves.get(&curve) {
+        let curve_id = curve_id.clone();
+        let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
+        rctx.emit(
+            constraint_id(rctx.source_profile, object.id),
+            "project Solid Edge sketch point-on constraint",
+            SketchRelation::Coincident {
+                a: Operand::Entity(a),
+                b: Operand::Entity(curve_id),
+            },
+        )?;
+        return Ok(MemberOutcome::Emitted);
+    }
+    if let Some(line) = origin_proxy::resolve_ref_plane_line(
+        rctx.cluster,
+        rctx.types,
+        rctx.listed_index,
+        rctx.sketch.owner_object,
+        &rctx.sketch.frame,
+        curve,
+    ) {
+        if rctx
+            .keypoints
+            .coords(&plan_a)
+            .is_some_and(|coords| line.signed_distance(coords).abs() <= EPS_ORIGIN_FIT_MM)
+        {
+            let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
+            rctx.emit(
+                constraint_id(rctx.source_profile, object.id),
+                "project Solid Edge sketch point-on constraint",
+                SketchRelation::Coincident {
+                    a: Operand::Entity(a),
+                    b: line.operand,
+                },
+            )?;
+            return Ok(MemberOutcome::Emitted);
+        }
+    }
+    Ok(MemberOutcome::Unread(
+        rctx.missing_operand_reason(&[owner, curve]),
+    ))
 }
 
 fn project_align(

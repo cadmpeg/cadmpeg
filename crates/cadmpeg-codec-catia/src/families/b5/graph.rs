@@ -1912,6 +1912,7 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
                 | 0x1d
                 | 0x21
                 | 0x24
+                | 0x25
                 | 0x27
                 | 0x28
                 | 0x29
@@ -4215,7 +4216,7 @@ fn directrix_limits(
 ) -> Option<IncreasingParameterInterval> {
     let mapped = records
         .get(&directrix.source().object_id())
-        .is_some_and(|record| record.family == 0xa8 && record.class == 0x25);
+        .is_some_and(|record| matches!(record.family, 0xa8 | 0xb5) && record.class == 0x25);
     if !mapped {
         let pcurve = directrix.support().1;
         if let Some(side) = object_stream_pcurves.get(&pcurve) {
@@ -4287,7 +4288,7 @@ fn parse_extrusion_directrix(
     if record.family == 0xb5 && record.class == 0x14 {
         return parse_offset_curve_directrix(ctx, record, records, object_stream_pcurves);
     }
-    if record.family != 0xa8 || record.class != 0x25 {
+    if !matches!(record.family, 0xa8 | 0xb5) || record.class != 0x25 {
         return Ok(None);
     }
     let map = super::parameter_map::parse(&record.payload);
@@ -4419,7 +4420,7 @@ fn parse_offset_curve_directrix(
         position += 48;
         let source_record = records.get(&source_id)?;
         if !((source_record.family == 0xb5 && source_record.class == 0x24)
-            || (source_record.family == 0xa8 && source_record.class == 0x25))
+            || (matches!(source_record.family, 0xa8 | 0xb5) && source_record.class == 0x25))
         {
             return None;
         }

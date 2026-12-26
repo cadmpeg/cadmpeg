@@ -358,7 +358,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one plane parent and a finite distance matches parallel-offset planes, and selector `12` with a finite angle matches angled planes (modulo half-turn). Selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`26` remain open. The decoder states a datum at its stored position, records the selector, value, side, option, parent identifiers, and verified method as native options, and charges `feature.plane-construction-assumed` because the plane does not follow its parents.
+**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
 
@@ -724,9 +724,14 @@ sources with projected or offset sketch curves. Coordinate-system proxies
 (`0x04 93 48 00`, selector `0x20`) whose origins project onto `(0, 0)` of the
 sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
 `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`, and `CLSID_JAlignVt2d` when
-geometrically confirmed. The neutral IR `Operand::Model` carries no endpoint or
-keypoint selector, and edge monikers carry no structured `TopoName`, so other
-proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
+geometrically confirmed. Perpendicular reference-plane proxies (`C8 04 93 48 00`
+at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
+`len - 148`) referencing a principal plane or earlier listed datum plane also
+resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
+`CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
+`CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
+no endpoint or keypoint selector, and edge monikers carry no structured
+`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
 conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
 `SketchOffset` carries one signed distance along each source's left normal),
 and shorter legacy `CLSID_JHoriz2d` / `CLSID_JVert2d` records (18 bytes) also

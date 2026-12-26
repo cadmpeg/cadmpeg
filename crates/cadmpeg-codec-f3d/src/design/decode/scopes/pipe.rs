@@ -2,7 +2,9 @@
 //! Exact source framing and complete native Pipe binding.
 
 use super::point_data::exact_point_data_construction;
-use super::shared_frames::{exact_fixed_scalar, extrude_operation_at, marked_record_reference};
+use super::shared_frames::{
+    exact_fixed_scalar, extrude_operation_at, marked_record_reference, MARKED_REFERENCE_LEN,
+};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
@@ -14,12 +16,13 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
 use cadmpeg_f3d_native::ids::design_segment;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::{self, PipeIndex};
 use cadmpeg_f3d_native::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
+    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection, TYPED_REFERENCE_GROWTH,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -400,25 +403,34 @@ fn section_frame_shape(
     path: u32,
 ) -> Option<DesignPipeSection> {
     let frame = bytes.get(start..table)?;
-    if frame.len() < section_frame::LEN {
+    let typed = typed_local_reference_target(frame, 0).is_some();
+    let growth = if typed { TYPED_REFERENCE_GROWTH } else { 0 };
+    let shape = DesignPipeSection::shape_delta(typed);
+    if frame.len() < shape.checked_add(4)? {
         return None;
     }
     let mut named = (0..5)
-        .map(|ordinal| marked_record_reference(frame, ordinal * 11))
+        .map(|ordinal| {
+            local_reference_target(frame, ordinal * (MARKED_REFERENCE_LEN + growth), typed)
+        })
         .collect::<Option<Vec<_>>>()?;
     named.sort_unstable();
     let mut expected = owners.to_vec();
     expected.push(settings);
     expected.sort_unstable();
     if named != expected
-        || frame.get(section_frame::ZERO_BYTE) != Some(&section_frame::ZERO_BYTE_VALUE)
-        || marked_record_reference(frame, section_frame::PATH_GROUP_REFERENCE) != Some(path)
+        || frame.get(section_frame::ZERO_BYTE + 5 * growth) != Some(&section_frame::ZERO_BYTE_VALUE)
+        || local_reference_target(
+            frame,
+            section_frame::PATH_GROUP_REFERENCE + 5 * growth,
+            typed,
+        ) != Some(path)
     {
         return None;
     }
     Some(DesignPipeSection {
-        shape_value: cadmpeg_core::decode::View::u32_le_at(frame, section_frame::SHAPE)?,
-        shape_offset: u64_from_index(start.checked_add(section_frame::SHAPE)?),
+        shape_value: cadmpeg_core::decode::View::u32_le_at(frame, shape)?,
+        shape_offset: u64_from_index(start.checked_add(shape)?),
     })
 }
 
