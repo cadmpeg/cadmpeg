@@ -48,7 +48,10 @@ fn a_current_pose_and_a_path_of_one_occurrence_place_it_together() {
         .find(|occurrence| occurrence.id == id)
         .unwrap();
     assert_eq!(
-        placed.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
+        placed
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(name.as_str())
     );
     assert!(!has(
