@@ -1052,37 +1052,6 @@ impl PagedArcIrArenas {
 /// Estimated per-entry memory footprint for [`SlotRevisionTree`] reservations.
 const SLOT_REV_ENTRY_BYTES: u64 = 24;
 
-/// `O(1)`-clonable linked chain of incremental delta-page [`MemoryReservation`]s
-/// kept alive alongside the shared base reservation until all descendant
-/// [`SlotRevisionTree`]s drop.
-struct DeltaReservationChain {
-    reservation: MemoryReservation,
-    prev: Option<Arc<Self>>,
-    total_bytes: u64,
-}
-
-impl DeltaReservationChain {
-    fn push(prev: Option<Arc<Self>>, reservation: MemoryReservation) -> Arc<Self> {
-        let prev_bytes = prev.as_ref().map_or(0, |node| node.total_bytes);
-        let total_bytes = prev_bytes
-            .checked_add(reservation.bytes())
-            .unwrap_or(prev_bytes);
-        Arc::new(Self {
-            reservation,
-            prev,
-            total_bytes,
-        })
-    }
-
-    #[inline]
-    fn bytes(&self) -> u64 {
-        let prev_bytes = self.prev.as_ref().map_or(0, |node| node.total_bytes);
-        prev_bytes
-            .checked_add(self.reservation.bytes())
-            .unwrap_or(self.total_bytes)
-    }
-}
-
 /// Persistent `CoW` `Arc`-paged `SlotId -> RevisionId` tree bound to an optional
 /// [`ArchiveKey`] and tracked in [`MemoryLedger`].
 #[derive(Clone)]
@@ -1090,7 +1059,7 @@ pub(crate) struct SlotRevisionTree {
     archive: Option<ArchiveKey>,
     slots: CowTree<i64, i64>,
     base_reservation: Option<Arc<MemoryReservation>>,
-    delta_reservations: Option<Arc<DeltaReservationChain>>,
+    delta_reservation: Option<Arc<MemoryReservation>>,
 }
 
 impl Default for SlotRevisionTree {
@@ -1105,7 +1074,7 @@ impl SlotRevisionTree {
             archive,
             slots: CowTree::new(),
             base_reservation: None,
-            delta_reservations: None,
+            delta_reservation: None,
         }
     }
 
@@ -1124,7 +1093,7 @@ impl SlotRevisionTree {
     #[inline]
     pub(crate) fn reserved_bytes(&self) -> u64 {
         let base = self.base_reservation.as_ref().map_or(0, |r| r.bytes());
-        let delta = self.delta_reservations.as_ref().map_or(0, |d| d.bytes());
+        let delta = self.delta_reservation.as_ref().map_or(0, |r| r.bytes());
         base.checked_add(delta).unwrap_or(base)
     }
 
@@ -1145,14 +1114,15 @@ impl SlotRevisionTree {
             archive,
             slots,
             base_reservation,
-            delta_reservations: None,
+            delta_reservation: None,
         }
     }
 
     /// Incrementally applies the undone changes of `state` in `O(Δ log N)`,
     /// copying only touched B-tree pages and sharing the rest via `Arc`,
-    /// preserving the shared base reservation and chaining incremental delta
-    /// reservations without dropping prior reservations on pressure.
+    /// keeping `base_reservation` shared across clones and resizing or replacing
+    /// a single capped `delta_reservation` without dropping existing reservations
+    /// on pressure.
     pub(crate) fn apply_undo(
         &mut self,
         state: &DeltaStateView<'_>,
@@ -1175,10 +1145,24 @@ impl SlotRevisionTree {
         }
         if touched > 0 {
             if let Some(ledger) = ledger {
-                let delta_bytes = u64_from_index(touched).checked_mul(SLOT_REV_ENTRY_BYTES * 2);
-                if let Some(res) = delta_bytes.and_then(|b| ledger.try_reserve(b)) {
-                    let prev = self.delta_reservations.take();
-                    self.delta_reservations = Some(DeltaReservationChain::push(prev, res));
+                let Some(delta_bytes) =
+                    u64_from_index(touched).checked_mul(SLOT_REV_ENTRY_BYTES * 2)
+                else {
+                    return;
+                };
+                let Some(cap) = u64_from_index(self.slots.len()).checked_mul(SLOT_REV_ENTRY_BYTES)
+                else {
+                    return;
+                };
+                if let Some(res) = self.delta_reservation.as_mut().and_then(Arc::get_mut) {
+                    if let Some(next_bytes) = res.bytes().checked_add(delta_bytes) {
+                        let target = next_bytes.min(cap);
+                        if target > res.bytes() && !res.resize(target) {
+                            return;
+                        }
+                    }
+                } else if let Some(res) = ledger.try_reserve(delta_bytes.min(cap)) {
+                    self.delta_reservation = Some(Arc::new(res));
                 }
             }
         }
@@ -1260,7 +1244,7 @@ impl SlotRevisionTree {
             archive: None,
             slots,
             base_reservation: None,
-            delta_reservations: None,
+            delta_reservation: None,
         }
     }
 }
@@ -1666,9 +1650,23 @@ mod tests {
             // must NOT be overwritten or dropped.
             let tight = MemoryLedger::with_budget(1);
             let before_tight = ledger.live_bytes();
-            child.apply_undo(&state, &versions, Some(&tight));
+            let mut shared_child = child.clone();
+            shared_child.apply_undo(&state, &versions, Some(&tight));
             assert_eq!(ledger.live_bytes(), before_tight);
-            assert_eq!(child.reserved_bytes(), before_tight);
+            assert_eq!(shared_child.reserved_bytes(), before_tight);
+            drop(shared_child);
+
+            // Repeated in-place `apply_undo` resizes in place and caps delta at
+            // `slots.len() * SLOT_REV_ENTRY_BYTES` with zero unbounded growth.
+            for _ in 0..500 {
+                child.apply_undo(&state, &versions, Some(&ledger));
+            }
+            assert!(
+                ledger.live_bytes() <= base_bytes * 2,
+                "repeated in-place apply_undo must remain capped at 2x base_bytes: {} vs {}",
+                ledger.live_bytes(),
+                base_bytes * 2
+            );
         }
         assert_eq!(ledger.live_bytes(), 0);
     }

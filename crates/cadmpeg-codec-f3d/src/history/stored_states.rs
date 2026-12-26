@@ -1291,11 +1291,15 @@ impl StateReader {
             // check `sink.done()` ONCE at each physical-state boundary!
             let mut last_committed_cp =
                 wave_output.as_ref().map(|w| w.wave_base_checkpoint.clone());
+            let mut pending_unapplied: Vec<i64> = Vec::new();
             let mut fall_back_serial = wave_output.is_none();
             for (step_idx, item) in planned.into_iter().enumerate() {
                 if sink.done() {
                     if let Some(cp) = last_committed_cp.take() {
-                        decoder.engine.borrow_mut().rewind_asm(&cp, Vec::new());
+                        decoder
+                            .engine
+                            .borrow_mut()
+                            .rewind_asm(&cp, std::mem::take(&mut pending_unapplied));
                     }
                     break;
                 }
@@ -1340,7 +1344,9 @@ impl StateReader {
                             last_committed_cp = Some(wave_step.checkpoint.clone());
                         } else {
                             fall_back_serial = true;
-                            if !still_healthy {
+                            if still_healthy {
+                                pending_unapplied.extend_from_slice(&item.delta_slots);
+                            } else {
                                 last_committed_cp = None;
                             }
                         }
@@ -1350,7 +1356,10 @@ impl StateReader {
                     fall_back_serial = true;
                 }
                 if let Some(cp) = last_committed_cp.take() {
-                    decoder.engine.borrow_mut().rewind_asm(&cp, Vec::new());
+                    decoder
+                        .engine
+                        .borrow_mut()
+                        .rewind_asm(&cp, std::mem::take(&mut pending_unapplied));
                 }
                 decoder.push_delta_slots(&item.delta_slots);
                 for (want_idx, (want, role)) in item.wants.iter().zip(&item.roles).enumerate() {
@@ -1376,6 +1385,14 @@ impl StateReader {
                     sink.state_snapshot(want, records);
                 }
                 wave_refusals_stopped = refusals.stopped.is_some();
+            }
+            if !pending_unapplied.is_empty() {
+                if let Some(cp) = last_committed_cp.take() {
+                    decoder
+                        .engine
+                        .borrow_mut()
+                        .rewind_asm(&cp, std::mem::take(&mut pending_unapplied));
+                }
             }
             drop(wave_reservations);
         }
@@ -3438,7 +3455,12 @@ impl StateDecoder<'_> {
                 ..
             } => self.engine.borrow_mut().decode_unit_from_planned(
                 ctx,
-                (planned_slots, delta_changes, rev_tree),
+                (
+                    delta_slots.as_deref(),
+                    planned_slots,
+                    delta_changes,
+                    rev_tree,
+                ),
                 self.archive,
                 &source,
                 self.unit_workers,

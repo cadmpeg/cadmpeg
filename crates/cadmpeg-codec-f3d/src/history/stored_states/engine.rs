@@ -336,7 +336,8 @@ impl F3dIncrementalDecoder {
     pub(super) fn decode_unit_from_planned(
         &mut self,
         ctx: &DecodeContext<'_>,
-        (delta_slots, delta_changes, rev_tree): (
+        (pending_delta_slots, planned_slots, delta_changes, rev_tree): (
+            Option<&[i64]>,
             &[i64],
             &[AsmSlotChange],
             &super::row_snapshot::SlotRevisionTree,
@@ -345,7 +346,10 @@ impl F3dIncrementalDecoder {
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> HotUnitOutcome {
-        if self.snapshot.is_some() && self.unapplied.is_empty() {
+        if self.snapshot.is_some()
+            && self.unapplied.is_empty()
+            && pending_delta_slots == Some(planned_slots)
+        {
             #[cfg(test)]
             let forced_fail = forced_unit_failure();
             #[cfg(not(test))]
@@ -354,7 +358,7 @@ impl F3dIncrementalDecoder {
             let Some(mut snapshot) = self.snapshot.take() else {
                 return HotUnitOutcome::IncompleteTable;
             };
-            let slots = delta_slots.to_vec();
+            let slots = planned_slots.to_vec();
             let input = AsmStepInput {
                 changes: delta_changes.to_vec(),
                 bulletin_duplicates: Vec::new(),
@@ -413,7 +417,14 @@ impl F3dIncrementalDecoder {
             };
         }
         let versions = rev_tree.to_slot_versions();
-        self.decode_unit_from_versions(ctx, &versions, Some(delta_slots), archive, source, workers)
+        self.decode_unit_from_versions(
+            ctx,
+            &versions,
+            pending_delta_slots,
+            archive,
+            source,
+            workers,
+        )
     }
 
     /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
@@ -584,6 +595,7 @@ impl F3dIncrementalDecoder {
         }
         snapshot.asm.rewind(step_checkpoint);
         if snapshot.sketch_regions.apply_step(out).is_err() {
+            self.snapshot = None;
             return Err(WaveStepAcceptError::Links(
                 "the sketch regions of the engine's rows lost count".to_owned(),
             ));
