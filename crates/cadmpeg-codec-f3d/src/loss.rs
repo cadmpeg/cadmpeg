@@ -371,6 +371,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeWallBlockUnparsed,
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
+    /// An affected body slot has no unique active body in the selected BREP. A
+    /// slot whose body the state directly after the feature holds is not
+    /// reported, unless that state is an inference.
     FeatureOutputBodyUnbound,
     FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,

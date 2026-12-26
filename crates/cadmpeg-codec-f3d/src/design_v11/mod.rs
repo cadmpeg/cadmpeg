@@ -56,6 +56,7 @@ mod mesh;
 mod move_faces;
 mod native_values;
 mod operation;
+mod output_states;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod pattern;
@@ -173,6 +174,8 @@ pub(crate) struct Projected {
     pub(crate) modeling_history_omitted: bool,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
+    /// The features whose changed bodies the stored states give.
+    pub(crate) stated_outputs: StatedOutputs,
     pub(crate) loaded_records: Option<records::Records>,
 }
 
@@ -182,6 +185,7 @@ pub(crate) struct Projected {
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
+pub(crate) use output_states::StatedOutputs;
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
@@ -948,6 +952,7 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
@@ -972,6 +977,7 @@ pub(crate) fn project_with_states(
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
+            stated_outputs = projection.stated_outputs;
             let mut cleared = state_picks::resolve(
                 ir,
                 records,
@@ -1037,6 +1043,7 @@ pub(crate) fn project_with_states(
         modeling_history_omitted,
         incomplete,
         native_incomplete,
+        stated_outputs,
         loaded_records: retain_member_scopes.then_some(merged_records).flatten(),
     })
 }
