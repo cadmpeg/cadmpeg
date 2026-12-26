@@ -17,8 +17,10 @@ use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
 use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
-    assembly_root_operand_path as root_path, assembly_wide_operand_path_locator as wide_locator,
-    recipe_selection_v2_prefix as selection_v2, recipe_selection_v3_prefix as selection_v3,
+    assembly_root_operand_path as root_path,
+    assembly_typed_rigid_group_identity_locator as typed_locator,
+    assembly_wide_operand_path_locator as wide_locator, recipe_selection_v2_prefix as selection_v2,
+    recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -249,12 +251,12 @@ impl<'a> Reader<'a> {
 
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
-            self.frame(index, LOCATOR_TYPE, |version| matches!(version, 3 | 5))?;
+            self.frame(index, LOCATOR_TYPE, |version| matches!(version, 2 | 3 | 5))?;
         let mut at = start
-            + if version == 3 {
-                locator::NONZERO_RECORD_REFERENCE
-            } else {
-                wide_locator::NONZERO_RECORD_REFERENCE
+            + match version {
+                2 => typed_locator::CONSTRUCTION_REFERENCE,
+                3 => locator::NONZERO_RECORD_REFERENCE,
+                _ => wide_locator::NONZERO_RECORD_REFERENCE,
             };
         take_record_reference(self.bytes, &mut at)?;
         let identity = *self.bytes.get(at)?;
@@ -268,10 +270,12 @@ impl<'a> Reader<'a> {
             }
             _ => return None,
         };
-        if self.bytes.get(at) != Some(&0) {
-            return None;
+        if version != 2 {
+            if self.bytes.get(at) != Some(&0) {
+                return None;
+            }
+            at += 1;
         }
-        at += 1;
         let (backlink, _) = take_record_reference(self.bytes, &mut at)?;
         let (wrapper, _) = take_record_reference(self.bytes, &mut at)?;
         if backlink != scope || end.checked_sub(at) != Some(6) {
