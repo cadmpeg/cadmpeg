@@ -7098,9 +7098,14 @@ impl CertifiedPiece {
                 Self::Exact(PlanarSegment::Arc { center, radius, .. }) => {
                     let du = (point.u - center.u).abs();
                     let dv = (point.v - center.v).abs();
+                    let scale = radius.get() + threshold + center.u.abs().max(center.v.abs());
                     let r_margin =
-                        radius.get() + threshold * (1.0 + 8.0 * f64::EPSILON) + AABB_MARGIN_PAD;
-                    if du.is_finite() && dv.is_finite() && (du > r_margin || dv > r_margin) {
+                        radius.get() + threshold + 8.0 * f64::EPSILON * scale + AABB_MARGIN_PAD;
+                    if du.is_finite()
+                        && dv.is_finite()
+                        && r_margin.is_finite()
+                        && (du > r_margin || dv > r_margin)
+                    {
                         return true;
                     }
                 }

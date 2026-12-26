@@ -2382,6 +2382,7 @@ fn sample_points(
         let mut row_crossings = Vec::new();
         let mut hole_crossings: Vec<Vec<f64>> = rings[1..].iter().map(|_| Vec::new()).collect();
         let mut hole_cursors: Vec<usize> = rings[1..].iter().map(|_| 0).collect();
+        let mut hole_nonfinite: Vec<bool> = rings[1..].iter().map(|_| false).collect();
         for j in 1..SAMPLE_GRID {
             let row_v = low.v + (high.v - low.v) * f64::from(j) / f64::from(SAMPLE_GRID);
             row_crossings.clear();
@@ -2405,6 +2406,7 @@ fn sample_points(
                 let crossings = &mut hole_crossings[h];
                 crossings.clear();
                 hole_cursors[h] = 0;
+                hole_nonfinite[h] = false;
                 if row_v < hole_box.min_v || row_v > hole_box.max_v {
                     continue;
                 }
@@ -2412,9 +2414,12 @@ fn sample_points(
                     let mut prev = last;
                     for &curr in *hole_ring {
                         if (prev.v > row_v) != (curr.v > row_v) {
-                            crossings.push(
-                                prev.u + (row_v - prev.v) * (curr.u - prev.u) / (curr.v - prev.v),
-                            );
+                            let crossing =
+                                prev.u + (row_v - prev.v) * (curr.u - prev.u) / (curr.v - prev.v);
+                            if !crossing.is_finite() {
+                                hole_nonfinite[h] = true;
+                            }
+                            crossings.push(crossing);
                         }
                         prev = curr;
                     }
@@ -2439,6 +2444,13 @@ fn sample_points(
                     rings[1..].iter().zip(&ring_boxes[1..]).enumerate()
                 {
                     const HOLE_CROSSING_BORDER_EPS: f64 = 1.0e-9;
+                    if hole_nonfinite[h] {
+                        if encloses(hole_ring.iter().copied(), point) {
+                            in_hole = true;
+                            break;
+                        }
+                        continue;
+                    }
                     let crossings = &hole_crossings[h];
                     if crossings.is_empty() || col_u < hole_box.min_u || col_u > hole_box.max_u {
                         continue;
@@ -2449,8 +2461,8 @@ fn sample_points(
                     }
                     let scale = 1.0 + col_u.abs() + (hole_box.max_u - hole_box.min_u).abs();
                     let border_eps = HOLE_CROSSING_BORDER_EPS * scale;
-                    let near_crossing = (*cursor > 0
-                        && (col_u - crossings[*cursor - 1]).abs() <= border_eps)
+                    let near_crossing = !border_eps.is_finite()
+                        || (*cursor > 0 && (col_u - crossings[*cursor - 1]).abs() <= border_eps)
                         || (*cursor < crossings.len()
                             && (crossings[*cursor] - col_u).abs() <= border_eps);
                     let inside_hole = if near_crossing {

@@ -280,7 +280,12 @@ impl Identity {
         old_scope: &str,
         new_scope: &str,
     ) -> Option<Self> {
-        if !is_valid_ascii_scope_segment(new_scope) {
+        if !is_valid_ascii_scope_segment(new_scope)
+            || !scheme_prefix
+                .strip_suffix(':')
+                .is_some_and(|prefix| !prefix.is_empty() && !prefix.contains(':'))
+            || old_scope.bytes().any(|b| matches!(b, b':' | b'#'))
+        {
             return None;
         }
         let rest = self
