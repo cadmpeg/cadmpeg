@@ -1257,6 +1257,20 @@ pub(super) fn model_surface_foot(
     reach: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
+    model_surface_foot_by(target, seed, domain, reach, geometry_budget, |at| {
+        model_surface_jet(index, surface, at, domain, geometry_budget)
+    })
+}
+
+/// [`model_surface_foot`] on the surface that `jet` evaluates.
+pub(super) fn model_surface_foot_by(
+    target: Point3,
+    seed: Point2,
+    domain: Option<[[f64; 2]; 2]>,
+    reach: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    mut jet: impl FnMut(Point2) -> Result<Option<FootJet<2>>, cadmpeg_core::decode::ResourceLimit>,
+) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
     let Some(seed) = FinitePoint2::new(seed) else {
         return Ok(None);
     };
@@ -1270,14 +1284,7 @@ pub(super) fn model_surface_foot(
         if !geometry_budget.charge() {
             return Err(EvaluationRefusal::WorkExhausted);
         }
-        let at = Point2::new(u.get(), v.get());
-        Ok(model_surface_jet(
-            index,
-            surface,
-            at,
-            domain,
-            geometry_budget,
-        )?)
+        Ok(jet(Point2::new(u.get(), v.get()))?)
     })
     .map(|foot| {
         foot.map(|foot| {
@@ -1610,7 +1617,7 @@ fn model_surface_difference(
     )))
 }
 
-fn model_surface_jet(
+pub(super) fn model_surface_jet(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     parameters: Point2,
