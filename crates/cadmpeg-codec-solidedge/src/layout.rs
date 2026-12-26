@@ -3544,3 +3544,29 @@ pub(crate) mod point_set {
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
 }
+
+/// Byte offsets for the `reference_plane_parent_slots` record.
+///
+/// Spec §8.2. Record length 268 B.
+///
+/// ```text
+/// Offsets are relative to the end of the counted construction function name.
+/// ```
+pub(crate) mod reference_plane_parent_slots {
+    /// Offset of `kind` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KIND: usize = 40;
+    /// Offset of `first_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const FIRST_PARENT: usize = 68;
+    /// Offset of `second_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SECOND_PARENT: usize = 96;
+    /// Offset of `edge` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const EDGE: usize = 124;
+    /// Offset of `measure` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const MEASURE: usize = 152;
+    /// Offset of `side` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SIDE: usize = 180;
+    /// Offset of `edge_sense` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const EDGE_SENSE: usize = 208;
+    /// Offset of `key_point` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KEY_POINT: usize = 264;
+}

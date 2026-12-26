@@ -2391,6 +2391,77 @@ the selector is at offset 441, the three parent slots are at offsets 469, 497
 and 525, the dimension or `Double Value Object` parameter is at offset 553,
 and optional side and mode scalar slots lie at offsets 581 and 609.
 
+A constructed reference plane stores the counted ASCII function name
+`JMCreateReferencePlane` with its zero byte. The count includes the zero byte.
+The function-name position can vary. The operand offsets below are relative
+to the end of the name, including its zero byte. Each operand slot has a
+`u32` identifier, with the typed single-object header (§6.1) eight bytes before
+it. Identifier `0` states an empty operand.
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | identifier of a `Double Value Object`, the construction type |
+| 68 | first parent |
+| 96 | second parent |
+| 124 | edge or third point |
+| 152 | distance or angle scalar, or curve-end scalar |
+| 180 | identifier of a `Double Value Object`, the side |
+| 208 | identifier of a `Double Value Object`, the edge sense |
+| 264 | key point |
+
+Type `11` states a plane parallel to its first parent, which is a reference
+plane or a planar-face topology proxy (§7.6). Its normal is the stored normal
+of the parent, or the outward normal of the face. With a distance scalar,
+side `2` measures along that normal and side `1` measures against it. With
+an empty distance slot and a vertex proxy in the key-point slot, the plane
+contains that point. With both slots empty, it coincides with the parent.
+A straight edge in slot +124 directs the x axis: edge sense `3` uses the
+edge direction and `4` reverses it. A second parent in slot +96 supplies
+an alternative direction: the first parent normal crossed with the second
+parent normal.
+
+Type `12` states an angled plane. With an empty edge slot, two reference
+planes supply the axis at their intersection, directed by the first normal
+crossed with the second. Side `2` and edge sense `3` turn the first normal
+about this axis by the stored angle in the right-handed sense. With an edge
+in slot +124 and an empty second-parent slot, the first parent is a planar
+face that contains that straight edge. Side `2` puts the stored point on the
+outward side of the face, and side `1` puts it on the inward side. The angle
+is greater than zero and less than pi. The stored point and normal select
+the rotation sense. Edge sense `3` or `4` directs the x axis as for type `11`.
+
+Type `18` states a plane through three vertex proxies in slots +68, +96
+and +124, with side `2`. The first point is the origin. The direction from
+the first point to the second is the x axis. The normal is the unit vector
+of (second minus first) crossed with (third minus first).
+
+Type `13`, with the same profile in slots +68 and +124 and its reference
+plane in slot +96, states a plane normal to the profile curve at an end.
+The scalar in slot +152 is `14` or `15`. The stored origin selects the
+endpoint when the scalar-to-end mapping is ambiguous. For a single stated
+arc, the normal points away from the arc at that end. The construction uses
+the sketch entity and a normalized parameter of `0` at the start or `1` at
+the end. The endpoint assumption is reported with
+`feature.plane-origin-assumed`.
+
+The decoder states these parent relations when the calculated normal agrees
+with the stored normal within `1e-6` and the stored point lies on the
+calculated plane within `1e-4` mm. A directed x axis must also agree within
+`1e-6`. Type `18` additionally requires its calculated origin to agree within
+`1e-4` mm. A reference-plane parent must be a principal plane or an earlier
+listed datum. A profile must be an earlier stated sketch with one arc.
+Coincident points, collinear triples and parallel intersection planes do
+not define the required construction. Unread operands, unsupported controls,
+and disagreement with the stored frame keep the stored placement and report
+`feature.plane-construction-assumed`, with the reason. Readable native values
+remain in native options. When the fixed and name-relative layouts differ,
+the fixed-layout values also remain under native keys with the `fixed-`
+prefix. The fixed-layout offset rule below remains available when the
+name-relative construction does not read. For types `11` and `12`, the origin within the
+plane and any undirected x axis use the stored frame. For type `13`, the x
+axis uses its stored direction. These assumptions report
+`feature.plane-origin-assumed`. Type `18` states the full frame.
+
 A reference plane also stores a unit local X-axis vector as three `f64` at
 offset 61, and a five-point closed coplanar orthogonal display rectangle at
 offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). The decoder
@@ -2429,13 +2500,11 @@ parent, scalars, and mode in native options and charges
 `feature.csys-construction-assumed` (DR-4528). An absent or invalid transform
 keeps the feature native with `feature.csys-unread`.
 
-A navigator entry of this class reads as a CADIR v11 datum plane at the
-stored placement when the point is finite and the normal has unit length
-within `1e-6`. The construction method, parent identifiers, parameter value,
-side, and option stay in native options.
-`feature.plane-construction-assumed` states that the plane is frozen at its
-stored position and orientation and does not follow its parents or construction
-parameters. A missing point or normal, a non-finite point, or a normal
+A navigator entry of this class has a stored placement when the point is
+finite and the normal has unit length within `1e-6`. The construction method,
+parent identifiers, parameter value, side and option stay in native options.
+When no parent construction reads, `feature.plane-construction-assumed` states
+that the datum uses this stored placement and gives the refusal reason. A missing point or normal, a non-finite point, or a normal
 outside this tolerance leaves the entry native with `feature.plane-unread`;
 the diagnostic names the unread slot. A missing construction slot header at
 offset 433 or 430, a selector or parent slot that lies outside the object, or

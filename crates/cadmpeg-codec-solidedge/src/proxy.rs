@@ -254,6 +254,18 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
     face_witness_at(bytes, geometry_at(bytes)?)
 }
 
+pub(crate) fn selects_one_record(bytes: &[u8]) -> bool {
+    geometry_records(bytes).count() == 1
+        && !stated_records(bytes).is_some_and(|count| count != 1)
+}
+
+pub(crate) fn sole_face_witness(bytes: &[u8]) -> Option<Witness> {
+    if !selects_one_record(bytes) {
+        return None;
+    }
+    face_witness(bytes)
+}
+
 fn reals(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<f64>, usize)> {
     let count = bounded_len(
         u64::try_from(count).ok()?,

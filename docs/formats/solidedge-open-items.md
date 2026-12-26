@@ -361,9 +361,28 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
+**Known.** Section 8.2 states the resolved frame, display rectangle, fixed
+construction slots and function-name-relative operand slots. Types `11`,
+`12`, `18` and the single-arc profile form of type `13` state parent
+relations when the calculated plane agrees with the stored plane. The
+fixed-layout parallel-offset form retains its `1e-3` mm distance tolerance
+and normal flip. The other parent constructions use `1e-4` mm. The origin
+within the plane and an undirected x axis remain stored values for types
+`11` and `12`. Type `13` retains its x axis and uses the stored endpoint to
+resolve scalar values `14` and `15`, with `feature.plane-origin-assumed`.
+Type `13` with topology-proxy operands, type `12` without an angle scalar,
+other side and edge-sense combinations for two-plane angles, and types
+`21`, `22`, `25` and `26` keep their stored frame with
+`feature.plane-construction-assumed`. The transform operand at name end
++236 remains unread. Native scalar and parent values remain available.
 
-**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+**Need.** Save each plane construction with one parent moved, one construction
+parameter changed, and one parent suppressed, in separate saves. Reopen and
+rebuild each variant. For an arc-normal plane, select each endpoint with
+both curve directions and compare the end scalar, profile and stored frame.
+For two-plane angles, change only the side, then only the edge sense.
+Compare the construction operands and resolved frame. Establish the operands
+that control the origin within the plane and the undirected x axis.
 
 ### DR-3807. Absent sketch members and the remaining spline fields
 
