@@ -1537,8 +1537,8 @@ solid-root `next_geom_ptr` chain can cross disconnected shell components.
 Legacy `frst_geom_ptr` is separate from the quilt discriminator; when
 `Sld_GeomDepend.frst_geom_ptr` is positive and its complete `next_geom_ptr`
 chain closes over unique visible `srf_array` rows, that chain assigns the
-solid body and active `Sld_VisGeom.active_geom.qlt_array` chains outside it
-remain native as quilt-owned faces. When `Sld_GeomDepend.frst_geom_ptr` is zero
+solid body and each separate active `Sld_VisGeom.active_geom.qlt_array` chain
+outside it is a sheet body. When `Sld_GeomDepend.frst_geom_ptr` is zero
 and `Sld_GeomDepend.first_quilt_ptr` is positive, a complete acyclic
 `quilt_id -> next_quilt_ptr` walk over unique active `qlt_array` entries with
 non-empty pairwise-disjoint `next_geom_ptr` surface chains assigns each quilt
@@ -1897,9 +1897,10 @@ join the native half-edge and face-loop graph when all carrier and vertex
 admission invariants hold.
 
 **Need.** We must know the semantic axis order of multidimensional type-2
-arrays outside the settled geometry records, the character-set selection for
-non-UTF-8 type-10 strings, type-10 continuation semantics, remaining geometry
-and design-history graph joins, and non-attribute section grammar to
+arrays outside the settled geometry records, the character set of string
+payloads that are neither UTF-8 nor proved EUC-JP, type-10 continuation
+semantics, the meaning of a nonzero `Sld_BasicData.fixed_model_eps`, remaining
+geometry and design-history graph joins, and non-attribute section grammar to
 transfer the rest of legacy persistence.
 
 ### PP-22. Binary geometric-tolerance array framing

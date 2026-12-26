@@ -17,8 +17,9 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{admit, CadIr, SourceFidelity, DRAFT_CORE};
 
 use crate::{
-    assembly, brep, container, dialect, embedded, face_names, features, loss::SolidEdgeLossCode,
-    material, partition, parts_lite, psm, settings, sheet_metal, variables,
+    assembly, body_records, brep, container, dialect, embedded, extent_proofs, face_names,
+    features, loss::SolidEdgeLossCode, material, partition, parts_lite, psm, settings, sheet_metal,
+    variables,
 };
 use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
@@ -74,6 +75,7 @@ pub(crate) fn decode(
         product.units = match &cluster {
             Ok(cluster) => {
                 let sets = settings::property_sets(ctx, cluster.window());
+                settings::project_display(ctx, &sets, &definition, &mut ir, &mut body.losses)?;
                 settings::unit_system(&sets, &mut body.losses)
             }
             Err(reason) => {
@@ -139,7 +141,11 @@ pub(crate) fn decode(
             )?;
         }
         let mut mass_per_volume = None;
-        let displays = match member.stream(parts_lite::STREAM) {
+        let owned_bodies = psm_parsed
+            .as_ref()
+            .map(|(parsed, types, _)| body_records::owned_bodies(parsed, types))
+            .unwrap_or_default();
+        let mut displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
                     if stream.window().is_empty() {
@@ -160,6 +166,7 @@ pub(crate) fn decode(
             },
             None => std::collections::BTreeMap::new(),
         };
+        parts_lite::confirm_names(&mut displays, &owned_bodies);
         let mut found = false;
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
@@ -270,7 +277,7 @@ pub(crate) fn decode(
                     displays.len(),
                 )));
         }
-        material::project(
+        let untyped_material = material::project(
             ctx,
             &member,
             mass_per_volume,
@@ -325,24 +332,28 @@ pub(crate) fn decode(
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
         face_names::project(ctx, &body_names, &producer_links, &mut ir, &mut body.losses)?;
+        extent_proofs::charge_unproved(&ir, &mut body.losses);
         let root_id = root_definition();
         let display_targets = crate::display::Targets {
             body_keys: &stored_bodies.keys,
             face_node_ids: &face_node_ids,
             design_bodies: &design_bodies,
             root_definition: &root_id,
+            owned_bodies: &owned_bodies,
+            material_face_style: untyped_material.face_style.as_deref(),
         };
-        let display_summary = crate::display::attach(
+        let attached =
+            crate::display::attach(ctx, &member, &display_targets, &mut ir, &mut body.losses)?;
+        let display_summary = attached.summary;
+        crate::display::owners::state(
             ctx,
             &member,
-            psm_parsed
-                .as_ref()
-                .ok()
-                .map(|(parsed, types, _)| (parsed, *types)),
-            &display_targets,
+            &other_paths,
+            attached.unowned,
             &mut ir,
             &mut body.losses,
         )?;
+        untyped_material.charge(&design_bodies, &ir, &mut body.losses);
         body.losses.extend(GivenUpPart::commit_all(
             given_up,
             ctx,

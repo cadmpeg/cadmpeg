@@ -796,6 +796,31 @@ pub struct DesignPlacementFace {
     /// Whether the transition that drills the Hole states the face as its
     /// support: it bores every hole of the Hole into the face.
     pub drilled: bool,
+    /// Whether that transition deletes the face and inserts another face on its
+    /// surface.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub replaced: bool,
+}
+
+/// What states the start face of a Hole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFaceEvidence {
+    /// The face selection, or the transition that drills the Hole.
+    Stated,
+    /// The stored placement, on a face that the transition updates.
+    Placement,
+    /// The stored placement, on a face that the transition replaces.
+    ReplacedFace,
+}
+
+impl DesignPlacementFace {
+    pub fn evidence(self) -> StartFaceEvidence {
+        match self {
+            Self { drilled: true, .. } => StartFaceEvidence::Stated,
+            Self { replaced: true, .. } => StartFaceEvidence::ReplacedFace,
+            Self { .. } => StartFaceEvidence::Placement,
+        }
+    }
 }
 
 impl DesignHoleFaceSelection {
@@ -803,7 +828,7 @@ impl DesignHoleFaceSelection {
         &self,
         history_id: Option<&str>,
         previous_state_id: Option<i64>,
-    ) -> Option<(i64, bool)> {
+    ) -> Option<(i64, StartFaceEvidence)> {
         let mut proven = self
             .historical_face_candidates
             .iter()
@@ -813,10 +838,12 @@ impl DesignHoleFaceSelection {
             })
             .map(|candidate| candidate.face_slot);
         match proven.next() {
-            Some(first) => proven.all(|slot| slot == first).then_some((first, false)),
+            Some(first) => proven
+                .all(|slot| slot == first)
+                .then_some((first, StartFaceEvidence::Stated)),
             None => self
                 .placement_face
-                .map(|placed| (placed.slot, !placed.drilled)),
+                .map(|placed| (placed.slot, placed.evidence())),
         }
     }
 }

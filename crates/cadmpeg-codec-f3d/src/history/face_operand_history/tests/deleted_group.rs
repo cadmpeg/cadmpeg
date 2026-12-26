@@ -14,7 +14,8 @@ use crate::test_support::history::{
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalTopology,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
@@ -30,8 +31,25 @@ fn bind_between(
         &[],
     )
 }
-fn bind_operation(
+pub(super) fn bind_operation(
     kind: DesignFeatureKind,
+    operand: DesignFaceOperand,
+    states: (AsmHistoricalTopology, AsmHistoricalTopology),
+    updated: &[i64],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_member(&operation_scope(kind), &[21], operand, states, updated)
+}
+
+/// The scope with record 10 and the transition from state 1 to state 2.
+pub(super) fn operation_scope(kind: DesignFeatureKind) -> DesignParameterScope {
+    crate::test_support::history::history_scope("f3d:test:scope#10", kind, 10, Some(2), Some(1))
+}
+
+/// Bind `operand`, the first of the `members` of the face group of `scope`,
+/// between two states of which the second updates the entities `updated`.
+pub(super) fn bind_member(
+    scope: &DesignParameterScope,
+    members: &[u32],
     operand: DesignFaceOperand,
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
@@ -55,21 +73,20 @@ fn bind_operation(
         false,
         vec![state(2, Some(1), result), state(1, None, previous)],
     );
-    let scope = crate::test_support::history::history_scope(
-        "f3d:test:scope#10",
-        kind,
-        10,
-        Some(2),
-        Some(1),
-    );
     let mut group = super::group(0x10_0000_0000, 21, 10);
     group.scope_reference_ordinal = 0;
+    let first = group.members()[0].offset;
+    let located = (0..).zip(members).map(|(ordinal, &value)| Located {
+        value,
+        offset: first + 11 * ordinal,
+    });
+    group.try_set_members(located.collect()).unwrap();
     let mut operands = [operand];
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_face_operand_history_candidates(
             ctx,
             &mut operands,
-            std::slice::from_ref(&scope),
+            std::slice::from_ref(scope),
             std::slice::from_ref(&group),
             &[],
             BindingHistories::Shared(std::slice::from_ref(&history)),
