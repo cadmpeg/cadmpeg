@@ -390,6 +390,14 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The turns `D5` of a helix whose records hold no value for them: the number that
+/// the dimension shows, which has no unit.
+fn shown_turns(reader: &mut Reader<'_>) -> Option<Dimension<PositiveReal>> {
+    let shown = reader.record.parameters.get("D5")?.trim().parse().ok()?;
+    let turns = PositiveReal::new(shown)?;
+    reader.bind("D5", &REAL, Some(turns))
+}
+
 fn helix_pitch_name(reader: &Reader<'_>) -> Option<String> {
     let record = reader.record;
     if record.parameters.contains_key("D4") {
@@ -425,6 +433,12 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
+    let fit = fit.or_else(|| {
+        let fit = worded_helix(reader)?;
+        let frame = fitted_frame(&fit)?;
+        reader.out.helix_frames.push(reader.feature.id.clone());
+        Some((fit, frame))
+    });
     let pitch_name = helix_pitch_name(reader);
     let stated_pitch = pitch_name.is_some();
     let renamed = reader
@@ -445,6 +459,10 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
             PositiveLength::new(fit.pitch.get().abs()).map(Dimension::Literal)
         });
     let turns = reader.named_size("D5", &REAL, PositiveReal::new);
+    let turns = turns.or_else(|| shown_turns(reader));
+    if let Some(Dimension::Parameter(parameter)) = &turns {
+        reader.out.turns.push(parameter.clone());
+    }
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },
         None => HelixLaw::HeightTurns {
@@ -535,6 +553,46 @@ fn defining_circle(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
         _ => PickTarget::Sketch(sketch),
     };
     Some(Reader::picked(target))
+}
+
+/// The cylindrical helix that the turn words of the record and its circle give
+/// where no curve of the solid fits it. The start angle turns from the x axis of
+/// the sketch about the normal of the sketch.
+fn worded_helix(reader: &Reader<'_>) -> Option<crate::resolved_features::helix::Fit> {
+    let context = reader.context;
+    let words = context.read.helix_words(reader.record)?;
+    if reader.record.parameters.contains_key("D6") {
+        return None;
+    }
+    let sketch = reader.sketch_of(reader.profile_record()?)?;
+    let (origin, normal, x_axis) = context.stored.get(&sketch)?.frame?;
+    let circles = context
+        .entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch && entity.construction != Some(true));
+    let circles = circles.filter_map(|entity| match entity.definition.solved_curve() {
+        Some(PlanarCurve::Circle { center, radius }) => Some((*center, *radius)),
+        _ => None,
+    });
+    let (center, radius) = crate::sole::sole(circles)?;
+    let start_angle = reader.value("D7", &ANGLE, Angle::new)?.0?;
+    let (normal, x_axis) = (*normal.as_raw(), *x_axis.as_raw());
+    let y_axis = normal.cross(x_axis);
+    let placed = |u: f64, v: f64| origin.get() + x_axis.scale(u) + y_axis.scale(v);
+    let center = placed(center.u, center.v);
+    let (sin, cos) = start_angle.get().portable_sin_cos();
+    let first = center + (x_axis.scale(cos) + y_axis.scale(sin)).scale(radius.get());
+    Some(crate::resolved_features::helix::Fit {
+        origin: center,
+        axis: normal.scale(if words.along_normal { 1.0 } else { -1.0 }),
+        first,
+        radius,
+        pitch: cadmpeg_ir::scalar::NonZeroLength::new(words.pitch_m.abs() * picks::NATIVE_TO_IR)?,
+        start_angle,
+        // The sense about the advance.
+        clockwise: words.clockwise == words.along_normal,
+        taper: None,
+    })
 }
 
 fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {

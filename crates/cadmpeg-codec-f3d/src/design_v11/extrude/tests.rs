@@ -1690,6 +1690,7 @@ fn an_unread_extent_names_each_number_that_it_holds() {
 }
 
 mod absent_limits;
+mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
 mod mixed_profile_walls;

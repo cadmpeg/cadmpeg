@@ -106,6 +106,7 @@ AREAS = {
     "rvt": "Revit",
     "revit": "Revit",
     "rfa": "Revit",
+    "dwg": "AutoCAD DWG",
     "nx": "NX",
     "jt": "JT",
     "rhino": "Rhino",
