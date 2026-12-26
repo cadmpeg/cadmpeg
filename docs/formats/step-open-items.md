@@ -297,7 +297,7 @@ dropped measure needs no record.
 
 ## 7. Annotation, presentation, and tessellation
 
-### AP-15. Meaning of a transparency value outside its permitted range
+### AP-15. Transparency value outside its permitted range
 
 **Question.** What does a producer state by a `SURFACE_STYLE_TRANSPARENT` value
 that is finite and outside `0.0..1.0`?
