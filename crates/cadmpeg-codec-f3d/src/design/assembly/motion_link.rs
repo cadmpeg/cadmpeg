@@ -12,19 +12,19 @@ use cadmpeg_f3d_native::records::feature::motion_link::{LinkedRatio, ROTATE_Z, S
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, ScopeJoint, ScopeMotion};
 
-pub(super) fn project(
-    scopes: &[DesignParameterScope],
+pub(super) fn project<'a>(
+    scopes: &'a [DesignParameterScope],
     motions: &[DesignJointMotion],
     paths: &LocalOccurrencePaths,
     joints: &mut BTreeMap<String, ScopeJoint>,
-) -> (usize, usize) {
+) -> (Vec<&'a str>, Vec<&'a str>) {
     let links = scopes.iter().filter_map(|scope| match scope.payload() {
         DesignScopePayload::MotionLink(Some(link)) => Some((scope, link)),
         _ => None,
     });
     let mut links = links.peekable();
     if links.peek().is_none() {
-        return (0, 0);
+        return (Vec::new(), Vec::new());
     }
 
     let mut freedoms = HashMap::new();
@@ -55,8 +55,8 @@ pub(super) fn project(
         }
     }
 
-    let mut projected = 0;
-    let mut refused = 0;
+    let mut projected = Vec::new();
+    let mut refused = Vec::new();
     for (scope, link) in links {
         let coupling = || {
             let stream = native_stream(&scope.id)?;
@@ -112,9 +112,9 @@ pub(super) fn project(
         };
         if let Some(joint) = coupling() {
             joints.insert(joint.id.as_str().to_owned(), joint);
-            projected += 1;
+            projected.push(scope.id.as_str());
         } else {
-            refused += 1;
+            refused.push(scope.id.as_str());
         }
     }
     (projected, refused)
