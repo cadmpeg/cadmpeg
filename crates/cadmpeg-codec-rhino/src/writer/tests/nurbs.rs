@@ -255,7 +255,10 @@ fn joined_pcurves_keep_the_largest_fit_tolerance() {
         let id: cadmpeg_ir::ids::PcurveId = format!("cadir:model:pcurve#part.{key}")
             .try_into()
             .expect("valid identity");
-        let poles = poles.into_iter().map(Point2::from).collect();
+        let poles = poles
+            .into_iter()
+            .map(cadmpeg_ir::math::Point2::from)
+            .collect();
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
             geometry: PcurveGeometry::Nurbs {
