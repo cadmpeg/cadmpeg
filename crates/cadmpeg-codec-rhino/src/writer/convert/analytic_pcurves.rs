@@ -410,7 +410,9 @@ pub(super) fn state(
             let stated = face_pcurves(ctx, &chart, surface.id.as_str(), &face_loops)?.and_then(
                 |(patch, traces)| {
                     let patch = patch
-                        .map(|(hull, pcurves)| Ok((hull, patch_identities(&index, pcurves)?)))
+                        .map(|(hull, pcurves)| {
+                            patch_identities(&index, pcurves).map(|pcurves| (hull, pcurves))
+                        })
                         .transpose()?;
                     Ok::<_, String>((patch, traces))
                 },
