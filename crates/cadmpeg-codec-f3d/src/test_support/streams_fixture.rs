@@ -28,6 +28,7 @@ pub(crate) fn design_metastream_with_records(
 
 pub(crate) fn design_metastream_with_magic(
     types: &[(&str, &str, u32, &str, &[u64])],
+    records: &[(u64, u64)],
     magic: u32,
 ) -> Vec<u8> {
     segment_metastream(
@@ -35,7 +36,7 @@ pub(crate) fn design_metastream_with_magic(
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        &[],
+        records,
         magic,
     )
 }

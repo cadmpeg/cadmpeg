@@ -333,5 +333,20 @@ impl<'a> CompleteBodyIndex<'a> {
     }
 }
 
+/// The one kind of the bodies with faces that `after` has and `before` lacks.
+pub fn inserted_bodies_kind(
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> Option<BodyKind> {
+    let bodies = CompleteBodyIndex::new(after);
+    let mut kinds = after
+        .bodies
+        .iter()
+        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
+        .map(|body| bodies.complete_solid_kind(*body));
+    let kind = kinds.next()??;
+    kinds.all(|other| other == Some(kind)).then_some(kind)
+}
+
 #[cfg(test)]
 mod tests;

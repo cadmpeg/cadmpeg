@@ -253,7 +253,7 @@ Confirmed faces drop `reading` and `candidates`. Conflicting faces report `consi
 
 **Evaluated constructions.** Curve-bounded constructions inherit their support chart. Without a solved cache, the IR model-surface evaluator directly evaluates:
 
-- NURBS-directrix extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
+- Extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
 - Linear sweeps of a directrix (`u` along the directrix)
 - Axis revolutions of a directrix (`u` as the angle with period `2*pi`, `v` along the directrix)
 - Offsets whose support chain ends at one of these constructions or at a NURBS carrier
@@ -363,9 +363,9 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
   - **Pairing:** Equal-signature groups with one body per document pair directly. In larger groups, two bodies pair when each is the other's strictly least distance, repeated until no pair forms.
   - **Distance metric:** Sums `|a - b| / max(|a|, |b|)` over `area` and `volume`, plus the largest corner offset over the larger box diagonal (`bbox`, else `vertex_box`), measured on both sides. No shared quantity means no distance, and a tie pairs neither body.
   - **Cause:** A signature pair with no disagreeing row is inconclusive (`compare.signature-pair`).
-- **Surface distance:** Tessellates each paired body's trimmed faces in model space and compares vertices and triangle centroids in both directions to the nearest triangle:
-  - **Tessellation parameters:** Uses chord deviation `0.001` of the larger body-box diagonal (or of `10` when that diagonal is `0`), clamped to `[0.001, 1]`, and angle `0.25` radians.
-  - **Tolerance:** Twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal.
+- **Surface distance:** Tessellates each paired body's trimmed faces and places the vertices in model space, then compares vertices and triangle centroids in both directions to the nearest triangle:
+  - **Tessellation parameters:** Uses model-space chord deviation `0.001` of the larger body-box diagonal (or of `10` when that diagonal is `0`), clamped to `[0.001, 1]`, divided by the body transform's largest stretch when positive, and angle `0.25` radians.
+  - **Tolerance:** The sum of each side's model-space chord bound (the local chord times its largest stretch, or `0` for a zero linear map) and scaled mesh deviation, both linear tolerances, and the relative floor times the larger body-box diagonal.
   - **Diagnostics:** A refused face, an exhausted refinement, a mesh that cannot be placed, or a mesh with no triangles gives `compare.surface-unverified`. For each refused, exhausted, or unplaceable face, `geometry.surface_diagnostics` lists `a`, `b`, `side`, `face`, `status`, and `reason`. The face is on body `a` when `side` is `a`, else on body `b`. A mesh that places no triangles gives `compare.surface-unverified` without a face row. This sampled check can miss differences between sample points.
 - **Work cap:** Candidate pair evaluations are filtered by signature and box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
 

@@ -31,6 +31,7 @@ pub(super) mod material;
 pub(super) mod new_body;
 pub(super) mod overlap;
 pub(super) mod placed;
+pub(super) mod section_face;
 pub(super) mod spatial;
 
 use std::collections::{HashMap, HashSet};

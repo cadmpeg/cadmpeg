@@ -36,9 +36,21 @@ pub(super) fn native_options(
             NativeOption::OrderedSelection(selections::edges(attachment)?),
         );
     }
+    if let Operation::UnchangedBend { inside_radius, .. } = operation {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:inside_radius"),
+            NativeOption::Length(Dimension::Literal(
+                Length::new(inside_radius.get()).ok_or("the bend inside radius is invalid")?,
+            )),
+        );
+    }
     let controls = match operation {
         Operation::Bend(bend) => Some((&bend.relief, bend.transition)),
         Operation::BendWithUnreadLine {
+            controls: Some(controls),
+            ..
+        }
+        | Operation::UnchangedBend {
             controls: Some(controls),
             ..
         } => Some((&controls.relief, controls.transition)),
@@ -172,6 +184,20 @@ pub(super) fn kind(
             inside_radius,
             ..
         } => unread_bend(native, *inside_radius)?,
+        Operation::UnchangedBend { plate, .. } => {
+            let wall = nodes
+                .stated()
+                .find(|(node, _)| node.id == plate.plate)
+                .map(|(_, operation)| operation)
+                .ok_or("the unchanged bend wall is absent")?;
+            if !matches!(wall, Operation::Wall { .. }) {
+                return Err("the unchanged bend wall has a different kind");
+            }
+            kind(wall, sketches, nodes)?;
+            sheet::SheetMetalKind::UnchangedBend {
+                plate: plate.plate.clone(),
+            }
+        }
         Operation::CornerSeam { edges, seam } => corner_seam(edges, seam.as_deref(), nodes)?,
         Operation::Corner { bend } => {
             let source = nodes
