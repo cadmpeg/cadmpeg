@@ -1876,13 +1876,9 @@ fn proved_circle_loop_parameters(
     evidence: NativeCurveEvidence<'_>,
 ) -> Option<([f64; 2], f64)> {
     let bounded = lp.half_edges().iter().any(|edge| {
-        evidence.model_curves.iter().any(|curve| {
-            crate::identity::matches_numbered_identity(
-                curve.id.as_str(),
-                "creo:visibgeom:curve#",
-                edge.curve_id,
-            ) && curve.parameter_range.is_some()
-        })
+        evidence
+            .model_curve(edge.curve_id)
+            .is_some_and(|curve| curve.parameter_range.is_some())
     });
     if bounded {
         bounded_planar_circle_loop_parameters(lp, polygon, surface, evidence)

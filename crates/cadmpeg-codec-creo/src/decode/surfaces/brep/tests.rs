@@ -31,6 +31,7 @@ mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
+mod planar_face_transfer;
 mod semicircle;
 mod split_shells;
 

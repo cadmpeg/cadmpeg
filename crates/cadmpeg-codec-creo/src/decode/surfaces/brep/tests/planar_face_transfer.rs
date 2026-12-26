@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::AnnotationBuilder;
+
+use super::super::{
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepCurveEvidence, NativeCurveEvidence,
+};
+use crate::container::ContainerScan;
+use crate::curve::{CurveTopologyRow, PcurveEndpoints};
+use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence, Side, TopologicalVertex};
+
+const FACE: u32 = 5;
+
+/// One boundary edge of the face on the plane `z = 0`.
+#[derive(Clone)]
+struct BoundaryEdge {
+    curve: u32,
+    ends: [[f64; 2]; 2],
+    geometry: SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+}
+
+fn line_edge(curve: u32, ends: [[f64; 2]; 2]) -> BoundaryEdge {
+    let [start, end] = ends;
+    BoundaryEdge {
+        curve,
+        ends,
+        geometry: SolvedCurveGeometry::Line(
+            LineCurve::try_new(
+                Point3::new(start[0], start[1], 0.0),
+                Vector3::new(end[0] - start[0], end[1] - start[1], 0.0)
+                    .unit()
+                    .expect("line direction"),
+            )
+            .expect("line"),
+        ),
+        range: None,
+    }
+}
+
+fn arc_edge(curve: u32, center: [f64; 2], radius: f64, range: [f64; 2]) -> BoundaryEdge {
+    BoundaryEdge {
+        curve,
+        ends: range.map(|angle| {
+            [
+                center[0] + radius * angle.cos(),
+                center[1] + radius * angle.sin(),
+            ]
+        }),
+        geometry: SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(center[0], center[1], 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .expect("circle"),
+        ),
+        range: Some(range),
+    }
+}
+
+fn closed_lines(first_curve: u32, points: &[[f64; 2]]) -> Vec<BoundaryEdge> {
+    (first_curve..)
+        .zip(points)
+        .zip(points.iter().cycle().skip(1))
+        .map(|((curve, start), end)| line_edge(curve, [*start, *end]))
+        .collect()
+}
+
+struct PlanarFace {
+    scan: ContainerScan<'static>,
+    ir: CadIr,
+}
+
+impl PlanarFace {
+    /// A face with one loop for each list of edges. Hidden boundaries take
+    /// their curve rows and their curves from the nonvisible section.
+    fn new(loops: &[Vec<BoundaryEdge>], hidden: bool) -> Self {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.framing.declared_body_count = Some(1);
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            FACE,
+            crate::surface::SurfaceKind::Plane,
+            0,
+            0,
+        ));
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .surfaces
+            .push(crate::test_support::xy_plane_surface(FACE));
+        let namespace = if hidden { "novisgeom" } else { "visibgeom" };
+        let mut rows = Vec::new();
+        let mut vertex = 1_u32;
+        for edges in loops {
+            let first_vertex = vertex;
+            let count = u32::try_from(edges.len()).expect("small loop");
+            for (index, edge) in (0..count).zip(edges) {
+                let [start, end] =
+                    [index, (index + 1) % count].map(|position| first_vertex + position);
+                let side = |side| HalfEdgeId {
+                    curve_id: edge.curve,
+                    side,
+                };
+                rows.push(CurveTopologyRow {
+                    directions: [0x01, 0xf6],
+                    faces: [NonZeroU32::new(FACE), None],
+                    ..crate::test_support::curve_topology_row(edge.curve, 0, [FACE, 6])
+                });
+                scan.curves.pcurves.push(PcurveEndpoints {
+                    curve_id: edge.curve,
+                    faces: [NonZeroU32::new(FACE), None],
+                    face_0_endpoints: edge.ends,
+                    face_1_endpoints: [[0.0; 2]; 2],
+                    offset: 0,
+                });
+                for (id, face_id) in [(Side::Zero, NonZeroU32::new(FACE)), (Side::One, None)] {
+                    scan.topology.half_edges.push(HalfEdge {
+                        id: side(id),
+                        face_id,
+                        next: None,
+                    });
+                }
+                scan.topology.vertices.push(
+                    TopologicalVertex::new_for_test(start, vec![side(Side::Zero)]).expect("vertex"),
+                );
+                for (id, from, to) in [(Side::Zero, start, end), (Side::One, end, start)] {
+                    scan.topology
+                        .half_edge_vertex_incidence
+                        .push(HalfEdgeVertexIncidence {
+                            half_edge: side(id),
+                            start_vertex_id: NonZeroU32::new(from).expect("vertex"),
+                            end_vertex_id: NonZeroU32::new(to),
+                        });
+                }
+                ir.geometry.curves.push(Curve {
+                    parameter_range: edge
+                        .range
+                        .map(|range| IncreasingParameterInterval::new(range).expect("range")),
+                    id: CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
+                        .expect("identity grammar"),
+                    geometry: CurveGeometry::Solved(edge.geometry.clone()),
+                    source_object: None,
+                });
+            }
+            vertex += count;
+            scan.topology.loops.push(crate::test_support::closed_loop(
+                NonZeroU32::new(FACE),
+                edges
+                    .iter()
+                    .map(|edge| HalfEdgeId {
+                        curve_id: edge.curve,
+                        side: Side::Zero,
+                    })
+                    .collect(),
+            ));
+        }
+        scan.topology.face_components.push(
+            crate::topology::FaceComponent::new_for_test(
+                vec![FACE],
+                loops.iter().flatten().map(|edge| edge.curve).collect(),
+            )
+            .expect("component"),
+        );
+        if hidden {
+            scan.curves.scoped_nonvisible_topology_rows = rows;
+        } else {
+            scan.curves.topology_rows = rows;
+        }
+        Self { scan, ir }
+    }
+
+    fn transfer(
+        &mut self,
+    ) -> (
+        BrepTransferDiagnostics,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        let mut losses = Vec::new();
+        let counts = crate::decode::with_service_context(|ctx| {
+            transfer_native_brep(
+                ctx,
+                &self.scan,
+                &mut self.ir,
+                &mut AnnotationBuilder::new(),
+                NativeBrepCurveEvidence {
+                    derived_intersections: &BTreeSet::new(),
+                    nurbs_endpoints: &BTreeSet::new(),
+                },
+                &mut losses,
+                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("transfer the planar face");
+        (counts.diagnostics, losses)
+    }
+}
+
+#[test]
+fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
+    let loops = [[1, 2, 3, 4].as_slice(), [5, 6].as_slice()].map(|curves| {
+        crate::test_support::closed_loop(
+            NonZeroU32::new(FACE),
+            curves
+                .iter()
+                .map(|curve_id| HalfEdgeId {
+                    curve_id: *curve_id,
+                    side: Side::Zero,
+                })
+                .collect(),
+        )
+    });
+    let outer = [[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]];
+    let polygons = [outer.to_vec(), vec![[1.0, 0.0], [-1.0, 0.0]]];
+    let surface = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        crate::test_support::plane_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    );
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    for namespace in ["visibgeom", "novisgeom"] {
+        let mut edges = closed_lines(1, &outer);
+        edges.extend(
+            [5, 6]
+                .map(|curve| arc_edge(curve, [0.0, 0.0], 1.0, [0.0, std::f64::consts::FRAC_PI_2])),
+        );
+        let curves: Vec<_> = edges
+            .into_iter()
+            .map(|edge| Curve {
+                parameter_range: edge
+                    .range
+                    .map(|range| IncreasingParameterInterval::new(range).expect("range")),
+                id: CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
+                    .expect("identity grammar"),
+                geometry: CurveGeometry::Solved(edge.geometry),
+                source_object: None,
+            })
+            .collect();
+        assert!(
+            super::super::ordered_polygon_circle_loops(
+                &[&loops[0], &loops[1]],
+                &polygons,
+                &surface,
+                NativeCurveEvidence {
+                    model_curves: &curves,
+                    curve_positions:
+                        &crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+                            curves.iter().map(|curve| curve.id.as_str()),
+                            &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
+                        ),
+                    typed_nonlinear_curve_ids: &BTreeSet::from([5, 6]),
+                    source_carriers: &carriers,
+                },
+            )
+            .is_none(),
+            "two quarter arcs close no circle in {namespace}"
+        );
+    }
+}
