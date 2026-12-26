@@ -118,10 +118,10 @@ fn arc(center: (f64, f64), radius: f64, sweep: f64) -> SketchGeometry {
 }
 
 #[track_caller]
-fn assert_symmetric(definition: SketchConstraintDefinition, first: u32, second: u32, axis: u32) {
+fn assert_symmetric(definition: &SketchConstraintDefinition, first: u32, second: u32, axis: u32) {
     assert_eq!(
         definition,
-        SketchConstraintDefinition::Symmetric {
+        &SketchConstraintDefinition::Symmetric {
             first: SketchLocus::Entity(entity_id(first)),
             second: SketchLocus::Entity(entity_id(second)),
             axis: entity_id(axis),
@@ -168,7 +168,7 @@ fn unequal_line_ends_keep_carrier_symmetry_after_trimming() {
             line((3.0, start), (3.0, end)),
             axis(),
         ];
-        assert_symmetric(project(0x400, geometry, [3, 2, 1], [1, 2, 3]), 1, 2, 3);
+        assert_symmetric(&project(0x400, geometry, [3, 2, 1], [1, 2, 3]), 1, 2, 3);
     }
 }
 
@@ -192,7 +192,7 @@ fn circular_carriers_keep_symmetry_with_different_sweeps() {
             axis(),
         ],
     ] {
-        assert_symmetric(project(0x400, geometry, [3, 2, 1], [1, 2, 3]), 1, 2, 3);
+        assert_symmetric(&project(0x400, geometry, [3, 2, 1], [1, 2, 3]), 1, 2, 3);
     }
 }
 
@@ -225,7 +225,7 @@ fn bounded_symmetry_keeps_its_operands_in_every_member_order() {
                 axis(),
             ];
             assert_symmetric(
-                project(state, geometry, [3, 2, 1], returned),
+                &project(state, geometry, [3, 2, 1], returned),
                 first,
                 second,
                 3,
