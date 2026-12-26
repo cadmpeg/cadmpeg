@@ -826,9 +826,11 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
+            if face_uses.is_empty() {
+                return Err(CodecError::malformed(EMPTY_SHELL));
+            }
             let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
-            let mut states_member = false;
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
                     shell_id.clone()
@@ -847,13 +849,11 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         reversed,
                         &mut wire_edges,
                     )?;
-                    match face {
-                        Some(_) => states_member = true,
-                        None => unstated = Some(Unstated::Members),
+                    if face.is_none() {
+                        unstated = Some(Unstated::Members);
                     }
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-                states_member |= !wire_edges.is_empty();
                 let mut shell = Shell::with_members(
                     component_id.clone(),
                     region.clone(),
@@ -870,12 +870,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 )?;
                 shell_ids.push(component_id);
             }
-            if !states_member {
-                return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
-            }
             return Ok(shell_ids);
         }
-        let mut faces = Vec::new();
+        let mut unstated = None;
         let mut wire_edges = Vec::new();
         let coedge_start = ir.geometry.coedges.len();
         match shape.kind() {
@@ -886,15 +883,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     location: 0.into(),
                 };
                 self.note_zero_area_face(&shape_use, transform)?;
-                if let Some(face) = self.append_face(
+                let face = self.append_face(
                     ir,
                     &shell_id,
                     &shape_use,
                     transform,
                     reversed,
                     &mut wire_edges,
-                )? {
-                    faces.push(face);
+                )?;
+                if face.is_none() {
+                    unstated = Some(Unstated::Members);
                 }
             }
             TextShapeKind::Wire => {
@@ -936,15 +934,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             _ => {}
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-        if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
+        if shape.kind() != TextShapeKind::Face && wire_edges.is_empty() {
+            return Err(CodecError::malformed(EMPTY_SHELL));
         }
-        ir.geometry.shells.push(Shell::with_members(
-            shell_id.clone(),
-            region.clone(),
-            wire_edges,
-            Vec::new(),
-        ));
+        let mut shell =
+            Shell::with_members(shell_id.clone(), region.clone(), wire_edges, Vec::new());
+        shell.unstated = unstated;
+        ir.geometry.shells.push(shell);
         if shape.kind() == TextShapeKind::Wire {
             self.bind_topology(shape.kind(), shape_index, transform, shell_id.as_str())?;
         }
@@ -956,9 +952,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         face_uses: &[&TextShapeUse],
         parent: Located,
     ) -> Result<Vec<Vec<usize>>, CodecError> {
-        if face_uses.is_empty() {
-            return Ok(vec![Vec::new()]);
-        }
         let mut shared = Vec::new();
         for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
