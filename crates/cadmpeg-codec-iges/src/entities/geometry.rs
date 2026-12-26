@@ -1750,6 +1750,8 @@ pub(crate) struct SourceSequences {
     points: BTreeMap<PointId, u32>,
     body_neutral_forms: BTreeMap<BodyId, u32>,
     consumed_dependencies: BTreeSet<u32>,
+    unjoined_composites: BTreeSet<u32>,
+    assumed_offset_sides: BTreeSet<u32>,
 }
 
 impl SourceSequences {
@@ -1766,6 +1768,27 @@ impl SourceSequences {
 
     pub(super) fn record_consumed_dependency(&mut self, sequence: u32) {
         self.consumed_dependencies.insert(sequence);
+    }
+
+    /// Records a Type 102 whose children do not join in their own coordinates.
+    /// The coordinates of a parameter-space curve are those of its support, so
+    /// the support decides whether its children are apart.
+    pub(super) fn record_unjoined_composite(&mut self, sequence: u32) {
+        self.unjoined_composites.insert(sequence);
+    }
+
+    pub(super) fn unjoined_composites(&self) -> &BTreeSet<u32> {
+        &self.unjoined_composites
+    }
+
+    /// Records a Type 140 that took a likely side of its support. Its faces,
+    /// which come later, can show that side.
+    pub(super) fn record_assumed_offset_side(&mut self, sequence: u32) {
+        self.assumed_offset_sides.insert(sequence);
+    }
+
+    pub(super) fn assumed_offset_sides(&self) -> &BTreeSet<u32> {
+        &self.assumed_offset_sides
     }
 
     pub(crate) fn is_consumed_dependency(&self, sequence: u32) -> bool {
@@ -3117,6 +3140,7 @@ pub(crate) fn project_geometry(
     trimming_projection.merge_into(&mut decoded, &mut losses);
 
     let mut supports = BTreeMap::new();
+    let trimmed_faces = ir.geometry.faces.len();
     super::brep::project(
         ir,
         directory,
@@ -3127,6 +3151,14 @@ pub(crate) fn project_geometry(
         &mut supports,
     )?
     .merge_into(&mut decoded, &mut losses);
+    losses.extend(super::surfaces::offset_side::charge_assumed(
+        ir,
+        &ir.geometry.faces[trimmed_faces..],
+        &entries,
+        global,
+        &sequences,
+        ctx,
+    )?);
 
     super::csg::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);

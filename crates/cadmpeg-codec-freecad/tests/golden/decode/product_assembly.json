@@ -3321,7 +3321,7 @@
           "name": "fcstd:native:object#NestedBracketOccurrence",
           "native_ref": "fcstd:native:object#NestedBracketOccurrence",
           "overrides": [],
-          "prototype": "fcstd:model:product_definition#BracketOccurrence:definition",
+          "prototype": "fcstd:model:product_definition#BracketPrototype:definition",
           "transform": [
             [
               1.0,

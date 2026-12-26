@@ -5,8 +5,8 @@ use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
 use super::{
-    is_class_token, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER,
-    VALUE_ONLY_SCALAR_HEADER,
+    is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
+    SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::carchive::declaration::schema_one_declarations;
 use crate::records::{
@@ -216,8 +216,7 @@ pub(super) fn scalar_value_offset(
     let header_offset = name_offset
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(units.checked_mul(2)?)?;
-    let value_offset = header_offset.checked_add(SCALAR_HEADER.len())?;
-    if payload.get(header_offset..value_offset) == Some(SCALAR_HEADER) {
+    if let Some(value_offset) = scalar_header_end(payload, header_offset) {
         return Some(value_offset);
     }
     let compact_value_offset = header_offset.checked_add(COMPACT_SCALAR_HEADER.len())?;
