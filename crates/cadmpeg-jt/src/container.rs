@@ -590,9 +590,11 @@ pub fn inflate_segment_payload(
 ) -> Result<Vec<u8>, CodecError> {
     match algorithm {
         JtCompressionAlgorithm::None => Ok(compressed.window().to_vec()),
-        JtCompressionAlgorithm::Zlib => {
-            inflate_zlib_exact_owned(ctx, compressed, ExpandSpec::Unknown)
-        }
+        JtCompressionAlgorithm::Zlib => Ok(inflate_zlib_exact_owned(
+            ctx,
+            compressed,
+            ExpandSpec::Unknown,
+        )?),
         JtCompressionAlgorithm::Lzma => inflate_lzma_bounded(ctx, compressed.window()),
     }
 }
