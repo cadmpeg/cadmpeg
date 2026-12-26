@@ -70,6 +70,50 @@ impl<'a> Decoded<'a> {
         }
     }
 
+    /// Gives a dimension that no scalar of its lane states the length of the
+    /// parameter of its name in `Contents/Config-N`, where the dimension is the
+    /// only one of its name with no scalar that repeats no other one.
+    pub(in crate::design_v11) fn hold_loose_parameters(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        exact: &ExactProfiles,
+    ) {
+        let stated = histories.iter().flat_map(|history| &history.features);
+        let stated = stated.flat_map(|record| {
+            let dimensions = record.parameters.iter();
+            dimensions.map(|(name, text)| ((record.id.as_str(), name.as_str()), text.as_str()))
+        });
+        let stated = stated.collect::<Vec<_>>();
+        // A dimension that repeats one with a scalar takes the value of that one.
+        let held = stated.iter();
+        let held = held.filter(|(dimension, _)| self.named.contains_key(dimension));
+        let held = held.map(|((_, name), text)| (*name, *text));
+        let held = held.collect::<HashSet<_>>();
+        let mut missing = HashMap::<_, Vec<_>>::new();
+        for (dimension, text) in stated {
+            if !held.contains(&(dimension.1, text)) {
+                missing.entry(dimension.1).or_default().push(dimension);
+            }
+        }
+        for (name, dimensions) in missing {
+            let [dimension] = dimensions[..] else {
+                continue;
+            };
+            let lengths = exact.loose_lengths(name);
+            if lengths.is_empty() {
+                continue;
+            }
+            let scalars = lengths.iter().map(|&length| NamedScalar {
+                stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                driving: false,
+                value: Some(length),
+                class: Some(ArchiveParameterClass::Length),
+            });
+            self.named.insert(dimension, scalars.collect());
+            self.loose.insert(dimension);
+        }
+    }
+
     pub(in crate::design_v11) fn hold_displayed_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],

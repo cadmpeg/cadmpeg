@@ -46,7 +46,8 @@ fn placement_registration_requires_semantic_identity_matching_headers_and_a_pair
             crate::test_support::zip_fixture::with_scan(&archive, |scan| {
                 let decoded = super::decode(ctx, scan).unwrap();
                 assert_eq!(decoded.records.len(), wanted);
-                assert_eq!(decoded.unparsed, unparsed);
+                assert_eq!(decoded.unparsed.count(), unparsed);
+                assert_eq!(decoded.untyped_loss().is_some(), unparsed != 0);
             });
         });
     }
@@ -65,7 +66,20 @@ fn placement_registration_requires_semantic_identity_matching_headers_and_a_pair
             crate::test_support::zip_fixture::with_scan(&archive, |scan| {
                 let decoded = super::decode(ctx, scan).unwrap();
                 assert!(decoded.records.is_empty());
-                assert_eq!(decoded.unparsed, 1);
+                assert_eq!(decoded.unparsed.count(), 1);
+                let loss = decoded.untyped_loss().expect("one untyped placement");
+                assert_eq!(
+                    loss.code,
+                    crate::loss::F3dLossCode::PlacementConstructionUntyped.kind()
+                );
+                assert!(
+                    loss.message.contains(&format!(
+                        "record {} of FusionAssetName[Active]/Design1/BulkStream.dat",
+                        frame.entity_id
+                    )),
+                    "{}",
+                    loss.message
+                );
             });
         });
     }
@@ -140,7 +154,8 @@ fn placement_modern_registration_uses_the_same_version_gate_as_native_validation
                 crate::test_support::zip_fixture::with_scan(&archive, |scan| {
                     let decoded = super::decode(ctx, scan).unwrap();
                     assert_eq!(decoded.records.len(), 1);
-                    assert_eq!(decoded.unparsed, 0);
+                    assert_eq!(decoded.unparsed.count(), 0);
+                    assert!(decoded.untyped_loss().is_none());
                     let record = &decoded.records[0];
                     assert_eq!(record.type_version, version);
                     assert_eq!(record.fields.identity.as_ref().unwrap().value, identity);

@@ -697,3 +697,28 @@ fn a_direct_schema_token_records_its_unestablished_base() {
         );
     });
 }
+
+#[test]
+fn header_unestablished_base_matches_full_deltas_read() {
+    let valid = owned_deltas::body_stream(36);
+    assert_eq!(
+        DeltasRecords::header_unestablished_base(&valid),
+        DeltasRecords::read(&valid).unwrap().unestablished_base()
+    );
+    assert_eq!(DeltasRecords::header_unestablished_base(&valid), None);
+
+    let mut wrong_base = valid;
+    let at = wrong_base
+        .windows(5)
+        .position(|window| window == b"13006")
+        .expect("fixture names base 13006");
+    wrong_base[at..at + 5].copy_from_slice(b"12006");
+    assert_eq!(
+        DeltasRecords::header_unestablished_base(&wrong_base),
+        DeltasRecords::read(&wrong_base)
+            .unwrap()
+            .unestablished_base()
+    );
+    assert!(DeltasRecords::header_unestablished_base(&wrong_base).is_some());
+    assert_eq!(DeltasRecords::header_unestablished_base(b"bad"), None);
+}

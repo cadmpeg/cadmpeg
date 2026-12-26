@@ -330,6 +330,28 @@ pub(crate) fn is_dimension_note(text: &str) -> bool {
     is_theoretical(text) || typed_dimension_modifier(text).is_some()
 }
 
+/// The name of a `PROPERTY_DEFINITION` that states a note as text (CAx-IF AP242
+/// PMI Recommended Practices 4.1 §7.4).
+pub(crate) const SEMANTIC_TEXT: &str = "semantic text";
+
+pub(crate) fn is_semantic_text(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(SEMANTIC_TEXT)
+}
+
+/// Whether `name` is the label that a source gives to a dimension, such as
+/// `Oriented Linear Dimension.1`.
+pub(crate) fn is_dimension_label(name: &str) -> bool {
+    let numbered =
+        |number: &str| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    let label = match name.rsplit_once('.') {
+        Some((label, number)) if numbered(number.trim()) => label,
+        _ => name,
+    };
+    let mut words = label.split_ascii_whitespace();
+    let last = words.next_back();
+    words.next().is_some() && last.is_some_and(|word| word.eq_ignore_ascii_case("dimension"))
+}
+
 /// ISO 10303's `cylindrical or circular` and `spherical`.
 fn typed_zone_form(name: &str) -> Option<ToleranceZoneForm> {
     Some(match name.trim().to_ascii_lowercase().as_str() {

@@ -129,6 +129,7 @@ Spec §6 · layout: byte offsets · size: 20 B
 
 Parsed by:
 - `crates/cadmpeg-codec-ironcad/src/shape_contents.rs`
+- `crates/cadmpeg-codec-ironcad/src/feature_objects.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -143,6 +144,7 @@ Spec §6 · layout: byte offsets · size: 56 B
 
 Parsed by:
 - `crates/cadmpeg-codec-ironcad/src/shape_contents.rs`
+- `crates/cadmpeg-codec-ironcad/src/feature_objects.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -152,14 +154,31 @@ Parsed by:
 | 14 | 2 | `count` | `u16` | little | spec | \| 14 \| 2 \| `count` \| `1`. \| · value `1` |
 | 16 | 8 | `reserved` | `u64` | little | spec | \| 16 \| 8 \| `reserved` \| `0`. \| |
 | 24 | 8 | `data_offset` | `u64` | little | spec | \| 24 \| 8 \| `data_offset` \| |
-| 32 | 4 | `size_tag` | `u32` | little | spec | \| 32 \| 4 \| `size_tag` \| `16`. \| |
+| 32 | 4 | `size_tag` | `u32` | little | spec | \| 32 \| 4 \| `size_tag` \| `16` where the item data lie in `Shape Data` |
 | 36 | 4 | `data_size` | `u32` | little | spec | \| 36 \| 4 \| `data_size` \| |
 | 40 | 4 | `object_version` | `u32` | little | spec | \| 40 \| 4 \| `object_version` \| |
 | 44 | 8 | `object_end` | `u64` | little | spec | \| 44 \| 8 \| `object_end` \| |
 | 52 | 4 | `trailer` | `u32` | little | spec | \| 52 \| 4 \| `trailer` \| `0`. \| |
+
+## `parameter_table_header`
+
+Spec §6.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/parameter_table.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `i32` | little | spec | \| 0 \| 4 \| `marker` \| `i32` `-4`. \| |
+| 4 | 4 | `length` | `u32` | little | spec | \| 4 \| 4 \| `length` \| Byte count of the table after this field. \| |
+| 8 | 4 | `version` | `u32` | little | spec | \| 8 \| 4 \| `version` \| Table version. \| |
+| 12 | 4 | `table` | `u32` | little | spec | \| 12 \| 4 \| `table` \| Table number. \| |
+| 16 | 4 | `reserved` | `u32` | little | spec | \| 16 \| 4 \| `reserved` \| `0`. \| |
+| 20 | 4 | `slot_count` | `u32` | little | spec | \| 20 \| 4 \| `slot_count` \| Count of the slots that follow. \| |
 
 ## Not tabulated
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
 | Parasolid kernel prologue | §3.1 | A lead byte, then a u16-length description and a u32-length schema token (parasolid.md §9); every later offset depends on those lengths. |
+| Parameter table slots | §6.2 | A slot holds a variable count of formulas with texts before its value type, so the offset of its value depends on them. |
