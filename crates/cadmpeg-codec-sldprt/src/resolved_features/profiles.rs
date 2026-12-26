@@ -612,6 +612,25 @@ impl ExactProfiles {
         self.entities.insert(lane.to_owned(), entities);
     }
 
+    /// The points at which the references of the lane `lane` name a face of the Hole Wizard feature
+    /// `source`, by the identifier that ends the list of the face.
+    pub(crate) fn drilled_points(&self, lane: &str, source: u32) -> HashSet<u32> {
+        use super::hops::code;
+        use crate::carchive::reader::WalkedEntity;
+
+        let entities = self.entities.get(lane).into_iter().flatten();
+        let lists = entities.flat_map(|(_, entity)| match entity {
+            Some(WalkedEntity::Face(list)) => std::slice::from_ref(list),
+            Some(WalkedEntity::Edge(lists) | WalkedEntity::Vertex(lists)) => lists,
+            _ => &[],
+        });
+        let points = lists.filter_map(|list| match list[..] {
+            [code::WIZARD_HOLE, producer, _, _, _, point] => (producer == source).then_some(point),
+            _ => None,
+        });
+        points.collect()
+    }
+
     /// `at`, each by a face of the body that it names. `None` where one of them
     /// names no body of this part.
     pub(crate) fn bodies_at(

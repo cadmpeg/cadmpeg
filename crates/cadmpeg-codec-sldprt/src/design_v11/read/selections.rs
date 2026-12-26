@@ -328,6 +328,21 @@ impl Read<'_> {
         })
     }
 
+    /// The number of points at which the references of the lanes of the active
+    /// configuration name a face of the Hole Wizard feature `record`.
+    pub(in crate::design_v11) fn drilled_points(&self, record: &records::Feature) -> usize {
+        let Some(source) = record.source_value() else {
+            return 0;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(active) = self.active_slot() else {
+            return 0;
+        };
+        let lanes = self.lanes.iter().filter(|lane| slot(lane) == Some(active));
+        let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
+        points.max().unwrap_or(0)
+    }
+
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, |exact, lane, span| exact.thin_wall(&lane.id, span))
     }
