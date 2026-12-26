@@ -992,11 +992,7 @@ pub(super) fn try_decode_freeform_surfaces(
             } else {
                 shown_groups
             };
-        let body_selection = admitted!(container::body_selection::bind(
-            scan,
-            &sources,
-            consolidated_shown
-        ));
+        let body_selection = container::body_selection::bind(scan, &sources, consolidated_shown);
         let owned_patch_outcome = if topology_transferred {
             owned_patch::OwnedPatchOutcome {
                 loss: None,

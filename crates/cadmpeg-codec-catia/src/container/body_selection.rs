@@ -85,10 +85,10 @@ pub(crate) fn bind(
     scan: &ContainerScan<'_>,
     sources: &[Vec<SourceExtent>],
     allocation_ends: Option<Vec<usize>>,
-) -> Result<Option<BodySelection>, CodecError> {
+) -> Option<BodySelection> {
     let (Some(allocation_ends), Some(geometry)) = (allocation_ends, declared(scan, "CGMGeom"))
     else {
-        return Ok(None);
+        return None;
     };
     let mut extents = Vec::new();
     for extent in &geometry.extents {
@@ -96,17 +96,17 @@ pub(crate) fn bind(
             .range(0)
             .and_then(|range| SourceExtent::within(&scan.data, range.start, range.end));
         let Some(extent) = held else {
-            return Ok(None);
+            return None;
         };
         extents.push(extent);
     }
     let Some(source) = sources.iter().position(|source| source == &extents) else {
-        return Ok(None);
+        return None;
     };
-    Ok(Some(BodySelection {
+    Some(BodySelection {
         source,
         allocation_ends,
-    }))
+    })
 }
 
 #[cfg(test)]
