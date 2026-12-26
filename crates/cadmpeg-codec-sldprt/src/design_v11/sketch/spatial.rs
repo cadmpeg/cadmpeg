@@ -75,7 +75,7 @@ pub(super) fn restate(
 ) {
     let unread = records::Spatial::default();
     let stated = context.records.spatial(&read.id).unwrap_or(&unread);
-    let carried = cadmpeg_core::decode::unique_entries(
+    let carried: HashMap<_, _> = cadmpeg_core::decode::unique_entries(
         stated
             .entities
             .iter()
