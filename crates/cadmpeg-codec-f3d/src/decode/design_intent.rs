@@ -3252,6 +3252,9 @@ fn extend_related_design_records(
         &prereqs.construction_recipes,
         &design.asm_histories,
         &scope_histories,
+        geometry.faces.iter().any(|face| {
+            crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
+        }),
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);

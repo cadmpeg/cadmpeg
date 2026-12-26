@@ -245,6 +245,12 @@ fn a_normal_axis_selects_the_plane_face_that_holds_its_origin() {
     let (slots, losses) = settle("axis", &axis_z(1.0, 5.0), &normal(), faces(), &[&[1]]);
     assert_eq!(slots, [Some(1)]);
     assert_code(&losses, F3dLossCode::FeatureDatumReferencedFaceAssumed);
+
+    // The axis runs in the plane of the one referenced face.
+    let turned = vec![plane(1, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
+    let (slots, losses) = settle("axis", &axis_z(1.0, 7.0), &normal(), turned, &[&[1]]);
+    assert_eq!(slots, [None]);
+    assert_code(&losses, F3dLossCode::FeatureDatumElementUnresolved);
 }
 
 #[test]

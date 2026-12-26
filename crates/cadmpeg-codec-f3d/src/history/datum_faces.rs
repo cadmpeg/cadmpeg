@@ -5,7 +5,9 @@
 //! The face recipe of a work plane or work axis that stores no history state
 //! of its own is read in the state that the feature before it leaves.
 
-use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
+use super::brep_source::{
+    active_brep_face_matches_source, face_in_brep_source, historical_brep_source,
+};
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
@@ -25,6 +27,19 @@ mod tests;
 
 type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 
+/// Replace the candidate faces of each simple face recipe of a work plane or
+/// work axis with the faces that carry its persistent reference in the input
+/// state of the scope.
+///
+/// A later operation can move the reference to another face slot, so the faces
+/// of the final B-rep need not be in the input state. An operand keeps those
+/// faces where the input state is not known, is of another B-rep, or does not
+/// name exactly one referenced face. A referenced face is one that a reference
+/// of the recipe's own record matches.
+///
+/// `named_blobs` tells whether the entities of the design name their blob. The
+/// faces of the input state then name the blob of its history, because several
+/// blobs can hold one slot.
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -32,6 +47,7 @@ pub(crate) fn bind_datum_face_history(
     recipes: &[ConstructionRecipe],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
+    named_blobs: bool,
 ) -> Result<(), CodecError> {
     let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];
     let order = crate::design::features::ordinals(scopes, timelines);
@@ -82,13 +98,25 @@ pub(crate) fn bind_datum_face_history(
         histories,
         jobs,
         true,
-        |_histories,
-         _h,
+        |histories,
+         history,
          _s,
          topology,
          group,
          out: &mut Vec<(usize, Result<RecipeCandidates, CodecError>)>| {
             let mut recipe_topologies = RecipeTopologyCache::default();
+            let source = histories
+                .get(history)
+                .filter(|_| named_blobs)
+                .and_then(|held| historical_brep_source(&held.id))
+                .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
+            let in_blob = |faces: Vec<FaceId>| -> Result<Vec<FaceId>, CodecError> {
+                let Some(source) = &source else {
+                    return Ok(faces);
+                };
+                let named = faces.iter().map(|face| face_in_brep_source(face, source));
+                named.collect()
+            };
             for (position, record_index) in group {
                 let candidates = (|| -> Result<RecipeCandidates, CodecError> {
                     let mut references = shared[position].recipe_references.clone();
@@ -115,7 +143,7 @@ pub(crate) fn bind_datum_face_history(
                         .filter(|face| !referenced.contains(face))
                         .cloned()
                         .collect::<Vec<_>>();
-                    Ok((faces, unreferenced))
+                    Ok((in_blob(faces)?, in_blob(unreferenced)?))
                 })();
                 out.push((position, candidates));
             }

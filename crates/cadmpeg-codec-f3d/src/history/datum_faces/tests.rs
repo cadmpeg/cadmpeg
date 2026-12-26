@@ -137,11 +137,22 @@ fn operand() -> DesignFaceOperand {
 }
 
 fn bind(
-    mut operand: DesignFaceOperand,
+    operand: DesignFaceOperand,
     kind: DesignFeatureKind,
     state: Option<i64>,
     order: [u64; 2],
     history: AsmHistory,
+) -> DesignFaceOperand {
+    bind_in_blobs(operand, (kind, state), order, history, false)
+}
+
+/// `bind` in a design whose entities name their blob where `named_blobs`.
+fn bind_in_blobs(
+    mut operand: DesignFaceOperand,
+    (kind, state): (DesignFeatureKind, Option<i64>),
+    order: [u64; 2],
+    history: AsmHistory,
+    named_blobs: bool,
 ) -> DesignFaceOperand {
     let scopes = [
         scope(DesignFeatureKind::Extrude, 100, Some(4)),
@@ -165,6 +176,7 @@ fn bind(
         &recipes,
         &[history],
         &std::collections::HashMap::new(),
+        named_blobs,
     )
     .unwrap();
     operand
@@ -193,4 +205,58 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep(
         );
         assert_eq!(bound.candidate_faces, [expected]);
     }
+}
+
+#[test]
+fn a_face_of_the_input_state_names_the_blob_of_its_history_where_the_design_names_blobs() {
+    let first = |slot: i64| {
+        FaceId::mint(format!("f3d:brep/first/brep:entity#{slot}")).expect("identity grammar")
+    };
+    let other = i64::from(REFERENCE) + 1;
+    for (named, expected) in [
+        (true, [first(10), first(11)]),
+        (false, [face(10), face(11)]),
+    ] {
+        let mut operand = operand();
+        operand.candidate_faces = vec![first(99)];
+        let mut reference = operand.recipe_references[0].clone();
+        reference.token = "6".into();
+        reference.design_reference = other;
+        operand.recipe_references.push(reference);
+        // Face 11 carries the recipe's record under a token of no reference.
+        let tags = vec![
+            tag(10, "4", i64::from(REFERENCE)),
+            tag(11, "5", i64::from(REFERENCE)),
+            tag(11, "6", other),
+        ];
+        let bound = bind_in_blobs(
+            operand,
+            (DesignFeatureKind::WorkPlane, None),
+            [100, 200],
+            tagged_history("f3d:BREP.first:asm-history#0", tags),
+            named,
+        );
+        assert_eq!(bound.candidate_faces, expected);
+        assert_eq!(bound.unreferenced_candidate_faces, expected[1..]);
+    }
+}
+
+#[test]
+fn a_face_of_the_input_state_carries_the_plain_name_of_its_blob() {
+    let mut operand = operand();
+    operand.candidate_faces = Vec::new();
+    let bound = bind_in_blobs(
+        operand,
+        (DesignFeatureKind::WorkPlane, None),
+        [100, 200],
+        tagged_history(
+            "f3d:BREP.part%251.smbh:asm-history#0",
+            vec![tag(10, "4", i64::from(REFERENCE))],
+        ),
+        true,
+    );
+    assert_eq!(
+        bound.candidate_faces,
+        [FaceId::mint("f3d:brep/part%1.smbh/brep:entity#10").expect("identity grammar")]
+    );
 }

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
 use cadmpeg_ir::geometry::{parallel, InlineSurface};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
@@ -31,7 +32,36 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
         .collect()
 }
 
+/// The direction of the solved `axis` whose one input is a face that it is
+/// normal to.
+pub(super) fn normal_axis(axis: &Construction<kinds::Axis>) -> Option<UnitVector3> {
+    let [input] = axis.inputs.as_slice() else {
+        return None;
+    };
+    let normal = input
+        .role
+        .as_ref()
+        .is_some_and(|role| matches!(role.relation, Relation::Perpendicular));
+    axis.resolved
+        .as_ref()
+        .filter(|_| normal)
+        .map(|solved| solved.direction)
+}
+
 impl FeatureWalker<'_, '_> {
+    /// Whether `resolved` is a plane face whose normal does not run along the
+    /// solved axis that the face is normal to.
+    pub(super) fn turns_from_datum(&self, resolved: &[EntityRef]) -> bool {
+        let (Some(direction), [EntityRef::Face(face)]) = (self.datum_face_normal, resolved) else {
+            return false;
+        };
+        let sine = self.angular_tolerance.portable_sin();
+        self.states
+            .topo
+            .face_oriented_plane(face)
+            .is_some_and(|(_, normal)| parallel::directions(direction, normal, sine).is_none())
+    }
+
     pub(super) fn datum_recipe_faces(
         &self,
         stored: &[&LiveState],

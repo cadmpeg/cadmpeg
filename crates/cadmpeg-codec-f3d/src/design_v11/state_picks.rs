@@ -9,6 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+use self::datum_faces::normal_axis;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
@@ -23,7 +24,7 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::{encoded_identity_key_component_matches, native_stream};
 use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
@@ -68,6 +69,7 @@ use cadmpeg_ir::geometry::{parallel, InlineSurface};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -517,6 +519,7 @@ fn walk_feature_in_scope(
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
         datum_element: false,
+        datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
@@ -3062,7 +3065,9 @@ fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: 
     else {
         return false;
     };
-    brep_source.is_none_or(|expected| source == expected)
+    brep_source.is_none_or(|expected| {
+        source == expected || encoded_identity_key_component_matches(expected, source)
+    })
 }
 
 fn merge_bits(target: &mut Arc<PagedBits>, source: &Arc<PagedBits>) {
@@ -3174,6 +3179,9 @@ struct FeatureWalker<'a, 'b> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     datum_element: bool,
+    /// The direction of the solved axis that the face of its one input is
+    /// normal to.
+    datum_face_normal: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
@@ -3701,6 +3709,9 @@ impl FeatureWalker<'_, '_> {
             }
         }
         if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
+            return None;
+        }
+        if self.turns_from_datum(&resolved) {
             return None;
         }
         if self.datum_element {
@@ -5301,7 +5312,9 @@ impl FeatureWalker<'_, '_> {
                     }
                     DatumElement::Axis(axis) => {
                         self.settle_axis_faces(axis);
+                        self.datum_face_normal = normal_axis(axis);
                         self.construction("element.value", axis, ExpectedKind::Any);
+                        self.datum_face_normal = None;
                     }
                     DatumElement::Frame(frame) => {
                         self.construction("element.value", frame, ExpectedKind::Any);
