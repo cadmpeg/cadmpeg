@@ -352,6 +352,7 @@ mod tests {
         let calls = CallTable {
             records: vec![r_dead_create, r_imp, r_ext, r_mod, r_del],
             import_transforms: BTreeMap::new(),
+            unreadable_import_transforms: BTreeSet::new(),
             scan_capped: false,
         };
         let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
@@ -460,6 +461,7 @@ mod tests {
         let calls = CallTable {
             records: vec![r1, r2],
             import_transforms: BTreeMap::new(),
+            unreadable_import_transforms: BTreeSet::new(),
             scan_capped: false,
         };
         let replay = crate::names::replay_instances(&calls, &HistoryNameTable::default()).unwrap();

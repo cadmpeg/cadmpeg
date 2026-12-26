@@ -331,13 +331,19 @@ impl VisitState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TopoKey {
+    Partition(i64),
+    Import(i64),
+}
+
 /// Exact `HistoryNames` to current-topology resolver backed by live Parasolid
 /// `node_id` indexes supplied by the body decoder and call-table lineage.
 #[derive(Debug)]
 pub(crate) struct TopologyResolver<'a> {
     partitions: &'a BTreeMap<i64, PartitionTopology>,
     imported_topologies: &'a BTreeMap<i64, (BodyId, PartitionTopology)>,
-    imported_bodies: BTreeMap<i64, (i64, BodyId)>,
+    imported_bodies: BTreeMap<i64, (TopoKey, BodyId)>,
     name_tags: BTreeMap<i64, Vec<(i64, i64)>>,
     forward_lineage: BTreeMap<i64, BTreeSet<i64>>,
     extrude_steps: BTreeSet<i64>,
@@ -355,9 +361,9 @@ impl<'a> TopologyResolver<'a> {
         imported_topologies: &'a BTreeMap<i64, (BodyId, PartitionTopology)>,
         extrude_steps: &BTreeSet<i64>,
     ) -> Self {
-        let mut imported_bodies: BTreeMap<i64, (i64, BodyId)> = BTreeMap::new();
+        let mut imported_bodies: BTreeMap<i64, (TopoKey, BodyId)> = BTreeMap::new();
         for (&imp_id, (body_id, _)) in imported_topologies {
-            imported_bodies.insert(imp_id, (imp_id, body_id.clone()));
+            imported_bodies.insert(imp_id, (TopoKey::Import(imp_id), body_id.clone()));
         }
 
         let mut name_tags: BTreeMap<i64, Vec<(i64, i64)>> = BTreeMap::new();
@@ -432,7 +438,7 @@ impl<'a> TopologyResolver<'a> {
                         {
                             imported_bodies
                                 .entry(created.first_id)
-                                .or_insert((created.partition_id, body_id));
+                                .or_insert((TopoKey::Partition(created.partition_id), body_id));
                         }
                     }
                     for entry in &rec.record_entries {
@@ -443,9 +449,10 @@ impl<'a> TopologyResolver<'a> {
                                     .get(&entry.partition_id)
                                     .and_then(|topo| topo.body_id.clone())
                                 {
-                                    imported_bodies
-                                        .entry(imp_id)
-                                        .or_insert((entry.partition_id, body_id));
+                                    imported_bodies.entry(imp_id).or_insert((
+                                        TopoKey::Partition(entry.partition_id),
+                                        body_id,
+                                    ));
                                 }
                             }
                         }
@@ -471,14 +478,11 @@ impl<'a> TopologyResolver<'a> {
         std::mem::take(&mut *self.generated_face_names.borrow_mut())
     }
 
-    fn topology(&self, pid: i64) -> Option<&PartitionTopology> {
-        self.partitions
-            .get(&pid)
-            .or_else(|| self.imported_topologies.get(&pid).map(|(_, topo)| topo))
-    }
-
-    fn contains_partition(&self, pid: i64) -> bool {
-        self.partitions.contains_key(&pid) || self.imported_topologies.contains_key(&pid)
+    fn topology(&self, key: TopoKey) -> Option<&PartitionTopology> {
+        match key {
+            TopoKey::Partition(pid) => self.partitions.get(&pid),
+            TopoKey::Import(imp_id) => self.imported_topologies.get(&imp_id).map(|(_, topo)| topo),
+        }
     }
 
     fn body_of_entity(&self, entity: &EntityRef) -> Option<BodyId> {
@@ -603,7 +607,7 @@ impl<'a> TopologyResolver<'a> {
         let Some(body_id_raw) = data.get("bodyID").and_then(JsonValue::as_i64) else {
             return unresolved_not_found();
         };
-        let Some((pid, body_id)) = self.imported_bodies.get(&body_id_raw) else {
+        let Some((source, body_id)) = self.imported_bodies.get(&body_id_raw) else {
             return unresolved_not_found();
         };
         match data.get("identifier") {
@@ -618,7 +622,7 @@ impl<'a> TopologyResolver<'a> {
                 let Some(ident) = val.as_i64().and_then(|v| u32::try_from(v).ok()) else {
                     return unresolved_not_found();
                 };
-                self.lookup_node_in_partition(*pid, ident, kind)
+                self.lookup_node_in_source(*source, ident, kind)
             }
         }
     }
@@ -797,18 +801,18 @@ impl<'a> TopologyResolver<'a> {
             return unresolved_not_found();
         }
         let mut matched = BTreeSet::new();
-        for &(pid_a, node_a) in &side_a {
-            let active_a = self.active_partitions_for(pid_a);
-            for &(pid_b, node_b) in &side_b {
+        for &(key_a, node_a) in &side_a {
+            let active_a = self.active_sources_for(key_a);
+            for &(key_b, node_b) in &side_b {
                 if !state.spend() {
                     return unresolved_not_found();
                 }
-                if (pid_a, node_a) == (pid_b, node_b) {
+                if (key_a, node_a) == (key_b, node_b) {
                     continue;
                 }
-                let active_b = self.active_partitions_for(pid_b);
-                for pid in active_a.intersection(&active_b) {
-                    if let Some(topo) = self.topology(*pid) {
+                let active_b = self.active_sources_for(key_b);
+                for key in active_a.intersection(&active_b) {
+                    if let Some(topo) = self.topology(*key) {
                         for edge_id in topo.shared_edges(node_a, node_b) {
                             matched.insert(EntityRef::Edge(edge_id));
                         }
@@ -1117,7 +1121,7 @@ impl<'a> TopologyResolver<'a> {
         ids: &[i64],
         start_depth: usize,
         state: &mut VisitState,
-    ) -> BTreeSet<(i64, u32)> {
+    ) -> BTreeSet<(TopoKey, u32)> {
         let mut out = BTreeSet::new();
         let mut stack: Vec<(i64, usize)> = ids.iter().map(|&id| (id, start_depth)).collect();
         let mut seen = BTreeSet::new();
@@ -1133,7 +1137,7 @@ impl<'a> TopologyResolver<'a> {
                 for &(pid, tag) in entries {
                     if !is_self_tag(tag) {
                         if let Ok(node_id) = u32::try_from(tag) {
-                            out.insert((pid, node_id));
+                            out.insert((TopoKey::Partition(pid), node_id));
                         }
                     }
                 }
@@ -1150,8 +1154,8 @@ impl<'a> TopologyResolver<'a> {
                             .and_then(JsonValue::as_i64)
                             .and_then(|v| u32::try_from(v).ok()),
                     ) {
-                        if let Some((pid, _)) = self.imported_bodies.get(&body_id) {
-                            out.insert((*pid, ident));
+                        if let Some((source, _)) = self.imported_bodies.get(&body_id) {
+                            out.insert((*source, ident));
                         }
                     }
                 }
@@ -1189,9 +1193,11 @@ impl<'a> TopologyResolver<'a> {
     fn resolve_tag_entries(&self, entries: &[(i64, i64)], kind: TargetKind) -> ResolvedRef {
         let mut matched = BTreeSet::new();
         for &(pid, tag) in entries {
+            let source = TopoKey::Partition(pid);
             if is_self_tag(tag) {
                 if matches!(kind, TargetKind::Body | TargetKind::Any) {
-                    if let Some(body_id) = self.topology(pid).and_then(|topo| topo.body_id.clone())
+                    if let Some(body_id) =
+                        self.topology(source).and_then(|topo| topo.body_id.clone())
                     {
                         matched.insert(EntityRef::Body(body_id));
                     }
@@ -1201,7 +1207,7 @@ impl<'a> TopologyResolver<'a> {
             let Ok(node_id) = u32::try_from(tag) else {
                 continue;
             };
-            match self.lookup_node_in_partition(pid, node_id, kind) {
+            match self.lookup_node_in_source(source, node_id, kind) {
                 ResolvedRef::Entities(entities) => {
                     for entity in entities {
                         matched.insert(entity);
@@ -1223,11 +1229,16 @@ impl<'a> TopologyResolver<'a> {
         single_or_unresolved(matched)
     }
 
-    fn lookup_node_in_partition(&self, pid: i64, node_id: u32, kind: TargetKind) -> ResolvedRef {
-        let active = self.active_partitions_for(pid);
+    fn lookup_node_in_source(
+        &self,
+        source: TopoKey,
+        node_id: u32,
+        kind: TargetKind,
+    ) -> ResolvedRef {
+        let active = self.active_sources_for(source);
         let mut matched = BTreeSet::new();
-        for active_pid in active {
-            let Some(topo) = self.topology(active_pid) else {
+        for active_key in active {
+            let Some(topo) = self.topology(active_key) else {
                 continue;
             };
             match kind {
@@ -1263,9 +1274,19 @@ impl<'a> TopologyResolver<'a> {
         single_or_unresolved(matched)
     }
 
-    fn active_partitions_for(&self, start_pid: i64) -> BTreeSet<i64> {
-        if self.contains_partition(start_pid) {
-            return BTreeSet::from([start_pid]);
+    fn active_sources_for(&self, start: TopoKey) -> BTreeSet<TopoKey> {
+        let start_pid = match start {
+            TopoKey::Import(imp_id) => {
+                return if self.imported_topologies.contains_key(&imp_id) {
+                    BTreeSet::from([start])
+                } else {
+                    BTreeSet::new()
+                };
+            }
+            TopoKey::Partition(pid) => pid,
+        };
+        if self.partitions.contains_key(&start_pid) {
+            return BTreeSet::from([start]);
         }
         let mut out = BTreeSet::new();
         let mut visited = BTreeSet::new();
@@ -1278,8 +1299,8 @@ impl<'a> TopologyResolver<'a> {
             }
             if let Some(next_pids) = self.forward_lineage.get(&pid) {
                 for &next in next_pids {
-                    if self.contains_partition(next) {
-                        out.insert(next);
+                    if self.partitions.contains_key(&next) {
+                        out.insert(TopoKey::Partition(next));
                     } else if visited.insert(next) {
                         queue.push_back(next);
                     }

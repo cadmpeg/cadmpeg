@@ -15,6 +15,7 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, NativeOption};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickResolution, PickTarget, Picks, UnresolvedPickReason};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::topology::Graph;
 
@@ -509,6 +510,7 @@ fn non_import_created_record_cannot_hijack_imported_body_lookup() {
     let calls = CallTable {
         records: vec![non_import, real_import],
         import_transforms: BTreeMap::new(),
+        unreadable_import_transforms: BTreeSet::new(),
         scan_capped: false,
     };
     let resolver =
@@ -600,6 +602,7 @@ fn type1_qualifiers_resolve_unique_extrude_faces_and_reject_ambiguous() {
     let calls = CallTable {
         records: vec![rec, other_rec],
         import_transforms: BTreeMap::new(),
+        unreadable_import_transforms: BTreeSet::new(),
         scan_capped: false,
     };
     let extrudes = BTreeSet::from([100]);
@@ -743,6 +746,7 @@ fn weak_names_narrow_by_exact_topology_and_refuse_distance_only_type20() {
     let calls = CallTable {
         records: vec![rec],
         import_transforms: BTreeMap::new(),
+        unreadable_import_transforms: BTreeSet::new(),
         scan_capped: false,
     };
     let resolver =
@@ -1074,4 +1078,33 @@ fn collect_native_params_decodes_list_children_instead_of_node_ids() {
         items[1],
         NativeOption::Text(Dimension::Literal(ref t)) if t.as_str() == "var:w"
     ));
+}
+
+#[test]
+fn imported_topology_key_does_not_collide_with_same_numbered_partition() {
+    let part_stream = two_face_partition(101, 102, 201, 202);
+    let imp_stream = two_face_partition(101, 102, 301, 302);
+    let part_topo = partition_topology(5, &part_stream);
+    let imp_topo = PartitionTopology::from_graph(
+        &Graph::parse(&imp_stream, &ParasolidFixedLayout),
+        "shapr3d:i5",
+        None,
+    );
+    let imp_body = imp_topo.body_id.clone().unwrap();
+    let expected_imp_face = EntityRef::Face(FaceId::mint("shapr3d:i5:face#4".to_owned()).unwrap());
+    let wrong_part_face = EntityRef::Face(FaceId::mint("shapr3d:p5:face#4".to_owned()).unwrap());
+    let parts = BTreeMap::from([(5, part_topo)]);
+    let imps = BTreeMap::from([(5, (imp_body, imp_topo))]);
+    let names = load_names(&[(1, 11, r#"{"bodyID":5,"identifier":101}"#)]);
+    let resolver = TopologyResolver::from_history(&names, None, &parts, &imps, &BTreeSet::new());
+    let resolved = resolver.resolve_name(&names, 1, TargetKind::Face);
+    assert!(matches!(resolved, ResolvedRef::Entities(ref items) if items.len() == 1));
+    if let ResolvedRef::Entities(items) = resolved {
+        assert_ne!(items[0], wrong_part_face);
+        assert!(items[0].id().starts_with("shapr3d:i5:face#"));
+        assert_eq!(
+            items[0].id().split('#').next(),
+            expected_imp_face.id().split('#').next()
+        );
+    }
 }

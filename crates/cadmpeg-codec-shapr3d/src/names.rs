@@ -571,6 +571,7 @@ pub(crate) struct CallRecord {
 pub(crate) struct CallTable {
     pub(crate) records: Vec<CallRecord>,
     pub(crate) import_transforms: BTreeMap<i64, [f64; 16]>,
+    pub(crate) unreadable_import_transforms: BTreeSet<i64>,
     pub(crate) scan_capped: bool,
 }
 
@@ -758,15 +759,22 @@ pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
         .collect();
 
     let mut import_transforms = BTreeMap::new();
+    let mut unreadable_import_transforms = BTreeSet::new();
     if let Some(schema) = db.table("HistoryImportedBodies") {
         if schema.has_column("Transform") {
             let outcome = db.scan_table("HistoryImportedBodies", |row| {
                 if let (Some(id), Some(bytes)) =
                     (row.get_i64("ImportedBodyID"), row.get_bytes("Transform"))
                 {
-                    if let Ok(val) = msgpack::decode(bytes) {
-                        if let Some(mat) = rigid_mat4_from_msgpack(&val) {
-                            import_transforms.insert(id, mat);
+                    if !bytes.is_empty() {
+                        if let Ok(val) = msgpack::decode(bytes) {
+                            if let Some(mat) = rigid_mat4_from_msgpack(&val) {
+                                import_transforms.insert(id, mat);
+                            } else {
+                                unreadable_import_transforms.insert(id);
+                            }
+                        } else {
+                            unreadable_import_transforms.insert(id);
                         }
                     }
                 }
@@ -835,6 +843,7 @@ pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
     Ok(CallTable {
         records,
         import_transforms,
+        unreadable_import_transforms,
         scan_capped,
     })
 }
@@ -1004,14 +1013,20 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                     let Some(tag) = ch.first().and_then(MsgPackValue::as_i64) else {
                         continue;
                     };
-                    let copy_from = opt_true_payload(ch.get(1)).and_then(MsgPackValue::as_i64);
-                    let move_idx = opt_true_payload(ch.get(2)).and_then(MsgPackValue::as_i64);
-                    if let Some(from_tag) = copy_from {
-                        rec.placements.push(PlacementOp::Copy { tag, from_tag });
+                    let copy_payload = opt_true_payload(ch.get(1));
+                    let move_payload = opt_true_payload(ch.get(2));
+                    let copy_from = copy_payload.and_then(MsgPackValue::as_i64);
+                    let move_idx = move_payload.and_then(MsgPackValue::as_i64);
+                    if copy_payload.is_some() {
+                        if let Some(from_tag) = copy_from {
+                            rec.placements.push(PlacementOp::Copy { tag, from_tag });
+                        } else {
+                            rec.placements.push(PlacementOp::Unresolved);
+                        }
                     }
-                    if let Some(idx_i64) = move_idx {
-                        let matrix = usize::try_from(idx_i64)
-                            .ok()
+                    if move_payload.is_some() {
+                        let matrix = move_idx
+                            .and_then(|idx_i64| usize::try_from(idx_i64).ok())
                             .and_then(|idx| raw_matrices.get(idx))
                             .and_then(rigid_mat4_from_msgpack);
                         if let Some(matrix) = matrix {
@@ -1020,7 +1035,7 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                             rec.placements.push(PlacementOp::Unresolved);
                         }
                     }
-                    if copy_from.is_none() && move_idx.is_none() {
+                    if copy_payload.is_none() && move_payload.is_none() {
                         rec.placements.push(PlacementOp::Remove { tag });
                     }
                 }
@@ -1282,6 +1297,16 @@ pub(crate) fn replay_instances(
                 for created in &rec.created {
                     let is_import = rec.op_name.as_deref() == Some("MaterializeImportedBodies");
                     let import_body_id = is_import.then_some(created.first_id);
+                    if let Some(id) = import_body_id {
+                        if calls.unreadable_import_transforms.contains(&id) {
+                            unresolved_placements =
+                                unresolved_placements.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Shapr3D replay placement counter overflow",
+                                    )
+                                })?;
+                        }
+                    }
                     let motion = import_body_id
                         .and_then(|id| calls.import_transforms.get(&id).copied())
                         .unwrap_or(IDENTITY_MAT4);
@@ -2124,6 +2149,7 @@ mod tests {
                 },
             ],
             import_transforms: std::collections::BTreeMap::new(),
+            unreadable_import_transforms: std::collections::BTreeSet::new(),
             scan_capped: false,
         };
         let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
@@ -2171,6 +2197,7 @@ mod tests {
                 placements: Vec::new(),
             }],
             import_transforms: std::collections::BTreeMap::new(),
+            unreadable_import_transforms: std::collections::BTreeSet::new(),
             scan_capped: false,
         };
         let pc3_replay = replay_instances(&pc3_calls, &HistoryNameTable::default()).unwrap();
@@ -2320,6 +2347,133 @@ mod tests {
         let names = HistoryNameTable::load(&db).unwrap();
         assert_eq!(names.canonical(2), 1);
         assert!(names.dedup_capped());
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn malformed_slot3_options_and_unreadable_import_transform_emit_unresolved_not_remove() {
+        let key_imp = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_i64(b, 10);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 0);
+        });
+        let call_imp = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 6);
+            crate::msgpack::test_encode::write_i64(b, 0);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 0);
+            // slots 2, 3, 4 empty
+            for _ in 0..3 {
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, false);
+                crate::msgpack::test_encode::write_nil(b);
+            }
+            // slot 5: import_id=5, pid=200, tag=1
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_bool(b, true);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_array_len(b, 4);
+            crate::msgpack::test_encode::write_i64(b, 5);
+            crate::msgpack::test_encode::write_i64(b, 200);
+            crate::msgpack::test_encode::write_i64(b, 0);
+            crate::msgpack::test_encode::write_i64(b, 1);
+        });
+        let key_bad = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_i64(b, 20);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 0);
+        });
+        let call_bad = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 6);
+            crate::msgpack::test_encode::write_i64(b, 0);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 0);
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_bool(b, false);
+            crate::msgpack::test_encode::write_nil(b);
+            // slot 3: tag=1 has copyOpt=[true, "bad"] and moveOpt=[false, nil]
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_bool(b, true);
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_array_len(b, 0);
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_array_len(b, 3);
+            crate::msgpack::test_encode::write_i64(b, 1);
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_bool(b, true);
+            crate::msgpack::test_encode::write_str(b, "bad");
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_bool(b, false);
+            crate::msgpack::test_encode::write_nil(b);
+            for _ in 0..2 {
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, false);
+                crate::msgpack::test_encode::write_nil(b);
+            }
+        });
+        let root_mp = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 1);
+            crate::msgpack::test_encode::write_array_len(b, 2);
+            crate::msgpack::test_encode::write_i64(b, 10);
+            crate::msgpack::test_encode::write_i64(b, 20);
+        });
+        let step_imp = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 5);
+            crate::msgpack::test_encode::write_i64(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 95);
+            crate::msgpack::test_encode::write_str(b, "Import");
+            crate::msgpack::test_encode::write_str(b, "MaterializeImportedBodies");
+            crate::msgpack::test_encode::write_array_len(b, 0);
+        });
+        let step_move = mp_bytes(|b| {
+            crate::msgpack::test_encode::write_array_len(b, 5);
+            crate::msgpack::test_encode::write_i64(b, 1);
+            crate::msgpack::test_encode::write_i64(b, 95);
+            crate::msgpack::test_encode::write_str(b, "Move");
+            crate::msgpack::test_encode::write_str(b, "Transform");
+            crate::msgpack::test_encode::write_array_len(b, 0);
+        });
+        let bad_xf = [0xc1_u8];
+        let db_bytes = sqlite_db_with_tables(&[
+            TableData {
+                name: "HistoryTreeNodes",
+                sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(0), Field::Blob(&root_mp)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Blob(&step_imp)]),
+                    (20, vec![Field::Int(20), Field::Int(2), Field::Blob(&step_move)]),
+                ],
+            },
+            TableData {
+                name: "HistoryImportedBodies",
+                sql: "CREATE TABLE HistoryImportedBodies(ImportedBodyID INTEGER PRIMARY KEY, Transform BLOB)",
+                without_rowid: false,
+                rows: vec![(5, vec![Field::Int(5), Field::Blob(&bad_xf)])],
+            },
+            TableData {
+                name: "PersistedCalls",
+                sql: "CREATE TABLE PersistedCalls(CallKey BLOB, CallData BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Blob(&key_imp), Field::Blob(&call_imp)]),
+                    (2, vec![Field::Blob(&key_bad), Field::Blob(&call_bad)]),
+                ],
+            },
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default()).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let calls = read_calls(&db).unwrap();
+        assert!(calls.unreadable_import_transforms.contains(&5));
+        let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
+        assert!(replay.instances.contains_key(&1));
+        assert!(!replay.deleted_partitions.contains(&200));
+        assert_eq!(replay.unresolved_placements, 2);
         ctx.finish_session().unwrap();
     }
 }

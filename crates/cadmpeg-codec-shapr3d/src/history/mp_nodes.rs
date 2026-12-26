@@ -137,11 +137,23 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
 
 fn decode_group_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
     let name = arr.iter().find_map(MsgPackValue::as_str).map(str::to_owned);
-    let children = arr
-        .iter()
-        .find_map(MsgPackValue::as_array)
-        .map(parse_id_slice)
-        .transpose()?
+    let mut fallback = None;
+    let mut children = None;
+    for item in arr {
+        if let Some(child_arr) = item.as_array() {
+            if let Ok(ids) = parse_id_slice(child_arr) {
+                if !ids.is_empty() {
+                    children = Some(ids);
+                    break;
+                }
+                if fallback.is_none() {
+                    fallback = Some(ids);
+                }
+            }
+        }
+    }
+    let children = children
+        .or(fallback)
         .ok_or_else(|| "MessagePack group node missing child array".to_owned())?;
     Ok(HistoryNode::Group { name, children })
 }
@@ -413,6 +425,15 @@ mod tests {
         assert!(matches!(
             decode_node(3, &good_qty),
             Ok(HistoryNode::Literal(TypedValue::Length(v))) if (v - 0.5).abs() < 1e-12
+        ));
+
+        let group_with_empty = encode_mp(&cadmpeg_core::json!(["G", [], [10, 20]]));
+        assert!(matches!(
+            decode_node(7, &group_with_empty),
+            Ok(HistoryNode::Group {
+                name: Some(ref n),
+                ref children,
+            }) if n == "G" && children == &[10, 20]
         ));
     }
 }
