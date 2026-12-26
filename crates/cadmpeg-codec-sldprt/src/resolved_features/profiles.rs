@@ -532,6 +532,28 @@ impl ExactProfiles {
         places
     }
 
+    /// The feature whose object holds the byte `at` after the end of an object that stands in
+    /// place in it, where `start` lies in that inner object and no other feature starts between.
+    pub(crate) fn holder_after_nested(&self, lane: &str, start: usize, at: usize) -> Option<u32> {
+        let nested = self.nested.get(lane)?.iter();
+        let around = nested.filter(|own| !own.headed && own.at <= start && start < own.end);
+        let ended = around.filter(|own| own.end <= at);
+        ended.max_by_key(|own| own.end).map(|own| own.parent)
+    }
+
+    /// Whether an object that stands in place in the object of `feature` lies in `span`.
+    pub(crate) fn nests_before(
+        &self,
+        lane: &str,
+        feature: u32,
+        span: std::ops::Range<usize>,
+    ) -> bool {
+        let mut nested = self.nested.get(lane).into_iter().flatten();
+        nested.any(|own| {
+            own.parent == feature && !own.headed && span.start < own.at && own.end <= span.end
+        })
+    }
+
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
         self.children.insert(lane.to_owned(), children);
     }

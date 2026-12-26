@@ -729,6 +729,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             let free = !shown
                 && names.any(|name| {
                     let parameter = context.entries.owned(&feature.id, name);
+                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
                     parameter.is_some_and(|parameter| {
                         let mut held = out.bound[bound..].iter().map(|(held, _)| held);
                         !((offset && name == "D1") || held.any(|held| held == parameter))
