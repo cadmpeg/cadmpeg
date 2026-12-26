@@ -1972,7 +1972,6 @@ impl AsmHistoricalRowsDelta {
         self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
-        self.surface_cones = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
@@ -2481,10 +2480,11 @@ impl AsmHistory {
             let mut positions = ChainPositions::default();
             positions.reserve(order.len());
             for (position, &index) in order.iter().enumerate() {
-                positions
-                    .entry(self.states[index].state_id)
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(position));
+                cadmpeg_core::decode::insert_unique(
+                    &mut positions,
+                    self.states[index].state_id,
+                    position,
+                );
             }
             positions
         });

@@ -81,6 +81,8 @@ pub(crate) struct Listed {
 
 /// The state-word bit of a part function that states it suppressed (§4.3).
 const SUPPRESSED_BIT: u32 = 0x10;
+/// The state-word bit of a part function that Solid Edge did not apply (§4.3).
+const NOT_APPLIED_BIT: u32 = 0x08;
 /// The stream that names the feature-tree items (§4.3).
 const NAMES_STREAM: &str = "PartsLiteData";
 const NAME_UNITS_MAX: usize = 256;
@@ -355,9 +357,7 @@ fn follow_constructions(
         if predecessors.contains_key(&id) {
             continue;
         }
-        let Some(object) = cluster.object(id).filter(|object| {
-            types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
-        }) else {
+        let Some(object) = cluster.object_of_class(types, id, CONSTRUCTION_CLASS) else {
             continue;
         };
         let previous = construction_predecessor(object.bytes).unwrap_or(0);
@@ -374,9 +374,8 @@ fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
         .enumerate()
         .filter(|(_, window)| matches!(*window, b"JM" | b"SE"))
         .filter_map(|(start, _)| {
-            let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
-            let end = start.checked_add(usize::try_from(count).ok()?)?;
-            let (terminator, name) = bytes.get(start..end)?.split_last()?;
+            let (name, end) = crate::counted_span(bytes, start.checked_sub(4)?, 1)?;
+            let (terminator, name) = name.split_last()?;
             (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some((name, end))
         })
 }
@@ -487,10 +486,7 @@ fn carrier_candidates(
         .iter()
         .filter_map(|&at| {
             let id = View::u32_le_at(group.bytes, at)?;
-            let part = cluster.object(id)?;
-            if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
-                return None;
-            }
+            let part = cluster.object_of_class(types, id, PART_CLASS)?;
             let (function, _) = function_span(&part)?;
             matches!(
                 function.as_str(),
@@ -592,12 +588,7 @@ fn word(bytes: &[u8], at: &mut usize) -> Option<u32> {
 }
 
 fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let count = usize::try_from(word(bytes, at)?).ok()?;
-    let size = count.checked_mul(4)?;
-    if size > bytes.len().checked_sub(*at)? {
-        return None;
-    }
-    *at = at.checked_add(size)?;
+    *at = crate::counted_span(bytes, *at, 4)?.1;
     Some(())
 }
 
@@ -707,9 +698,8 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
 fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
     if entries.tail_profile_set.is_some_and(|profile_set| {
         cluster
-            .object(profile_set)
-            .and_then(|object| types.class_name(object.form, object.flags))
-            != Some(PROFILE_SET_CLASS)
+            .object_of_class(types, profile_set, PROFILE_SET_CLASS)
+            .is_none()
     }) {
         return false;
     }
@@ -763,8 +753,7 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
 /// Whether the section owner `owner` holds no body entry (§4.1).
 fn owns_no_body(cluster: &Cluster<'_>, types: &TypeTable, owner: u32) -> bool {
     cluster
-        .object(owner)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+        .object_of_class(types, owner, OWNER_CLASS)
         .and_then(|object| View::u32_le_at(object.bytes, part_owner_bodies::ENTRY_COUNT))
         == Some(0)
 }
@@ -783,9 +772,9 @@ fn section_list(
             if planes > 0 {
                 planes -= 1;
             } else if link != 0
-                && cluster.object(object).is_some_and(|found| {
-                    types.class_name(found.form, found.flags) == Some(REGION_PROFILE_CLASS)
-                })
+                && cluster
+                    .object_of_class(types, object, REGION_PROFILE_CLASS)
+                    .is_some()
             {
                 skipped.push((object, list.objects.len()));
                 list.apart.push(object);
@@ -855,6 +844,56 @@ fn unread_form(cluster: &Cluster<'_>) -> String {
     "unresolved or duplicate entry form".to_owned()
 }
 
+/// What the state word of a part function states about its result (§4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PartState {
+    Applied,
+    Suppressed,
+    NotApplied,
+}
+
+impl PartState {
+    /// Whether the feature has no part in the body.
+    fn is_inactive(self) -> bool {
+        self != Self::Applied
+    }
+}
+
+/// The state of the `CLSID_JMPart` object `object`.
+fn part_state(object: &Object<'_>) -> Option<PartState> {
+    let state = View::u32_le_at(object.bytes, function_object::STATE)?;
+    Some(if state & SUPPRESSED_BIT != 0 {
+        PartState::Suppressed
+    } else if state & NOT_APPLIED_BIT != 0 {
+        PartState::NotApplied
+    } else {
+        PartState::Applied
+    })
+}
+
+/// Charges the listed part functions that Solid Edge did not apply (§4.3).
+fn charge_not_applied(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    losses: &mut Vec<LossNote>,
+) {
+    let count = listed
+        .iter()
+        .filter_map(|entry| cluster.object(entry.object))
+        .filter(|object| {
+            types.class_name(object.form, object.flags) == Some(PART_CLASS)
+                && part_state(object) == Some(PartState::NotApplied)
+        })
+        .count();
+    if count > 0 {
+        losses.push(SolidEdgeLossCode::FeatureNotAppliedAssumed.note(format!(
+            "the state word of {count} feature(s) is read as a feature that Solid Edge did not \
+             apply; each is stated as suppressed"
+        )));
+    }
+}
+
 fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<Vec<Listed>> {
     let mut seen = BTreeSet::new();
     let mut features = Vec::new();
@@ -884,8 +923,7 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<V
             other => Kind::Other(other.to_owned()),
         };
         let suppressed = match class {
-            PART_CLASS => View::u32_le_at(object.bytes, function_object::STATE)
-                .map(|state| state & SUPPRESSED_BIT != 0),
+            PART_CLASS => part_state(&object).map(PartState::is_inactive),
             GROUP_CLASS => View::u32_le_at(object.bytes, group_feature_object::SUPPRESSED)
                 .and_then(|state| match state {
                     0 => Some(false),
@@ -907,19 +945,15 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<V
 /// `u32` count and that many pairs of the `u32` value 1 and an identifier.
 fn folder_members(object: &Object<'_>) -> Option<Vec<u32>> {
     let bytes = object.bytes;
-    let count = usize::try_from(View::u32_le_at(bytes, folder_object::MEMBER_COUNT)?).ok()?;
-    let mut at = folder_object::MEMBER_COUNT.checked_add(4)?;
-    if count > bytes.len().checked_sub(at)? / 8 {
-        return None;
-    }
-    let mut members = Vec::new();
-    for _ in 0..count {
-        if word(bytes, &mut at)? != 1 {
-            return None;
-        }
-        members.push(word(bytes, &mut at)?);
-    }
-    Some(members)
+    crate::counted_span(bytes, folder_object::MEMBER_COUNT, 8)?
+        .0
+        .chunks_exact(8)
+        .map(|pair| {
+            (View::u32_le_at(pair, 0)? == 1)
+                .then(|| View::u32_le_at(pair, 4))
+                .flatten()
+        })
+        .collect()
 }
 
 /// The function name of a `CLSID_JMPart` object (§4.2): a counted block at
@@ -932,21 +966,16 @@ pub(crate) fn function_name(object: &Object<'_>) -> Option<String> {
 /// its counted name, including the zero byte (§4.2).
 pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     let bytes = object.bytes;
-    let block = usize::try_from(View::u32_le_at(bytes, function_object::BLOCK_COUNT)?).ok()?;
-    let count_at = function_object::BLOCK_COUNT
-        .checked_add(4)?
-        .checked_add(block)?;
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let start = count_at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    let (terminator, name) = bytes.get(start..end)?.split_last()?;
+    let (_, count_at) = crate::counted_span(bytes, function_object::BLOCK_COUNT, 1)?;
+    let (name, end) = crate::counted_span(bytes, count_at, 1)?;
+    let (terminator, name) = name.split_last()?;
     if *terminator != 0 || !name.is_ascii() {
         return None;
     }
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
-pub(crate) fn part_functions<'c, 'a>(
+fn part_functions<'c, 'a>(
     cluster: &'c Cluster<'a>,
     types: &'c TypeTable,
     listed: &'c [Listed],
@@ -959,13 +988,55 @@ pub(crate) fn part_functions<'c, 'a>(
         if !wanted(function) {
             return None;
         }
-        let object = cluster.object(entry.object)?;
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            return None;
-        }
+        let object = cluster.object_of_class(types, entry.object, PART_CLASS)?;
         let (_, end) = function_span(&object)?;
         Some((entry.object, function.as_str(), object, end))
     })
+}
+
+/// A read operation and whether it leaves members of the feature unstated.
+pub(crate) type Projected = Result<(FeatureOperation, bool), (SolidEdgeLossCode, String)>;
+
+/// Sets the operation that `build` reads for each listed part function that is
+/// `wanted`. A function that does not read keeps its operation and leaves its
+/// members unstated.
+pub(crate) fn project_part_functions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    wanted: impl Fn(&str) -> bool,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+    mut build: impl FnMut(&Feature, &str, &Object<'_>, usize, &CadIr, &mut Vec<LossNote>) -> Projected,
+) {
+    let feature_indices = feature_indices(&ir.design.features);
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, wanted) {
+        let Some(&index) = feature_indices.get(&feature_id(object_id)) else {
+            continue;
+        };
+        let projected = build(
+            &ir.design.features[index],
+            function,
+            &object,
+            end,
+            ir,
+            losses,
+        );
+        let feature = &mut ir.design.features[index];
+        let incomplete = match projected {
+            Ok((operation, incomplete)) => {
+                feature.definition.operation = operation;
+                incomplete
+            }
+            Err((code, message)) => {
+                losses.push(code.note(message));
+                true
+            }
+        };
+        if incomplete {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
+    }
 }
 
 fn function_family(function: &str) -> Option<OperationFamily> {
@@ -1208,42 +1279,17 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
     let mut names = BTreeMap::new();
     let mut conflicts = BTreeSet::new();
     for at in 0..bytes.len() {
-        let Some(units) = View::u32_le_at(bytes, at)
-            .and_then(|count| usize::try_from(count).ok())
-            .filter(|units| (2..=NAME_UNITS_MAX).contains(units))
+        let Some((text, end)) = crate::counted_span(bytes, at, 2)
+            .filter(|(text, _)| (2..=NAME_UNITS_MAX).contains(&(text.len() / 2)))
         else {
             continue;
         };
-        let Some(name_at) = at.checked_add(4) else {
+        let Some(id) = View::u32_le_at(bytes, end).filter(|id| wanted.contains(id)) else {
             continue;
         };
-        let Some(text) = units
-            .checked_mul(2)
-            .and_then(|length| name_at.checked_add(length))
-            .and_then(|end| bytes.get(name_at..end))
+        let Some(name) =
+            crate::utf16le(text).and_then(|text| text.strip_suffix('\0').map(str::to_owned))
         else {
-            continue;
-        };
-        let Some(id) = name_at
-            .checked_add(text.len())
-            .and_then(|end| View::u32_le_at(bytes, end))
-            .filter(|id| wanted.contains(id))
-        else {
-            continue;
-        };
-        let Some(code_units) = (0..units)
-            .map(|unit| View::u16_le_at(text, unit * 2))
-            .collect::<Option<Vec<u16>>>()
-        else {
-            continue;
-        };
-        let Some((0, name)) = code_units.split_last().map(|(last, rest)| (*last, rest)) else {
-            continue;
-        };
-        if name.contains(&0) {
-            continue;
-        }
-        let Ok(name) = String::from_utf16(name) else {
             continue;
         };
         if name.chars().any(char::is_control) {
@@ -1296,14 +1342,32 @@ fn members_through(
     if let Some(at) = positions.get(&last) {
         return Some(at + 1);
     }
-    if let Some(at) = listed
+    if let Some((at, entry)) = listed
         .iter()
-        .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
+        .enumerate()
+        .find(|(_, entry)| entry.object == last)
     {
-        losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-            "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
-        )));
-        return Some(members_built(at + 1, positions, listed, members));
+        match &entry.kind {
+            Kind::Folder(folder_members) => {
+                if let Some(last_pos) = folder_members
+                    .as_deref()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|member| positions.get(member).copied())
+                    .max()
+                {
+                    return Some(last_pos + 1);
+                }
+                return Some(members_built(at + 1, positions, listed, members));
+            }
+            Kind::Unreadable => {
+                losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+                    "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
+                )));
+                return Some(members_built(at + 1, positions, listed, members));
+            }
+            _ => {}
+        }
     }
     losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
         "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
@@ -1448,15 +1512,7 @@ fn assembly_copies(
 
 fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
-    let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
-    let byte_len = count.checked_mul(2)?;
-    let end = header::LEN.checked_add(byte_len)?;
-    let raw = bytes.get(header::LEN..end)?;
-    let units = raw
-        .chunks_exact(2)
-        .map(|chunk| View::u16_le_at(chunk, 0))
-        .collect::<Option<Vec<_>>>()?;
-    let name = String::from_utf16(&units).ok()?;
+    let (name, end) = crate::counted_utf16(bytes, header::NAME_UNITS)?;
     Some((
         name,
         View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?,
@@ -1497,9 +1553,8 @@ pub(super) fn dummy_fast_carrier(
         return None;
     };
     cluster
-        .object(carrier)
-        .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
-        .then_some(carrier)
+        .object_of_class(types, carrier, PART_CLASS)
+        .map(|_| carrier)
 }
 
 /// Expand each listed `JMUserDefinedPatternFunction` multi-hole group whose
@@ -1583,10 +1638,10 @@ fn expand_hole_groups(
                 let suppressed = if entry.suppressed == Some(true) {
                     Some(true)
                 } else {
-                    cluster.object(hole_id).and_then(|part| {
-                        View::u32_le_at(part.bytes, function_object::STATE)
-                            .map(|state| state & SUPPRESSED_BIT != 0)
-                    })
+                    cluster
+                        .object(hole_id)
+                        .and_then(|part| part_state(&part))
+                        .map(PartState::is_inactive)
                 };
                 next.push(Listed {
                     object: hole_id,
@@ -1712,6 +1767,7 @@ pub(crate) fn project<'a>(
         charge_legacy_operands(losses);
     }
     unlisted::charge(cluster, types, &listed, &apart, stored.design, losses);
+    charge_not_applied(cluster, types, &listed, losses);
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()

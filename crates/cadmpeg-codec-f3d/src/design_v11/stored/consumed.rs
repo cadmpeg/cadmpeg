@@ -228,23 +228,8 @@ pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Ve
 }
 
 fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &HashSet<&str, FastBuildHasher>| {
-        bodies
-            .iter()
-            .filter(|body| state.contains(body.as_str()))
-            .count()
-    };
-    let after = states.after_indices(at);
-    if after.is_empty() {
+    if states.held_after(at, bodies) != bodies.len() {
         return false;
-    }
-    for eval_idx in after {
-        let Some(state) = states.resolve(eval_idx) else {
-            return false;
-        };
-        if held(state) != bodies.len() {
-            return false;
-        }
     }
     for before in (0..at).rev() {
         let earlier = states.after_indices(before);
@@ -255,7 +240,7 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
             let Some(state) = states.resolve(eval_idx) else {
                 return false;
             };
-            if held(state) != 0 {
+            if bodies.iter().any(|body| state.contains(body.as_str())) {
                 return false;
             }
         }
@@ -289,7 +274,7 @@ fn inserted_bodies(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BTreeS
         .collect()
 }
 
-struct ScopeBodies<'a, 'c> {
+pub(in crate::design_v11) struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
     evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
@@ -297,7 +282,11 @@ struct ScopeBodies<'a, 'c> {
 }
 
 impl<'a, 'c> ScopeBodies<'a, 'c> {
-    fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
+    pub(in crate::design_v11) fn new(
+        ctx: &'a DecodeContext<'c>,
+        ir: &'a CadIr,
+        scope: &'a Scope,
+    ) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
         for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
@@ -320,6 +309,27 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
             return Vec::new();
         };
         self.evaluations.get(feature).cloned().unwrap_or_default()
+    }
+
+    /// The number of `bodies` that every stored state directly after the member
+    /// at `at` holds.
+    pub(in crate::design_v11) fn held_after(
+        &mut self,
+        at: usize,
+        bodies: &BTreeSet<&BodyId>,
+    ) -> usize {
+        let after = self.after_indices(at);
+        if after.is_empty() {
+            return 0;
+        }
+        let mut held = bodies.clone();
+        for evaluation in after {
+            let Some(state) = self.resolve(evaluation) else {
+                return 0;
+            };
+            held.retain(|body| state.contains(body.as_str()));
+        }
+        held.len()
     }
 
     fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {

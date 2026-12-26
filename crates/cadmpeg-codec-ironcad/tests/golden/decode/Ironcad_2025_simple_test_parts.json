@@ -3119,15 +3119,11 @@
                 "source_settings": {},
                 "span": {
                   "end": {
-                    "kind": "amount",
-                    "value": {
-                      "kind": "literal",
-                      "value": 39.99999999999915
-                    }
+                    "kind": "through_all"
                   },
                   "kind": "between",
                   "start": {
-                    "kind": "at_origin"
+                    "kind": "through_all"
                   }
                 }
               }

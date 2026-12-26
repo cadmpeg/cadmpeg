@@ -265,14 +265,11 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
 }
 
 pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
-    cadmpeg_core::decode::unique_index(
+    cadmpeg_core::decode::unique_entries(
         records
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     )
-    .into_iter()
-    .filter_map(|(index, record)| Some((index, record?)))
-    .collect()
 }
 
 #[derive(Debug, Clone, Copy, Default)]

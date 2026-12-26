@@ -27,6 +27,7 @@
 
 pub(super) mod compact;
 pub(super) mod joined;
+pub(super) mod material;
 pub(super) mod new_body;
 pub(super) mod overlap;
 pub(super) mod placed;
@@ -66,7 +67,6 @@ const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
-const STRAIGHT_CARRIER: f64 = 1e-9;
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
 const CURVE_SAMPLES: u32 = 64;
@@ -763,6 +763,45 @@ pub(super) fn after_state_selection(
     after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
 }
 
+fn refined_samples<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    regions: &'a [AtomicSketchRegion],
+) -> Option<Vec<Sampled<'a>>> {
+    let tolerance = resolution.linear_tolerance;
+    let refined = resolution.profile_work.refined_region_samples(
+        sketch,
+        resolution.entities,
+        tolerance,
+        || {
+            let mut sampled = sample_regions(regions, tolerance, resolution.profile_work)?;
+            refine_carrier_samples_indexed(
+                &mut sampled,
+                resolution.entities,
+                Some(resolution.profile_work),
+                tolerance,
+            )?;
+            Some(
+                sampled
+                    .into_iter()
+                    .map(|entry| (entry.point, entry.nested))
+                    .collect(),
+            )
+        },
+    )?;
+    Some(
+        regions
+            .iter()
+            .zip(refined.iter())
+            .map(|(region, (point, nested))| Sampled {
+                region,
+                point: *point,
+                nested: nested.clone(),
+            })
+            .collect(),
+    )
+}
+
 struct CapEval {
     chosen: Option<Vec<usize>>,
     carrier_assumed: bool,
@@ -813,37 +852,9 @@ pub(super) fn after_state_selection_with_fallback(
     else {
         return Ok(None);
     };
-    let Some(refined) = resolution.profile_work.refined_region_samples(
-        sketch,
-        resolution.entities,
-        tolerance,
-        || {
-            let mut sampled = sample_regions(&regions, tolerance, resolution.profile_work)?;
-            refine_carrier_samples_indexed(
-                &mut sampled,
-                resolution.entities,
-                Some(resolution.profile_work),
-                tolerance,
-            )?;
-            Some(
-                sampled
-                    .into_iter()
-                    .map(|entry| (entry.point, entry.nested))
-                    .collect(),
-            )
-        },
-    ) else {
+    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let sampled: Vec<Sampled<'_>> = regions
-        .iter()
-        .zip(refined.iter())
-        .map(|(region, (point, nested))| Sampled {
-            region,
-            point: *point,
-            nested: nested.clone(),
-        })
-        .collect();
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {
@@ -1888,10 +1899,8 @@ fn edge_piece(
             let off_line = |point: Point3| {
                 point.vector_from(axis.origin).cross(direction).norm() / direction.norm()
             };
-            if direction.cross(chord).norm() <= STRAIGHT_CARRIER * direction.norm() * chord.norm()
-                && off_line(from) <= tolerance
-                && off_line(to) <= tolerance
-            {
+            let along_line = chord.dot(direction).abs() / direction.norm();
+            if along_line > tolerance && off_line(from) <= tolerance && off_line(to) <= tolerance {
                 return match interior {
                     Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((PlanarSegment::Line { start, end }, None)),

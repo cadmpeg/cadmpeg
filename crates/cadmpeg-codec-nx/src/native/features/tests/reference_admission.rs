@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::native::features::construction_records::feature_empty_delete_stubs;
 use crate::native::features::construction_records::feature_skin_parameter_classes;
 use crate::native::features::construction_records::feature_swp104_parameter_classes;
 use crate::native::features::construction_records::skin_parameter_class;
@@ -128,5 +129,34 @@ fn skin_record_names_its_parameter_class_by_operation() {
                 "UGS::FF_BOUNDED_PLANE_PARMS".to_owned(),
             ),
         ]
+    );
+}
+
+#[test]
+fn a_delete_stub_is_empty_only_where_its_class_is_a_stub_and_no_slot_names_an_object() {
+    let empty = vec![3, 0, 0, 1, 0, 1, 3, 0xff, 0xff, 0];
+    let mut other_class = empty.clone();
+    other_class[0] = 4;
+    let mut open = empty.clone();
+    open[9] = 1;
+    let names_object = vec![3, 0, 0, 1, 0, 1, 3, 0xff, 0xf0, 7, 0];
+    let part = crate::test_support::test_om::composed_feature_history_payload_with_classes(
+        &[
+            (&[0xff; 4], "DELETE", empty.clone()),
+            (&[0xff; 4], "DELETE", other_class),
+            (&[0xff; 4], "DELETE", names_object),
+            (&[0xff; 4], "DELETE", open),
+            (&[0xff; 4], "EXTRUDE", empty),
+        ],
+        &["UGS::CM_STUB_PARMS", "UGS::CM_profile"],
+        &[],
+    );
+    let container = crate::test_support::test_prt::ug_part_container(part);
+    let labels = feature_operation_labels(&container).expect("DELETE labels");
+    assert_eq!(labels[0].value, "DELETE");
+    let stubs = feature_empty_delete_stubs(&container).expect("DELETE stubs");
+    assert_eq!(
+        stubs.into_iter().collect::<Vec<_>>(),
+        [labels[0].id.clone()]
     );
 }

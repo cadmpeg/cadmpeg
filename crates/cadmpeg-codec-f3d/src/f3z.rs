@@ -66,7 +66,7 @@ pub(crate) fn decode_input_with<'a>(
     drop(design);
     let mut decoded =
         crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -84,8 +84,35 @@ pub(crate) fn decode_scanned(
     }
     let followed = derives::single::resolve(ctx, scan)?;
     let mut decoded = crate::decode::decode_scanned_single(ctx, token, scan)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     Ok(decoded)
+}
+
+/// Links the derives of the single document `decoded` to the definitions of
+/// their source documents. The two forms of a derive record give one document
+/// at one version one definition.
+fn link_derives(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    followed: &derives::Followed,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    derives::single::apply(ctx, token, followed, decoded)?;
+    let removed = crate::design_v11::derived_context::unite(
+        &mut decoded.ir,
+        false,
+        &mut decoded.body.losses,
+    )?;
+    if !removed.is_empty() {
+        let removed = removed
+            .iter()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let annotations = &mut decoded.source_fidelity.annotations;
+        annotations.retain_entities(|id| !removed.contains(id));
+        decoded.ir.finalize();
+    }
+    Ok(())
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
@@ -756,8 +783,7 @@ fn finalize_result(
                     crate::design_v11::states::MemberScanMode::MemberHistoryScan => session
                         .archive
                         .with_member_history_scan(&session.scan, &job.path, workers, run_with_scan),
-                    crate::design_v11::states::MemberScanMode::MemberScan
-                    | crate::design_v11::states::MemberScanMode::Standalone => session
+                    crate::design_v11::states::MemberScanMode::Standalone => session
                         .archive
                         .with_member_scan(&session.scan, &job.path, run_with_scan),
                 }
@@ -782,6 +808,7 @@ fn finalize_result(
                     )?;
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
+                    projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
                         ok: true,
@@ -860,6 +887,7 @@ fn finalize_result(
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
             const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
+            const MODERATE_HEAVY_MEMBER_BYTES: u64 = 48 << 20;
             const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
             const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
 
@@ -890,36 +918,61 @@ fn finalize_result(
             let max_light_wave = workers.min(8);
             let pool_ledger = session.archive.history_pool.ledger();
             'member_waves: while committed < jobs.len() {
-                let light = job_weights[committed..]
-                    .iter()
-                    .take(max_light_wave)
-                    .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
-                    .count();
-                let wave_count = wave_ranges(
-                    &job_weights[committed..committed + light],
-                    max_light_wave,
-                    LIGHT_WAVE_WORKING_BYTES,
-                    |&weight| weight,
-                )
-                .next()
-                .map_or(0, |wave| wave.len());
-                let wave_end = committed + wave_count;
-                if wave_count < 2 {
-                    let inner_workers = workers.min(8);
-                    let result = run_coordinator(&ir, committed, inner_workers);
-                    settle(&mut ir, &mut held, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
+                let (wave_end, outer_workers, inner_workers, inflight_weight) =
+                    if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                        let moderate_pair = job_weights[committed] < MODERATE_HEAVY_MEMBER_BYTES
+                            && committed + 1 < jobs.len()
+                            && job_weights[committed + 1] >= HEAVY_MEMBER_WORKING_BYTES
+                            && job_weights[committed + 1] < MODERATE_HEAVY_MEMBER_BYTES;
+                        if moderate_pair {
+                            (
+                                committed + 2,
+                                2,
+                                (workers / 2).max(1),
+                                Some(MODERATE_HEAVY_MEMBER_BYTES * 2),
+                            )
+                        } else {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                    } else {
+                        let light = job_weights[committed..]
+                            .iter()
+                            .take(max_light_wave)
+                            .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
+                            .count();
+                        let wave_count = wave_ranges(
+                            &job_weights[committed..committed + light],
+                            max_light_wave,
+                            LIGHT_WAVE_WORKING_BYTES,
+                            |&weight| weight,
+                        )
+                        .next()
+                        .map_or(0, |wave| wave.len());
+                        if wave_count < 2 {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                        let outer = wave_count.min(max_light_wave);
+                        let inner = (workers / outer).clamp(1, 4);
+                        (
+                            committed + wave_count,
+                            outer,
+                            inner,
+                            Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        )
+                    };
                 let wave: Vec<usize> = (committed..wave_end).collect();
-                let outer_workers = wave_count.min(max_light_wave);
-                let inner_workers = (workers / outer_workers).clamp(1, 4);
                 #[cfg(test)]
                 F3Z_LIGHT_WAVES_LAUNCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let forks = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
                         workers: outer_workers,
-                        max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        max_inflight_weight: inflight_weight,
                     },
                     &wave,
                     |&idx| job_weights[idx],
@@ -983,8 +1036,7 @@ fn finalize_result(
                                 drop(evicted_fork);
                                 active_wave_end = active_wave_end.min(evicted_idx);
                             }
-                            let replay_workers = workers.min(8);
-                            let result = run_coordinator(&ir, committed, replay_workers);
+                            let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
                             committed += 1;
                         }
@@ -1020,7 +1072,7 @@ fn finalize_result(
                 .and_then(|(owed, own)| owed.checked_sub(own));
             let settled = session
                 .archive
-                .with_member_scan(&session.scan, &job.path, |scan| {
+                .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
                     let sources = scan.history_brep_sources();
                     let empty_records = crate::design_v11::records::Records::default();
                     let held = crate::design_v11::states::HistoryBreps::from_scan(
@@ -1120,6 +1172,7 @@ fn finalize_result(
             &mut body.losses,
         );
     }
+    projected.stated_outputs.note(&mut body.losses);
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
     }
@@ -1132,7 +1185,6 @@ fn finalize_result(
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
-    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(
         ctx,
         token,
@@ -1140,6 +1192,13 @@ fn finalize_result(
         followed,
         &mut body.losses,
         &mut body.notes,
+    )?;
+    crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
+    crate::design_v11::exactness::annotate(
+        &ir,
+        &mut source_fidelity.annotations,
+        projected.marks,
+        &projected.chosen_names,
     )?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {

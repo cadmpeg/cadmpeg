@@ -84,7 +84,9 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     });
     let scopes = [first, second, scope];
     let paths = LocalOccurrencePaths::default();
-    assert_eq!(project(&scopes, &motions[..1], &paths, &mut joints), (0, 1));
+    let link = "f3d:Design/BulkStream.dat:design-parameter-scope#1200";
+    let (linked, native) = ((vec![link], Vec::new()), (Vec::new(), vec![link]));
+    assert_eq!(project(&scopes, &motions[..1], &paths, &mut joints), native);
     let mut unresolved = joints.clone();
     unresolved.get_mut(first_id.as_str()).unwrap().connectors[1]
         .operand
@@ -92,8 +94,8 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
         occurrence: cadmpeg_ir::ids::OccurrenceId::mint("test:model:occurrence#missing").unwrap(),
         occurrence_path: Vec::new(),
     };
-    assert_eq!(project(&scopes, &motions, &paths, &mut unresolved), (0, 1));
-    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (1, 0));
+    assert_eq!(project(&scopes, &motions, &paths, &mut unresolved), native);
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), linked);
     let coupling = &joints[coupling_id.as_str()];
     let JointForm::Gears {
         ratio,
@@ -130,10 +132,10 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     joint.id = separate_id.clone();
     joints.insert(separate_id.as_str().to_owned(), joint);
     let mut scopes = [separate, second, scope];
-    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (1, 0));
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), linked);
     joints.remove(coupling_id.as_str());
     scopes[0].assembly_alignment_mut().unwrap().joint_reference = None;
-    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (0, 1));
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), native);
 }
 
 #[test]
@@ -207,12 +209,14 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
                 limits: None,
             });
         let coupling = neutral_assembly_joint_id(&link);
+        let links = [revolute, slider, link];
         let counts = project(
-            &[revolute, slider, link],
+            &links,
             &motions,
             &LocalOccurrencePaths::default(),
             &mut joints,
         );
+        let counts = (counts.0.len(), counts.1.len());
         (counts, joints.remove(coupling.as_str()), ids)
     };
     for (joints, freedoms) in [

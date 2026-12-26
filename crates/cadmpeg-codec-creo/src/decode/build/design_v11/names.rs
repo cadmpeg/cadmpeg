@@ -8,9 +8,9 @@
 //! allocation and stays in the native name (§5.7).
 
 use cadmpeg_ir::geometry::InlineCurve;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_entries, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
@@ -35,22 +35,10 @@ pub(super) fn native(id: u32) -> NativeName {
 }
 
 pub(in crate::decode) struct Names {
-    surfaces: BTreeMap<u32, u32>,
-    edges: BTreeMap<u32, u32>,
+    surfaces: HashMap<u32, u32>,
+    edges: HashMap<u32, u32>,
     order: BTreeMap<FeatureId, usize>,
     witnesses: BTreeMap<(NameKind, u32), Witness>,
-}
-
-fn unique(rows: impl Iterator<Item = (u32, u32)>) -> BTreeMap<u32, u32> {
-    let mut owners = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
-    for (id, feature) in rows {
-        if owners.insert(id, feature).is_some() {
-            repeated.insert(id);
-        }
-    }
-    owners.retain(|id, _| !repeated.contains(id));
-    owners
 }
 
 impl Names {
@@ -60,13 +48,13 @@ impl Names {
     ) -> Self {
         Self {
             witnesses: BTreeMap::new(),
-            surfaces: unique(
+            surfaces: unique_entries(
                 scan.surfaces
                     .rows
                     .iter()
                     .map(|row| (row.id, row.feature_id)),
             ),
-            edges: unique(
+            edges: unique_entries(
                 scan.curves
                     .topology_rows
                     .iter()

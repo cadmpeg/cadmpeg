@@ -2,11 +2,13 @@
 
 mod bend_table;
 mod plane_geometry;
+mod point_references;
 mod shell;
 mod surface_extension;
 
 mod bounding_box_bodies;
 mod cut_list;
+mod table_pattern;
 
 #[test]
 fn a_temporary_axis_reference_names_the_feature_of_its_component() {

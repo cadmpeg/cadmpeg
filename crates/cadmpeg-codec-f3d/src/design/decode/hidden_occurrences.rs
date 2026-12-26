@@ -9,6 +9,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::hidden_occurrences::{
@@ -239,9 +240,9 @@ pub(crate) fn apply_hidden_occurrences(
     references: &[XrefReference],
     hidden: &[DesignHiddenOccurrence],
     components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
-) -> usize {
+) -> NamedRecords {
     if hidden.is_empty() {
-        return 0;
+        return NamedRecords::default();
     }
     let by_id = carrier_records(carriers, references);
     let present: BTreeSet<_> = occurrences
@@ -323,7 +324,23 @@ pub(crate) fn apply_hidden_occurrences(
     for position in chosen {
         occurrences[position].visible = Some(false);
     }
-    hidden.len() - bound.len()
+    hidden
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bound.contains(index))
+        .map(|(_, entry)| entry.id.as_str())
+        .collect()
+}
+
+pub(crate) fn native_visibility_loss(
+    records: &NamedRecords,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!records.is_empty()).then(|| {
+        crate::loss::F3dLossCode::OccurrenceVisibilityNative.note_records(
+            records,
+            "hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected.",
+        )
+    })
 }
 
 #[cfg(test)]

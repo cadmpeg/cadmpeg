@@ -13,6 +13,7 @@ pub(crate) mod owners;
 pub(crate) mod revolution;
 pub(crate) mod row_prefix;
 mod ruled_arc_z;
+pub(crate) mod spline_rows;
 
 use crate::decode::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
@@ -468,6 +469,7 @@ fn spline_replay_shape(prototype: &SurfacePrototypeRecord) -> Option<SplineRepla
 pub(crate) struct SplineReplayPrototypes {
     complete_bounds: Option<Vec<(usize, usize)>>,
     records: Option<Vec<SurfacePrototypeRecord>>,
+    complete_rows: Option<BTreeMap<usize, Option<spline_rows::SplineRow>>>,
 }
 
 fn associated_spline_replay_prototype<'p>(
@@ -478,6 +480,9 @@ fn associated_spline_replay_prototype<'p>(
     replays: &'p mut SplineReplayPrototypes,
 ) -> Result<Option<&'p SurfacePrototypeRecord>, CodecError> {
     if row.kind != SurfaceKind::Spline {
+        return Ok(None);
+    }
+    if replays.owns_row(payload, rows, row.offset)? {
         return Ok(None);
     }
     let complete_bounds = replays
@@ -3106,6 +3111,21 @@ pub(crate) fn counted_row_bounds(payload: &[u8]) -> Vec<(SurfaceRow, usize)> {
     result
 }
 
+/// Whether every `srf_array` label opens a counted frame whose count equals
+/// its uniquely identified rows. A repeated identity in any frame fails.
+pub(crate) fn every_row_frame_is_complete(payload: &[u8]) -> bool {
+    let labels = cadmpeg_core::bytes::find_iter(payload, b"srf_array\0").count();
+    let frames = surface_array_frames(payload).collect::<Vec<_>>();
+    let rows = rows(payload);
+    frames.len() == labels
+        && frames.iter().all(|frame| {
+            rows.iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count()
+                == frame.count
+        })
+}
+
 pub(crate) fn complete_surface_array_bounds(payload: &[u8]) -> Vec<(usize, usize)> {
     complete_surface_array_bounds_for_rows(payload, &rows(payload))
 }
@@ -3968,7 +3988,17 @@ fn named_prototype_frames_cached<'a>(
                     truncated_at_close = true;
                 }
             }
-            if scalar_body {
+            let closed_local_system = (scalar_body && name == "local_sys")
+                .then(|| {
+                    revolution::complete_rows::closed_local_system_len(
+                        &payload[value_offset..value_end],
+                    )
+                })
+                .flatten();
+            if let Some(length) = closed_local_system {
+                value_end = value_offset + length;
+                truncated_at_close = true;
+            } else if scalar_body {
                 let mut bounded = false;
                 if name == "local_sys" {
                     let Some(field) = payload.get(value_offset..value_end) else {
@@ -4693,6 +4723,9 @@ fn inline_surface_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    if let Some(layout) = revolution::complete_rows::inline_body(kind, body) {
+        return Ok(Some(layout));
+    }
     if kind == SurfaceKind::Cylinder {
         if let Some((_, layout)) = cylinder_frame_readers::complete_rows::layout(body) {
             return Ok(Some(layout));
@@ -4709,11 +4742,6 @@ fn inline_surface_body(
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
             }));
-        }
-    }
-    if kind == SurfaceKind::Cone {
-        if let Some(layout) = revolution::inline_cone_body(body, cache) {
-            return Ok(Some(layout));
         }
     }
     if kind == SurfaceKind::Cylinder {
@@ -5967,6 +5995,10 @@ pub(crate) fn parameter_records_for_rows_cached(
         };
         let positional_spline_close = if fillet_body_end.is_some() {
             None
+        } else if let Some(close) =
+            spline_replays.positional_close(payload, rows, row, *body_start)?
+        {
+            Some(close)
         } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
@@ -6211,13 +6243,16 @@ pub(crate) fn contour_records_for_rows_cached(
         if body_start >= row_end {
             continue;
         }
-        let positional_spline_close = if let Some(prototype) =
-            associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
-        {
-            positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
-        } else {
-            None
-        };
+        let positional_spline_close =
+            if let Some(close) = spline_replays.positional_close(payload, rows, row, body_start)? {
+                Some(close)
+            } else if let Some(prototype) =
+                associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
+            {
+                positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
+            } else {
+                None
+            };
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =
@@ -7397,7 +7432,7 @@ fn counted_parameter_scalar_slots(
     let state_count = body.len() + 1;
     let mut states = Vec::new();
     states.resize_with(state_count, BTreeMap::new);
-    states[0].insert(0, CountedParameterParse::Unique(Vec::new()));
+    states[0].insert(0, Some(Vec::new()));
     for cursor in 0..body.len() {
         let current = std::mem::take(&mut states[cursor]);
         for (slots_used, parse) in current {
@@ -7416,34 +7451,38 @@ fn counted_parameter_scalar_slots(
                 {
                     let mut slots = counted_parameter_suffix(Some(0.0), &body[cursor..=cursor]);
                     slots.extend(std::iter::repeat_n((Some(0.0), Vec::new()), run - 1));
-                    add_counted_parameter_state(
+                    cadmpeg_core::decode::insert_unique_with(
                         &mut states[cursor + 1],
                         slots_used + run,
-                        advance_counted_parameter_parse(parse, slots),
+                        || advance_counted_parameter_parse(parse, slots),
                     );
                 }
                 continue;
             }
 
             if body[cursor] == 0x18 {
-                add_counted_parameter_state(
+                cadmpeg_core::decode::insert_unique_with(
                     &mut states[cursor + 1],
                     slots_used + 1,
-                    advance_counted_parameter_parse(
-                        clone_counted_parameter_parse(&parse),
-                        counted_parameter_suffix(Some(0.0), &[0x18]),
-                    ),
+                    || {
+                        advance_counted_parameter_parse(
+                            parse.clone(),
+                            counted_parameter_suffix(Some(0.0), &[0x18]),
+                        )
+                    },
                 );
                 if let Some((value, next)) = scalar::decode_in_lane(body, cursor, cache)
                     .filter(|(_, next)| *next > cursor + 1)
                 {
-                    add_counted_parameter_state(
+                    cadmpeg_core::decode::insert_unique_with(
                         &mut states[next],
                         slots_used + 1,
-                        advance_counted_parameter_parse(
-                            parse,
-                            counted_parameter_suffix(Some(value), &body[cursor..next]),
-                        ),
+                        || {
+                            advance_counted_parameter_parse(
+                                parse,
+                                counted_parameter_suffix(Some(value), &body[cursor..next]),
+                            )
+                        },
                     );
                 }
                 continue;
@@ -7456,71 +7495,31 @@ fn counted_parameter_scalar_slots(
                 cursor,
                 cache,
             ) {
-                add_counted_parameter_state(
-                    &mut states[next],
-                    slots_used + 1,
+                cadmpeg_core::decode::insert_unique_with(&mut states[next], slots_used + 1, || {
                     advance_counted_parameter_parse(
                         parse,
                         counted_parameter_suffix(value, &body[cursor..next]),
-                    ),
-                );
+                    )
+                });
             }
         }
     }
-    match states[body.len()].remove(&count) {
-        Some(CountedParameterParse::Unique(slots)) => Some(slots),
-        Some(CountedParameterParse::Ambiguous) | None => None,
-    }
-}
-
-enum CountedParameterParse {
-    Unique(Vec<ScalarTokenSlot>),
-    Ambiguous,
+    states[body.len()].remove(&count).flatten()
 }
 
 fn advance_counted_parameter_parse(
-    parse: CountedParameterParse,
+    parse: Option<Vec<ScalarTokenSlot>>,
     mut suffix: Vec<ScalarTokenSlot>,
-) -> CountedParameterParse {
-    match parse {
-        CountedParameterParse::Unique(mut slots) => {
-            slots.append(&mut suffix);
-            CountedParameterParse::Unique(slots)
-        }
-        CountedParameterParse::Ambiguous => CountedParameterParse::Ambiguous,
-    }
-}
-
-fn clone_counted_parameter_parse(parse: &CountedParameterParse) -> CountedParameterParse {
-    let CountedParameterParse::Unique(slots) = parse else {
-        return CountedParameterParse::Ambiguous;
-    };
-    let mut copy = Vec::new();
-    for (value, token) in slots {
-        copy.push((*value, token.clone()));
-    }
-    CountedParameterParse::Unique(copy)
+) -> Option<Vec<ScalarTokenSlot>> {
+    let mut slots = parse?;
+    slots.append(&mut suffix);
+    Some(slots)
 }
 
 fn counted_parameter_suffix(value: Option<f64>, token: &[u8]) -> Vec<ScalarTokenSlot> {
     let token = token.to_vec();
     let slots = vec![(value, token)];
     slots
-}
-
-fn add_counted_parameter_state(
-    states: &mut BTreeMap<usize, CountedParameterParse>,
-    slots_used: usize,
-    candidate: CountedParameterParse,
-) {
-    match states.entry(slots_used) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(candidate);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            entry.insert(CountedParameterParse::Ambiguous);
-        }
-    }
 }
 
 fn named_spline_scalar_slot(

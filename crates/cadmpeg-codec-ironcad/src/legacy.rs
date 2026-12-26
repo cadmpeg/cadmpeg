@@ -81,7 +81,18 @@ impl LegacyVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacyAccessTree {
     pub(crate) version: LegacyVersion,
-    pub(crate) top_level_ids: Vec<u32>,
+    /// The active parts of the scene.
+    pub(crate) parts: Vec<AccessNode>,
+}
+
+/// An object of the scene tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AccessNode {
+    pub(crate) id: u32,
+    /// The identifiers from the part of the object that this one repeats down
+    /// to that object. Empty where the object repeats none.
+    pub(crate) copy_path: Vec<u32>,
+    pub(crate) children: Vec<AccessNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +111,7 @@ pub(crate) struct LegacyShapeContents {
 
 #[derive(Debug, Clone)]
 pub(crate) struct LegacyPartRecord<'a> {
-    pub(crate) id: u32,
+    pub(crate) node: AccessNode,
     pub(crate) name: String,
     pub(crate) transform: Option<Transform>,
     pub(crate) sats: Vec<View<'a>>,
@@ -134,13 +145,8 @@ pub(crate) fn parse_public_access(view: View<'_>) -> Result<LegacyAccessTree, Le
     let root = parse_access_node(&mut cursor, tag, 0)?;
     Ok(LegacyAccessTree {
         version,
-        top_level_ids: root.children.into_iter().map(|child| child.id).collect(),
+        parts: root.children,
     })
-}
-
-struct AccessNode {
-    id: u32,
-    children: Vec<AccessNode>,
 }
 
 fn parse_access_node(
@@ -155,18 +161,18 @@ fn parse_access_node(
         return Err(malformed("legacy `Public Access` node tag mismatch"));
     }
     let id = cursor.req_u32_le()?;
-    let mut path_len = 0usize;
+    let mut copy_path = Vec::new();
     loop {
         let word = cursor.req_u32_le()?;
         if word == 0 {
             break;
         }
-        path_len += 1;
-        if path_len > MAX_COPY_PATH {
+        if copy_path.len() == MAX_COPY_PATH {
             return Err(malformed(
                 "legacy `Public Access` copy path exceeds depth limit",
             ));
         }
+        copy_path.push(word);
     }
     let has_children = cursor.req_u32_le()?;
     let has_props = cursor.req_u32_le()?;
@@ -189,7 +195,11 @@ fn parse_access_node(
         }
         cursor.req_take(trailer_len)?;
     }
-    Ok(AccessNode { id, children })
+    Ok(AccessNode {
+        id,
+        copy_path,
+        children,
+    })
 }
 
 fn skip_prop_blocks(cursor: &mut View<'_>) -> Result<(), LegacyError> {
@@ -542,8 +552,8 @@ pub(crate) fn resolve_parts<'a>(
     let by_id: HashMap<u32, &LegacyPartObject> =
         contents.parts.iter().map(|part| (part.id, part)).collect();
     let mut out = Vec::new();
-    for &id in &access.top_level_ids {
-        let Some(part) = by_id.get(&id) else {
+    for node in &access.parts {
+        let Some(part) = by_id.get(&node.id) else {
             continue;
         };
         let transform = part
@@ -560,7 +570,7 @@ pub(crate) fn resolve_parts<'a>(
                 })?;
                 let (end, sats) = brep_record_sats(brep, offset)?;
                 out.push(LegacyPartRecord {
-                    id: part.id,
+                    node: node.clone(),
                     name: part.name.clone(),
                     transform,
                     sats,
@@ -571,7 +581,7 @@ pub(crate) fn resolve_parts<'a>(
             (LegacyVersion::V11, _) => {
                 let sats = embedded_shape_data_sats(shape_data, &part.brep_span)?;
                 out.push(LegacyPartRecord {
-                    id: part.id,
+                    node: node.clone(),
                     name: part.name.clone(),
                     transform,
                     sats,

@@ -309,6 +309,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwg"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.17"
 dependencies = [
@@ -416,6 +427,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-jt",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.17"
 dependencies = [
@@ -423,6 +448,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-jt",
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -746,6 +772,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-layout-tables"
 version = "0.7.17"
 dependencies = [
@@ -809,12 +850,14 @@ dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dwg",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
+ "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-prc",
