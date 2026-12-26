@@ -477,18 +477,31 @@ pub(super) fn find_owned_subtype_marker<'n>(
     })
 }
 
+pub(super) fn find_owned_subtype_def<'t, 'n>(
+    toks: &'t [Token],
+    names: &[&'n str],
+) -> Option<(usize, &'n str, Option<SubtypeScope<'t>>)> {
+    let owned = OwnedDefs::collect(toks)?;
+    let slice = owned.as_slice();
+    let (def, name) = names.iter().copied().find_map(|name| {
+        slice
+            .iter()
+            .find(|def| def.name == name)
+            .map(|def| (*def, name))
+    })?;
+    let scope = def
+        .end
+        .and_then(|end| toks.get(def.start..=end))
+        .map(|tokens| SubtypeScope { tokens });
+    Some((def.start, name, scope))
+}
+
 pub(super) fn find_owned_subtype_scope<'t, 'n>(
     toks: &'t [Token],
     names: &[&'n str],
 ) -> Option<(usize, &'n str, SubtypeScope<'t>)> {
-    let owned = OwnedDefs::collect(toks)?;
-    let slice = owned.as_slice();
-    names.iter().copied().find_map(|name| {
-        let def = slice.iter().find(|def| def.name == name)?;
-        let end = def.end?;
-        let tokens = toks.get(def.start..=end)?;
-        Some((def.start, name, SubtypeScope { tokens }))
-    })
+    let (start, name, scope) = find_owned_subtype_def(toks, names)?;
+    Some((start, name, scope?))
 }
 
 /// The construction `toks` is, under its modern name: the first subtype
@@ -602,11 +615,12 @@ pub(super) fn find_owned_intcurve_subtype(toks: &[Token], modern: &str) -> Optio
 
 /// A balanced subtype scope in token space.
 ///
-/// `subtype_span` is the only constructor: the field is private and the type
-/// has no `From` and no `Deref`. Every value therefore states one scope whose
-/// every `SubtypeClose` has a matching open within the span, and whose final
-/// token is the close that balances it. The walks that refuse an unbalanced
-/// stream are total over this type.
+/// The field is private and the type has no `From` and no `Deref`; only
+/// balanced-scope constructors in this module (`subtype_span`,
+/// `find_owned_subtype_def`, and `SubtypeTable::span`) construct it. Every
+/// value therefore states one scope whose every `SubtypeClose` has a matching
+/// open within the span, and whose final token is the close that balances it.
+/// The walks that refuse an unbalanced stream are total over this type.
 ///
 /// The fields are not reachable from another module:
 ///
@@ -633,11 +647,11 @@ impl<'a> SubtypeScope<'a> {
     /// first of these is the identifier that names it, and the rest are the
     /// fields the construction states.
     ///
-    /// Total: `subtype_span` is the only constructor. It refuses unless the
-    /// token at `start` is the scope's own `SubtypeOpen`, and it builds
-    /// `tokens` as `toks[start..=pos]` with `pos > start`, so the slice holds
-    /// at least the opening and the closing delimiter and this range is in
-    /// bounds. The proof is the constructor's, not the caller's.
+    /// Total: only balanced-scope constructors in this module build this type.
+    /// Each refuses unless the token at `start` is the scope's own
+    /// `SubtypeOpen` and `pos > start` is its matching `SubtypeClose`, so the
+    /// slice holds at least the opening and closing delimiters and this range
+    /// is in bounds. The proof is the constructor's, not the caller's.
     pub fn interior(&self) -> &'a [Token] {
         &self.tokens[1..self.tokens.len() - 1]
     }
@@ -1679,5 +1693,33 @@ mod tests {
                 ref_cache_scope(&case)
             );
         }
+    }
+
+    #[test]
+    fn unclosed_primary_subtype_name_does_not_fall_through_to_alias() {
+        let toks = [
+            Token::SubtypeOpen,
+            ident("loftsur"),
+            Token::Long(1),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            ident("loft_spl_sur"),
+            Token::Long(2),
+        ];
+        // Priority order lists "loft_spl_sur" before "loftsur": the unclosed primary
+        // def wins selection and refuses rather than falling through to "loftsur".
+        assert_eq!(
+            super::find_owned_subtype_def(&toks, &["loft_spl_sur", "loftsur"]),
+            Some((4, "loft_spl_sur", None))
+        );
+        assert_eq!(
+            super::find_owned_subtype_scope(&toks, &["loft_spl_sur", "loftsur"]),
+            None
+        );
+        // When only the closed alias is queried, its balanced scope is returned.
+        let (start, name, scope) =
+            super::find_owned_subtype_scope(&toks, &["loftsur"]).expect("closed alias");
+        assert_eq!((start, name), (0, "loftsur"));
+        assert_eq!(scope.tokens(), &toks[0..=3]);
     }
 }
