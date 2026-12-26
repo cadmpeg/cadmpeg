@@ -6,7 +6,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::StateContent;
 use cadmpeg_ir::design::options::NativeOption;
 
-use super::super::{design_null_keys, evaluation_id, omitted, unheld, unresolved_consumers};
+use super::super::{
+    consumed::{ConsumedTimeline, PlannedWants, RankedWant},
+    design_null_keys, evaluation_id, omitted, stated_bodies, unheld, unresolved_consumers,
+    ScopeCurrentView,
+};
 use super::*;
 
 fn with_bodies(names: &[&str]) -> Topology {
@@ -233,7 +237,7 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
             &consumed,
             &head.read,
             owner,
-            &[],
+            &stated_bodies(&[]),
         ));
         let [loss] = losses.as_slice() else {
             panic!("one loss: {losses:#?}");
@@ -348,13 +352,14 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         }),
         native_ref: None,
     };
+    let held_eval = stated_bodies(std::slice::from_ref(&evaluation));
     let loss = unheld(
         &definition,
         "BREP.x",
         &consumed,
         &head.read,
         Some(&definition),
-        std::slice::from_ref(&evaluation),
+        &held_eval,
     )
     .expect("a loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
@@ -372,7 +377,7 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
         &consumed,
         &head.read,
         None,
-        &[evaluation],
+        &held_eval,
     )
     .expect("a loss");
     assert!(
@@ -445,7 +450,7 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
             "BREP.x",
             &consumed,
             &head.read,
-            evaluations,
+            &stated_bodies(evaluations),
         );
         assert_eq!(losses.len(), usize::from(charged), "{consumers:?}");
         for loss in losses {
@@ -474,12 +479,13 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
     let mut head = read(2, Topology::default(), Vec::new());
     head.read.head_consumed =
         BTreeMap::from([(7, body("hidden", None).id), (8, body("other", None).id)]);
+    let evals = [evaluation(vec![body("hidden", None), body("other", None)])];
     let losses = unresolved_consumers(
         &design.scope.definition,
         "BREP.x",
         &consumed,
         &head.read,
-        &[evaluation(vec![body("hidden", None), body("other", None)])],
+        &stated_bodies(&evals),
     );
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
@@ -586,7 +592,7 @@ fn consumed_pair_with(
                 &histories,
                 &[owned.then(|| design.scope.definition.clone())],
                 parts,
-                &current,
+                current.owners(),
             )
             .into_iter()
             .next()
@@ -688,7 +694,12 @@ fn head_reads(
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
-    let head = heads[0].map(|state| want(state, &[]));
+    let head = heads[0].map(RankedWant::empty);
+    let planned_wants = PlannedWants {
+        timelines: vec![ConsumedTimeline::try_new(0, &consumed.placed).expect("timeline")],
+        rows: vec![vec![head], vec![head]],
+    };
+    let current_view = ScopeCurrentView::from_resolved(&current);
     with_reader(&ctx, design, 4, &mut Vec::new(), |reader| {
         reader
             .reads(
@@ -696,8 +707,8 @@ fn head_reads(
                 &[held],
                 &heads,
                 &[consumed],
-                &[vec![head.clone()], vec![head]],
-                &current,
+                &planned_wants,
+                &current_view,
             )
             .expect("no ceiling")
     })
@@ -835,10 +846,33 @@ fn run_parallel_history_reads(
         .collect::<Vec<_>>();
     let held = vec![BTreeSet::new(); count];
     let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+    let planned_wants = PlannedWants {
+        timelines: (0..count)
+            .map(|i| {
+                ConsumedTimeline::try_new(u32::try_from(i).unwrap(), &BTreeMap::new()).unwrap()
+            })
+            .collect(),
+        rows: wants
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|want| want.as_ref().map(|w| RankedWant::empty(w.state)))
+                    .collect()
+            })
+            .collect(),
+    };
+    let current_view = ScopeCurrentView::from_resolved(&current);
     crate::test_support::with_decode_policy(policy, |ctx| {
         let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
             reader
-                .reads(&histories, &held, heads, &consumed, wants, &current)
+                .reads(
+                    &histories,
+                    &held,
+                    heads,
+                    &consumed,
+                    &planned_wants,
+                    &current_view,
+                )
                 .unwrap()
                 .into_iter()
                 .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
@@ -950,12 +984,20 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
     let held = vec![BTreeSet::new(); count];
     let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
     let heads = vec![state_ids.first().copied(); count];
-    let wants: Vec<Vec<Option<Want>>> = state_ids
-        .iter()
-        .rev()
-        .map(|&sid| vec![Some(want(sid, &[])); count])
-        .collect();
-    assert!(wants.len() >= 8);
+    let planned_wants = PlannedWants {
+        timelines: (0..count)
+            .map(|i| {
+                ConsumedTimeline::try_new(u32::try_from(i).unwrap(), &BTreeMap::new()).unwrap()
+            })
+            .collect(),
+        rows: state_ids
+            .iter()
+            .rev()
+            .map(|&sid| vec![Some(RankedWant::empty(sid)); count])
+            .collect(),
+    };
+    assert!(planned_wants.rows.len() >= 8);
+    let current_view = ScopeCurrentView::from_resolved(&current);
 
     let run_workers = |workers: usize| {
         let policy = DecodePolicy::desktop();
@@ -963,7 +1005,14 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
             let mut losses = Vec::new();
             let walks = with_reader(ctx, &design, workers, &mut losses, |reader| {
                 reader
-                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                    .reads(
+                        &histories,
+                        &held,
+                        &heads,
+                        &consumed,
+                        &planned_wants,
+                        &current_view,
+                    )
                     .unwrap()
             });
             let summary: Vec<_> = walks

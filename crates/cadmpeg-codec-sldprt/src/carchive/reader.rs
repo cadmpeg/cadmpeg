@@ -327,6 +327,9 @@ pub(crate) struct ParameterRecord {
     pub(crate) object_id: Option<u32>,
 }
 
+/// The class of the projection of a split line, whose end the reader keeps.
+pub(crate) const SPLIT_PROJECTION_CLASS: &str = "moPLineProject_c";
+
 const PROFILE_FAMILY: [&str; 3] = [
     "moProfileFeature_c",
     "moOriginProfileFeature_c",
@@ -617,11 +620,48 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) direction: Option<[f64; 3]>,
 }
 
+/// The datum features whose references, data and dimensions follow their object. Its end is not
+/// the end of what the feature holds.
+const HEADED_DATUMS: [&str; 3] = ["moRefPlane_c", "moRefAxis_c", "moRefLine_c"];
+
+/// The object of a feature that stands in place in the object of another feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NestedFeature {
+    /// The number of the feature that holds it.
+    pub(crate) parent: u32,
+    /// Where its tag stands.
+    pub(crate) at: usize,
+    /// Where it ends.
+    pub(crate) end: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
     pub(crate) curve: Option<WalkedEntity>,
     pub(crate) condition: Option<u32>,
+}
+
+/// How a split line reaches the faces that it divides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WalkedSplitForm {
+    /// A sketch is projected onto the faces, along one direction only where `one_way`. `None`
+    /// where the object does not tell it.
+    Projection { one_way: Option<bool> },
+    /// The tools cross the faces.
+    Intersection,
+}
+
+/// The tools and the faces of a split line that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedSplitLine {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    pub(crate) form: WalkedSplitForm,
+    /// The tools of an intersection.
+    pub(crate) tools: Vec<Option<WalkedEntity>>,
+    /// The faces that the split line divides.
+    pub(crate) faces: Vec<Option<WalkedEntity>>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -635,6 +675,8 @@ pub(crate) enum WalkedEntity {
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
     Body(Option<Vec<u32>>),
+    /// A body, by the identity of the face that its component names, which has no list.
+    BodyBy(Box<WalkedFaceHop>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
     /// the sketch's points, and the model position, in metres, that the reference stores after its
     /// handle block.
@@ -685,6 +727,13 @@ pub(crate) struct GuideContour {
     pub(crate) sketch: u32,
     /// The chain identifiers of the curves of the contour, in order.
     pub(crate) curves: Vec<u32>,
+}
+
+impl WalkedEntity {
+    /// Whether the entity is a body of this part.
+    pub(crate) fn is_body(&self) -> bool {
+        matches!(self, Self::Body(Some(_)) | Self::BodyBy(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -887,9 +936,13 @@ pub(crate) struct Reader<'b> {
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
+    /// The features that stand in place in the object of another feature, by where they end.
+    pub(crate) nested_features: Vec<NestedFeature>,
     pub(crate) extensions: Vec<WalkedExtension>,
     pub(crate) curve_contacts: Vec<WalkedCurveContact>,
     pub(crate) loft_merges: Vec<(String, u32)>,
+    /// The split lines read, in stream order.
+    pub(crate) split_lines: Vec<WalkedSplitLine>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1042,9 +1095,11 @@ pub(crate) struct Snapshot {
     handle_value: Option<f64>,
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
+    nested_features: usize,
     extensions: usize,
     curve_contacts: usize,
     loft_merges: usize,
+    split_lines: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1140,9 +1195,11 @@ impl<'b> Reader<'b> {
             handle_value: None,
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
+            nested_features: Vec::new(),
             extensions: Vec::new(),
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
+            split_lines: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1279,9 +1336,11 @@ impl<'b> Reader<'b> {
             handle_value: self.handle_value,
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
+            nested_features: self.nested_features.len(),
             extensions: self.extensions.len(),
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
+            split_lines: self.split_lines.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1366,9 +1425,11 @@ impl<'b> Reader<'b> {
         self.handle_value = snapshot.handle_value;
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
+        self.nested_features.truncate(snapshot.nested_features);
         self.extensions.truncate(snapshot.extensions);
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
+        self.split_lines.truncate(snapshot.split_lines);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2150,6 +2211,23 @@ impl<'b> Reader<'b> {
         outcome
     }
 
+    /// Keep the end of the feature object of `class` at `at`, where it stands in place in the
+    /// object of another feature.
+    fn note_nested(&mut self, class: &str, at: usize) {
+        let numbers = &self.feature_numbers;
+        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+            return;
+        }
+        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        if let Some(parent) = holder.copied() {
+            self.nested_features.push(NestedFeature {
+                parent,
+                at,
+                end: self.p,
+            });
+        }
+    }
+
     fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_object_depth()?;
         if let Some(want) = want {
@@ -2183,9 +2261,10 @@ impl<'b> Reader<'b> {
         self.depth -= 1;
         self.check_depth_stop()?;
         let value = value?;
-        if PROFILE_FAMILY.contains(&&*class) {
+        if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
             self.ends.insert(at, self.p);
         }
+        self.note_nested(&class, at);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
@@ -2263,13 +2342,13 @@ impl<'b> Reader<'b> {
             };
             return hop.list().map(WalkedEntity::Face).or_else(identity);
         }
-        let mut lists = hops.map(WalkedFaceHop::list);
-        match class {
-            _ if BODY_CLASSES.contains(&class) => {
-                return lists.next()?.map(|list| WalkedEntity::Body(Some(list)));
-            }
-            _ => {}
+        if BODY_CLASSES.contains(&class) {
+            let hop = hops.next()?;
+            let list = hop.list().map(|list| WalkedEntity::Body(Some(list)));
+            let identity = || (hop.fid != 0).then(|| WalkedEntity::BodyBy(Box::new(hop.clone())));
+            return list.or_else(identity);
         }
+        let lists = hops.map(WalkedFaceHop::list);
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
     }
 
@@ -2424,6 +2503,14 @@ impl<'b> Reader<'b> {
         let first = self.entity_reads.partition_point(|(end, _)| *end <= start);
         let read = self.entity_reads[first..].iter();
         read.map(|(_, entity)| entity.clone()).collect()
+    }
+
+    /// What each component that the objects read in `span` hold names, in stream order.
+    pub(crate) fn entities_in(&self, span: std::ops::Range<usize>) -> Vec<Option<WalkedEntity>> {
+        let read = self.entity_reads.iter();
+        read.filter(|(end, _)| *end > span.start && *end <= span.end)
+            .map(|(_, entity)| entity.clone())
+            .collect()
     }
 
     pub(crate) fn entity_from(&self, start: usize) -> Option<WalkedEntity> {

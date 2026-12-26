@@ -296,6 +296,16 @@ fn a_worker_takes_no_step_after_a_target_that_the_wave_does_not_hand_over() {
 }
 
 #[test]
+fn a_worker_takes_no_step_across_a_state_that_two_physical_states_of_the_wave_store() {
+    let targets = [want(7), want(6)];
+    assert_eq!(
+        compacted(&targets, &[], &[want(7), want(6)]),
+        [(want(7), want(6))]
+    );
+    assert!(compacted(&targets, &[], &[want(7), want(7), want(6)]).is_empty());
+}
+
+#[test]
 fn a_compact_step_that_is_not_the_next_one_fails_its_target() {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();

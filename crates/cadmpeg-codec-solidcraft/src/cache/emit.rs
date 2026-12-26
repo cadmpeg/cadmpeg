@@ -266,6 +266,7 @@ pub(super) fn emit(
 
     let mut untyped_curves = 0;
     let mut approximated = 0;
+    let mut edge_carriers: Vec<Option<(usize, [f64; 2])>> = Vec::with_capacity(brep.edges.len());
     for (edge, record) in brep.edges.iter().enumerate() {
         let start = index(record.vertices[0], positions.len(), "vertex")?;
         let end = index(record.vertices[1], positions.len(), "vertex")?;
@@ -273,6 +274,7 @@ pub(super) fn emit(
             match carrier::edge_carrier(record, [positions[start], positions[end]], start == end) {
                 Ok(found) => {
                     let curve = ids.curve(edge);
+                    let curve_index = sink.geometry.curves.len();
                     sink.geometry.curves.push(Curve {
                         id: curve.clone(),
                         geometry: CurveGeometry::Solved(found.geometry),
@@ -284,12 +286,19 @@ pub(super) fn emit(
                         approximated += 1;
                     }
                     match ParameterInterval::new(found.interval) {
-                        Ok(interval) => EdgeCarrier::Bounded(curve, interval),
-                        Err(_) => EdgeCarrier::Curve(curve),
+                        Ok(interval) => {
+                            edge_carriers.push(Some((curve_index, found.interval)));
+                            EdgeCarrier::Bounded(curve, interval)
+                        }
+                        Err(_) => {
+                            edge_carriers.push(None);
+                            EdgeCarrier::Curve(curve)
+                        }
                     }
                 }
                 Err(_) => {
                     untyped_curves += 1;
+                    edge_carriers.push(None);
                     EdgeCarrier::Free
                 }
             };
@@ -329,18 +338,8 @@ pub(super) fn emit(
                 )
             }
         };
-        let uses: usize = record
-            .loops
-            .iter()
-            .map(|lp| match lp {
-                NativeLoop::Edges { edges } => edges.len(),
-                NativeLoop::Vertex { .. } => 0,
-            })
-            .sum();
-        if matches!(transfer, Transfer::Omit) && record.nurbs.is_some() {
-            omitted += uses;
-        }
         let surface = ids.surface(face);
+        let surface_index = sink.geometry.surfaces.len();
         sink.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
@@ -370,25 +369,65 @@ pub(super) fn emit(
                         let runs = oriented.forward != reversed;
                         let coedge = ids.coedge(face, loop_index, position);
                         let mut pcurves = Vec::new();
-                        if let Transfer::Map(map, offset) = transfer {
-                            match carrier::pcurve(&oriented.pcurve, map, offset) {
-                                Ok(pcurve_geometry) => {
-                                    let pcurve = ids.pcurve(face, loop_index, position);
-                                    sink.geometry.pcurves.push(Pcurve {
-                                        id: pcurve.clone(),
-                                        geometry: pcurve_geometry,
-                                        metadata: PcurveMetadata::general(None, None, None),
-                                    });
-                                    let [low, high] = brep.edges[edge].interval;
-                                    let range = if runs { [low, high] } else { [high, low] };
-                                    pcurves.push(PcurveUse {
-                                        pcurve,
-                                        isoparametric: None,
-                                        parameter_range: DirectedParameterRange::new(range).ok(),
-                                    });
+                        match transfer {
+                            Transfer::Map(map, offset) => {
+                                match carrier::pcurve(&oriented.pcurve, map, offset) {
+                                    Ok(pcurve_geometry) => {
+                                        let pcurve = ids.pcurve(face, loop_index, position);
+                                        sink.geometry.pcurves.push(Pcurve {
+                                            id: pcurve.clone(),
+                                            geometry: pcurve_geometry,
+                                            metadata: PcurveMetadata::general(None, None, None),
+                                        });
+                                        let [low, high] = brep.edges[edge].interval;
+                                        let range = if runs { [low, high] } else { [high, low] };
+                                        pcurves.push(PcurveUse {
+                                            pcurve,
+                                            isoparametric: None,
+                                            parameter_range: DirectedParameterRange::new(range)
+                                                .ok(),
+                                        });
+                                    }
+                                    Err(_) => omitted += 1,
                                 }
-                                Err(_) => omitted += 1,
                             }
+                            Transfer::Omit if record.nurbs.is_some() => {
+                                let derived =
+                                    edge_carriers[edge].and_then(|(curve_index, interval)| {
+                                        let face_surface = sink.geometry.surfaces[surface_index]
+                                            .geometry
+                                            .solved()?;
+                                        let edge_curve =
+                                            sink.geometry.curves[curve_index].geometry.solved()?;
+                                        carrier::analytic_pcurve(
+                                            face_surface,
+                                            edge_curve,
+                                            interval,
+                                            &brep.edges[edge].curve,
+                                        )
+                                        .map(|geometry| (geometry, interval))
+                                    });
+                                match derived {
+                                    Some((pcurve_geometry, [low, high])) => {
+                                        let pcurve = ids.pcurve(face, loop_index, position);
+                                        sink.geometry.pcurves.push(Pcurve {
+                                            id: pcurve.clone(),
+                                            geometry: pcurve_geometry,
+                                            metadata: PcurveMetadata::general(None, None, None),
+                                        });
+                                        sink.annotations.exactness(&pcurve, Exactness::Derived);
+                                        let range = if runs { [low, high] } else { [high, low] };
+                                        pcurves.push(PcurveUse {
+                                            pcurve,
+                                            isoparametric: None,
+                                            parameter_range: DirectedParameterRange::new(range)
+                                                .ok(),
+                                        });
+                                    }
+                                    None => omitted += 1,
+                                }
+                            }
+                            Transfer::Omit => {}
                         }
                         sink.geometry.coedges.push(Coedge {
                             id: coedge.clone(),

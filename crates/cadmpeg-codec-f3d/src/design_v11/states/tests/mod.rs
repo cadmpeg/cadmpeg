@@ -3,21 +3,10 @@
 //! state after each timeline item, and the evaluations and losses of the
 //! items of a scope.
 
-use super::steps::{step, Current, Stepper, Versions};
-use super::{
-    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
-    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
-    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
-    Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
-};
-use crate::geometry_admission::Note;
-use crate::history::stored_states::{Read, Sink, StateRecords, Want};
-use crate::loss::F3dLossCode;
-use crate::test_support::zip_fixture::f3d_with_smbh;
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,
@@ -39,7 +28,23 @@ use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
-use std::collections::{BTreeMap, BTreeSet};
+
+use crate::geometry_admission::Note;
+use crate::history::stored_states::{Read, Sink, StateRecords, Want};
+use crate::loss::F3dLossCode;
+use crate::test_support::zip_fixture::f3d_with_smbh;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
+
+use super::consumed::{PlannedWants, RankedWant};
+use super::steps::{step, Current, Stepper, Versions};
+use super::{
+    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
+    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
+    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
+    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
+    Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope, ScopeCurrentView, StateOf, Tail,
+    Tails, Walk,
+};
 
 mod consumed_owners;
 mod gaps_and_stops;
@@ -54,6 +59,7 @@ mod occurrence_poses;
 mod owned_states;
 mod removed_bodies;
 mod revision_changes;
+mod scope_index_and_consumed;
 mod starts;
 mod suppressed_groups;
 mod tail_states;
@@ -535,33 +541,39 @@ fn walks(
     stopping: Option<&Stopping<'_, '_>>,
     reads: &[Result<HistoryRead, String>],
     histories: &[History<'_>],
-    wants: &[Vec<Option<Want>>],
+    planned_wants: &PlannedWants,
     heads: &[Option<i64>],
     owners: &[Option<ProductDefinitionId>],
     consumed: &[Consumed],
-    current: &cadmpeg_ir::design::edit::state_view::ResolvedState,
+    current: &ScopeCurrentView<'_>,
 ) -> Vec<Result<Walk, String>> {
+    let wants = planned_wants.rows.as_slice();
+    let timelines = planned_wants.timelines.as_slice();
     let names = current
         .names()
         .keys()
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
-    let records = Current::new(current.records());
+    let records = current.current();
     let shared_ids =
         super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
-        let head = heads[at].map(|state| want(state, &[]));
+        let head = heads[at].map(RankedWant::empty);
         let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
-        let (targets, items) = if stopping.is_some() {
-            reach.targets(head.as_ref(), wants, at, projected)
+        let (ranked_targets, items) = if stopping.is_some() {
+            reach.targets(head, wants, at, projected)
         } else {
-            targets(head.clone(), wants, at, projected)
+            targets(head, wants, at, projected)
         };
+        let targets = ranked_targets
+            .iter()
+            .map(|target| target.map(|want| timelines[at].materialize_want(want)))
+            .collect();
         let walk = read.as_ref().map_err(Clone::clone).map(|fixture| {
             let mut stepper =
-                Stepper::new(targets, projected, &records, &names, &histories[at].space);
+                Stepper::new(targets, projected, records, &names, &histories[at].space);
             if let Some(stopping) = stopping {
                 stepper.set_stop(Box::new(CarryStop {
                     ctx: stopping.ctx,
@@ -604,7 +616,7 @@ fn walks(
                 steps: stepper.finish(),
             }
         });
-        reach.walked(&walk, &items, head.as_ref(), wants, at);
+        reach.walked(&walk, &items, head, wants, at);
         out.push(walk);
     }
     out
@@ -722,13 +734,14 @@ fn run_stopping(
             .expect("the tails"),
         );
     }
-    let wants = wants(&entries, &planned, consumed);
+    let planned_wants = wants(&entries, &planned, consumed).expect("planned wants");
     let current = design
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
+    let current_view = ScopeCurrentView::from_resolved(&current);
     let held = vec![design.scope.bodies.clone(); histories.len()];
-    let owners = history_owners(&held, &current);
+    let owners = history_owners(&held, current_view.owners());
     let stops = Stopping {
         ctx: &ctx,
         ir: &design.ir,
@@ -738,11 +751,11 @@ fn run_stopping(
         stopping.then_some(&stops),
         reads,
         &histories,
-        &wants,
+        &planned_wants,
         &heads,
         &owners,
         consumed,
-        &current,
+        &current_view,
     );
     let steps = walks
         .iter()
@@ -751,13 +764,13 @@ fn run_stopping(
     let chain = Chain {
         entries: &entries,
         planned: &planned,
-        wants: &wants,
+        wants: &planned_wants.rows,
         histories: &histories,
         heads: &heads,
         held: &held,
         owners: &owners,
         consumed,
-        current: &current,
+        current: &current_view,
     };
     let tails = Tails::new();
     let pairs = std::collections::HashMap::new();
@@ -1024,7 +1037,9 @@ fn the_states_before_the_first_consumer_of_a_body_want_it_and_the_read_keeps_a_b
     };
     assert_eq!(consumed.unconsumed(), BTreeSet::from([7]));
     assert_eq!(
-        wants(&entries, &planned, &[consumed]),
+        wants(&entries, &planned, &[consumed])
+            .expect("planned wants")
+            .materialize_all(),
         [
             vec![Some(want(3, &[]))],
             vec![Some(want(2, &[6]))],
