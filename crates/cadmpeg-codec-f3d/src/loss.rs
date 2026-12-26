@@ -517,6 +517,8 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionLeftoverAssumed,
     /// share, or members that share their candidate edges take all of them.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    /// A member whose recipe names several edges takes each one that the step treats.
+    HistoricalEdgeSelectionTreatedPiecesAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     HistoricalEdgeSelectionTwoClauseTailAssumed,
     HistoricalEdgeSelectionUpdatedEdgeAssumed,
@@ -1565,6 +1567,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
+            }
+            Self::HistoricalEdgeSelectionTreatedPiecesAssumed => {
+                "history.edge-selection-treated-pieces-assumed"
             }
             Self::HistoricalEdgeContinuityAssumedSharp => "history.edge-continuity-assumed-sharp",
             Self::HistoricalEdgeFaceMemberChangedFaceAssumed => {
@@ -2637,6 +2642,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -3397,6 +3403,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -4369,6 +4376,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-treated-pieces-assumed",
                 "history.edge-selection-side-neighbor-assumed",
                 "history.edge-selection-two-clause-tail-assumed",
                 "history.edge-selection-updated-edge-assumed",
