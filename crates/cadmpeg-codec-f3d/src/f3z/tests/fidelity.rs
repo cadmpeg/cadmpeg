@@ -347,3 +347,265 @@ fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
     let findings = cadmpeg_ir::validate_neutral(&ir).unwrap().findings;
     assert!(!findings.iter().any(|finding| finding.rule.as_str() == "design.body-definition-scope-spans-belongs-no"), "{findings:#?}");
 }
+
+#[test]
+fn t26_zero_copy_root_and_outer_f3z_arc_parity_and_evictable_member_entry_buffers_across_all_three_scan_paths(
+) {
+    use crate::test_support::history_stream::DesignScale;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+    use cadmpeg_ir::codec::{Codec, ContentDigest};
+    use cadmpeg_ir::report::strictness::Strictness;
+    use std::collections::BTreeMap;
+    use std::io::Write as _;
+    use std::sync::Arc;
+    use zip::CompressionMethod;
+
+    // 1. Standalone root Arc<[u8]> zero-copy pointer+length parity via DecodeContext::with_source_image
+    let standalone_bytes = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh(),
+    );
+    let root_arc: Arc<[u8]> = Arc::from(standalone_bytes.as_slice());
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&root_arc, &arena, &DecodePolicy::default()).unwrap();
+    let ctx = ctx.with_source_image(Arc::clone(&root_arc));
+    let standalone_decoded = crate::F3dCodec
+        .decode_with_context(
+            &ctx,
+            View::over_retained(&root_arc),
+            &Strictness::default(),
+            ContentDigest::Omit,
+        )
+        .unwrap();
+    let retained_standalone = standalone_decoded
+        .source_fidelity()
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
+        .expect("standalone source_image retained")
+        .data()
+        .expect("inline bytes");
+    assert!(
+        std::ptr::eq(retained_standalone.as_ptr(), root_arc.as_ptr())
+            && retained_standalone.len() == root_arc.len(),
+        "standalone retain_image must reuse root Arc<[u8]> with exact pointer+length identity"
+    );
+
+    // Mismatched pointer (distinct allocation with identical bytes) must NOT falsely alias,
+    // and checkpoint.resume keeps source_image == None.
+    let copy_buf = standalone_bytes.clone();
+    let resumed_arena = DecodeArena::new();
+    let resumed = ctx.checkpoint().resume(&resumed_arena);
+    assert!(resumed.source_image().is_none());
+    let non_aliased = crate::decode::preserve_source_image_with_ctx(&ctx, &copy_buf, None);
+    let non_aliased_bytes = non_aliased.data().unwrap();
+    assert!(!std::ptr::eq(non_aliased_bytes.as_ptr(), root_arc.as_ptr()));
+    assert_eq!(non_aliased_bytes, copy_buf.as_slice());
+
+    // 2a. Unmerged outer .f3z Arc<[u8]> zero-copy pointer+length parity (f3z.rs:197)
+    let single_f3z_bytes = f3z_archive("root.f3d", &[("root.f3d", &standalone_bytes)]);
+    let single_f3z_arc: Arc<[u8]> = Arc::from(single_f3z_bytes.as_slice());
+    let single_f3z_arena = DecodeArena::new();
+    let (single_f3z_ctx, _) = DecodeContext::from_root_bytes(
+        &single_f3z_arc,
+        &single_f3z_arena,
+        &DecodePolicy::default(),
+    )
+    .unwrap();
+    let single_f3z_ctx = single_f3z_ctx.with_source_image(Arc::clone(&single_f3z_arc));
+    let single_f3z_decoded = crate::F3dCodec
+        .decode_with_context(
+            &single_f3z_ctx,
+            View::over_retained(&single_f3z_arc),
+            &Strictness::default(),
+            ContentDigest::Omit,
+        )
+        .unwrap();
+    let retained_outer = single_f3z_decoded
+        .source_fidelity()
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
+        .expect("unmerged outer f3z source_image retained")
+        .data()
+        .expect("inline outer bytes");
+    assert!(
+        std::ptr::eq(retained_outer.as_ptr(), single_f3z_arc.as_ptr())
+            && retained_outer.len() == single_f3z_arc.len(),
+        "outer .f3z retention must reuse root Arc<[u8]> with exact pointer+length identity"
+    );
+
+    // 2b. Merged multi-member .f3z keeps member source_image fidelity (distinct from outer Arc)
+    let root_member = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let f3z_bytes = f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &root_member), ("part.f3d", &standalone_bytes)],
+    );
+    let f3z_arc: Arc<[u8]> = Arc::from(f3z_bytes.as_slice());
+    let f3z_arena = DecodeArena::new();
+    let (f3z_ctx, _) =
+        DecodeContext::from_root_bytes(&f3z_arc, &f3z_arena, &DecodePolicy::default()).unwrap();
+    let f3z_ctx = f3z_ctx.with_source_image(Arc::clone(&f3z_arc));
+    let f3z_decoded = crate::F3dCodec
+        .decode_with_context(
+            &f3z_ctx,
+            View::over_retained(&f3z_arc),
+            &Strictness::default(),
+            ContentDigest::Omit,
+        )
+        .unwrap();
+    assert!(
+        f3z_decoded
+            .source_fidelity()
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
+            .is_none(),
+        "merged multi-member archive drops outer source_image in favor of per-member images"
+    );
+    let member_retained = f3z_decoded
+        .source_fidelity()
+        .retained_record("f3d:part.f3d@file:source-image#0")
+        .expect("member source_image retained")
+        .data()
+        .expect("inline member bytes");
+    assert_eq!(member_retained, standalone_bytes.as_slice());
+    assert!(!std::ptr::eq(member_retained.as_ptr(), f3z_arc.as_ptr()));
+
+    // 3. Evictable .f3z member history entry buffers across ALL THREE scan paths
+    //    (with_member_history_scan, with_member_scan / ScanScope::Full,
+    //    with_charged_member_history_scan)!
+    let smbh_payload = DesignScale {
+        states: 6,
+        bodies: 6,
+        faces_per_body: 2,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    assert!(smbh_payload.len() >= 4096);
+    let brep_names: Vec<String> = (0..8).map(|i| format!("BREP.{i}.smbh")).collect();
+    let multi_member = {
+        let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        for name in &brep_names {
+            zip.start_file(
+                format!("FusionAssetName[Active]/Breps.BlobParts/{name}"),
+                deflated,
+            )
+            .unwrap();
+            zip.write_all(&smbh_payload).unwrap();
+        }
+        zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
+            .unwrap();
+        zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
+            .unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let multi_f3z = f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &multi_member), ("part.f3d", &multi_member)],
+    );
+
+    let scan_arena = DecodeArena::new();
+    let (outer_ctx, outer_root) =
+        DecodeContext::from_root_bytes(&multi_f3z, &scan_arena, &DecodePolicy::default()).unwrap();
+    let mut outer_scan = crate::container::scan(&outer_ctx, outer_root).unwrap();
+    // Install a tight pool budget (~2 entries worth) so 8 compressed histories MUST evict individually!
+    let tight_budget = u64::try_from(smbh_payload.len() * 2 + 1024).unwrap();
+    let tight_pool =
+        Arc::new(crate::history::archive_pool::HistoryArchivePool::with_budget(tight_budget));
+    outer_scan.history_pool = Arc::clone(&tight_pool);
+    let archive_session =
+        crate::f3z::archive::classify_members(&outer_ctx, &outer_scan, &BTreeMap::new(), false)
+            .unwrap();
+
+    // Path 1: with_member_history_scan
+    archive_session
+        .with_member_history_scan(&outer_scan, "part.f3d", 2, |scan| {
+            let names: Vec<String> = crate::container::history_breps(scan)
+                .map(|b| b.name.clone())
+                .collect();
+            assert_eq!(names.len(), 8);
+            for name in &names {
+                assert!(
+                    !scan.retains_entry_payload(name),
+                    "with_member_history_scan must not pin {name} in inflated_entries"
+                );
+            }
+            let sources = scan.history_brep_sources();
+            assert_eq!(sources.len(), names.len());
+            for name in &names {
+                sources[name].with_bytes(|bytes| {
+                    assert_eq!(bytes, smbh_payload.as_slice());
+                    Ok(())
+                })?;
+            }
+            assert!(
+                !tight_pool.is_raw_resident(&crate::history::archive_pool::RawBufferKey::new(
+                    "part.f3d", &names[0]
+                )),
+                "earliest member history entry must have been evicted individually from Tier 1"
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        tight_pool.stats().tier1_evictions > 0,
+        "Path 1 (with_member_history_scan) must evict inactive member buffers under tight budget"
+    );
+    assert!(tight_pool.ledger().live_bytes() <= tight_budget);
+
+    // Path 2: with_member_scan (ScanScope::Full)
+    let evictions_before_p2 = tight_pool.stats().tier1_evictions;
+    archive_session
+        .with_member_scan(&outer_scan, "part.f3d", |scan| {
+            assert!(
+                scan.source_image_arc.is_some(),
+                "member ContainerScan carries its own Arc<[u8]>"
+            );
+            let names: Vec<String> = crate::container::history_breps(scan)
+                .map(|b| b.name.clone())
+                .collect();
+            assert_eq!(names.len(), 8);
+            for name in &names {
+                assert!(
+                    !scan.retains_entry_payload(name),
+                    "with_member_scan (ScanScope::Full) must not pin {name} in inflated_entries"
+                );
+                scan.with_entry_bytes(name, |bytes| {
+                    assert_eq!(bytes, smbh_payload.as_slice());
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        tight_pool.stats().tier1_evictions > evictions_before_p2,
+        "Path 2 (with_member_scan / ScanScope::Full) must evict inactive member buffers under tight budget"
+    );
+    assert!(tight_pool.ledger().live_bytes() <= tight_budget);
+
+    // Path 3: with_charged_member_history_scan (root member)
+    let evictions_before_p3 = tight_pool.stats().tier1_evictions;
+    archive_session
+        .with_charged_member_history_scan(&outer_ctx, &outer_scan, "root.f3d", 2, |_local, scan| {
+            let names: Vec<String> = crate::container::history_breps(scan)
+                .map(|b| b.name.clone())
+                .collect();
+            assert_eq!(names.len(), 8);
+            for name in &names {
+                assert!(
+                    !scan.retains_entry_payload(name),
+                    "with_charged_member_history_scan must not pin {name} in inflated_entries"
+                );
+                scan.with_entry_bytes(name, |bytes| {
+                    assert_eq!(bytes, smbh_payload.as_slice());
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        tight_pool.stats().tier1_evictions > evictions_before_p3,
+        "Path 3 (with_charged_member_history_scan) must evict inactive member buffers under tight budget"
+    );
+    assert!(tight_pool.ledger().live_bytes() <= tight_budget);
+}

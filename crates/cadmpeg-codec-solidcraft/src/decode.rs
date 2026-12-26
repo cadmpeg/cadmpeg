@@ -93,6 +93,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
+    let mut cached_history = None;
     let mut unread = Unread::nothing_read();
     if let (Some(package), Some(_)) = (&source.package, source.header()) {
         if !ctx.container_only() && has_cache(package) {
@@ -105,6 +106,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             unread.cache = outcome.unread;
             outputs = outcome.outputs;
             owners = outcome.components;
+            cached_history = outcome.history;
         }
     }
     if let Some(document) = &source.document {
@@ -120,8 +122,36 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             )?;
             annotations.append(history.annotations.build())?;
             unread.document = history.unread;
+            if let Some(cached) = cached_history.take() {
+                crate::cache::decode_evaluations(
+                    ctx,
+                    cached,
+                    &mut ir,
+                    &mut annotations,
+                    &mut losses,
+                    &mut unread.cache,
+                )?;
+            }
             if history.unread_joints {
                 unread.sections.insert("assembly", ArenaClass::Design);
+            }
+            if history.unread_timeline_groups
+                || (!decodes_history && document.object.contains_key("timeline_groups"))
+            {
+                unread
+                    .sections
+                    .insert("timeline_groups", ArenaClass::Design);
+            }
+            if let Some(counter) = document.object.get("next_component_color_index") {
+                if !counter.is_u64() && !counter.is_null() {
+                    unread
+                        .sections
+                        .insert("next_component_color_index", ArenaClass::Model);
+                    losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
+                        "document section next_component_color_index is not an unsigned integer \
+                         counter and stays in the retained section",
+                    ));
+                }
             }
             // A section with a record of its own is marked there.
             if !unread_changes(&document.header).is_empty()
@@ -158,6 +188,9 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 }
             }
         }
+    }
+    if let Some(cached) = cached_history.take() {
+        cached.flush_without_design(&mut losses, &mut unread.cache);
     }
     ir.finalize();
     let mut source_fidelity =
@@ -198,6 +231,8 @@ const DECODED_SECTIONS: &[&str] = &[
     "notes",
     "point_clouds",
     "canvases",
+    "timeline_groups",
+    "next_component_color_index",
 ];
 
 const SECTION_RECORDS: &[&str] = &[
@@ -259,7 +294,13 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
         .sections
         .iter()
         .map(String::as_str)
-        .filter(|section| !(decodes_model && DECODED_SECTIONS.contains(section)))
+        .filter(|section| {
+            if *section == "timeline_groups" {
+                !decodes_history
+            } else {
+                !(decodes_model && DECODED_SECTIONS.contains(section))
+            }
+        })
         .collect();
     if !undecoded.is_empty() {
         losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
