@@ -489,19 +489,19 @@ fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
                 definition: parameter.record.definition.clone(),
             })
             .collect();
-        let mut names = BTreeMap::<&str, usize>::new();
-        for feature in &projection.features {
-            if let Some(name) = feature.name() {
-                *names.entry(name).or_insert(0) += 1;
-            }
-        }
+        let names = cadmpeg_core::decode::unique_keys(
+            projection
+                .features
+                .iter()
+                .filter_map(crate::design_projection::ProjectedFeature::name),
+        );
         let features = projection
             .features
             .iter()
             .map(|feature| ResolvedFeature {
                 key: feature
                     .name()
-                    .filter(|name| names.get(name) == Some(&1))
+                    .filter(|name| names.contains(name))
                     .map(str::to_owned),
                 id: feature.feature.id.as_str().to_owned(),
                 family: family_label(feature.operation()),

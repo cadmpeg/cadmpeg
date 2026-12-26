@@ -446,9 +446,22 @@ fn nearer<const N: usize, E>(
 ) -> Result<Option<Foot<N>>, E> {
     let mut scale = FiniteReal::ONE;
     for _ in 0..trials {
-        let place = trial(axes, target, here, scale, step, &mut jet)?;
-        if let Some(place) = place.filter(|place| place.distance < here.distance) {
-            return Ok(Some(place));
+        if let Some(parameters) = stepped(axes, here.parameters, scale, step) {
+            if parameters != here.parameters {
+                if let Some(jet) = jet(parameters)? {
+                    let point = jet.point.get();
+                    let dx = (point.x - target.x).abs();
+                    let dy = (point.y - target.y).abs();
+                    let dz = (point.z - target.z).abs();
+                    let strictly_farther = target.is_finite() && dx.max(dy).max(dz) > here.distance;
+                    if !strictly_farther {
+                        let place = Foot::new(target, parameters, jet);
+                        if place.distance < here.distance {
+                            return Ok(Some(place));
+                        }
+                    }
+                }
+            }
         }
         scale = scale.halved();
     }

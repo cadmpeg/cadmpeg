@@ -68,10 +68,7 @@ impl Reader<'_> {
 
     fn members(&mut self) -> Option<u32> {
         if !self.short {
-            let properties = usize::try_from(self.word()?).ok()?;
-            self.at = properties
-                .checked_mul(visibility_property::LEN)?
-                .checked_add(self.at)?;
+            (_, self.at) = crate::counted_span(self.bytes, self.at, visibility_property::LEN)?;
         }
         self.word()
     }

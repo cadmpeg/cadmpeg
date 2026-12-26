@@ -596,6 +596,7 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
         return Ok(0);
     }
     let mut transferred = 0;
+    let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
     for (prototype, row, section, _) in unique_surface_prototype_associations(scan)? {
         let record = prototype.record();
         let geometry = match prototype {
@@ -743,6 +744,9 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             }
             SupportedPrototype::Spline(_) => {
                 let mut refusal = crate::lane_refusal::LaneRefusals::new();
+                if owns_spline_row(scan, section, row, &mut section_replays)? {
+                    continue;
+                }
                 let nurbs = prototype_spline_nurbs(ctx, record, &mut refusal)?;
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
@@ -791,6 +795,36 @@ struct SectionSplineReplays {
     cache: Option<crate::scalar::ScalarCache>,
 }
 
+impl SectionSplineReplays {
+    fn new(scan: &ContainerScan, section: &crate::container::Section) -> Self {
+        Self {
+            relative_rows: relative_surface_rows(&scan.surfaces.rows, section),
+            prototypes: crate::surface::SplineReplayPrototypes::default(),
+            cache: None,
+        }
+    }
+}
+
+fn owns_spline_row(
+    scan: &ContainerScan,
+    section: &crate::container::Section,
+    row: &crate::surface::SurfaceRow,
+    sections: &mut BTreeMap<usize, SectionSplineReplays>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {
+        return Ok(false);
+    };
+    let Some(offset) = row.offset.checked_sub(section.offset()) else {
+        return Ok(false);
+    };
+    let state = sections
+        .entry(section.offset())
+        .or_insert_with(|| SectionSplineReplays::new(scan, section));
+    state
+        .prototypes
+        .owns_row(payload, &state.relative_rows, offset)
+}
+
 fn relative_surface_rows(
     rows: &[crate::surface::SurfaceRow],
     section: &crate::container::Section,
@@ -821,9 +855,6 @@ pub(in super::super) fn transfer_positional_spline_replays(
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
     for parameter in &scan.surfaces.parameters {
-        if parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose {
-            continue;
-        }
         let Some(row) =
             crate::surface::unique_surface_row(&scan.surfaces.rows, parameter.surface_id)
         else {
@@ -861,26 +892,35 @@ pub(in super::super) fn transfer_positional_spline_replays(
             cache,
         } = section_replays
             .entry(section_index)
-            .or_insert_with(|| SectionSplineReplays {
-                relative_rows: relative_surface_rows(&scan.surfaces.rows, section),
-                prototypes: crate::surface::SplineReplayPrototypes::default(),
-                cache: None,
-            });
-        let Some(prototype) = crate::surface::positional_spline_replay_prototype(
-            ctx,
-            payload,
-            relative_rows,
-            &relative_row,
-            prototypes,
-        )?
-        else {
+            .or_insert_with(|| SectionSplineReplays::new(scan, section));
+        let recognized = prototypes.owns_row(payload, relative_rows, relative_row_offset)?;
+        let complete = prototypes.complete_row(payload, relative_rows, relative_row_offset)?;
+        let inherited_extents = complete.is_some_and(|read| read.inherited_extents);
+        let replay = if let Some(read) = complete {
+            read.grid.clone()
+        } else if recognized
+            || parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose
+        {
             continue;
-        };
-        let cache = cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section(payload));
-        let Some(replay) =
-            crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
-        else {
-            continue;
+        } else {
+            let Some(prototype) = crate::surface::positional_spline_replay_prototype(
+                ctx,
+                payload,
+                relative_rows,
+                &relative_row,
+                prototypes,
+            )?
+            else {
+                continue;
+            };
+            let cache =
+                cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section(payload));
+            let Some(replay) =
+                crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
+            else {
+                continue;
+            };
+            replay
         };
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let nurbs = interpolation_spline_surface(
@@ -913,7 +953,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        transferred += usize::from(source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -925,7 +965,15 @@ pub(in super::super) fn transfer_positional_spline_replays(
                 tag: "positional_spline_prototype_replay",
                 object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?);
+        )? {
+            continue;
+        }
+        if inherited_extents {
+            losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
+                "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
+            )));
+        }
+        transferred += 1;
     }
     Ok(transferred)
 }
