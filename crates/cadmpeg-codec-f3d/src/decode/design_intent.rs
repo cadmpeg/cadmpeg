@@ -414,8 +414,7 @@ fn decode_asm_history(
         match crate::history::decode_with_budget_from_pool(
             ctx,
             bytes,
-            scan.pool_scope(),
-            &history_brep.name,
+            (scan.pool_scope(), &history_brep.name),
             history_ref_width(history_brep),
             history_brep.history_boundary.unwrap_or(0),
             scan.history_pool(),
@@ -1942,7 +1941,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &sketches.planar,
         &mut limits,
     ));
-    let (targets, target_losses) = crate::history::extrude_target::bind(
+    let (mut targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
         &sketches.planar,
         &profile_normals,
@@ -1974,6 +1973,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    losses.extend(crate::history::former_start::bind(
+        &extrusions,
+        &sketches.planar,
+        &mut crate::history::former_start::Inputs {
+            groups: &design.design_construction_operand_groups,
+            places: &group_places.limits,
+            operands: &mut design.design_face_operands,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+        &mut targets,
+    )?);
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
