@@ -1,0 +1,36 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "2789",
+        "crc32": "c84ad8cc",
+        "data_offset": "39",
+        "header_offset": "0"
+      },
+      "expanded": 49152,
+      "kind": "deflate",
+      "name": "workspace",
+      "role": "model-data",
+      "stored": 2750
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "sqlite_page_count": "12",
+          "sqlite_page_size": "4096"
+        },
+        "dialect": "shapr3d:workspace"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}
