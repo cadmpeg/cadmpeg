@@ -884,7 +884,7 @@ impl Reader<'_, '_> {
         };
         let initial_empty = scout.state().is_empty();
         let (workers, capacity, done_cap) = self.state_concurrency(primary_bytes);
-        if workers <= 1 {
+        if joined.states.len() <= 1 || workers <= 1 {
             return self.replay_from(
                 (end, line, primary),
                 (Some(scout), None, initial_empty),
@@ -893,18 +893,12 @@ impl Reader<'_, '_> {
                 output,
             );
         }
+        let requested = workers.min(joined.states.len());
+        let available = cadmpeg_core::parallelism::available_helpers();
         let queue = Queue::default();
         let prefix = joined.prefix.clone();
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                if std::thread::Builder::new()
-                    .name("cadmpeg-state".to_owned())
-                    .spawn_scoped(scope, || queue.work(Some(self.solves), &read, &prefix))
-                    .is_err()
-                {
-                    break;
-                }
-            }
+        let worker_task = || queue.work(Some(self.solves), &read, &prefix);
+        let mut run_driver = |scout| {
             let _closing = Closing(&queue);
             let ahead = Ahead {
                 queue: &queue,
@@ -925,7 +919,35 @@ impl Reader<'_, '_> {
                 &read,
                 output,
             )
-        })
+        };
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
+                run_driver(scout)
+            });
+        }
+        #[cfg(test)]
+        if cadmpeg_core::parallelism() == 1 {
+            return std::thread::scope(|scope| {
+                for _ in 0..requested {
+                    if std::thread::Builder::new()
+                        .name("cadmpeg-state-test".to_owned())
+                        .spawn_scoped(scope, worker_task)
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                run_driver(scout)
+            });
+        }
+        self.replay_from(
+            (end, line, primary),
+            (Some(scout), None, initial_empty),
+            joined,
+            &read,
+            output,
+        )
     }
 
     fn replay_from<'a, 'r>(
@@ -1400,6 +1422,13 @@ const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 
 impl Ahead<'_, '_, '_> {
+    fn finish_scout(&mut self) {
+        if self.scout.take().is_some() {
+            lock(&self.queue.shared).scout_done = true;
+            self.queue.work_signal.notify_all();
+        }
+    }
+
     fn step_one(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1409,17 +1438,17 @@ impl Ahead<'_, '_, '_> {
             return None;
         };
         let Some(delta) = self.deltas.get(self.next) else {
-            self.scout = None;
+            self.finish_scout();
             return None;
         };
         if self.pending.is_empty() {
-            self.scout = None;
+            self.finish_scout();
             return None;
         }
         if let Err(error) = scout.step() {
             let err_index = self.next;
             self.step_error = Some((err_index, error));
-            self.scout = None;
+            self.finish_scout();
             return Some((err_index, error));
         }
         let index = self.next;
@@ -1427,6 +1456,9 @@ impl Ahead<'_, '_, '_> {
         self.changed |= !delta.is_empty();
         let mark = delta.target().identifier();
         if !self.pending.remove(&mark) || !self.changed {
+            if self.pending.is_empty() {
+                self.finish_scout();
+            }
             return None;
         }
         if let Ok(written) = scout.write() {
@@ -1444,6 +1476,9 @@ impl Ahead<'_, '_, '_> {
                 written_bytes,
                 checkpoint: ctx.checkpoint(),
             });
+        }
+        if self.pending.is_empty() {
+            self.finish_scout();
         }
         None
     }
@@ -1531,6 +1566,7 @@ impl Ahead<'_, '_, '_> {
                     match self.queue.wait_or_refill(index, can_refill, self.capacity) {
                         WaitStep::Done(outcome) => break *outcome,
                         WaitStep::Refill => self.issue(ctx),
+                        WaitStep::RunLocal => return None,
                     }
                 }
             }
@@ -1578,6 +1614,7 @@ type Outcome = Option<(ReadResult, DecodeTrace)>;
 enum WaitStep {
     Done(Box<Outcome>),
     Refill,
+    RunLocal,
 }
 
 fn outcome_approx_bytes(outcome: &Outcome) -> usize {
@@ -1596,6 +1633,7 @@ struct Queue {
     pending_bytes: AtomicUsize,
     in_flight: AtomicUsize,
     done_bytes: AtomicUsize,
+    active_workers: AtomicUsize,
     work_signal: Condvar,
     wait_signal: Condvar,
 }
@@ -1604,8 +1642,19 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    scout_done: bool,
     closed: bool,
     failed: bool,
+}
+
+struct ActiveWorker<'q>(&'q Queue);
+
+impl Drop for ActiveWorker<'_> {
+    fn drop(&mut self) {
+        if self.0.active_workers.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.wait_signal.notify_all();
+        }
+    }
 }
 
 impl Queue {
@@ -1616,6 +1665,8 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
+        self.active_workers.fetch_add(1, Ordering::AcqRel);
+        let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
             let job = {
@@ -1624,7 +1675,7 @@ impl Queue {
                     if let Some(job) = shared.jobs.pop_front() {
                         break Some(job);
                     }
-                    if shared.closed {
+                    if shared.closed || shared.scout_done {
                         break None;
                     }
                     shared = self
@@ -1685,10 +1736,28 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            shared = self
-                .wait_signal
-                .wait(shared)
-                .unwrap_or_else(PoisonError::into_inner);
+            if self.active_workers.load(Ordering::Acquire) == 0 {
+                let (guard, timed_out) = self
+                    .wait_signal
+                    .wait_timeout(shared, std::time::Duration::from_millis(5))
+                    .unwrap_or_else(PoisonError::into_inner);
+                shared = guard;
+                if timed_out.timed_out() && self.active_workers.load(Ordering::Acquire) == 0 {
+                    if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
+                        if let Some(job) = shared.jobs.remove(pos) {
+                            self.pending_bytes
+                                .fetch_sub(job.written_bytes, Ordering::Relaxed);
+                            self.in_flight.fetch_sub(1, Ordering::Relaxed);
+                        }
+                        return WaitStep::RunLocal;
+                    }
+                }
+            } else {
+                shared = self
+                    .wait_signal
+                    .wait(shared)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
         }
     }
 }

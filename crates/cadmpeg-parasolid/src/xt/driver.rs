@@ -95,7 +95,7 @@ use crate::xt::policy::{
     ParasolidProjectionPolicy, XtProjectionSite,
 };
 use crate::xt::project::{
-    annotate_node, bound_trim_range, canonical_pcurve_trim_range, classify_body_kinds,
+    annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
     ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
@@ -350,6 +350,13 @@ pub trait XtHostHooks {
 
     /// Whether this decode retains per-entity provenance annotations.
     fn record_provenance(&self) -> bool {
+        true
+    }
+
+    /// Whether [`ParsedStreams`] should frame full Deltas event streams.
+    /// Hosts that do not consume `parsed.deltas()` can return `false` so only
+    /// the Deltas header's schema base is checked.
+    fn read_deltas(&self) -> bool {
         true
     }
 }
@@ -641,7 +648,12 @@ pub fn decode(
     streams: &[XtStream<'_>],
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
-    let parsed = ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
+    let parsed = ParsedStreams::parse_reading_with_deltas(
+        streams,
+        host.profile,
+        host.hooks.absent_limit(),
+        host.hooks.read_deltas(),
+    )?;
     decode_parsed(ctx, streams, host, parsed)
 }
 
@@ -2560,19 +2572,91 @@ fn set_point_chart_parameters(
             &state.ir.geometry.surfaces,
         );
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&state.ir);
-        for stream_chart in charts {
-            let supports = stream_chart.supports.map(|support| {
-                support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
+        let solves = pass.host.hooks.replay_solves();
+        let budget = &budgets.point_chart_geometry_budget;
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| pass.host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count())
+            .min(charts.len());
+        let mut results: Vec<Option<std::sync::Arc<[f64]>>> = Vec::with_capacity(charts.len());
+        let shared_projections =
+            crate::xt::carrier::geometry_work::projections::Projections::current();
+        let start_serial = if workers > 1 && charts.len() >= 4 && !budget.exhausted() {
+            let ctx = budget.ctx;
+            let remaining = budget.remaining();
+            let forks = ctx.fork_each(workers, &charts, |fork_ctx, stream_chart| {
+                let supports = stream_chart.supports.map(|support| {
+                    support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
+                });
+                let [Some(first), Some(second)] = supports else {
+                    return Some((None, 0_usize));
+                };
+                crate::xt::carrier::geometry_work::projections::Projections::scoped(
+                    shared_projections.as_ref(),
+                    || {
+                        let _worker_digest_scope =
+                            crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+                                &state.ir.geometry.surfaces,
+                            );
+                        let fork_budget = GeometryWorkBudget::from_context(fork_ctx, remaining);
+                        let parameters = shared_chart_parameters(
+                            solves,
+                            &index,
+                            [first, second],
+                            &stream_chart.chart,
+                            &fork_budget,
+                        )
+                        .ok()?;
+                        if fork_budget.exhausted()
+                            || !fork_budget.take_blend_section_orders_assumed().is_empty()
+                            || !fork_budget.take_blend_section_orders_read().is_empty()
+                        {
+                            return None;
+                        }
+                        Some((parameters, fork_budget.consumed()))
+                    },
+                )
             });
-            let parameters = match supports {
-                [Some(first), Some(second)] => shared_chart_parameters(
-                    pass.host.hooks.replay_solves(),
-                    &index,
-                    [first, second],
-                    &stream_chart.chart,
-                    &budgets.point_chart_geometry_budget,
-                )?,
-                _ => None,
+            let mut committed = 0usize;
+            for fork in forks {
+                let work_used = fork.value.1;
+                if budget.exhausted()
+                    || work_used > budget.remaining()
+                    || !ctx.commit_fork(&fork)
+                    || !budget.charge_by(work_used)
+                {
+                    break;
+                }
+                results.push(fork.value.0);
+                committed += 1;
+            }
+            committed
+        } else {
+            0
+        };
+        drop(permit);
+        for (idx, stream_chart) in charts.into_iter().enumerate() {
+            let parameters = if idx < start_serial {
+                results[idx].take()
+            } else {
+                let supports = stream_chart.supports.map(|support| {
+                    support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
+                });
+                match supports {
+                    [Some(first), Some(second)] => shared_chart_parameters(
+                        solves,
+                        &index,
+                        [first, second],
+                        &stream_chart.chart,
+                        budget,
+                    )?,
+                    _ => None,
+                }
             };
             match parameters {
                 Some(parameters) => stated.push((stream_chart, parameters)),
@@ -2582,9 +2666,7 @@ fn set_point_chart_parameters(
                             .turned_chord_charts
                             .insert(stream_chart.curve.clone());
                     }
-                    if budgets.point_chart_geometry_budget.exhausted()
-                        && read.contains(&stream_chart.curve)
-                    {
+                    if budget.exhausted() && read.contains(&stream_chart.curve) {
                         unsearched += 1;
                     }
                     kept.push(stream_chart.curve);
@@ -3410,10 +3492,7 @@ fn complete_stream_lanes(
     );
     copy_endpoint_witnesses(model_endpoint_witnesses, &validated_endpoint_witnesses);
     fin_pcurve_check_budget.clear_blend_frame_cache();
-    let (permit, mut lane_workers) = acquire_lane_workers();
-    if topology_projection.deferred_fin_pcurves.len() >= 64 && lane_workers < 4 {
-        lane_workers = cadmpeg_core::parallelism().min(4);
-    }
+    let (permit, lane_workers) = acquire_lane_workers();
     let deferred_fins = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
         ir,
         &topology_projection.deferred_fin_pcurves,
@@ -4235,127 +4314,159 @@ fn bind_trims_and_surface_curves(
     bindings: &mut CarrierBindings<'_>,
     pass: SupportPass,
 ) {
+    if view.trimmed_curves.is_empty() && view.surface_curves.is_empty() {
+        return;
+    }
     let curve_indices: std::collections::HashMap<
         CurveId,
         usize,
         cadmpeg_ir::index::FastBuildHasher,
-    > = ir
-        .geometry
-        .curves
-        .iter()
-        .enumerate()
-        .map(|(index, curve)| (curve.id.clone(), index))
-        .collect();
+    > = if view.trimmed_curves.is_empty() {
+        std::collections::HashMap::default()
+    } else {
+        ir.geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| (curve.id.clone(), index))
+            .collect()
+    };
     let surface_indices: std::collections::HashMap<
         SurfaceId,
         usize,
         cadmpeg_ir::index::FastBuildHasher,
-    > = ir
-        .geometry
-        .surfaces
-        .iter()
-        .enumerate()
-        .map(|(index, surface)| (surface.id.clone(), index))
-        .collect();
+    > = if view.surface_curves.is_empty() {
+        std::collections::HashMap::default()
+    } else {
+        ir.geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .map(|(index, surface)| (surface.id.clone(), index))
+            .collect()
+    };
     let parameter_maps = SupportParameterMaps::default();
     let pcurve_indices: std::collections::HashMap<
         PcurveId,
         usize,
         cadmpeg_ir::index::FastBuildHasher,
-    > = ir
-        .geometry
-        .pcurves
-        .iter()
-        .enumerate()
-        .map(|(index, pcurve)| (pcurve.id.clone(), index))
-        .collect();
+    > = if bindings.pcurves.is_empty() {
+        std::collections::HashMap::default()
+    } else {
+        ir.geometry
+            .pcurves
+            .iter()
+            .enumerate()
+            .map(|(index, pcurve)| (pcurve.id.clone(), index))
+            .collect()
+    };
+    let mut trim_curve_done = vec![false; view.trimmed_curves.len()];
+    let mut trim_pcurve_settled = vec![false; view.trimmed_curves.len()];
+    let mut sc_pcurve_settled = vec![false; view.surface_curves.len()];
+    let mut sc_orig_done = vec![false; view.surface_curves.len()];
     loop {
         let mapped =
             bindings.curves.len() + bindings.pcurves.len() + bindings.pcurve_supports.len();
-        for trim in &view.trimmed_curves {
-            if let Some(basis_ref) = bindings.curves.get(&trim.state.basis()) {
-                let basis = basis_ref.clone();
-                let parameters = curve_indices
-                    .get(&basis)
-                    .and_then(|index| ir.geometry.curves.get(*index))
-                    .and_then(|curve| {
-                        let geometry = match curve.geometry.solved() {
-                            Some(cache)
-                                if matches!(curve.geometry, CurveGeometry::Procedural { .. }) =>
-                            {
-                                std::borrow::Cow::Owned(CurveGeometry::Solved(cache.clone()))
-                            }
-                            _ => std::borrow::Cow::Borrowed(&curve.geometry),
-                        };
-                        bound_trim_range(&geometry, trim.state.parameters())
-                    });
-                bindings.curves.insert(trim.xmt, basis);
-                if let Some(parameters) = parameters {
-                    bindings.trim_ranges.insert(trim.xmt, parameters);
+        for (ti, trim) in view.trimmed_curves.iter().enumerate() {
+            if !trim_curve_done[ti] {
+                if let Some(basis_ref) = bindings.curves.get(&trim.state.basis()) {
+                    let basis = basis_ref.clone();
+                    let parameters = curve_indices
+                        .get(&basis)
+                        .and_then(|index| ir.geometry.curves.get(*index))
+                        .and_then(|curve| {
+                            let raw = trim.state.parameters();
+                            curve
+                                .geometry
+                                .solved()
+                                .map_or(Some(raw), |solved| bound_trim_range_solved(solved, raw))
+                        });
+                    bindings.curves.insert(trim.xmt, basis);
+                    if let Some(parameters) = parameters {
+                        bindings.trim_ranges.insert(trim.xmt, parameters);
+                    }
+                    trim_curve_done[ti] = true;
                 }
             }
-            if let Some(pcurve_ref) = bindings.pcurves.get(&trim.state.basis()) {
-                let pcurve = pcurve_ref.clone();
-                let parameters = pcurve_indices
-                    .get(&pcurve)
-                    .and_then(|index| ir.geometry.pcurves.get(*index))
-                    .map_or(trim.state.parameters(), |carrier| {
-                        canonical_pcurve_trim_range(&carrier.geometry, trim.state.parameters())
-                    });
-                bindings.pcurves.insert(trim.xmt, pcurve);
-                if let Some(support) = bindings.pcurve_supports.get(&trim.state.basis()) {
-                    let support = support.clone();
-                    bindings.pcurve_supports.insert(trim.xmt, support);
+            if !trim_pcurve_settled[ti] {
+                if let Some(pcurve_ref) = bindings.pcurves.get(&trim.state.basis()) {
+                    let pcurve = pcurve_ref.clone();
+                    let parameters = pcurve_indices
+                        .get(&pcurve)
+                        .and_then(|index| ir.geometry.pcurves.get(*index))
+                        .map_or(trim.state.parameters(), |carrier| {
+                            canonical_pcurve_trim_range(&carrier.geometry, trim.state.parameters())
+                        });
+                    let normalized = bindings.normalized_pcurves.contains(&pcurve);
+                    bindings.pcurves.insert(trim.xmt, pcurve);
+                    let has_support =
+                        if let Some(support) = bindings.pcurve_supports.get(&trim.state.basis()) {
+                            let support = support.clone();
+                            bindings.pcurve_supports.insert(trim.xmt, support);
+                            true
+                        } else {
+                            false
+                        };
+                    bindings.trim_ranges.insert(trim.xmt, parameters);
+                    if normalized && has_support {
+                        trim_pcurve_settled[ti] = true;
+                    }
                 }
-                bindings.trim_ranges.insert(trim.xmt, parameters);
             }
         }
-        'curves: for surface_curve in &view.surface_curves {
-            'pcurve: {
-                let Some(pcurve_ref) = bindings.pcurves.get(&surface_curve.state.pcurve()) else {
-                    break 'pcurve;
-                };
-                let pcurve: PcurveId = pcurve_ref.clone();
-                if !bindings.normalized_pcurves.contains(&pcurve) {
-                    let support = bindings
-                        .surfaces
-                        .get(&surface_curve.state.surface())
-                        .and_then(|id| surface_indices.get(id))
-                        .and_then(|index| ir.geometry.surfaces.get(*index))
-                        .map(|surface| &surface.geometry);
-                    if support.is_none() && pass == SupportPass::Defer {
+        'curves: for (si, surface_curve) in view.surface_curves.iter().enumerate() {
+            if !sc_pcurve_settled[si] {
+                'pcurve: {
+                    let Some(pcurve_ref) = bindings.pcurves.get(&surface_curve.state.pcurve())
+                    else {
                         break 'pcurve;
-                    }
-                    let parameter_map = support.and_then(|support| parameter_maps.get(ir, support));
-                    let late_support_units_known =
-                        pass == SupportPass::Defer || parameter_map.is_some();
-                    let normalized = if let (true, Some(support), Some(carrier)) = (
-                        late_support_units_known,
-                        support,
-                        pcurve_indices
-                            .get(&pcurve)
-                            .and_then(|index| ir.geometry.pcurves.get_mut(*index)),
-                    ) {
-                        match parameter_map {
-                            Some(map) => normalize_pcurve_parameters_by(&mut carrier.geometry, map),
-                            None => normalize_pcurve_parameters(&mut carrier.geometry, support),
-                        }
-                        .is_some()
-                    } else {
-                        false
                     };
-                    if !normalized {
-                        bindings.pcurves.remove(&surface_curve.state.pcurve());
-                        bindings.invalid_pcurves.insert(pcurve.clone());
-                        continue 'curves;
+                    let pcurve: PcurveId = pcurve_ref.clone();
+                    if !bindings.normalized_pcurves.contains(&pcurve) {
+                        let support = bindings
+                            .surfaces
+                            .get(&surface_curve.state.surface())
+                            .and_then(|id| surface_indices.get(id))
+                            .and_then(|index| ir.geometry.surfaces.get(*index))
+                            .map(|surface| &surface.geometry);
+                        if support.is_none() && pass == SupportPass::Defer {
+                            break 'pcurve;
+                        }
+                        let parameter_map =
+                            support.and_then(|support| parameter_maps.get(ir, support));
+                        let late_support_units_known =
+                            pass == SupportPass::Defer || parameter_map.is_some();
+                        let normalized = if let (true, Some(support), Some(carrier)) = (
+                            late_support_units_known,
+                            support,
+                            pcurve_indices
+                                .get(&pcurve)
+                                .and_then(|index| ir.geometry.pcurves.get_mut(*index)),
+                        ) {
+                            match parameter_map {
+                                Some(map) => {
+                                    normalize_pcurve_parameters_by(&mut carrier.geometry, map)
+                                }
+                                None => normalize_pcurve_parameters(&mut carrier.geometry, support),
+                            }
+                            .is_some()
+                        } else {
+                            false
+                        };
+                        if !normalized {
+                            bindings.pcurves.remove(&surface_curve.state.pcurve());
+                            bindings.invalid_pcurves.insert(pcurve.clone());
+                            continue 'curves;
+                        }
+                        bindings.normalized_pcurves.insert(pcurve.clone());
                     }
-                    bindings.normalized_pcurves.insert(pcurve.clone());
-                }
-                if let Some(carrier) = pcurve_indices
-                    .get(&pcurve)
-                    .and_then(|index| ir.geometry.pcurves.get_mut(*index))
-                {
-                    let fit_tolerance = decoded_tolerance(surface_curve.state.tolerance().get())
+                    if let Some(carrier) = pcurve_indices
+                        .get(&pcurve)
+                        .and_then(|index| ir.geometry.pcurves.get_mut(*index))
+                    {
+                        let fit_tolerance = decoded_tolerance(
+                            surface_curve.state.tolerance().get(),
+                        )
                         .map(|tolerance| {
                             cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(
                                 cadmpeg_ir::scalar::NonNegativeReal::from(
@@ -4365,45 +4476,60 @@ fn bind_trims_and_surface_curves(
                                 ),
                             )
                         });
-                    match &mut carrier.metadata {
-                        cadmpeg_ir::geometry::pcurve::PcurveMetadata::General {
-                            form: metadata,
-                        } => {
-                            metadata.set_fit_tolerance(fit_tolerance);
-                        }
-                        cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline {
-                            form: inline,
-                        } => {
-                            if let Some(fit_tolerance) = fit_tolerance {
-                                inline.set_fit_tolerance(fit_tolerance);
+                        match &mut carrier.metadata {
+                            cadmpeg_ir::geometry::pcurve::PcurveMetadata::General {
+                                form: metadata,
+                            } => {
+                                metadata.set_fit_tolerance(fit_tolerance);
+                            }
+                            cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline {
+                                form: inline,
+                            } => {
+                                if let Some(fit_tolerance) = fit_tolerance {
+                                    inline.set_fit_tolerance(fit_tolerance);
+                                }
                             }
                         }
                     }
-                }
-                bindings.pcurves.insert(surface_curve.xmt, pcurve);
-                if let Some(range) = bindings
-                    .trim_ranges
-                    .get(&surface_curve.state.pcurve())
-                    .copied()
-                {
-                    bindings
+                    bindings.pcurves.insert(surface_curve.xmt, pcurve);
+                    let has_range = if let Some(range) = bindings
                         .trim_ranges
-                        .entry(surface_curve.xmt)
-                        .or_insert(range);
-                }
-                if let Some(support) = bindings.surfaces.get(&surface_curve.state.surface()) {
-                    bindings
-                        .pcurve_supports
-                        .insert(surface_curve.xmt, support.clone());
+                        .get(&surface_curve.state.pcurve())
+                        .copied()
+                    {
+                        bindings
+                            .trim_ranges
+                            .entry(surface_curve.xmt)
+                            .or_insert(range);
+                        true
+                    } else {
+                        false
+                    };
+                    let has_support = if let Some(support) =
+                        bindings.surfaces.get(&surface_curve.state.surface())
+                    {
+                        bindings
+                            .pcurve_supports
+                            .insert(surface_curve.xmt, support.clone());
+                        true
+                    } else {
+                        false
+                    };
+                    if has_range && has_support {
+                        sc_pcurve_settled[si] = true;
+                    }
                 }
             }
-            if let Some(original) = surface_curve
-                .state
-                .original()
-                .and_then(|original| bindings.curves.get(&original))
-            {
-                let original = original.clone();
-                bindings.curves.insert(surface_curve.xmt, original);
+            if !sc_orig_done[si] {
+                if let Some(original) = surface_curve
+                    .state
+                    .original()
+                    .and_then(|original| bindings.curves.get(&original))
+                {
+                    let original = original.clone();
+                    bindings.curves.insert(surface_curve.xmt, original);
+                    sc_orig_done[si] = true;
+                }
             }
         }
         if bindings.curves.len() + bindings.pcurves.len() + bindings.pcurve_supports.len() == mapped
