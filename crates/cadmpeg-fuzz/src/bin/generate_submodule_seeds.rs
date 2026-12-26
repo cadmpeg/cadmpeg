@@ -387,6 +387,31 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
+    write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
+    write_seed("seeds/xt_roundtrip", "minimal", SYNTHETIC_XT_SEED)?;
+    write_seed("seeds/alibre_sab", "minimal", &acis_header(21_800)?)?;
+    write_seed("seeds/edrawings_model", "minimal", b";; HSF V19.10\n")?;
+    write_seed(
+        "seeds/solidcraft_source",
+        "minimal",
+        br#"{"format":"solidcraft-design","params":{},"features":[]}"#,
+    )?;
+    write_seed(
+        "seeds/catia_naming_report",
+        "minimal",
+        &catia_finjpl_seed(b"naming"),
+    )?;
+    write_seed(
+        "seeds/catia_legacy_run",
+        "minimal",
+        &catia_finjpl_seed(b"legacy"),
+    )?;
+    write_seed(
+        "seeds/catia_display_tables",
+        "minimal",
+        &catia_finjpl_seed(b"display"),
+    )?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -747,6 +772,49 @@ fn synthetic_vwx_seed() -> Vec<u8> {
     file[HDR_LEN + DOC_LEN..HDR_LEN + DOC_LEN + 8].copy_from_slice(&16_u64.to_le_bytes());
     file[HDR_LEN + DOC_LEN + 8..TOTAL_LEN].copy_from_slice(b"VWXSEED!");
     file.to_vec()
+}
+
+const SYNTHETIC_XT_SEED: &[u8] = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ****************\n\
+**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789\n\
+**PART1;\n\
+T51 : TRANSMIT FILE\n";
+
+fn catia_finjpl_seed(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = b"FINJPL  ".to_vec();
+    bytes.extend(12_u32.to_be_bytes());
+    bytes.extend([0; 8]);
+    bytes.extend(payload);
+    bytes
+}
+
+fn synthetic_onshape_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("manifest.json", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"{"schema":"dutchman.onshape-bundle/1","document":{"id":"synthetic-document","microversion":"synthetic-microversion"},"elements":[{"id":"studio","type":"PARTSTUDIO"}]}"#,
+        )?;
+        writer
+            .start_file("partstudios/studio/features.json", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"{"btType":"BTFeatureListResponse-2457","rollbackIndex":1,"defaultFeatures":[],"features":[],"sourceMicroversion":"synthetic-microversion"}"#,
+        )?;
+        writer
+            .start_file("partstudios/studio/bodydetails/index.json", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, b"[]")?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {

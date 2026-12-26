@@ -778,6 +778,46 @@ jobs:
       - name: Check library crates for wasm32-unknown-unknown
         run: python3 scripts/ci_cargo.py check --target wasm32-unknown-unknown --lib
 
+  # Debug builds hide some compiler miscompilations. The scheduled gate
+  # rebuilds and reruns the workspace tests at optimization level 1 on the
+  # same ubuntu-latest runner as the ordinary test shards.
+  opt-level-tests:
+    needs: changes
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
+    name: workspace tests (opt-level 1)
+    env:
+      CI_PACKAGES: ${{ needs.changes.outputs.packages }}
+      CI_FULL: ${{ needs.changes.outputs.full }}
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Require valid gate selection
+        shell: bash
+        run: test "${{ needs.changes.result }}" = success
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install pinned toolchain
+        uses: ./.github/actions/pinned-rust
+
+      - name: Hash the Cargo profiles
+        id: profiles
+        uses: ./.github/actions/cargo-profile-key
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: opt-level-1
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Match cargo's job count to the runner
+        uses: ./.github/actions/cargo-job-count
+
+      - name: Unit and integration tests
+        run: python3 scripts/ci_cargo.py run-tests --timings
+
   # Byte-level codecs are the code most likely to break across platforms.
   # Temporarily restricted to the nightly run and manual dispatch so macOS
   # and Windows test runners do not sit on the push-to-main critical path
@@ -902,7 +942,7 @@ jobs:
   schedule-alert:
     # `test-shards`, not `test`: a cancelled run fails `test`, and the alert
     # ignores a cancelled run.
-    needs: [changes, static, lint, test-shards, features, fuzz, msrv, wasm32, cross-platform, audit]
+    needs: [changes, static, lint, test-shards, features, fuzz, msrv, wasm32, opt-level-tests, cross-platform, audit]
     if: ${{ always() && github.event_name == 'schedule' }}
     name: report scheduled result
     runs-on: ubuntu-latest

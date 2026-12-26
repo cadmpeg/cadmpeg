@@ -72,7 +72,7 @@ These targets exercise format detection, container inspection, and full decoding
 | ACIS / ASM | `sat_container` |
 | Creo View | `pvz_container` |
 | OpenUSD | `usd_container`, `usd_crate`, `usd_package` |
-| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec` |
+| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec`, `dwg_codec`, `onshape_codec` |
 
 ### Native writing and round-trip
 
@@ -82,6 +82,7 @@ These targets exercise format detection, container inspection, and full decoding
 | `f3d_roundtrip` | Decodes an `.f3d` archive, replays it through the native writer, and decodes the result. |
 | `iges_writer` | Selects IGES 5.1, 5.2, or 5.3 from its control byte and runs source-less planning, topology synthesis, unknown-stub omission, inspection, semantic re-decode, validation, and byte-exact replay. |
 | `usd_roundtrip` | Decodes a USDA layer, writes it as USDA 1.0, and decodes the result. |
+| `xt_roundtrip` | Decodes a Parasolid transmit file, writes it, and decodes the result. |
 
 ### Focused parser targets
 
@@ -122,7 +123,7 @@ Focused parser harnesses invoke their crate's `::fuzz` entry points, except the 
 | `step_reader` | Exercises public STEP inspection on arbitrary bytes. |
 | `step_decode` | Exercises public STEP semantic decoding on arbitrary bytes. |
 | `step_geometry_degenerate` | Parses IR and exercises STEP export with any degenerate geometry present. |
-| `decode_pipeline_mutated` | Uses the first byte to mutate remaining container bytes, then runs F3D, Inventor, FreeCAD, SolidWorks, CATIA, Creo, NX, Rhino, IGES, SAT, and STEP detection, inspection, and decoding. |
+| `decode_pipeline_mutated` | Uses the first byte to mutate remaining container bytes, then runs detection, inspection, and decoding for every registered container codec. |
 
 Every harness treats a panic, abort, sanitizer finding, or libFuzzer timeout as a failure. Parse and validation errors are expected outcomes for malformed inputs and are discarded, because the harness contract is robustness rather than acceptance.
 
