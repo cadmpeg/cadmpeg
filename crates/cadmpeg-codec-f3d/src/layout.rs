@@ -12609,6 +12609,36 @@ pub(crate) mod sketch_item_dimension_frame_angular {
     pub(crate) const SECOND_LINE_START: usize = 90;
 }
 
+/// Byte offsets for the `sketch_item_dimension_frame_tangent` record.
+///
+/// Spec §Records of a Sketch item. Record length 251 B.
+///
+/// ```text
+/// Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_tangent {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 251;
+    /// Offset of `prefix_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT: usize = 0;
+    /// Stated value of `prefix_count` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_VALUE: u32 = 0x0000_0002;
+    /// Offset of `prefix_count_2` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2: usize = 20;
+    /// Stated value of `prefix_count_2` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO: usize = 120;
+    /// Stated value of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 121;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `value` (`f64`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const VALUE: usize = 219;
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_text` record.
 ///
 /// Spec §Records of a Sketch item. Record length 91 B.
@@ -14604,6 +14634,10 @@ pub(crate) mod circular_pattern_linked_axis_record {
 pub(crate) mod circular_pattern_typed_linked_axis_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 495;
+    /// Offset of `selection_link_one` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 148;
+    /// Offset of `selection_link_two` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 199;
 }
 
 /// Byte offsets for the `assembly_ownerless_as_built_scope` record.

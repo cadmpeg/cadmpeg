@@ -6,6 +6,7 @@ use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -68,8 +69,8 @@ pub(crate) fn project_decal_images(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
-    let mut unresolved_images = 0usize;
-    let mut unresolved_definitions = 0usize;
+    let mut unresolved_images = NamedRecords::default();
+    let mut unresolved_definitions = NamedRecords::default();
     for scope in scopes.iter().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
     }) {
@@ -81,27 +82,29 @@ pub(crate) fn project_decal_images(
             match embedded_image_asset(ctx, scan, image.asset.name())? {
                 Some(asset) => asset,
                 None => {
-                    unresolved_images += 1;
+                    unresolved_images.push(&image.id);
                     unresolved_image_asset(Some(image.asset.name()), &image.id)?
                 }
             }
         } else {
-            unresolved_definitions += 1;
+            unresolved_definitions.push(&scope.id);
             unresolved_image_asset(None, &scope.id)?
         };
         assets.push(asset);
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     assets.dedup_by(|a, b| a.id == b.id);
-    if unresolved_images != 0 {
-        losses.push(F3dLossCode::DecalImageUnresolved.note(format!(
-            "{unresolved_images} Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image."
-        )));
+    if !unresolved_images.is_empty() {
+        losses.push(F3dLossCode::DecalImageUnresolved.note_records(
+            &unresolved_images,
+            "Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
+        ));
     }
-    if unresolved_definitions != 0 {
-        losses.push(F3dLossCode::DecalDefinitionUnresolved.note(format!(
-            "{unresolved_definitions} Decal feature(s) have no decoded image definition; the decoder retains the scope identity as the external image source (DR-485)."
-        )));
+    if !unresolved_definitions.is_empty() {
+        losses.push(F3dLossCode::DecalDefinitionUnresolved.note_records(
+            &unresolved_definitions,
+            "Decal feature(s) have no decoded image definition; the decoder retains the scope identity as the external image source (DR-485).",
+        ));
     }
     Ok(assets)
 }
@@ -852,9 +855,14 @@ pub(crate) mod tests {
             &asset.content,
             AssetContent::External { uri } if uri.as_str() == image.id
         ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::DecalImageUnresolved.kind()));
+        let [loss] = losses.as_slice() else {
+            panic!("one Decal loss: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::DecalImageUnresolved.kind()
+        );
+        assert!(loss.message.contains(&image.id), "{}", loss.message);
     }
 
     #[test]
@@ -875,8 +883,13 @@ pub(crate) mod tests {
         assert!(
             matches!(&assets[0].content, AssetContent::External { uri } if uri.as_str() == scope.id)
         );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::DecalDefinitionUnresolved.kind()));
+        let [loss] = losses.as_slice() else {
+            panic!("one Decal loss: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::DecalDefinitionUnresolved.kind()
+        );
+        assert!(loss.message.contains(&scope.id), "{}", loss.message);
     }
 }

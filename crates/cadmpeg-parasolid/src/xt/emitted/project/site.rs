@@ -2692,14 +2692,22 @@ where
                                     .iter()
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
                                     .collect();
-                                let miss = ReplaySolves::vertex_miss(
+                                if ReplaySolves::covers(
                                     solves,
                                     ctx,
                                     &cache,
                                     fit_projected,
                                     &covered,
-                                )?;
-                                if miss.is_none_or(|miss| miss > branch) {
+                                    branch,
+                                )? != Some(true)
+                                {
+                                    let miss = ReplaySolves::vertex_miss(
+                                        solves,
+                                        ctx,
+                                        &cache,
+                                        fit_projected,
+                                        &covered,
+                                    )?;
                                     sections = BlendUnsolved::RollingFit {
                                         sections: Box::new(sections),
                                         rolling: miss.map_or_else(
@@ -4093,6 +4101,7 @@ pub fn derive_boundary_geometry(
     )?;
     let cylindrical = super::derive_cylindrical_pcurves_with_lookup(
         ctx,
+        solves,
         &lookup,
         &brep.coedges,
         policy,
@@ -4133,6 +4142,7 @@ pub fn derive_boundary_geometry(
     )?;
     let spherical = super::derive_spherical_pcurves_with_lookup(
         ctx,
+        solves,
         &lookup,
         &brep.coedges,
         policy,

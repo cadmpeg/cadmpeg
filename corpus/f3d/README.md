@@ -70,6 +70,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
 | `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
 
+### Joint limits with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box, and component `B` is a `10 mm` cube. One joint connects the bottom face of `B` to the top face of `A`. It has an offset on its free axis and two limits, is driven away from the offset position, and the position is captured.
+
+| File | Description |
+| --- | --- |
+| `joint_revolute_angle_offset_limits.f3d` | Revolute joint about z: angle offset `20°`, limits `-30°` to `60°`, driven to `25°` |
+| `joint_slider_offset_limits.f3d` | Slider along z: Z offset `5 mm`, limits `-5 mm` to `15 mm`, driven to `6 mm` |
+
 ### Joint to the origin of its component
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
