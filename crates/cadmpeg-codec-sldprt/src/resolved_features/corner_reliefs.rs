@@ -17,6 +17,7 @@ use crate::layout::{
     corner_relief_tear_parameters as tear,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const CORNER_CLASS: &str = "moOneCornerRelief_c";
 const BEND_END_CLASS: &str = "moOneBendEnd_c";
@@ -89,7 +90,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                     reading(lane, start..end, &by_source)
                 })
                 .collect::<Vec<_>>();
-            let stated = agreed(readings);
+            let stated = agreed(&readings);
             reliefs.push(CornerRelief {
                 feature: feature.id.clone(),
                 cut: stated.cut,
@@ -101,20 +102,15 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
 }
 
 /// The values that every reading states alike.
-fn agreed(readings: Vec<Reading>) -> Reading {
-    let mut readings = readings.into_iter();
-    let Some(mut stated) = readings.next() else {
-        return Reading::default();
-    };
-    for other in readings {
-        if other.cut != stated.cut {
-            stated.cut = None;
-        }
-        if other.bends != stated.bends {
-            stated.bends = None;
-        }
+fn agreed(readings: &[Reading]) -> Reading {
+    Reading {
+        cut: unanimous(readings.iter().map(|reading| &reading.cut))
+            .cloned()
+            .flatten(),
+        bends: unanimous(readings.iter().map(|reading| &reading.bends))
+            .cloned()
+            .flatten(),
     }
-    stated
 }
 
 /// What the corner relief object at `window` of `lane` states. An object of

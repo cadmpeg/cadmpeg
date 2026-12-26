@@ -743,30 +743,14 @@ impl<'a> LaneObjects<'a> {
     }
 }
 
-pub(crate) fn feature_object_name<'a>(
-    feature: &Feature,
-    lane: &'a FeatureInputLane,
-) -> Option<&'a FeatureInputName> {
-    if let Some(source_id) = feature.source_value() {
-        let mut matches = lane
-            .names
-            .iter()
-            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
-        if let Some(first) = matches.next() {
-            let others = matches.collect::<Vec<_>>();
-            if others.is_empty() {
-                return Some(first);
-            }
-            let mut named = std::iter::once(first)
-                .chain(others)
-                .filter(|name| name.value == feature.name);
-            let found = named.next()?;
-            return named.next().is_none().then_some(found);
-        }
-    }
-    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+/// A stream with the index of its object names.
+pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
+
+pub(crate) fn named_lanes(lanes: &[FeatureInputLane]) -> Vec<NamedLane<'_>> {
+    lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect()
 }
 
 #[cfg(test)]

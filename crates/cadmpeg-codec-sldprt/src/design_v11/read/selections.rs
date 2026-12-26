@@ -185,18 +185,14 @@ impl Read<'_> {
             stated.collect::<Vec<_>>()
         };
         let all: Vec<_> = self.lanes.iter().flat_map(modes).collect();
-        let first = *all.first()?;
-        let agreed = |modes: &[records::BodyRetention]| {
-            let first = *modes.first()?;
-            modes.iter().all(|mode| *mode == first).then_some(first)
-        };
-        if all.iter().all(|mode| *mode == first) {
-            return Some(first);
+        all.first()?;
+        if let Some(mode) = sole::unanimous(all) {
+            return Some(mode);
         }
         let mut lanes = self.lanes.iter();
         let active =
             lanes.find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
-        let active = active.and_then(|lane| agreed(&modes(lane)));
+        let active = active.and_then(|lane| sole::unanimous(modes(lane)));
         Some(active.unwrap_or(records::BodyRetention::Unresolved))
     }
 

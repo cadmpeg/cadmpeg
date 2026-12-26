@@ -107,7 +107,8 @@ fn scale_factors_require_one_history_feature_of_the_name() {
             scale: scaled([3.0; 3], ScaleCenter::Origin),
         }];
         let mut losses = Vec::new();
-        super::store_scales(lane_scales(walked, &lane, &mut losses), &mut histories);
+        let scales = lane_scales(walked, &lane, &mut losses);
+        super::store_scales(scales, &mut histories, &mut losses);
         assert!(losses.is_empty());
         for feature in &histories[0].features {
             assert_eq!(

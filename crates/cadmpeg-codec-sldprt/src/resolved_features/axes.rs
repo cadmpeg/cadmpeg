@@ -674,22 +674,9 @@ fn revolution_line_reference_inputs(
     let first = *selected.first()?;
     let axis =
         |candidate: &LineReference| (candidate.source, candidate.origin, candidate.direction);
-    if selected
-        .iter()
-        .any(|candidate| axis(candidate) != axis(&first))
-    {
-        return None;
-    }
-    let line = selected
-        .iter()
-        .all(|candidate| candidate.line == first.line)
-        .then_some(first.line)
-        .flatten();
-    let end = selected
-        .iter()
-        .all(|candidate| candidate.end == first.end)
-        .then_some(first.end)
-        .flatten();
+    unanimous(selected.iter().map(axis))?;
+    let line = unanimous(selected.iter().map(|candidate| candidate.line)).flatten();
+    let end = unanimous(selected.iter().map(|candidate| candidate.end)).flatten();
     Some(LineReference { line, end, ..first })
 }
 

@@ -29,7 +29,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
-use crate::sole::{only_match, only_pair, sole};
+use crate::sole::{only_match, only_pair, sole, unanimous};
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -2316,13 +2316,8 @@ pub(super) fn profile_loci_by_marker(
                         marker_loci.push(translated_loci);
                     }
                 }
-                let Some(first) = marker_loci.first() else {
-                    continue;
-                };
-                if marker_loci.iter().all(|candidate| candidate == first) {
-                    if let Some(loci) = marker_loci.into_iter().next() {
-                        result.insert(result_key, loci);
-                    }
+                if let Some(loci) = unanimous(marker_loci) {
+                    result.insert(result_key, loci);
                 }
             }
         }

@@ -19,6 +19,7 @@ use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputScalar,
     FeatureInputScalarRole,
 };
+use crate::sole::unanimous;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -748,11 +749,10 @@ fn token_classes(
     claims
         .into_iter()
         .filter_map(|(index, claims)| {
-            let (&(first, _), rest) = claims.split_first()?;
-            if rest.iter().any(|&(claim, _)| claim != first) {
+            let Some(class) = unanimous(claims.iter().map(|&(claim, _)| claim)) else {
                 return Some((index, TokenClass::Contested));
-            }
-            let class = first?;
+            };
+            let class = class?;
             Some((
                 index,
                 if claims.iter().all(|&(_, assumed)| assumed) {

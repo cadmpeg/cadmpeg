@@ -215,7 +215,7 @@ pub(crate) fn lanes(
                 }
             }
             exact.insert_measured_lengths(&lane.id, lengths);
-            super::scale_tail::store_scales(scales, histories);
+            super::scale_tail::store_scales(scales, histories, losses);
             for cabinet in tails.cabinets {
                 let mut features = histories
                     .iter_mut()
@@ -276,7 +276,7 @@ pub(crate) fn lanes(
         }
         if !has_explicit_lanes {
             let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
-            super::scale_tail::store_scales(scales, histories);
+            super::scale_tail::store_scales(scales, histories, losses);
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);

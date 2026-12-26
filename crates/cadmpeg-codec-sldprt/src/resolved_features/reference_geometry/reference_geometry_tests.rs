@@ -8,6 +8,7 @@ use super::{
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
+use crate::resolved_features::scalars::named_lanes;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::name_record;
@@ -123,7 +124,7 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
         crate::history::project::sketch::sketch_block_placement(
             &history.features[0],
             &history,
-            std::slice::from_ref(lane),
+            &named_lanes(std::slice::from_ref(lane)),
         )
     };
     assert!(placement(&lane).is_some());
@@ -132,7 +133,7 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     assert!(crate::history::project::sketch::sketch_block_placement(
         &history.features[0],
         &history,
-        &[lane.clone(), ambiguous],
+        &named_lanes(&[lane.clone(), ambiguous]),
     )
     .is_none());
     let mut conflicting = lane.clone();
@@ -140,7 +141,7 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     assert!(crate::history::project::sketch::sketch_block_placement(
         &history.features[0],
         &history,
-        &[lane.clone(), conflicting],
+        &named_lanes(&[lane.clone(), conflicting]),
     )
     .is_none());
     lane.native_payload[body + 184..body + 192].copy_from_slice(&1_u64.to_le_bytes());

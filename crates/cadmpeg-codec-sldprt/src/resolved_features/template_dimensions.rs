@@ -15,6 +15,7 @@ use cadmpeg_core::decode::View;
 use super::lane_objects::{from_object, scalar};
 use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const RADIUS_NAME: &str = "D1";
 const BODY_THICKNESS_NAME: &str = "D7";
@@ -72,16 +73,9 @@ pub(crate) fn read(
 }
 
 fn agreed(readings: &[Reading]) -> Reading {
-    let Some((first, rest)) = readings.split_first() else {
-        return Reading::default();
-    };
     Reading {
-        thickness: first
-            .thickness
-            .filter(|_| rest.iter().all(|other| other.thickness == first.thickness)),
-        radius: first
-            .radius
-            .filter(|_| rest.iter().all(|other| other.radius == first.radius)),
+        thickness: unanimous(readings.iter().map(|reading| reading.thickness)).flatten(),
+        radius: unanimous(readings.iter().map(|reading| reading.radius)).flatten(),
     }
 }
 
@@ -153,14 +147,11 @@ pub(crate) fn body_thicknesses(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
     {
-        let mut values = lanes
+        let values = lanes
             .iter()
             .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
-        let Some(first) = values.next() else {
-            continue;
-        };
-        if values.all(|other| other == first) {
-            thicknesses.insert(feature.id.clone(), f64::from_bits(first));
+        if let Some(thickness) = unanimous(values) {
+            thicknesses.insert(feature.id.clone(), f64::from_bits(thickness));
         }
     }
     thicknesses

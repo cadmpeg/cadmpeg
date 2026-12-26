@@ -2739,13 +2739,10 @@ pub(super) fn profile_face_plane_frame(
     let named = read(&named);
     let class_assumed = named.is_empty();
     let frames = if class_assumed { read(&unnamed) } else { named };
-    let (first, rest) = frames.split_first()?;
-    rest.iter()
-        .all(|frame| frame == first)
-        .then_some(FacePlane {
-            frame: *first,
-            class_assumed,
-        })
+    Some(FacePlane {
+        frame: unanimous(frames)?,
+        class_assumed,
+    })
 }
 
 /// The frame of a `moFaceRefPlnData_c` body (`sldprt.md` §2): flag byte `1`
@@ -3189,9 +3186,7 @@ fn raw_angled_reference_plane_frame_candidates(
 }
 
 fn matrix_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
-    let mut frames = matrix_reference_plane_frame_candidates(payload).map(|(_, frame)| frame);
-    let frame = frames.next()?;
-    frames.all(|candidate| candidate == frame).then_some(frame)
+    unanimous(matrix_reference_plane_frame_candidates(payload).map(|(_, frame)| frame))
 }
 
 fn matrix_reference_plane_frame_candidates(
@@ -3260,7 +3255,7 @@ fn matrix_reference_plane_frame_candidates(
 
 fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     const NATIVE_TO_IR: f64 = 1000.0;
-    let mut frames = marked_windows(payload, minimal_plane::SCALE + 6, 0xf0, minimal_plane::LEN)
+    let frames = marked_windows(payload, minimal_plane::SCALE + 6, 0xf0, minimal_plane::LEN)
         .filter_map(|(_, bytes)| {
             let scalar = |relative| {
                 let value = View::f64_le_at(bytes, relative)?;
@@ -3304,16 +3299,11 @@ fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vec
                     Vector3::new(1.0, 0.0, 0.0),
                 ))
         });
-    let frame = frames.next()?;
-    frames.all(|candidate| candidate == frame).then_some(frame)
+    unanimous(frames)
 }
 
 fn compact_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
-    let mut frames = compact_reference_plane_frame_candidates(payload);
-    let (_, frame) = frames.next()?;
-    frames
-        .all(|(_, candidate)| candidate == frame)
-        .then_some(frame)
+    unanimous(compact_reference_plane_frame_candidates(payload).map(|(_, frame)| frame))
 }
 
 fn compact_reference_plane_frame_candidates(

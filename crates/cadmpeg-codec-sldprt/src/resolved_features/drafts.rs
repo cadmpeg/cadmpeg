@@ -22,6 +22,7 @@ use crate::layout::draft_aligned_direction_frame as aligned_dir;
 use crate::layout::draft_compact_selection_prefix as compact_sel;
 use crate::layout::draft_extended_direction_frame as extended_dir;
 use crate::layout::draft_plane_reference_prefix as draft_plane;
+use crate::sole::{unanimous, unanimous_by};
 
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
@@ -648,7 +649,7 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
     let final_frame_start = end
         .checked_sub(aligned_dir::LEN)
         .filter(|end| *end >= start)?;
-    let mut candidates = (start..=final_frame_start)
+    let candidates = (start..=final_frame_start)
         .filter(|offset| payload.get(*offset..*offset + HANDLES.len()) == Some(HANDLES.as_slice()))
         .filter_map(|offset| {
             let frame = payload.get(offset..end)?;
@@ -683,11 +684,7 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
                     .flatten()
             })
         });
-    let direction = candidates.next()?;
-    if candidates.any(|candidate| candidate != direction) {
-        return None;
-    }
-    Some(direction)
+    unanimous(candidates)
 }
 
 pub(crate) fn draft_operands_of(
@@ -703,10 +700,7 @@ pub(crate) fn draft_operands_of(
     Ok(candidates
         .into_iter()
         .filter_map(|(feature, operands)| {
-            let (first, rest) = operands.split_first()?;
-            rest.iter()
-                .all(|other| same_draft_operands(first, other))
-                .then(|| (feature, first.clone()))
+            Some((feature, unanimous_by(operands, same_draft_operands)?))
         })
         .collect())
 }

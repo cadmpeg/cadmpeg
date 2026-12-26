@@ -35,6 +35,7 @@ use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
+use crate::sole::unanimous;
 
 pub(super) const MM_PER_M: f64 = 1000.0;
 
@@ -204,7 +205,7 @@ pub(super) fn note(
 
 /// The rule of the walls among `features`, where all of them name one.
 pub(super) fn one_rule(features: &[Feature]) -> Option<SheetMetalRuleId> {
-    let mut rules = features
+    let rules = features
         .iter()
         .filter_map(|feature| match &feature.definition.operation {
             FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
@@ -213,10 +214,7 @@ pub(super) fn one_rule(features: &[Feature]) -> Option<SheetMetalRuleId> {
             },
             _ => None,
         });
-    let first = rules.next()??;
-    rules
-        .all(|other| other == Some(first))
-        .then(|| first.clone())
+    unanimous(rules)?.cloned()
 }
 
 const COPIED_DIMENSIONS: [&str; 4] = ["D1", "D2", "D3", "D6"];

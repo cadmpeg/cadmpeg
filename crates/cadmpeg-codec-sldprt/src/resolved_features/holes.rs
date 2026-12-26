@@ -12,7 +12,7 @@ use super::hole_profile::{
 use super::reference_geometry::{
     explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects, LaneObjects};
+use super::scalars::{named_lanes, FeatureObjects, LaneObjects, NamedLane};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
@@ -36,12 +36,12 @@ use crate::records::ObjectId;
 
 fn hole_position_sketch_source(
     feature: &crate::records::Feature,
-    lane: &FeatureInputLane,
+    (lane, names): &NamedLane<'_>,
 ) -> Option<u32> {
     if classify(feature) != Some(FeatureClass::Hole) {
         return None;
     }
-    let name = feature_object_name(feature, lane)?;
+    let name = names.of(feature)?;
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
@@ -83,12 +83,7 @@ fn hole_position_sketch_source(
                 == Some(&child_source.to_le_bytes()))
         .then_some(child_source)
     });
-    let mut sources = sources.chain(children);
-    let source = sources.next()?;
-    if sources.any(|candidate| candidate != source) {
-        return None;
-    }
-    Some(source)
+    unanimous(sources.chain(children))
 }
 
 pub(crate) fn enrich_history_hole_constructions(
@@ -113,6 +108,7 @@ pub(crate) fn hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
 ) -> Vec<(usize, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let mut found = Vec::new();
     for (feature_index, feature) in history.features.iter().enumerate() {
         if classify(feature) != Some(FeatureClass::Hole)
@@ -123,7 +119,7 @@ pub(crate) fn hole_profiles<'a>(
         let profile = if let Some(profile) = hole_profile_from_position_source(
             feature,
             history,
-            lanes,
+            &named,
             &is_hole_profile_construction,
             false,
         ) {
@@ -228,7 +224,7 @@ fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String
 fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
-    lanes: &[FeatureInputLane],
+    lanes: &[NamedLane<'_>],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
     serialized_only: bool,
 ) -> Option<(&'a crate::records::Feature, u8)> {
@@ -262,7 +258,7 @@ fn hole_profile_from_position_source<'a>(
             if hole_position_sketch_source(feature, lane) != Some(source) {
                 continue;
             }
-            let objects = FeatureObjects::among(&history.features, lane);
+            let objects = FeatureObjects::among(&history.features, lane.0);
             let successors = objects.after(objects.names().start(position)?);
             let mut skipped_threads = false;
             let mut successor = None;
@@ -383,6 +379,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
     lanes: &[FeatureInputLane],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
 ) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let claimed = claimed_hole_profiles(&history.features);
     let candidates = history
         .features
@@ -393,8 +390,8 @@ pub(crate) fn serialized_hole_profiles<'a>(
         })
         .filter_map(|hole| {
             let (profile, rank) =
-                hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
-            let position = lanes
+                hole_profile_from_position_source(hole, history, &named, profile_matches, true)?;
+            let position = named
                 .iter()
                 .find_map(|lane| hole_position_sketch_source(hole, lane))?;
             let source = hole.source_value()?;
@@ -1074,7 +1071,7 @@ pub(crate) fn outlined_hole<'a>(
 }
 
 pub(crate) struct HolePositionSketches<'a> {
-    lanes: &'a [FeatureInputLane],
+    lanes: Vec<NamedLane<'a>>,
     by_source: HashMap<u32, Option<&'a crate::records::Feature>>,
 }
 
@@ -1083,10 +1080,7 @@ impl<'a> HolePositionSketches<'a> {
         histories: &'a [crate::records::FeatureHistory],
         lanes: &'a [FeatureInputLane],
     ) -> Self {
-        let lane_names = lanes
-            .iter()
-            .map(|lane| FeatureObjectNames::new(&lane.names))
-            .collect::<Vec<_>>();
+        let lanes = named_lanes(lanes);
         let mut by_source = HashMap::new();
         let mut sources = Vec::new();
         for candidate in histories.iter().flat_map(|history| &history.features) {
@@ -1097,7 +1091,7 @@ impl<'a> HolePositionSketches<'a> {
             if let Some(source) = candidate.source_value() {
                 sources.push(source);
             } else {
-                for names in &lane_names {
+                for (_, names) in &lanes {
                     let Some(source) = names
                         .of(candidate)
                         .and_then(|name| name.object_id.and_then(ObjectId::value))

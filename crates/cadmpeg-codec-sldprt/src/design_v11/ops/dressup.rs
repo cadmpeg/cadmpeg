@@ -878,7 +878,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     };
     let context = reader.context;
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
-        let mut held = context
+        let held = context
             .names
             .identities()
             .iter()
@@ -896,15 +896,13 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 };
                 near(end)?.then(|| near(start)).flatten()
             });
-        let first = held.next()?;
-        held.all(|other| other == first).then_some(first)
+        sole::unanimous(held)
     };
     let measured = context.read.measured(reader.record, setback);
-    let mut sides = measured
+    let sides = measured
         .iter()
         .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
-    let side = sides.next()??;
-    sides.all(|other| other == Some(side)).then_some(side)
+    sole::unanimous(sides).flatten()
 }
 
 fn chamfer_reference(

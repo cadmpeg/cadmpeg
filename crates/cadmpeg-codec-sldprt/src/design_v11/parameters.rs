@@ -104,6 +104,7 @@ use crate::records::{
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::parameter_classes::{stated_parameters, StatedParameter, Statement};
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
+use crate::sole::unanimous_by;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
@@ -359,11 +360,8 @@ impl<'a> Decoded<'a> {
             unread &= !(classed || sole);
             shown.push(stated);
         }
-        let (first, rest) = shown.split_first()?;
-        if !rest.iter().all(|other| same_parameter(*other, *first)) {
-            return None;
-        }
-        typed(*first).map(|(_, value)| (value, unread))
+        let first = unanimous_by(shown, |other, first| same_parameter(*other, *first))?;
+        typed(first).map(|(_, value)| (value, unread))
     }
 
     fn named_real(&self, feature: &str, name: &str, real: f64) -> bool {

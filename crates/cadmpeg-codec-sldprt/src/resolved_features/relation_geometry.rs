@@ -45,7 +45,7 @@ use crate::records::{
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
-use crate::sole::{only_pair, unanimous};
+use crate::sole::{only_pair, unanimous, unanimous_by};
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
@@ -3269,17 +3269,14 @@ fn relation_parameter_by_driving_name<'a>(
     ids: &LaneIds<'_>,
     named: &RelationParameters<'a>,
 ) -> Option<&'a crate::design_read::parameters::Parameter> {
-    let mut driving_names = relation
+    let driving_names = relation
         .parameter_scalar_ref()
         .into_iter()
         .chain(relation.scalar_refs().iter().map(String::as_str))
         .filter_map(|scalar| ids.last_scalar(scalar))
         .filter(|scalar| scalar.role == FeatureInputScalarRole::Driving)
         .filter_map(|scalar| ids.last_name(&scalar.name));
-    let name = driving_names.next()?;
-    if driving_names.any(|candidate| candidate != name) {
-        return None;
-    }
+    let name = unanimous(driving_names)?;
     let [parameter] = named.named(relation, name)? else {
         return None;
     };
@@ -3293,10 +3290,10 @@ pub(super) fn relation_parameter_by_display_name<'a>(
 ) -> Option<&'a crate::design_read::parameters::Parameter> {
     let display_scalar = relation_display_scalar_for_parameter(relation, ids)?;
     let name = ids.last_name(&display_scalar.name)?;
-    let (first, rest) = named.named(relation, name)?.split_first()?;
-    (rest.iter().all(|parameter| parameter.id == first.id)
-        && relation_parameter_matches_display_scalar(first, relation.family, display_scalar))
-    .then_some(*first)
+    let named = named.named(relation, name)?.iter();
+    let parameter = unanimous_by(named, |other, first| other.id == first.id)?;
+    relation_parameter_matches_display_scalar(parameter, relation.family, display_scalar)
+        .then_some(*parameter)
 }
 
 #[cfg(test)]

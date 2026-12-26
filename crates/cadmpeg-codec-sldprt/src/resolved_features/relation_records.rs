@@ -18,6 +18,7 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
+use crate::sole::unanimous;
 use crate::writer::native::streams::MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
@@ -1080,7 +1081,7 @@ pub(super) fn bind_circle_dimension_centers(
         {
             continue;
         }
-        let mut centers = candidates
+        let centers = candidates
             .iter()
             .filter_map(|(_, scalar)| scalar.operands.get(1))
             .map(|operand| {
@@ -1090,12 +1091,9 @@ pub(super) fn bind_circle_dimension_centers(
                     operand.entity_ref.as_deref(),
                 )
             });
-        let Some(center) = centers.next() else {
+        let Some(center) = unanimous(centers) else {
             continue;
         };
-        if centers.any(|candidate| candidate != center) {
-            continue;
-        }
         let Some((_, source)) = candidates.iter().find(|(_, scalar)| {
             scalar.operands.get(1).is_some_and(|operand| {
                 (
@@ -1286,18 +1284,15 @@ pub(super) fn bind_detached_relation_drivers(
         if relation.parameter_scalar_ref().is_some() {
             continue;
         }
-        let mut relation_names = relation
+        let relation_names = relation
             .scalar_refs()
             .iter()
             .filter_map(|id| scalars.get(id.as_str()))
             .filter(|scalar| scalar.role == FeatureInputScalarRole::Display)
             .filter_map(|scalar| names.get(scalar.name.as_str()).copied());
-        let Some(name) = relation_names.next() else {
+        let Some(name) = unanimous(relation_names) else {
             continue;
         };
-        if relation_names.any(|candidate| candidate != name) {
-            continue;
-        }
         let key = (relation.feature_ref.clone(), name.to_owned());
         let values = candidates.entry(key).or_default();
         values.push(index);
