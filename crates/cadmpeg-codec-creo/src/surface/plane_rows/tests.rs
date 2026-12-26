@@ -326,3 +326,17 @@ fn scalar_payload_control_bytes_do_not_end_the_envelope() {
     assert_eq!(close, Some(envelope.len()));
     assert_eq!(read_body(&[0x2d, 0xe3]), None);
 }
+
+#[test]
+fn charts_with_another_turn_or_side_lie_on_one_plane() {
+    let stored = ([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    for (other, coplanar) in [
+        (([4.0, 5.0, 8.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), true),
+        (([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), true),
+        (([1.0, 2.0, 7.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), false),
+        (([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), false),
+    ] {
+        assert!(!super::super::plane_charts_agree(other, stored));
+        assert_eq!(super::super::plane_charts_coplanar(other, stored), coplanar);
+    }
+}

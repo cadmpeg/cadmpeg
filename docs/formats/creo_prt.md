@@ -2521,9 +2521,11 @@ A complete row keeps its envelope values through literal reconciliation.
 A competing complete chart must agree with this chart or fail the envelope
 check. Different complete charts that pass the check leave the plane unknown
 with `geometry.plane-angular-frame-unresolved`. For a point box, different
-complete frame readings also leave the plane unknown. An unresolved angular
-sign group retains the same refusal. Topology recovery does not replace a
-plane refused for conflicting complete row readings.
+complete frame readings also leave the plane unknown. Topology recovery does
+not replace a plane when the readings lie on different planes. When they differ
+only in the turn or side of one plane, or several angular sign assignments
+reproduce the envelope, the frame stays unread with the same loss note; a held
+envelope coordinate can still place the plane.
 
 The following envelope-only productions apply to rows without a complete
 admitted envelope and rotation pair.

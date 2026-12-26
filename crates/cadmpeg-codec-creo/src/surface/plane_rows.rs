@@ -102,7 +102,9 @@ fn positional_close(body: &[u8], end: usize) -> Option<usize> {
     }
 }
 
-fn slots<const N: usize>(body: &[u8], start: usize) -> Option<([f64; N], [&[u8]; N], usize)> {
+type SlotRun<'a, const N: usize> = ([f64; N], [&'a [u8]; N], usize);
+
+fn slots<const N: usize>(body: &[u8], start: usize) -> Option<SlotRun<'_, N>> {
     let mut view = View::over_retained(body);
     view.seek(start)?;
     let mut values = [0.0; N];

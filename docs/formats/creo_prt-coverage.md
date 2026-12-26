@@ -14,8 +14,7 @@ Synthetic tests cover scalar widths, signed DICT values, constants, bounded
 repeats, field boundaries, the positional first-instance wrapper, point-box
 boundary types, and refused rows. Hidden and datum plane charts, fully named
 plane rows, and incomplete envelope forms remain outside this addition.
-SE-09 retains the unresolved envelope and named outline forms. Compilation and
-test execution for this addition remain pending.
+SE-09 retains the unresolved envelope and named outline forms.
 
 ## Envelope
 
