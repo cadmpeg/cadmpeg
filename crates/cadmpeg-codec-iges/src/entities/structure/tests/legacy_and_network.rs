@@ -470,19 +470,67 @@ fn decode_does_not_infer_roots_from_malformed_definition_members() {
 }
 
 #[test]
-fn decode_rejects_non_decreasing_subfigure_nesting_depth() {
-    let result = decode(invalid_subfigure_depth_file());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
-            && loss.message.contains(
-                "subfigure definition member D3 places a definition whose depth is not below \
-                 this definition's depth",
-            )
+fn decode_retains_acyclic_non_decreasing_subfigure_depth_and_refuses_cycles() {
+    let acyclic = decode(invalid_subfigure_depth_file());
+    assert!(
+        !acyclic
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()),
+        "{:#?}",
+        acyclic.report().losses
+    );
+    assert!(acyclic.report().losses.iter().any(|loss| {
+        loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind()
+            && loss
+                .message
+                .contains("acyclic subfigure definition retained")
     }));
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["subfigure_definitions"].len(),
+        acyclic.ir().native.namespace_any("iges").unwrap().arenas()["subfigure_definitions"].len(),
         2
     );
+
+    let geometry_use = decode(owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "PT", "00020000", "116,1.0,2.0,3.0,0;"),
+        OwnedTestEntity::new(308, 0, "CHILD", "00020000", "308,0,5HCHILD,1,1;"),
+        OwnedTestEntity::new(408, 0, "CINS", "00020000", "408,3,0,0,0,1;"),
+        OwnedTestEntity::new(308, 0, "PARENT", "00020000", "308,0,6HPARENT,1,5;"),
+        OwnedTestEntity::new(408, 0, "PINS", "00000000", "408,7,0,0,0,1;"),
+    ]));
+    assert!(
+        !geometry_use
+            .report()
+            .losses
+            .iter()
+            .any(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code)),
+        "{:#?}",
+        geometry_use.report().losses
+    );
+    assert_eq!(
+        code_count(
+            geometry_use.report(),
+            IgesLossCode::DirectoryMetadataNoncanonical
+        ),
+        3,
+        "{:#?}",
+        geometry_use.report().losses
+    );
+    assert_eq!(iges_arena(&geometry_use, "product_occurrences").len(), 3);
+
+    let cyclic = decode(owned_test_file(&[
+        OwnedTestEntity::new(308, 0, "DEFA", "00000200", "308,0,4HDEFA,1,7;"),
+        OwnedTestEntity::new(408, 0, "INSA", "00000000", "408,1,0,0,0,1;"),
+        OwnedTestEntity::new(308, 0, "DEFB", "00000200", "308,0,4HDEFB,1,3;"),
+        OwnedTestEntity::new(408, 0, "INSB", "00000000", "408,5,0,0,0,1;"),
+    ]));
+    assert!(cyclic.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+            && loss
+                .message
+                .contains("places a definition whose depth is not below")
+    }));
 }
 
 #[test]

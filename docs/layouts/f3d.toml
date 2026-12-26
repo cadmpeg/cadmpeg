@@ -4194,7 +4194,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Type version `4` stores the extent controls `01 01 X 00` directly"
 size = 4
-note = "Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 and 7 store after it. Type version 3 stores only the two-byte prefix."
+note = "Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 to 7 store after it. Type version 3 stores only the two-byte prefix."
 
 [[record.field]]
 name = "prefix"
@@ -10888,9 +10888,8 @@ anchor = "the u32 operation enum at offset 21"
 name = "marker"
 offset = 25
 type = "u8"
-value = 1
 source = "spec"
-anchor = "and byte `1` at offset 25"
+anchor = "and the chain-selection flag at offset 25"
 
 [[record]]
 name = "standard_sweep_prologue"
@@ -10954,12 +10953,11 @@ source = "spec"
 anchor = "after the result-operation u32 of a six-lane Sweep scope"
 
 [[record.field]]
-name = "lead_flag"
+name = "chain_selection_flag"
 offset = 4
 type = "u8"
-value = 1
 source = "spec"
-anchor = "in which byte `1`"
+anchor = "The byte that follows the result-operation u32 is the chain-selection flag"
 
 [[record.field]]
 name = "lead_word"
@@ -11043,15 +11041,14 @@ name = "operation"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "When byte `1` follows the result-operation u32"
+anchor = "The byte that follows the result-operation u32 is the chain-selection flag"
 
 [[record.field]]
-name = "lead_flag"
+name = "chain_selection_flag"
 offset = 4
 type = "u8"
-value = 1
 source = "spec"
-anchor = "When byte `1` follows the result-operation u32"
+anchor = "The byte that follows the result-operation u32 is the chain-selection flag"
 
 [[record.field]]
 name = "guide_flag"
@@ -11150,7 +11147,34 @@ anchor = "and at 88 bytes after it in the compact two-lane Sweep scope"
 
 [[record.gap]]
 offset = 4
-size = 84
+size = 34
+note = "Lead bytes, solid flag and three f64 values of the scope body."
+
+[[record.field]]
+name = "against_reference"
+offset = 38
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked reference at 38 names the `AgainstDistance` owner"
+
+[[record.field]]
+name = "against_rail_null"
+offset = 49
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a zero byte is at 49"
+
+[[record.field]]
+name = "along_reference"
+offset = 50
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked reference at 50 names the `AlongDistance` owner"
+
+[[record.gap]]
+offset = 61
+size = 27
 note = "Marked references of the scope body."
 
 [[record.field]]

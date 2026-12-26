@@ -349,13 +349,17 @@ fn null_owned_faces_and_their_exclusive_curves_leave_body_topology() {
         .collect();
     let mut face_regions = BTreeMap::from([(2, vec![vec![&loops[1]]]), (4, vec![vec![&loops[3]]])]);
     let mut losses = Vec::new();
-    let (unowned_faces, unowned_loop_curves, body_loop_curves) =
-        super::super::exclude_explicit_unowned_faces(
-            &scan,
-            &mut eligible_faces,
-            &mut face_regions,
-            &mut losses,
-        );
+    let super::super::ExcludedFaces {
+        faces: unowned_faces,
+        loop_curves: unowned_loop_curves,
+        body_loop_curves,
+        ..
+    } = super::super::exclude_explicit_unowned_faces(
+        &scan,
+        &mut eligible_faces,
+        &mut face_regions,
+        &mut losses,
+    );
     assert_eq!(unowned_faces, BTreeSet::from([2, 4]));
     assert_eq!(eligible_faces.keys().copied().collect::<Vec<_>>(), [1, 3]);
     assert!(face_regions.is_empty());

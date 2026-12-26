@@ -140,6 +140,7 @@ pub(crate) enum F3dLossCode {
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
+    SketchPlacementUnitAssumed,
     SketchOffsetOneOperandAssumed,
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -329,6 +330,11 @@ pub(crate) enum F3dLossCode {
     FeatureMirrorPlaneWorkPlaneAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,
+    /// The plane selection of a Mirror binds no plane that is read, so the plane
+    /// is the frame that the selection stores.
+    FeatureMirrorPlaneStoredFrameAssumed,
+    /// The plane of a Mirror is not resolved.
+    FeatureMirrorPlaneUnresolved,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
@@ -433,6 +439,8 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionAngleSectorUnread,
+    DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
     FeaturePositionOrderAssumed,
     ParameterOwnerTrailerFlagUninterpreted,
@@ -460,6 +468,9 @@ pub(crate) enum F3dLossCode {
     DesignSketchDerivationHistoryAssumed,
     DesignSketchDerivationModeNative,
     SketchDerivationUndecoded,
+    /// Derivation records with different content claim one sketch entity; the
+    /// first record states its derivation.
+    SketchDerivationConflict,
     SketchSpatialConstructionAssumed,
     DesignScopeBodyUnspanned,
     DesignSketchDimensionUnbound,
@@ -507,6 +518,8 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionLeftoverAssumed,
     /// share, or members that share their candidate edges take all of them.
     HistoricalEdgeSelectionFirstSidePairAssumed,
+    /// A member whose recipe names several edges takes each one that the step treats.
+    HistoricalEdgeSelectionTreatedPiecesAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     HistoricalEdgeSelectionTwoClauseTailAssumed,
     HistoricalEdgeSelectionUpdatedEdgeAssumed,
@@ -586,6 +599,10 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSameSideShapeAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     FeatureExtrudeToolTaperAssumed,
+    /// A member of an Extrude profile group beside a Sketch-profile operand is
+    /// read as a source of the profile, or a wall location is read as a side of
+    /// the Sketch regions or curves where the profile has further members.
+    FeatureExtrudeProfileMemberAssumed,
     FeatureExtrudeProfileFaceOrderAssumed,
     FeatureExtrudeProfileFaceSearchCapped,
     FeatureExtrudeProfileCapFacesInferred,
@@ -1060,6 +1077,7 @@ impl F3dLossCode {
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
+            Self::SketchPlacementUnitAssumed => "sketch.placement-unit-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -1298,6 +1316,10 @@ impl F3dLossCode {
                 "feature.mirror-origin-plane-frame-assumed"
             }
             Self::FeatureMirrorWorkPlaneFrameAssumed => "feature.mirror-work-plane-frame-assumed",
+            Self::FeatureMirrorPlaneStoredFrameAssumed => {
+                "feature.mirror-plane-stored-frame-assumed"
+            }
+            Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -1443,6 +1465,8 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
+            Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
             Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
@@ -1475,6 +1499,7 @@ impl F3dLossCode {
             }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
+            Self::SketchDerivationConflict => "sketch.derivation-conflict",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
@@ -1544,6 +1569,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
+            }
+            Self::HistoricalEdgeSelectionTreatedPiecesAssumed => {
+                "history.edge-selection-treated-pieces-assumed"
             }
             Self::HistoricalEdgeContinuityAssumedSharp => "history.edge-continuity-assumed-sharp",
             Self::HistoricalEdgeFaceMemberChangedFaceAssumed => {
@@ -1638,6 +1666,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeSameSideShapeAssumed => "feature.extrude-same-side-shape-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeToolTaperAssumed => "feature.extrude-tool-taper-assumed",
+            Self::FeatureExtrudeProfileMemberAssumed => "feature.extrude-profile-member-assumed",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
             }
@@ -2308,6 +2337,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -2450,6 +2480,8 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
+            | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -2542,6 +2574,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -2611,6 +2645,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -2669,6 +2704,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
+            | Self::FeatureExtrudeProfileMemberAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -2947,6 +2983,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -3069,6 +3106,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3198,6 +3236,8 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
+            | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3311,6 +3351,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -3365,6 +3407,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
+            | Self::HistoricalEdgeSelectionTreatedPiecesAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
@@ -3418,6 +3461,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
+            | Self::FeatureExtrudeProfileMemberAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -3762,6 +3806,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
             | Self::DesignIntentUnreadable => LossTaxonomy::DecodeDiagnostic,
@@ -3982,6 +4027,7 @@ mod tests {
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
+                "sketch.placement-unit-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
@@ -4167,6 +4213,8 @@ mod tests {
                 "feature.mirror-plane-work-plane-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
+                "feature.mirror-plane-stored-frame-assumed",
+                "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
@@ -4257,6 +4305,8 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.angle-sector-unread",
+                "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
                 "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
@@ -4284,6 +4334,7 @@ mod tests {
                 "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
+                "sketch.derivation-conflict",
                 "sketch.spatial-construction-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
@@ -4330,6 +4381,7 @@ mod tests {
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
+                "history.edge-selection-treated-pieces-assumed",
                 "history.edge-selection-side-neighbor-assumed",
                 "history.edge-selection-two-clause-tail-assumed",
                 "history.edge-selection-updated-edge-assumed",
@@ -4393,6 +4445,7 @@ mod tests {
                 "feature.extrude-same-side-shape-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
+                "feature.extrude-profile-member-assumed",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
                 "feature.extrude-profile-cap-faces-inferred",
