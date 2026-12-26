@@ -376,7 +376,7 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
         ("3;1", "3;1 forbids SIGNATURE sections"),
     ] {
         let source = format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;YWJjZA== ENDSEC;",
             p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
         );
         assert_recovered_diagnostic(&source, message);
@@ -421,7 +421,7 @@ fn parser_enforces_edition_three_conformance_classes() {
     );
     assert_recovered_diagnostic(
         &format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;YWJjZA== ENDSEC;",
             p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
         "4;1 forbids SIGNATURE sections",
