@@ -133,7 +133,7 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
         let index = usize::from(complete);
         let owners = rows[index].get_or_insert_with(|| {
             let mut owners: OwnerRows<'a> = HashMap::new();
-            for &marker in self.markers.iter() {
+            for &marker in &self.markers {
                 if !complete && !has_coordinates(marker) {
                     continue;
                 }
