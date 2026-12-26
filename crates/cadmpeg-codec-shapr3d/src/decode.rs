@@ -179,6 +179,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         }
                         shared_names = loaded_names;
                     }
+                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
+                        || db.has_table("ConstructionGeometryLines");
+                    if summary.has_sketch_tables || has_construction_tables {
+                        if ctx.depth().scope().holds(ArenaClass::Design) {
+                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
+                        } else {
+                            holds_design = true;
+                        }
+                    }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
                             let loaded = if db.has_table("HistoryTreeNodes") {
@@ -196,11 +205,32 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                     };
                                 }
                                 if let Some(names) = shared_names.as_ref() {
+                                    let mut partition_counts: BTreeMap<i64, usize> =
+                                        BTreeMap::new();
+                                    for src in &body_sources {
+                                        if let Some(pid) = src.partition_id {
+                                            *partition_counts.entry(pid).or_insert(0) += 1;
+                                        }
+                                    }
+                                    let bodies_by_partition: BTreeMap<
+                                        i64,
+                                        cadmpeg_ir::ids::BodyId,
+                                    > = body_sources
+                                        .iter()
+                                        .filter_map(|src| {
+                                            let pid = src.partition_id?;
+                                            (partition_counts.get(&pid) == Some(&1))
+                                                .then(|| (pid, src.body_id.clone()))
+                                        })
+                                        .collect();
                                     history::decode_into(
                                         &db,
                                         &summary.settings,
-                                        names,
-                                        shared_calls.as_ref(),
+                                        &history::HistoryInputs {
+                                            names,
+                                            calls: shared_calls.as_ref(),
+                                            bodies_by_partition: &bodies_by_partition,
+                                        },
                                         &mut ir,
                                         &mut losses,
                                     )?
@@ -219,22 +249,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             holds_design = true;
                         }
                     }
-                    let emitted_scan_capped = scan_capped || db.scan_capped();
-                    if emitted_scan_capped {
-                        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
-                            "SQLite catalog or table scan reached its work bound; output may be incomplete",
-                        ));
-                    }
-                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
-                        || db.has_table("ConstructionGeometryLines");
-                    if summary.has_sketch_tables || has_construction_tables {
-                        if ctx.depth().scope().holds(ArenaClass::Design) {
-                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
-                        } else {
-                            holds_design = true;
-                        }
-                    }
-                    if !emitted_scan_capped && db.scan_capped() {
+                    if scan_capped || db.scan_capped() {
                         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                             "SQLite catalog or table scan reached its work bound; output may be incomplete",
                         ));

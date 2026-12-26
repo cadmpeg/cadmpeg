@@ -347,6 +347,51 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                 }),
             ),
         ),
+        (
+            "evaluation state delta with names, instance_bodies, and poses",
+            design_document(
+                "evaluations",
+                json!({
+                    "content": {
+                        "base": {"kind": "empty"},
+                        "delta": {
+                            "instance_bodies": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    ["test:sweep:body#0"],
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "members": {},
+                            "names": [
+                                [{"kind": "body", "value": "test:sweep:body#0"}, null],
+                                [{"kind": "body", "value": "test:sweep:body#1"}, null],
+                            ],
+                            "owners": {},
+                            "poses": [
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#0"}}],
+                                    identity,
+                                ],
+                                [
+                                    [{"occurrence": {"kind": "occurrence", "value": "test:sweep:occurrence#1"}}],
+                                    null,
+                                ],
+                            ],
+                            "records": cadmpeg_ir::document::Topology::default(),
+                            "removed": [],
+                        },
+                    },
+                    "id": "test:sweep:evaluation#0",
+                    "of": {"kind": "state", "value": {"kind": "start", "value": "test:sweep:container#0"}},
+                    "scope": "test:sweep:product-definition#0",
+                    "status": "current",
+                }),
+            ),
+        ),
         ("presentation text style and other names", {
             let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
             document["model"]["pmi"] = json!([
