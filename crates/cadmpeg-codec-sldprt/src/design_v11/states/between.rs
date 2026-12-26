@@ -120,11 +120,12 @@ pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) operation: FeatureOperation,
     at: Evaluated,
     derived: Vec<FieldName>,
+    geometry_only: Option<(FeatureOperation, Vec<FieldName>)>,
 }
 
 pub(in crate::design_v11) struct BlendUnavailable {
     pub(in crate::design_v11) feature: FeatureId,
-    at: Evaluated,
+    from_active: bool,
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
@@ -166,6 +167,7 @@ impl Between {
                         operation,
                         at: at.clone(),
                         derived,
+                        geometry_only: None,
                     });
                 }
                 (Err(reason), _) => {
@@ -185,10 +187,25 @@ impl Between {
             .filter(|evaluation| evaluation.content.is_some())
             .map(|evaluation| &evaluation.of)
             .collect::<HashSet<_>>();
-        self.resolved
-            .retain(|resolved| !elsewhere.contains(&resolved.at));
+        self.resolved.retain_mut(|resolved| {
+            if !elsewhere.contains(&resolved.at) {
+                return true;
+            }
+            let Some((operation, derived)) = resolved.geometry_only.take() else {
+                return false;
+            };
+            resolved.operation = operation;
+            resolved.derived = derived;
+            true
+        });
+        let active_failures = self
+            .blend_unavailable
+            .iter()
+            .filter(|entry| entry.from_active)
+            .map(|entry| entry.feature.clone())
+            .collect::<HashSet<_>>();
         self.blend_unavailable
-            .retain(|entry| !elsewhere.contains(&entry.at));
+            .retain(|entry| entry.from_active || !active_failures.contains(&entry.feature));
         self.regions.retain(|entry| !elsewhere.contains(&entry.at));
         self.hole_start_carriers
             .retain(|entry| !elsewhere.contains(&entry.at));
@@ -884,7 +901,7 @@ impl Reader<'_, '_> {
         };
         let initial_empty = scout.state().is_empty();
         let (workers, capacity, done_cap) = self.state_concurrency(primary_bytes);
-        if workers <= 1 {
+        if joined.states.len() <= 1 || workers <= 1 {
             return self.replay_from(
                 (end, line, primary),
                 (Some(scout), None, initial_empty),
@@ -893,18 +910,12 @@ impl Reader<'_, '_> {
                 output,
             );
         }
+        let requested = workers.min(joined.states.len());
+        let available = cadmpeg_core::parallelism::available_helpers();
         let queue = Queue::default();
         let prefix = joined.prefix.clone();
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                if std::thread::Builder::new()
-                    .name("cadmpeg-state".to_owned())
-                    .spawn_scoped(scope, || queue.work(Some(self.solves), &read, &prefix))
-                    .is_err()
-                {
-                    break;
-                }
-            }
+        let worker_task = || queue.work(Some(self.solves), &read, &prefix);
+        let mut run_driver = |scout| {
             let _closing = Closing(&queue);
             let ahead = Ahead {
                 queue: &queue,
@@ -925,7 +936,35 @@ impl Reader<'_, '_> {
                 &read,
                 output,
             )
-        })
+        };
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
+                run_driver(scout)
+            });
+        }
+        #[cfg(test)]
+        if cadmpeg_core::parallelism() == 1 {
+            return std::thread::scope(|scope| {
+                for _ in 0..requested {
+                    if std::thread::Builder::new()
+                        .name("cadmpeg-state-test".to_owned())
+                        .spawn_scoped(scope, worker_task)
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                run_driver(scout)
+            });
+        }
+        self.replay_from(
+            (end, line, primary),
+            (Some(scout), None, initial_empty),
+            joined,
+            &read,
+            output,
+        )
     }
 
     fn replay_from<'a, 'r>(
@@ -1120,19 +1159,6 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
-    #[cfg(test)]
-    fn resolved(
-        &self,
-        end: &End<'_>,
-        feature: &FeatureId,
-        state: &HeldState,
-        identities: &[NativeIdentity<FaceId>],
-    ) -> Vec<Resolved> {
-        self.resolve_state(end, feature, state, identities)
-            .unwrap()
-            .resolved
-    }
-
     /// The features after `feature` up to and including the first that is not
     /// stateless (§5.4), each where it reads `state`, the active
     /// configuration's, and a pick of it resolves there. A stateless feature
@@ -1146,12 +1172,38 @@ impl Reader<'_, '_> {
         identities: &[NativeIdentity<FaceId>],
     ) -> Result<ResolvedFromState, CodecError> {
         let mut found = ResolvedFromState::default();
-        if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Ok(found);
-        }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
             return Ok(found);
         };
+        let from_active = !matches!(end.base, StateBase::Evaluation(_));
+        if !from_active || end.status != EvaluationStatus::Current {
+            let reason = if from_active {
+                "the stored input state before the feature is not current"
+            } else {
+                "the input state before the feature is stored only in inactive configurations"
+            };
+            for next in self.features.iter().skip(index).skip(1) {
+                if resolved::blend_picks(&next.definition.operation)
+                    .iter()
+                    .any(|pick| {
+                        !pick
+                            .witness
+                            .as_ref()
+                            .is_some_and(resolved::has_source_geometry)
+                    })
+                {
+                    found.blend_unavailable.push(BlendUnavailable {
+                        feature: next.id.clone(),
+                        from_active,
+                        reasons: vec![reason],
+                    });
+                }
+                if !next.is_stateless() {
+                    break;
+                }
+            }
+            return Ok(found);
+        }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
         for next in self.features.iter().skip(index).skip(1) {
@@ -1205,12 +1257,13 @@ impl Reader<'_, '_> {
                     operation,
                     at: at.clone(),
                     derived,
+                    geometry_only: resolution.geometry_only,
                 });
             }
             if !resolution.blend_unavailable.is_empty() {
                 found.blend_unavailable.push(BlendUnavailable {
                     feature: next.id.clone(),
-                    at: at.clone(),
+                    from_active: true,
                     reasons: resolution.blend_unavailable,
                 });
             }
@@ -1427,6 +1480,9 @@ impl Ahead<'_, '_, '_> {
         self.changed |= !delta.is_empty();
         let mark = delta.target().identifier();
         if !self.pending.remove(&mark) || !self.changed {
+            if self.pending.is_empty() {
+                self.scout = None;
+            }
             return None;
         }
         if let Ok(written) = scout.write() {
@@ -1445,12 +1501,19 @@ impl Ahead<'_, '_, '_> {
                 checkpoint: ctx.checkpoint(),
             });
         }
+        if self.pending.is_empty() {
+            self.scout = None;
+        }
         None
     }
 
-    fn flush_jobs(&self, jobs: Vec<Job>) {
-        if !jobs.is_empty() {
-            lock(&self.queue.shared).jobs.extend(jobs);
+    fn flush_jobs(&self, jobs: Vec<Job>, scout_done: bool) {
+        if !jobs.is_empty() || scout_done {
+            let mut shared = lock(&self.queue.shared);
+            shared.jobs.extend(jobs);
+            if scout_done {
+                shared.scout_done = true;
+            }
             self.queue.work_signal.notify_all();
         }
     }
@@ -1462,6 +1525,7 @@ impl Ahead<'_, '_, '_> {
             }
             return None;
         }
+        let had_scout = self.scout.is_some();
         let mut jobs = Vec::new();
         let mut target_error = None;
         while self.next <= target && self.scout.is_some() {
@@ -1472,7 +1536,7 @@ impl Ahead<'_, '_, '_> {
                 break;
             }
         }
-        self.flush_jobs(jobs);
+        self.flush_jobs(jobs, had_scout && self.scout.is_none());
         target_error
     }
 
@@ -1531,6 +1595,7 @@ impl Ahead<'_, '_, '_> {
                     match self.queue.wait_or_refill(index, can_refill, self.capacity) {
                         WaitStep::Done(outcome) => break *outcome,
                         WaitStep::Refill => self.issue(ctx),
+                        WaitStep::RunLocal => return None,
                     }
                 }
             }
@@ -1557,7 +1622,7 @@ impl Ahead<'_, '_, '_> {
                 break;
             }
         }
-        self.flush_jobs(jobs);
+        self.flush_jobs(jobs, self.scout.is_none());
     }
 }
 
@@ -1578,6 +1643,7 @@ type Outcome = Option<(ReadResult, DecodeTrace)>;
 enum WaitStep {
     Done(Box<Outcome>),
     Refill,
+    RunLocal,
 }
 
 fn outcome_approx_bytes(outcome: &Outcome) -> usize {
@@ -1604,8 +1670,24 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    active_workers: usize,
+    scout_done: bool,
     closed: bool,
     failed: bool,
+}
+
+struct ActiveWorker<'q>(&'q Queue);
+
+impl Drop for ActiveWorker<'_> {
+    fn drop(&mut self) {
+        let mut shared = lock(&self.0.shared);
+        if let Some(remaining) = shared.active_workers.checked_sub(1) {
+            shared.active_workers = remaining;
+        }
+        if shared.active_workers == 0 {
+            self.0.wait_signal.notify_all();
+        }
+    }
 }
 
 impl Queue {
@@ -1616,6 +1698,8 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
+        lock(&self.shared).active_workers += 1;
+        let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
             let job = {
@@ -1624,7 +1708,7 @@ impl Queue {
                     if let Some(job) = shared.jobs.pop_front() {
                         break Some(job);
                     }
-                    if shared.closed {
+                    if shared.closed || shared.scout_done {
                         break None;
                     }
                     shared = self
@@ -1685,10 +1769,28 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            shared = self
-                .wait_signal
-                .wait(shared)
-                .unwrap_or_else(PoisonError::into_inner);
+            if shared.active_workers == 0 {
+                let (guard, timed_out) = self
+                    .wait_signal
+                    .wait_timeout(shared, std::time::Duration::from_millis(5))
+                    .unwrap_or_else(PoisonError::into_inner);
+                shared = guard;
+                if timed_out.timed_out() && shared.active_workers == 0 {
+                    if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
+                        if let Some(job) = shared.jobs.remove(pos) {
+                            self.pending_bytes
+                                .fetch_sub(job.written_bytes, Ordering::Relaxed);
+                            self.in_flight.fetch_sub(1, Ordering::Relaxed);
+                        }
+                        return WaitStep::RunLocal;
+                    }
+                }
+            } else {
+                shared = self
+                    .wait_signal
+                    .wait(shared)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
         }
     }
 }

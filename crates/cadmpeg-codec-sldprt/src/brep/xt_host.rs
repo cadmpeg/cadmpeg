@@ -751,6 +751,10 @@ impl XtHostHooks for SldprtXtHost {
         self.read != SiteRead::StoredState
     }
 
+    fn read_deltas(&self) -> bool {
+        false
+    }
+
     fn skip_lane_completion_for_bodies(&self, bodies: &[cadmpeg_ir::topology::Body]) -> bool {
         self.sketch_header.as_ref().is_some_and(|header| {
             crate::resolved_features::sketch_projection::kernel_snapshot_kind(

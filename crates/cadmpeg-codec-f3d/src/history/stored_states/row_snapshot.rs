@@ -1197,8 +1197,7 @@ impl SlotRevisionTree {
                     if let Some(next_bytes) = res.bytes().checked_add(delta_bytes) {
                         let target = next_bytes.min(cap);
                         if target > res.bytes() {
-                            // discarded-value: best-effort ledger resize; existing reservation stays intact on pressure.
-                            let _ = res.resize(target);
+                            res.resize(target);
                         }
                     }
                 } else if let Some(res) = ledger.try_reserve(delta_bytes.min(cap)) {
