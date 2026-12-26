@@ -12,8 +12,8 @@ use cadmpeg_ir::geometry::{
 
 use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::test_support::test_a5a8::{
-    a5_freeform_curve_stream, a5_guide_curve_stream, a5_surface_extrapolated_tail,
-    a5_surface_stream, a5_surface_stream_with_tail, a5_surface_tail, a8_freeform_curve_stream,
+    a5_freeform_curve_stream, a5_guide_curve_stream, a5_surface_stream,
+    a5_surface_stream_with_tail, a5_surface_tail, a8_freeform_curve_stream,
     a8_inline_tail_surface_stream, a8_surface_stream, a8_surface_stream_with_pcurve,
     inner_no_directory_a8_catpart,
 };
@@ -268,63 +268,49 @@ fn a5_surface_from_record_in_sources_decodes_padded_and_spanning_records() {
 }
 
 #[test]
-fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred() {
+fn a5_surface_limits_select_patches_after_the_leading_knots() {
     use crate::layout::surface_terminal_span_tail as layout;
 
-    let build_multispan = |tail: &[u8]| -> Vec<u8> {
+    let charged = |patches: [u8; 4], limits: [f64; 2], scale: f64| {
         let mut bytes = vec![0xa5, 0x03, 0x34];
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.push(0x05);
         for _ in 0..2 {
-            bytes.extend_from_slice(&[0x05, 0x0d, 0x0c]);
-            bytes.extend([0.0_f64, 1.0, 3.0].into_iter().flat_map(le_f64));
+            bytes.extend_from_slice(&[0x05, 0x15, 0x08, 0x05]);
+            bytes.extend([-2.0_f64, 0.0, 1.0, 3.0, 9.0].into_iter().flat_map(le_f64));
         }
         bytes.push(0x01);
-        for pole in 0..9 {
+        for pole in 0..25 {
             bytes.extend(
-                [f64::from(pole), f64::from(pole % 3), f64::from(pole / 3)]
+                [f64::from(pole), f64::from(pole % 5), f64::from(pole / 5)]
                     .into_iter()
                     .flat_map(le_f64),
             );
         }
-        bytes.extend_from_slice(tail);
-        let payload_len = u32::try_from(bytes.len() - 8).unwrap();
+        let mut tail = a5_surface_tail();
+        for (slot, patch) in patches.into_iter().enumerate() {
+            tail[layout::CONTROLS + slot] = 4 * patch + 1;
+        }
+        let parameters = [limits[0], limits[1], limits[0], limits[1], scale, 0.0];
+        for (slot, value) in parameters.into_iter().enumerate() {
+            let at = layout::PARAMETERS + 8 * slot;
+            tail[at..at + 8].copy_from_slice(&le_f64(value));
+        }
+        bytes.extend_from_slice(&tail);
+        let payload_len = u32::try_from(bytes.len() - 8).expect("short record");
         bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
-        bytes
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let surfaces = super::a5_surfaces(&bytes, &mut refusal).expect("decode");
+        assert_eq!(surfaces.len(), 1);
+        refusal.take_notes().iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
+        })
     };
 
-    let mut fixed_tail = a5_surface_tail();
-    fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
-    fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));
-    fixed_tail[layout::PARAMETERS + 16..layout::PARAMETERS + 24].copy_from_slice(&le_f64(0.0));
-    fixed_tail[layout::PARAMETERS + 24..layout::PARAMETERS + 32].copy_from_slice(&le_f64(1.0));
-    let fixed_stream = build_multispan(&fixed_tail);
-    let mut fixed_refusal = crate::nurbs::LaneRefusals::new();
-    let fixed_surfaces =
-        super::a5_surfaces(&fixed_stream, &mut fixed_refusal).expect("decode fixed");
-    assert_eq!(fixed_surfaces.len(), 1);
-    let fixed_notes = fixed_refusal.take_notes();
-    assert!(
-        fixed_notes.iter().any(|note| note.code
-            == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()),
-        "expected surface-parameters-not-transferred for interior-span fixed tail: {fixed_notes:?}"
-    );
-
-    let mut non_fixed_tail = a5_surface_extrapolated_tail();
-    non_fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
-    non_fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));
-    non_fixed_tail[layout::PARAMETERS + 16..layout::PARAMETERS + 24].copy_from_slice(&le_f64(0.0));
-    non_fixed_tail[layout::PARAMETERS + 24..layout::PARAMETERS + 32].copy_from_slice(&le_f64(1.0));
-    let non_fixed_stream = build_multispan(&non_fixed_tail);
-    let mut non_fixed_refusal = crate::nurbs::LaneRefusals::new();
-    let non_fixed_surfaces =
-        super::a5_surfaces(&non_fixed_stream, &mut non_fixed_refusal).expect("decode non-fixed");
-    assert_eq!(non_fixed_surfaces.len(), 1);
-    let non_fixed_notes = non_fixed_refusal.take_notes();
-    assert!(
-        non_fixed_notes
-            .iter()
-            .any(|note| note.code == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()),
-        "expected surface-parameters-not-transferred for interior-span non-fixed tail: {non_fixed_notes:?}"
-    );
+    assert!(!charged([1, 1, 1, 1], [0.0, 1.0], 1.0));
+    assert!(!charged([1, 3, 1, 3], [0.0, 6.0], 1.0));
+    assert!(charged([1, 3, 1, 3], [0.0, 6.5], 1.0));
+    assert!(charged([1, 3, 1, 3], [0.0, 5.0], 1.0));
+    assert!(charged([1, 5, 1, 5], [0.0, 1.0], 1.0));
+    assert!(charged([1, 1, 1, 1], [0.0, 1.0], 2.0));
 }

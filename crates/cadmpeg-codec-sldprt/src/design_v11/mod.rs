@@ -19,9 +19,11 @@ mod base_flange;
 mod break_corner;
 mod configurations;
 mod convert;
+mod corner_relief;
 mod driven;
 mod edge_flange;
 mod equations;
+mod hem;
 mod imported;
 mod mirrored;
 mod names;
@@ -376,6 +378,8 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
+    let hems = crate::resolved_features::hems::read(histories, lanes);
+    let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
     let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
     if !listed
         && !global_parameters
@@ -393,7 +397,16 @@ pub(crate) fn project(
     losses.extend(entries.outside(&read.parameters));
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
+    decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
+    entries.own = decoded.own_dimensions(histories, length, length_places);
     decoded.repeat_dimensions(histories);
+    entries.shown = parameters::repeats::shown_records(
+        histories,
+        &edge_flanges,
+        lanes,
+        witnessed.exact_profiles,
+    );
+    decoded.hold_dimensions_by_name(histories, lanes, &entries.shown);
     decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
@@ -404,7 +417,6 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
@@ -637,7 +649,10 @@ pub(crate) fn project(
     readings.bound = typed.bound;
     readings.conic_ratio = typed.conic_ratio;
     readings.turns = typed.turns;
-    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
+    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries)
+        .into_iter()
+        .chain(hem::lengths(&hems, &timeline, &entries))
+    {
         readings
             .bound
             .entry(length)
@@ -671,9 +686,10 @@ pub(crate) fn project(
         &ir.tolerances,
     ));
     losses.extend(equations::link(&mut parameters, &linking));
+    let brep = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let flanges = edge_flange::project(
         &mut timeline.features,
-        &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
+        &brep,
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
@@ -691,6 +707,21 @@ pub(crate) fn project(
         &timeline.features,
     ));
     losses.extend(flanges.notes);
+    losses.extend(hem::project(
+        &mut timeline.features,
+        &brep,
+        &hem::Inputs {
+            hems: &hems,
+            histories,
+            parameters: &parameters,
+            entries: &entries,
+            identities: persistent.faces,
+        },
+    ));
+    losses.extend(corner_relief::project(
+        &mut timeline.features,
+        &corner_reliefs,
+    ));
 
     let design_features = timeline
         .features
@@ -856,6 +887,7 @@ pub(crate) fn project(
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_start_carriers,
+                &between.stored_elsewhere,
                 &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,
@@ -1040,7 +1072,7 @@ pub(crate) fn project(
             .unwrap_or("the states of its active configuration are not read");
         corners_unproven.insert(feature, reason);
     }
-    sheet_native::project(&mut features, histories, &corners_unproven, losses);
+    sheet_native::project(&mut features, histories, &corners_unproven, &hems, losses);
     native_values::project(
         &mut features,
         &parameters,

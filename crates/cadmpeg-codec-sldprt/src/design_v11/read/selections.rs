@@ -394,6 +394,24 @@ impl Read<'_> {
         exact.plane_references(&self.lane(held)?.id, &record.name)
     }
 
+    /// The reference that places the point `record`.
+    pub(in crate::design_v11) fn point_reference(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        self.held(record, |exact, lane, span| {
+            exact.point_reference(&lane.id, span)
+        })
+    }
+
+    /// What the object of the fill pattern `record` holds.
+    pub(in crate::design_v11) fn fill(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        self.held(record, |exact, lane, span| exact.fill(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn mirror_plane(
         &self,
         record: &records::Feature,
@@ -499,6 +517,18 @@ impl Read<'_> {
         let mut children = lanes.map(|lane| exact.children(&lane.id, number));
         let children = children.find(|children| !children.is_empty());
         children.unwrap_or_default().to_vec()
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None` where the walk
+    /// did not read one of them.
+    pub(in crate::design_v11) fn walked_components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
+        Some(read.collect::<Option<Vec<_>>>()?.concat())
     }
 
     pub(in crate::design_v11) fn walked_faces(

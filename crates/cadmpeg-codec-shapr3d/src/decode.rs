@@ -8,7 +8,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -17,18 +16,12 @@ use crate::bodies;
 use crate::container::{self, insert_attribute, OpenedSource, WORKSPACE_MEMBER};
 use crate::dialect;
 use crate::history;
+use crate::ids::root_definition_id;
 use crate::items;
 use crate::loss::Shapr3dLossCode;
 use crate::names::{self, CallTable, HistoryNameTable, ReplayResult};
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
-
-pub(crate) fn root_definition_id() -> ProductDefinitionId {
-    ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("shapr3d", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
-    )
-}
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;

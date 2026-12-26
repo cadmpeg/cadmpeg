@@ -118,6 +118,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |
 | [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
 | [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
+| [ZW3D `.z3`, `.z3prt`, and `.z3asm`](docs/format-support.md#zw3d-z3-z3prt-and-z3asm)                                 | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
 

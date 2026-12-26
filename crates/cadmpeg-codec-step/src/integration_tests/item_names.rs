@@ -80,6 +80,22 @@ fn contained(part: &[(&str, &str)], whole: &[(&str, &str)]) -> bool {
     )
 }
 
+/// The name and the values of each user-defined attribute of a part, sorted.
+fn part_attributes(ir: &CadIr) -> Vec<String> {
+    let attributes = ir.model.attributes.iter().filter(|attribute| {
+        let id = attribute.id.as_str();
+        id.starts_with("step:data:user_attribute#")
+    });
+    let mut attributes = attributes
+        .map(|attribute| format!("{}: {:?}", attribute.name, attribute.values))
+        .collect::<Vec<_>>();
+    attributes.sort_unstable();
+    attributes
+}
+
+/// Each name a specimen states is either read back on a carrier of the same
+/// kind, or counted as not written; no name is read back that the source does
+/// not state. A user-defined attribute of the part is read back too, or counted.
 #[test]
 fn the_item_names_of_each_specimen_read_back() {
     let mut written = 0;
@@ -93,8 +109,16 @@ fn the_item_names_of_each_specimen_read_back() {
             contained(&read_back, &stated),
             "{name}: {read_back:?} not within {stated:?}"
         );
+        let part_stated = part_attributes(source);
+        let part_read_back = part_attributes(&reread);
+        assert!(
+            part_read_back
+                .iter()
+                .all(|attribute| part_stated.contains(attribute)),
+            "{name}: {part_read_back:?} not within {part_stated:?}"
+        );
         assert_eq!(
-            read_back.len() + unwritten(&losses),
+            read_back.len() + part_read_back.len() + unwritten(&losses),
             source.model.attributes.len(),
             "{name}"
         );

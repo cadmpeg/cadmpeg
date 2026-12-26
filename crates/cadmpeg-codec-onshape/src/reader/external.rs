@@ -4,22 +4,7 @@ use base64::Engine;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(crate) fn entries(manifest: &Value) -> impl Iterator<Item = (&Value, &str)> {
-    manifest
-        .get("external")
-        .and_then(Value::as_array)
-        .filter(|rows| {
-            rows.len() <= super::ROWS
-                && manifest.get("external_format").and_then(Value::as_u64) == Some(1)
-        })
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(index, row)| {
-            let prefix = row.get("fetched")?.as_str()?;
-            (prefix == format!("external/{index}")).then_some((row, prefix))
-        })
-}
+use crate::archive::external_entries;
 
 fn component(text: &str) -> Option<String> {
     let mut bytes = Vec::new();
@@ -111,7 +96,7 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
     let config = configuration(instance)?;
     let wanted = Reference::of(instance);
     let candidates = || {
-        entries(manifest)
+        external_entries(manifest)
             .map(|(row, prefix)| (row, Reference::of(row), prefix))
             .filter(|(_, entry, _)| wanted.same_element(entry) && wanted.same_state(entry))
     };
@@ -134,7 +119,7 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
 
 pub(super) fn unresolved(manifest: &Value, instance: &Value) -> String {
     let wanted = Reference::of(instance);
-    let candidate = entries(manifest)
+    let candidate = external_entries(manifest)
         .map(|(row, _)| (row, Reference::of(row)))
         .max_by_key(|(_, entry)| {
             usize::from(entry.document == wanted.document)

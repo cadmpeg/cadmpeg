@@ -6,6 +6,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
@@ -975,6 +976,50 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
             }),
         ),
         operation(
+            "h_until_sel",
+            "HOLE PACKAGE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::HeadedOpen {
+                        diameter_expression: "p_dia".to_owned(),
+                        head_diameter_expression: "p_hdia".to_owned(),
+                        head_second_expression: "p_hdep".to_owned(),
+                        tip_angle_expression: Some("p_tip_flat".to_owned()),
+                        through: false,
+                    },
+                    direct_placement: None,
+                    package_points: vec![origin],
+                }),
+            }),
+        ),
+        operation(
+            "h_simple_until_sel",
+            "SIMPLE HOLE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::SimpleOpen {
+                        diameter_expression: "p_dia".to_owned(),
+                        tip_angle_expression: Some("p_tip_flat".to_owned()),
+                        through: false,
+                    },
+                    direct_placement: None,
+                    package_points: Vec::new(),
+                }),
+            }),
+        ),
+        operation(
             "pat_lin",
             "Pattern Feature",
             Definition::Pattern {
@@ -1090,6 +1135,21 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
         panic!("expected bore");
     };
     assert!(matches!(b1.bottom, Some(HoleBottom::DrillPoint { .. })));
+
+    for key in ["h_until_sel", "h_simple_until_sel"] {
+        let FeatureOperation::Hole(h) = by_key(key) else {
+            panic!("expected until-selected hole {key}");
+        };
+        assert!(matches!(
+            h.extent,
+            Some(Limit::ToGeometry {
+                offset: None,
+                extend: None,
+                far: None,
+                ..
+            })
+        ));
+    }
 
     let FeatureOperation::Pattern(p_lin) = by_key("pat_lin") else {
         panic!("expected linear pattern");

@@ -29,7 +29,7 @@ pub use ids::{
     ArchiveKey, ArchiveRecordId, ArchiveRecordKey, ArchiveRevisions, RevisionId, SlotId,
 };
 pub use lease::{
-    ArchiveLease, ArchivedRecord, BoundRevisions, MaterializeError, TokenCursor,
+    ArchiveLease, ArchivedRecord, BoundRevisions, MaterializeError, MaterializedBatch, TokenCursor,
     MAX_MATERIALIZED_RECORD_BYTES,
 };
 pub use ledger::{ExecutionAuthority, MemoryLedger, MemoryReservation};

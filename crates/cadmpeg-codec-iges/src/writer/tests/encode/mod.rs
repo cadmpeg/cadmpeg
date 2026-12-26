@@ -4,7 +4,6 @@ mod free_analytic;
 mod wire;
 
 use super::{assert_lossless_and_valid, write_at};
-use crate::test_support::decode;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use super::{accepts_non_manifold_write_loss, accepts_procedural_reduction_loss};
@@ -28,7 +27,6 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::{
     circular_arc_file, composite_curve_with_join_gap, conic_arc_file, copious_data_file, line_file,
     nurbs_curve_file,
@@ -44,6 +42,7 @@ use crate::test_support::test_surface_fixtures::{
     bounded_plane_file, bounded_plane_with_resolution_gap_file, composite_ruled_surface_file,
     trimmed_plane_file,
 };
+use crate::test_support::{beside, decode, plan_at};
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
@@ -208,31 +207,43 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
 }
 
 #[test]
-fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
-    let mut ir = decode(explicit_non_manifold_open_shell_file()).ir().clone();
+fn encode_writes_an_open_shell_beside_a_solid_before_iges_5_3_as_trimmed_surfaces() {
     let cube = cadmpeg_ir::examples::unit_cube().unwrap();
-    let cube_body = cube.geometry.bodies[0].id.to_string();
-    ir.geometry.append(cube.geometry);
-    ir.finalize();
-    let plan = plan_at(IgesVersion::V5_1, &ir, None).unwrap();
-    assert_charged(&plan, "iges/writer.face-omitted");
-    assert!(
-        plan.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("514")
-        }),
-        "{:#?}",
-        plan.report().losses
+    let ir = beside(
+        decode(explicit_non_manifold_open_shell_file()).ir().clone(),
+        cube,
     );
-    let losses = &plan.report().losses;
-    assert!(
-        !losses.iter().any(|loss| {
-            let code = loss.code.to_string();
-            code == "iges/writer.open-shell-unjoined"
-                || code == "export/output.empty"
-                || (code == "iges/writer.body-omitted" && loss.message.contains(&cube_body))
-        }),
-        "{losses:#?}"
-    );
+    for version in [IgesVersion::V5_1, IgesVersion::V5_2] {
+        let plan = plan_at(version, &ir, None).unwrap();
+        assert_charged(&plan, "iges/writer.open-shell-unjoined");
+        let losses = &plan.report().losses;
+        assert!(
+            !losses.iter().any(|loss| {
+                matches!(
+                    loss.code.to_string().as_str(),
+                    "iges/writer.face-omitted"
+                        | "iges/writer.body-omitted"
+                        | "iges/writer.solid-unjoined"
+                        | "export/output.empty"
+                )
+            }),
+            "{version:?}: {losses:#?}"
+        );
+        let mut written = Vec::new();
+        plan.write_to(&mut written).unwrap();
+        let read = decode(written);
+        let geometry = &read.ir().geometry;
+        assert_eq!(geometry.faces.len(), 3 + 6, "{version:?}");
+        assert_eq!(
+            geometry
+                .bodies
+                .iter()
+                .filter(|body| body.kind == BodyKind::Solid)
+                .count(),
+            1,
+            "{version:?}"
+        );
+    }
 }
 
 #[test]

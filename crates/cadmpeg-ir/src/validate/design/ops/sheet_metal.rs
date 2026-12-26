@@ -65,6 +65,7 @@ fn has_bend(kind: &SheetMetalKind) -> bool {
         | SheetMetalKind::FlatPattern { .. }
         | SheetMetalKind::Native(_) => true,
         SheetMetalKind::AttachedPlate { .. }
+        | SheetMetalKind::UnchangedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }
         | SheetMetalKind::ApplyRule { .. }
         | SheetMetalKind::Wall { .. }
@@ -744,6 +745,7 @@ pub(super) fn check_sheet_metal(
         }
         SheetMetalKind::AttachedPlate { .. }
         | SheetMetalKind::AttachedBend { .. }
+        | SheetMetalKind::UnchangedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }
         | SheetMetalKind::ApplyRule { .. }
         | SheetMetalKind::FlatPattern { fixed: None }

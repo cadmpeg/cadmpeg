@@ -84,6 +84,31 @@ impl Homogeneous {
         scratch: &decode::Scratch<'_, '_>,
         terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
     ) -> Result<Option<Self>, EvaluationRefusal> {
+        Self::sum_with_separable(scratch, terms, None)
+    }
+
+    pub(super) fn curve_sum(
+        scratch: &decode::Scratch<'_, '_>,
+        values: &[f64],
+        pole: impl Fn(usize) -> Option<FinitePoint3>,
+        weight: impl Fn(usize) -> Option<f64>,
+        first: usize,
+    ) -> Result<Option<Self>, EvaluationRefusal> {
+        let terms = values.iter().copied().enumerate().map(|(local, basis)| {
+            Some((
+                [basis, 1.0],
+                weight(first + local).unwrap_or(1.0),
+                pole(first + local)?,
+            ))
+        });
+        Self::sum_with_separable(scratch, terms, Some(values))
+    }
+
+    fn sum_with_separable(
+        scratch: &decode::Scratch<'_, '_>,
+        terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
+        curve_values: Option<&[f64]>,
+    ) -> Result<Option<Self>, EvaluationRefusal> {
         let charged = scratch.admission.work_slice().is_some();
         let check = || {
             if charged {
@@ -97,7 +122,8 @@ impl Homogeneous {
         }
         let input_sized = charged && terms.size_hint().1.is_none_or(|count| count > 2);
         if !super::charges_each_step() {
-            if let Some(sum) = Self::sum_paid_at_once(scratch, terms.clone(), charged, input_sized)
+            if let Some(sum) =
+                Self::sum_paid_at_once(scratch, terms.clone(), charged, input_sized, curve_values)
             {
                 return Ok(Some(sum));
             }
@@ -176,10 +202,13 @@ impl Homogeneous {
         terms: impl Iterator<Item = Option<([f64; 2], f64, FinitePoint3)>> + Clone,
         charged: bool,
         input_sized: bool,
+        curve_values: Option<&[f64]>,
     ) -> Option<Self> {
+        const UNIT_V: [f64; 1] = [1.0];
         let mut traversal = terms.clone();
         let mut traversal_work = 0_usize;
         let mut pass = LanePass::default();
+        let mut all_unit_weight = curve_values.is_some();
         loop {
             if input_sized {
                 if traversal.size_hint().1 == Some(0) {
@@ -194,10 +223,14 @@ impl Homogeneous {
             if !basis[0].is_finite() || !basis[1].is_finite() || !weight.is_finite() {
                 return None;
             }
+            all_unit_weight &= weight == 1.0;
             pass.add(basis, weight, point);
         }
         let work = if charged { Some(traversal_work) } else { None };
-        pass.settle(scratch, work, &terms.flatten(), None)
+        let separable = curve_values
+            .filter(|_| all_unit_weight)
+            .map(|values| [values, &UNIT_V[..]]);
+        pass.settle(scratch, work, &terms.flatten(), separable)
     }
 
     pub(super) fn grid_sum(

@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
@@ -42,6 +41,7 @@ use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::lowering::{lowering_report, FreezeCut};
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
