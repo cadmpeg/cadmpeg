@@ -32,7 +32,9 @@ use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_directory_fields;
 use crate::test_support::test_owned::OwnedTestEntity;
 
-use super::{bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
+use super::{
+    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, joining_senses, CompositeIndex,
+};
 use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
 
 fn test_nurbs(
@@ -660,4 +662,90 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     ));
     ctx.charge_entities(64, "later entities of the file")
         .expect("poles are not entities");
+}
+
+fn children(ends: &[[f64; 4]]) -> Vec<super::ChildEnds> {
+    let point = |x, y| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).unwrap();
+    ends.iter()
+        .map(|&[x0, y0, x1, y1]| (point(x0, y0), point(x1, y1)))
+        .collect()
+}
+
+#[test]
+fn child_senses_join_the_children_with_the_fewest_reversals() {
+    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
+    let senses = |ends: &[[f64; 4]]| joining_senses(&children(ends), 1.0e-3);
+
+    assert_eq!(
+        senses(&[
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0, 1.0]
+        ]),
+        Some(vec![Forward, Reversed, Forward])
+    );
+    // Both readings of a two-sided ring reverse one child; the first is kept.
+    assert_eq!(
+        senses(&[[0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0]]),
+        Some(vec![Forward, Reversed])
+    );
+    assert_eq!(
+        senses(&[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 2.0, 0.0]]),
+        Some(vec![Reversed, Forward])
+    );
+}
+
+#[test]
+fn child_senses_need_a_join_within_the_tolerance_and_open_children() {
+    let senses = |ends: &[[f64; 4]]| joining_senses(&children(ends), 1.0e-3);
+
+    assert_eq!(senses(&[[0.0, 0.0, 1.0, 0.0]]), None);
+    assert_eq!(
+        senses(&[[0.0, 0.0, 1.0, 0.0], [2.0, 0.0, 1.002, 0.0]]),
+        None
+    );
+    assert_eq!(
+        senses(&[[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 1.0, 0.0]]),
+        None,
+        "a closed child has no sense"
+    );
+}
+
+#[test]
+fn a_composite_whose_child_runs_backward_states_the_reversed_child() {
+    let composite = |third: &str| {
+        decode(owned_test_file(&[
+            OwnedTestEntity::new(110, 0, "A", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "B", "00010000", "110,1,1,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "C", "00010000", third),
+            OwnedTestEntity::new(102, 0, "LOOP", "00000000", "102,3,1,3,5;"),
+        ]))
+    };
+    let segments = |result: &DecodeResult| {
+        let curve =
+            crate::test_support::test_lookups::curve_by_id(result.ir(), "iges:model:curve#D7");
+        let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() else {
+            panic!("expected the native composite carrier");
+        };
+        segments
+            .iter()
+            .map(|segment| (segment.same_sense, segment.transition))
+            .collect::<Vec<_>>()
+    };
+    let (joined, open) = (
+        CompositeCurveTransition::Continuous,
+        CompositeCurveTransition::Discontinuous,
+    );
+
+    let result = composite("110,1,1,0,0,1,0;");
+    crate::test_support::assert_single_loss(&result, IgesLossCode::CompositeChildSenseAssumed);
+    assert_eq!(
+        segments(&result),
+        [(true, joined), (false, joined), (true, open)]
+    );
+    crate::test_support::assert_valid_model(result.ir());
+
+    let apart = composite("110,1,1.002,0,0,1,0;");
+    crate::test_support::assert_single_loss(&apart, IgesLossCode::CompositeCarrierDegraded);
+    assert!(segments(&apart).iter().all(|(same_sense, _)| *same_sense));
 }
