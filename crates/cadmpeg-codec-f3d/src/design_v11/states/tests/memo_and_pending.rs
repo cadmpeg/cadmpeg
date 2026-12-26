@@ -918,7 +918,7 @@ fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
     }
     assert_eq!(memo.evictions(), 4);
     assert_ne!(
-        MemberScanMode::MemberScan,
+        MemberScanMode::Standalone,
         MemberScanMode::MemberHistoryScan
     );
 

@@ -944,7 +944,6 @@ impl DeferredScopeProjection {
 pub(crate) enum MemberScanMode {
     Standalone,
     MemberHistoryScan,
-    MemberScan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

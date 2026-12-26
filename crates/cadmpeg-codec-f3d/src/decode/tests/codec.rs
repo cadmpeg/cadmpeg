@@ -757,3 +757,32 @@ fn equal_brep_offsets_refer_to_their_own_archive_entries() {
         );
     }
 }
+
+#[test]
+fn lazy_brep_sha256_on_demand_fallback_matches_eager_metadata_ir() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = synthetic_f3d(true);
+    let arena = DecodeArena::new();
+    let design = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+
+    let eager_scan = crate::container::scan(&ctx, root).unwrap();
+    let mut buffers = crate::container::ProjectionBuffers {
+        design: &design,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let lazy_scan = crate::container::scan_for_projection(&ctx, root, &mut buffers).unwrap();
+
+    let eager_brep = crate::container::select_fallback_brep(&eager_scan).unwrap();
+    let lazy_brep = crate::container::select_fallback_brep(&lazy_scan).unwrap();
+    assert!(eager_brep.sha256.is_some());
+    assert!(lazy_brep.sha256.is_none());
+
+    let eager_meta = crate::decode::build_metadata_ir(&eager_scan).unwrap();
+    let lazy_meta = crate::decode::build_metadata_ir(&lazy_scan).unwrap();
+    assert_eq!(lazy_meta.unknowns.len(), 1);
+    assert_eq!(lazy_meta.unknowns, eager_meta.unknowns);
+}
