@@ -409,15 +409,16 @@ fn decode_asm_history(
     history_brep: &container::BrepFacts,
     budget: &mut BindingBudget<'_>,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-) -> Result<Option<AsmHistory>, CodecError> {
-    scan.with_entry_bytes(
-        &history_brep.name,
-        |bytes| match crate::history::decode_with_budget_from(
+) -> Result<Option<(AsmHistory, Option<cadmpeg_asm::history::ArchiveKey>)>, CodecError> {
+    scan.with_entry_bytes(&history_brep.name, |bytes| {
+        match crate::history::decode_with_budget_from_pool(
             ctx,
             bytes,
+            scan.pool_scope(),
             &history_brep.name,
             history_ref_width(history_brep),
             history_brep.history_boundary.unwrap_or(0),
+            scan.history_pool(),
             budget,
         ) {
             Ok(history) => Ok(history),
@@ -435,8 +436,8 @@ fn decode_asm_history(
                 )?);
                 Ok(None)
             }
-        },
-    )
+        }
+    })
 }
 
 #[derive(Default)]
@@ -445,6 +446,10 @@ struct Histories {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// The BREP streams whose history binding exceeded its work cap.
     unbound: NamedRecords,
+    archive_keys: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        String,
+        cadmpeg_asm::history::ArchiveKey,
+    >,
 }
 
 #[derive(Clone, Copy)]
@@ -462,8 +467,12 @@ impl Histories {
         budget: &mut BindingBudget<'_>,
         snapshots: &std::collections::HashSet<&str>,
     ) -> Result<(), CodecError> {
-        if let Some(mut history) = decode_asm_history(ctx, scan, brep, budget, &mut self.given_up)?
+        if let Some((mut history, archive_key)) =
+            decode_asm_history(ctx, scan, brep, budget, &mut self.given_up)?
         {
+            if let Some(key) = archive_key {
+                self.archive_keys.insert(history.id.clone(), key);
+            }
             if !snapshots
                 .iter()
                 .any(|blob| crate::history::brep_source::is_history_of_blob(&history.id, blob))
@@ -624,6 +633,7 @@ fn decode_histories(
             let (run, _, _) = fork.value;
             histories.decoded.extend(run.decoded);
             histories.given_up.extend(run.given_up);
+            histories.archive_keys.extend(run.archive_keys);
             committed += 1;
         }
         if committed < wave_end {
@@ -915,6 +925,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         decoded: asm_histories,
         given_up: history_given_up,
         unbound: unbound_histories,
+        archive_keys: history_archive_keys,
     } = history_res?;
     design.asm_histories = asm_histories;
     let (
@@ -1367,6 +1378,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         &mut design.design_parameter_scopes,
         &design.asm_histories,
+        &history_archive_keys,
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
