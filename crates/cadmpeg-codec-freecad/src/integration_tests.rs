@@ -47,6 +47,7 @@ mod sketch_arc_normal;
 mod sketch_bspline;
 mod sketch_stored_geometry;
 mod text_outlines;
+mod transient_placement;
 mod two_point_line;
 mod unknown_key_sweep;
 mod unreadable_shapes;

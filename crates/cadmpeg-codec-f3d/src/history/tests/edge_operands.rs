@@ -98,7 +98,7 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
         std::slice::from_mut(&mut operand),
         std::slice::from_ref(&scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &scope_histories,
     )
     .unwrap();
@@ -172,7 +172,7 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
         std::slice::from_mut(&mut operand),
         &[],
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::new(),
     )
     .unwrap();
@@ -351,7 +351,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 std::slice::from_mut(&mut operand),
                 &[scope],
                 &[recipe],
-                crate::history::binding_histories::BindingHistories::Shared(&[history]),
+                &[history],
                 &owners,
             )
             .unwrap();
@@ -572,7 +572,7 @@ fn first_side_faces_share_the_operand_edge(
             std::slice::from_mut(&mut operand),
             &[scope],
             &[recipe],
-            crate::history::binding_histories::BindingHistories::Shared(&[history]),
+            &[history],
             &owners,
         )
         .unwrap();
@@ -944,7 +944,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         std::slice::from_mut(&mut operand),
         std::slice::from_ref(&scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &histories,
         &scope_histories,
     )
     .unwrap();
@@ -958,7 +958,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         std::slice::from_mut(&mut ambiguous),
         std::slice::from_ref(&scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &histories,
         &scope_histories,
     )
     .unwrap();
@@ -971,7 +971,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         std::slice::from_mut(&mut cross_member),
         std::slice::from_ref(&scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &histories,
         &scope_histories,
     )
     .unwrap();
@@ -995,7 +995,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         std::slice::from_mut(&mut fillet_operand),
         std::slice::from_ref(&fillet_scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(&histories),
+        &histories,
         &fillet_histories,
     )
     .unwrap();

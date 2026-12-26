@@ -46,7 +46,9 @@ use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
+use super::extrude::walls::{
+    exact_extrude_walls, flagged_wall_block_loss, stores_wall_block, withhold_absent_walls,
+};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -676,6 +678,7 @@ fn decode_header_chunk(
                 losses.extend(super::extrude::decoded_prologue_losses(
                     bytes, start, &scope.id, prologue,
                 ));
+                losses.extend(flagged_wall_block_loss(bytes, &scope));
             } else {
                 let count_at = usize::try_from(scope.reference_count_offset())
                     .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;

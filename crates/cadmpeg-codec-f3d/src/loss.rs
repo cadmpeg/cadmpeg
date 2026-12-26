@@ -383,6 +383,7 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
     FeatureOutputBodyUnbound,
+    FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
@@ -461,6 +462,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionFrameUnread,
     DimensionAngleSectorUnread,
     DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
@@ -603,6 +605,9 @@ pub(crate) enum F3dLossCode {
     /// The prefix byte `1` before the operation of an Extrude is assumed to
     /// keep the fields behind it (DR-4586).
     FeatureExtrudePrefixByteAssumed,
+    /// The byte `1` before the measurement word of a thin Extrude is assumed to
+    /// keep the thin-wall block behind it (DR-4208B).
+    FeatureExtrudeWallBlockFlagAssumed,
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
@@ -1387,6 +1392,7 @@ impl F3dLossCode {
             }
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
+            Self::FeatureSweepPathUnresolved => "feature.sweep-path-unresolved",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
@@ -1491,6 +1497,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
             Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
@@ -1666,6 +1673,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
             Self::FeatureExtrudePrefixByteAssumed => "feature.extrude-prefix-byte-assumed",
+            Self::FeatureExtrudeWallBlockFlagAssumed => "feature.extrude-wall-block-flag-assumed",
             Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
                 "feature.extrude-shape-target-ordinal-assumed"
             }
@@ -2530,6 +2538,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -2602,6 +2611,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -2720,6 +2730,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -3289,6 +3300,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -3381,6 +3393,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -3479,6 +3492,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -4272,6 +4286,7 @@ mod tests {
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
+                "feature.sweep-path-unresolved",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
@@ -4341,6 +4356,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.frame-unread",
                 "dimension.angle-sector-unread",
                 "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
@@ -4469,6 +4485,7 @@ mod tests {
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
                 "feature.extrude-prefix-byte-assumed",
+                "feature.extrude-wall-block-flag-assumed",
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",

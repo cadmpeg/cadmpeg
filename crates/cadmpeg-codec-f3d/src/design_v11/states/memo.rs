@@ -36,10 +36,10 @@ use crate::history::stored_states;
 use crate::loss::F3dLossCode;
 
 // resource-cap: MAX_MEMO_BYTES = N
-pub(crate) const MAX_MEMO_BYTES: usize = 256 << 20;
+pub(crate) const MAX_MEMO_BYTES: usize = 512 << 20;
 
 // resource-cap: MAX_MANDATORY_CANDIDATE_BYTES = N
-pub(crate) const MAX_MANDATORY_CANDIDATE_BYTES: usize = 256 << 20;
+pub(crate) const MAX_MANDATORY_CANDIDATE_BYTES: usize = 768 << 20;
 
 /// Headroom reserved under `ExecutionAuthority::GlobalCoordinator` before
 /// speculative multi-history waves so a normal serial replay avoids evicting

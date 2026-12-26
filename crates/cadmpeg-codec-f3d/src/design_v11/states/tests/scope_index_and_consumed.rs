@@ -137,7 +137,6 @@ fn t17_duplicate_current_procedural_ids_use_firsts_in_version_and_lasts_in_state
         },
         &versions,
         &RevisionDiff::default(),
-        None,
         &mut delta,
     )
     .expect("step succeeds");

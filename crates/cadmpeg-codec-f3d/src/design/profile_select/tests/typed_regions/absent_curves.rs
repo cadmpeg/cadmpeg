@@ -385,7 +385,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .enumerate()
         .map(|(index, part)| vec![profile_loop(if index == 0 { 8 } else { 4 }, true, part)])
         .collect();
-    selection.identity_end_offset = selection.lists_end().unwrap();
+    if case.form == Form::CurveSelection {
+        selection.identity_end_offset = selection.lists_end().unwrap();
+    }
     let selections = [selection];
     let (groups, profile) = match case.form {
         Form::Nested => (vec![], PlanarProfileRef::Sketch(sketch_id.clone())),
@@ -715,6 +717,22 @@ fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
         });
         bound.assert_outline(Some("{115}"));
     }
+}
+
+#[test]
+fn an_outline_that_is_stored_several_times_is_one_loop() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = |loops: &[(bool, &[Stored])]| {
+        bind(Case {
+            loops,
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    bound(&[(true, &OUTLINE), (true, &OUTLINE), (true, &OUTLINE)]).assert_outline(Some("{115}"));
+    bound(&[(true, &OUTLINE), (true, &LEFT_PART)]).assert_native();
 }
 
 #[test]

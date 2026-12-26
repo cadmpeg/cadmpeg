@@ -188,6 +188,8 @@ static SPECULATIVE_RESERVATION_DENIALS: AtomicUsize = AtomicUsize::new(0);
 static LATER_FORK_EVICTIONS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 static WAVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static MAX_HEAVY_CONCURRENT_SEEN: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 fn reset_perf_counters() {
@@ -201,6 +203,7 @@ fn reset_wave_counters() {
     SPECULATIVE_RESERVATION_DENIALS.store(0, Relaxed);
     LATER_FORK_EVICTIONS.store(0, Relaxed);
     WAVE_LAUNCHES.store(0, Relaxed);
+    MAX_HEAVY_CONCURRENT_SEEN.store(0, Relaxed);
 }
 
 #[cfg(test)]
@@ -231,6 +234,11 @@ fn later_fork_evictions() -> usize {
 #[cfg(test)]
 fn wave_launches() -> usize {
     WAVE_LAUNCHES.load(Relaxed)
+}
+
+#[cfg(test)]
+fn max_heavy_concurrent_seen() -> usize {
+    MAX_HEAVY_CONCURRENT_SEEN.load(Relaxed)
 }
 
 fn active_ledger() -> MemoryLedger {
@@ -5081,28 +5089,22 @@ impl<'r> Reader<'r, '_> {
 
         let outer_workers = self.workers;
         let active_outer = AtomicUsize::new(0);
-        let heavy_total_bytes: usize = remaining_heavy
-            .iter()
-            .map(|&i| histories[i].blob.len())
-            .sum();
-        let heavy_concurrent = if remaining_heavy.len() >= 2 && heavy_total_bytes <= (64 << 20) {
-            2
+        let heavy_concurrent = if workers > 1 && remaining_heavy.len() >= 2 {
+            (workers / 2).clamp(2, 8).min(workers)
         } else {
             1
         };
+        #[cfg(test)]
+        if remaining_heavy.len() >= 2 {
+            MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
+        }
         let mut options = ForkOptions {
             workers: workers.max(1),
             max_inflight_weight: Some(NORMAL_WINDOW),
         }
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
-        let heavy_inner_workers = if heavy_concurrent > 1 {
-            (outer_workers / (heavy_concurrent * 4)).max(1)
-        } else {
-            outer_workers.max(1)
-        };
-        let use_heavy_first =
-            workers > 1 && remaining_heavy.len() > 1 && !remaining_normal.is_empty();
+        let heavy_wave_cap = heavy_concurrent.min(8);
         let active_pool = crate::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5113,7 +5115,6 @@ impl<'r> Reader<'r, '_> {
         let step = (2 * workers.max(1)).clamp(16, 32);
 
         let speculate_batch = |batch: &[usize],
-                               is_heavy_batch: bool,
                                reach_val: usize,
                                work_rem: usize,
                                rev_rem: usize,
@@ -5122,6 +5123,16 @@ impl<'r> Reader<'r, '_> {
             #[cfg(test)]
             WAVE_LAUNCHES.fetch_add(1, Relaxed);
 
+            let batch_heavy_count = batch
+                .iter()
+                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
+                .count();
+            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
+            let heavy_inner_workers = if batch_heavy_count == batch.len() {
+                (outer_workers / active_heavy).clamp(1, 8)
+            } else {
+                (outer_workers / (active_heavy * 2)).clamp(1, 4)
+            };
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5140,14 +5151,14 @@ impl<'r> Reader<'r, '_> {
                         let local_revision =
                             Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers =
-                            if is_heavy_batch || histories[index].blob.len() >= HEAVY_BYTES {
-                                heavy_inner_workers
-                            } else if active < outer_workers && batch.len() < outer_workers {
-                                (outer_workers / active).clamp(1, 4)
-                            } else {
-                                1
-                            };
+                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
+                        let item_workers = if is_heavy_item {
+                            heavy_inner_workers
+                        } else if active < outer_workers && batch.len() < outer_workers {
+                            (outer_workers / active).clamp(1, 4)
+                        } else {
+                            1
+                        };
                         let attempt = read(
                             local,
                             &local_reader,
@@ -5175,7 +5186,7 @@ impl<'r> Reader<'r, '_> {
                             SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
                             return Some(SpeculativeOutcome::ReservationDenied);
                         };
-                        if !attempt.cancelled && !is_heavy_batch {
+                        if !attempt.cancelled && !is_heavy_item {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
@@ -5196,26 +5207,6 @@ impl<'r> Reader<'r, '_> {
             let paired = batch.iter().copied().zip(forks).collect();
             (paired, complete)
         };
-
-        // Heavy-first pre-launch when both heavy and normal misses exist.
-        if use_heavy_first {
-            let heavy_batch: Vec<usize> = remaining_heavy.iter().copied().collect();
-            remaining_heavy.clear();
-            let (forks, complete) = speculate_batch(
-                &heavy_batch,
-                true,
-                reach.0,
-                reader.work.remaining(),
-                revision_work.remaining(),
-                config.ledger,
-            );
-            for (idx, fork) in forks {
-                held_heavy.insert(idx, fork);
-            }
-            if !complete {
-                wave_aborted_by_refusal = true;
-            }
-        }
 
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
@@ -5355,7 +5346,17 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
             } else {
-                // Not held: decide whether to launch a new speculative wave for misses!
+                // Recover from a transient single-history pressure spike once memory
+                // drops back below half of the soft ledger budget.
+                if serial_oversized {
+                    let budget = config.ledger.budget_bytes();
+                    if budget == u64::MAX || config.ledger.live_bytes() <= budget / 2 {
+                        serial_oversized = false;
+                    }
+                }
+                // Not held: decide whether to launch a new bounded speculative wave
+                // in strict `0..histories.len()` order with at most `heavy_wave_cap`
+                // heavy histories in-flight per wave.
                 let pending_misses = remaining_normal.len() + remaining_heavy.len();
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
@@ -5375,47 +5376,41 @@ impl<'r> Reader<'r, '_> {
                     } else {
                         step
                     };
-                    let (batch, is_heavy_batch) = if use_heavy_first {
-                        if remaining_heavy.contains(&index) {
-                            let batch: Vec<usize> =
-                                remaining_heavy.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_heavy.remove(&i);
-                            }
-                            (batch, true)
-                        } else {
-                            let batch: Vec<usize> =
-                                remaining_normal.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_normal.remove(&i);
-                            }
-                            (batch, false)
+                    let mut merged: Vec<usize> = remaining_normal
+                        .iter()
+                        .chain(remaining_heavy.iter())
+                        .copied()
+                        .collect();
+                    merged.sort_unstable();
+                    let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
+                    let mut heavy_in_wave = held_heavy.len();
+                    for candidate in merged {
+                        if batch.len() >= wave_cap {
+                            break;
                         }
-                    } else {
-                        let mut merged: Vec<usize> = remaining_normal
-                            .iter()
-                            .chain(remaining_heavy.iter())
-                            .copied()
-                            .collect();
-                        merged.sort_unstable();
-                        merged.truncate(wave_cap);
-                        for &i in &merged {
-                            remaining_normal.remove(&i);
-                            remaining_heavy.remove(&i);
+                        let is_heavy_candidate = remaining_heavy.contains(&candidate);
+                        if is_heavy_candidate {
+                            if heavy_in_wave >= heavy_wave_cap && !batch.is_empty() {
+                                break;
+                            }
+                            heavy_in_wave += 1;
                         }
-                        (merged, false)
-                    };
+                        batch.push(candidate);
+                    }
+                    for &i in &batch {
+                        remaining_normal.remove(&i);
+                        remaining_heavy.remove(&i);
+                    }
                     if batch.len() > 1 {
                         let (forks, complete) = speculate_batch(
                             &batch,
-                            is_heavy_batch,
                             reach.0,
                             reader.work.remaining(),
                             revision_work.remaining(),
                             config.ledger,
                         );
                         for (idx, fork) in forks {
-                            if is_heavy_batch {
+                            if histories[idx].blob.len() >= HEAVY_BYTES {
                                 held_heavy.insert(idx, fork);
                             } else {
                                 held_normal.insert(idx, fork);
@@ -5511,8 +5506,12 @@ impl<'r> Reader<'r, '_> {
                                 break res;
                             }
                         }
-                        serial_oversized = true;
-                        break config.ledger.reserve_mandatory(needed_bytes);
+                        let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        let budget = config.ledger.budget_bytes();
+                        if budget != u64::MAX && config.ledger.live_bytes() > (budget / 4) * 3 {
+                            serial_oversized = true;
+                        }
+                        break reservation;
                     }
                 }
             };
