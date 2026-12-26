@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{moved_face_selection, selected_in_topologies, selection_among, FaceChanges};
+use super::{
+    group_selection, moved_face_selection, recipe_face_selection, selected_in_topologies,
+    selection_among, FaceChanges,
+};
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
