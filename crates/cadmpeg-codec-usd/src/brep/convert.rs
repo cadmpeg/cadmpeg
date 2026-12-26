@@ -1804,9 +1804,12 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
 /// The curve of `surface` along `axis` at the parameter `at` of the other
 /// axis.
 fn isocurve(surface: &NurbsSurfaceRecord, axis: usize, at: f64) -> Option<NurbsCurveRecord<3>> {
-    let u = (surface.u_order, surface.u_count, &surface.u_knots);
-    let v = (surface.v_order, surface.v_count, &surface.v_knots);
-    let ((order, count, knots), across) = if axis == 0 { (u, v) } else { (v, u) };
+    let mut directions = [
+        (surface.u_order, surface.u_count, &surface.u_knots),
+        (surface.v_order, surface.v_count, &surface.v_knots),
+    ];
+    directions.rotate_left(axis);
+    let [(order, count, knots), across] = directions;
     let degree = across.0.checked_sub(1)?;
     let mut buffer = BasisBuffer::new();
     let (span, blend, _) = basis::<false>(across.2, degree, across.1, at, &mut buffer)?;

@@ -75,8 +75,9 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let unit = UnitVector3::normalized(vector(values))?.get();
-    Some([unit.x, unit.y, unit.z])
+    let unit = UnitVector3::normalized(vector(values))?;
+    let Vector3 { x, y, z } = *unit.as_raw();
+    Some([x, y, z])
 }
 
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {

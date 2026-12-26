@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::provenance::StreamName;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::StreamName;
 
 use crate::detect::Header;
 use crate::loss::UsdLossCode;
