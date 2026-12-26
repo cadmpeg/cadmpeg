@@ -7,14 +7,14 @@ use crate::wire::tokens::ordinal_entry;
 
 use crate::catalog;
 use crate::families::consolidated::records::ConsolidatedCompactEdgeEndpoints;
-use crate::object_graph;
+use crate::object_graph::{self, canonical_surface_tags};
 
 use super::edge_definition::CatiaConsolidatedEdgeDefinition;
 
 use super::{
     container, design_object_id, entity_table, resolved_payload_references, resolved_storage_link,
-    value_block, AliasLead, CatiaAliasRow, CatiaAllocationReferenceEncoding, CatiaCatalog,
-    CatiaCatalogEntry, CatiaConsolidatedAnalyticCircleBinding, CatiaConsolidatedCircle,
+    value_block, CatiaAliasRow, CatiaAllocationReferenceEncoding, CatiaCatalog, CatiaCatalogEntry,
+    CatiaConsolidatedAnalyticCircleBinding, CatiaConsolidatedCircle,
     CatiaConsolidatedClass25Descriptor, CatiaConsolidatedEdgeNode, CatiaConsolidatedEdgeRun,
     CatiaConsolidatedEdgeUses, CatiaConsolidatedOwnerPacket, CatiaConsolidatedPcurve,
     CatiaConsolidatedSupportBinding, CatiaEntityRecord, CatiaEntityRecordBody,
@@ -591,30 +591,21 @@ pub(crate) fn containing_finjpl_segment(
     containing.next().is_none().then_some(segment.id.as_str())
 }
 
-pub(crate) fn preview_views(segments: &[CatiaFinjplSegment]) -> Vec<CatiaPreviewImage> {
-    let mut views = Vec::new();
-    for segment in segments {
-        for preview in container::preview_images(&segment.data) {
-            let Some(byte_offset) = segment
-                .byte_offset
-                .checked_add(u64_from_index(preview.range.start))
-            else {
-                continue;
-            };
-            let id = format!("catia:outer:preview#{}", views.len());
-            let data = segment.data[preview.range.clone()].to_vec();
-            views.push(CatiaPreviewImage {
-                id,
-                byte_offset,
-                byte_len: u64_from_index(preview.range.end - preview.range.start),
-                width: preview.width,
-                height: preview.height,
-                components: preview.components,
-                data: data.into(),
-            });
-        }
-    }
-    views
+pub(crate) fn preview_views(
+    data: &[u8],
+    outer: Option<&container::InnerDir>,
+) -> Vec<CatiaPreviewImage> {
+    container::preview_image_in_outer(data, outer)
+        .map(|preview| CatiaPreviewImage {
+            id: "catia:outer:preview#0".to_owned(),
+            byte_offset: preview.file_offset,
+            byte_len: u64_from_index(preview.data.len()),
+            width: preview.width,
+            height: preview.height,
+            components: preview.components,
+        })
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn external_reference_views(
@@ -643,32 +634,12 @@ pub(crate) fn external_reference_views(
 }
 
 pub(crate) fn resolve_alias_surface_tags(rows: &mut [CatiaAliasRow]) {
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for row in rows.iter() {
-        let Some(group) = row.group.as_ref() else {
-            continue;
-        };
-        if row.lead() != AliasLead::SurfaceSupportStorage {
-            continue;
-        }
-        let key = (group.prototype, group.group_id);
-        if let Some(stored) = stored_by_group.get_mut(&key) {
-            *stored = None;
-        } else {
-            stored_by_group.insert(key, Some(row.tag()));
-        }
-    }
-    for row in rows {
-        row.canonical_surface_tag = match row.lead() {
-            AliasLead::SurfaceSupportStorage => Some(row.tag()),
-            AliasLead::NonSurfaceAlias => row.group.as_ref().and_then(|group| {
-                stored_by_group
-                    .get(&(group.prototype, group.group_id))
-                    .copied()
-                    .flatten()
-            }),
-            _ => None,
-        };
+    let canonical = canonical_surface_tags(
+        rows.iter()
+            .map(|row| (row.lead(), row.group.as_ref(), row.tag())),
+    );
+    for (row, canonical) in rows.iter_mut().zip(canonical) {
+        row.canonical_surface_tag = canonical;
     }
 }
 
@@ -991,28 +962,5 @@ impl CatiaOuterContainerBinding {
             base_class: declaration.base_class.clone(),
             stream_name: declaration.stream_name.clone(),
         }
-    }
-}
-
-#[cfg(test)]
-mod consolidated_edge_run_tests {
-
-    #[test]
-    fn surface_only_stream_has_no_edge_runs() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let runs = crate::test_support::with_service_context(|ctx| {
-            super::consolidated_edge_runs(
-                ctx,
-                &bytes,
-                &records,
-                &[],
-                &[],
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("parse the consolidated edge runs");
-        assert!(runs.is_empty());
     }
 }

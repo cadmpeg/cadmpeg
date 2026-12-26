@@ -84,7 +84,24 @@
       ],
       "articulations": [],
       "assets": [],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "pvz:model:definition-attribute#0-0",
+          "name": "Source_file_name",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "pvz:model:definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "top.asm"
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -125,9 +142,7 @@
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {
-            "Source_file_name": "top.asm"
-          },
+          "bom_properties": {},
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",

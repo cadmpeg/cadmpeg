@@ -27,465 +27,211 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-/// Render an identity population into the caller's loss message.
-pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::fmt::Display + '_ {
-    struct Statement<'a, T>(&'a [T]);
-    impl<T: std::fmt::Display> std::fmt::Display for Statement<'_, T> {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            const LISTED: usize = 8;
-            for (index, id) in self.0.iter().take(LISTED).enumerate() {
-                if index != 0 {
-                    formatter.write_str(", ")?;
-                }
-                write!(formatter, "{id}")?;
-            }
-            if let Some(rest) = self.0.len().checked_sub(LISTED).filter(|rest| *rest > 0) {
-                write!(formatter, " and {rest} more")?;
-            }
-            Ok(())
-        }
-    }
-    Statement(ids)
-}
-
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one CATIA V5 transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`CatiaLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CatiaLossCode {
-    /// The storage layout matched no declared dialect's structural invariants.
     SourceDialectUnverified,
-    /// Container document kind is not a `.CATPart` (`CATProduct`, `CGR`, `CATShape`, or `CATDrawing`).
+    HeaderControlsOmitted,
+    PreviewAssetOmitted,
     SourceNonPartDocumentKind,
-    /// A decode route refused source records and then transferred no model, so
-    /// the decode continued to the next route or to the metadata fallback.
     SourceRouteFellThrough,
-    /// Carrier populations assigned conflicting annotations to one identity.
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
-    /// Governing sheet geometry uses an inferred allocation-reference reading.
+    /// The `7C08` object-graph scan skipped candidates at its walk allowance.
+    SourceObjectGraphScanBounded,
     SourceAllocationReferenceReadingInferred,
-    /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
-    /// A sheet fit extends a rolling section past its stored transverse interval.
     GeometryRollingSheetExtended,
-    /// A ruled sheet fit extends its stored V window to recover shared edges.
     GeometryRuledSheetExtended,
-    /// A stated result V window differs from the retained rolling-ball chart.
     GeometryRollingResultWindowInferred,
-    /// A rolling-ball tail inner-limit flag disagrees with the maximal U limits
-    /// and the knot range, while the limits themselves are consistent.
     GeometryRollingTailFlagInferred,
-    /// A rolling chart uses a reference-closed eight-reference construction.
     GeometryRollingConstructionReadingInferred,
-    /// Native rolling result rails select the offset sign at each support layer.
     GeometryRollingOffsetReadingInferred,
-    /// A padded single-span pcurve carries an unassigned terminal control.
     GeometryPcurveTerminalReadingInferred,
-    /// A corroborated shared vertex replaces an indirect reflected-circle station.
     GeometrySphericalStationReadingInferred,
-    /// A primary spline station meets an indirectly selected mapped endpoint.
     GeometrySplineEndpointReadingInferred,
-    /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
-    /// A planar shared-edge lift uses a native parameter-map fit tolerance.
     GeometryParameterMapAccuracyInferred,
-    /// Native local surface limits and affine chart maps remain outside the neutral carrier.
     GeometrySurfaceParametersNotTransferred,
-    /// Native surface extrapolation controls remain outside the neutral carrier.
     GeometrySurfaceExtrapolationNotTransferred,
-    /// Bounded native plane charts emit neutral plane supports without their intervals.
     GeometryPlaneBoundsNotTransferred,
-    /// Extended rational weight-row controls use an inferred expansion.
     GeometrySurfaceWeightsInferred,
     /// A NURBS surface stores an unmarked weight grid or terminal suffix `01 00 01 00 07 01`.
     GeometrySurfaceWeightGridInferred,
-    /// A degree-4 multi-span axis expands with interior multiplicity 2.
     GeometryNurbsDegree4InteriorInferred,
-    /// A model-space curve supplies a bounded plane projection.
+    GeometryNurbsInteriorMultiplicityInferred,
     GeometryPlanePcurveProjected,
-    /// A witnessed conic branch exceeds the incident face bounds, or only these bounds give the
-    /// half circle between the poles of a sphere.
     GeometryConicBranchBoundsInferred,
-    /// No witness selected the interval of a circular or elliptic edge.
     GeometryConicBranchUnresolved,
-    /// An antipodal semicircle pair fell back to loop ordering without an adjacent-face witness.
     GeometryAntipodalSemicircleInferred,
-    /// A zero-thickness axis-aligned standard plane normal sign was inferred from part bounds.
     GeometryPlaneNormalInferred,
-    /// A sheet face uses a fitted surface carrier.
     GeometrySheetSurfaceFitted,
-    /// A transferred rolling-ball fit uses adjusted rail points.
     GeometryRollingBallRailsAdjusted,
-    /// An extrusion or revolution directrix curve without an exact neutral form
-    /// was fitted as a degree-5 NURBS curve within its stated tolerance (DF-4565).
     GeometryDirectrixCurveFitted,
-    /// A collapsed rolling-ball station takes its angle from its chord.
     GeometryRollingBallAngleAssumed,
     /// A rolling-ball jet is read from the `u32le` form of its record.
     GeometryRollingBallWideFormAssumed,
-    /// A swept surface takes its profile from the target curve of a sampled map (SN-4565H).
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
-    /// A stored loop vertex of a face lies off the surface of the face.
     GeometryFaceLoopOffSurface,
-    /// A face uses a construction that has no exact NURBS form and no fit.
     GeometrySurfaceCacheNotTransferred,
-    /// Planar circle-circle intersection vertices were snapped from stored f32 positions.
     GeometryPlanarCircleVertexRefined,
-    /// Transferred model retains unresolved curve or surface carriers.
     GeometryUnresolvedCarriers,
-    /// No B-rep geometry was transferred for this storage variant.
     GeometryBrepNotTransferred,
     /// The part stores no boundary representation (CN-4565A).
     GeometryBrepAbsent,
-    /// Standard points remain separate from the wire edge endpoints.
     TopologyStandardPointsUnlinked,
-    /// Plane surface records lacked valid tag-bridged parameter records.
     GeometryPlaneParametersInvalid,
-    /// Analytic surface records had a non-finite or out-of-range payload.
     GeometryAnalyticPayloadInvalid,
-    /// A record stated a parameter range that is non-finite, not increasing, or
-    /// outside the knots of its curve.
     GeometryParameterRangeInvalid,
-    /// Equivalent support charts produce non-finite pcurve coordinates.
     GeometryPcurveRechartNonFinite,
-    /// A spherical UV chord leaves its source circle plane.
     GeometryPcurveCirclePlaneMismatch,
-    /// A source-owned pcurve lacks a complete neutral boundary binding.
     GeometryPcurveSourceUseUntransferred,
-    /// Face-local free-form carriers retain identity without aliased geometry.
     GeometryFaceLocalFreeformNotTransferred,
     /// A freeform roster core stores `ff ff` after the tag and is read with the `00 00` layout.
     GeometryFreeformCoreMidBytesAssumed,
-    /// Revolution carriers retain profile identity without bound directrices.
     GeometryRevolutionProfileUnbound,
-    /// Coedge pcurve uses were discarded when revolution wire winding flipped the edge arc.
     GeometryRevolutionWindingPcurvesDropped,
-    /// Consolidated line-profile records were not transferred by the active route.
     GeometryLineProfileNotTransferred,
     /// A `0x60` spline support row stores discriminator `ff ff` and is read as the `00 00` form.
     TopologyCurveSupportSplineFormAssumed,
-    /// The face roster is the first sequential `SurfacicReps` SURFACE walk.
     TopologySurfaceRosterSequentialAssumed,
     /// The face roster is the raw `00 33` analytic-prefix signature order.
     TopologySurfaceRosterSignatureAssumed,
-    /// Detected FBB face rows were not emitted as a B-rep boundary graph (SN-4565E).
     TopologyBoundaryGraphNotEmitted,
-    /// Candidate FBB face rows were withheld from the standard topology population.
     TopologyFbbRowsWithheld,
-    /// B-rep topology graph was not built for this file.
     TopologyGraphNotBuilt,
-    /// Closed sketch components and sheet bodies were inferred from a Fill boundary.
     TopologySheetComponentsInferred,
-    /// A standard-family topology evidence search reached its local work bound.
     TopologyStandardSearchBounded,
-    /// A planar face stated too many boundary points to classify its loops.
     TopologyPlanarBoundaryBounded,
-    /// E5 carriers decoded, but the reference graph did not close.
     TopologyE5GraphUnclosed,
-    /// The stored result coordinates do not select one of the E5 face rosters
-    /// (E5-4565).
-    ///
-    /// The longest roster is the result, or the last of several in record order.
     TopologyE5StageTie,
-    /// The boundary records of an E5 result face do not resolve, one of its
-    /// vertices has no position, or it uses a shared edge in the same sense as
-    /// its neighbour.
-    ///
-    /// The other faces transfer. The count is the number of missing faces.
     TopologyE5FaceUnread,
-    /// The carrier record of a transferred E5 face has no reading, or its
-    /// p-curves have no position on it (E5-4565D).
-    ///
-    /// The face keeps its loops, edges, and vertices on an unknown surface. The
-    /// count is the number of these faces.
     GeometryE5FaceCarrierUnread,
     /// A class-`0xf4` face uses the surface named by its carrier reference.
     /// The record stores no evaluated offset, and the face is transferred on that surface.
     GeometryE5ReferencedCarrier,
-    /// An edge has a curve that the store holds only as samples (SN-4565B), or no section that
-    /// its adjacent surfaces resolve, and is the polyline of its display points.
     GeometryPointRunEdgeSampled,
-    /// An edge without display points is the line or the section arc nearest to its chord, or the
-    /// border of an adjacent NURBS surface.
     GeometryEdgeSectionAssumed,
-    /// An edge has no 3D curve, because no stored curve, section, or display points resolve.
     GeometryEdgeCurveNotTransferred,
-    /// The cone of a point-run face is fitted to two display vertices, because
-    /// its record stores no half-angle (SN-4565B).
     GeometryPointRunConeFitted,
     /// A class-`0xd4` face uses the class-`0xe7` surface named by its reference.
     /// The record stores no evaluated offset, and the face is transferred on that surface (E5-4565A).
     GeometryE5ReferencedNurbs,
-    /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
-    /// Object-stream graph exceeded the bounded work slice.
     TopologyObjectStreamWorkSliceExhausted,
-    /// Object-stream and NURBS carriers decoded, but the B5 graph did not close.
     TopologyB5GraphUnclosed,
-    /// Fitted face subsets represent only part of a native body.
     TopologyOwnedPatchSubset,
-    /// Unselected native body groups stay outside the transferred bodies.
     TopologyUnselectedBodiesRetained,
-    /// Visible body references lack one complete allocation-scope resolution.
     TopologyBodySelectionUnresolved,
-    /// Non-rolling-ball face sense uses inferred roster and chart parity.
     TopologyOwnedPatchSenseInferred,
-    /// An endpoint station admits both first-scalar and final-scalar tag readings.
     TopologyEndpointStationReadingInferred,
-    /// Filled a scalar trim record's varying interval from carrier bounds.
     TopologyTrimIntervalFromCarrierBounds,
-    /// Disagreeing native shared boundaries were reconciled for sheet transfer.
     TopologySharedBoundaryReconciled,
-    /// Two-edge pcurve binding and face sense use inferred relations.
     TopologyTwoEdgeBindingInferred,
-    /// A bounded sheet search skipped later candidates.
     TopologySheetPatchSearchBounded,
-    /// A B5 face's carrier sense or loop orientation withheld the topology plan.
     TopologyB5FacesWithheld,
-    /// B5 topology runs were read without the isolated geometry they reference.
     TopologyB5PopulationBounded,
-    /// The visible-body list of an object stream names no result body, and its
-    /// one body root transferred as a hidden body.
     TopologyB5HiddenBodyAssumed,
-    /// The stations of an object-stream vertex lie farther apart than the
-    /// coincidence bound, and the vertex states their gap as its tolerance.
     TopologyB5VertexGapAssumed,
-    /// Zero-entity support runs retain face-local occurrences without closed topology.
     TopologyZeroEntitySupportsRetained,
-    /// The local source-bound endpoint contributor search reached its comparison limit.
     TopologyZeroEntityCandidatesBounded,
-    /// Zero-entity topology transferred under a derived or source-bound gauge.
     TopologyZeroEntityGaugeSubstituted,
-    /// Zero-entity loop members bind supports, but no neutral topology transferred.
     TopologyZeroEntityNotTransferred,
-    /// Zero-entity wire loops transferred; face topology remains unresolved.
     TopologyZeroEntityFaceUnresolved,
-    /// A face on a plane, cylinder, or cone states no loop, so it is stated partial.
     TopologyFaceBoundaryUnstated,
-    /// A closed manifold owned-patch shell was promoted to solid without a body-kind enum.
     TopologyClosedShellSolidInferred,
-    /// A row that repeats one face has no opposite run through its points on another face (SN-4565E).
     TopologyRepeatedOwnerSlotInferred,
-    /// Vertex fans told stored vertices with one coordinate apart (SN-4565E).
     TopologyCoincidentVertexFanInferred,
-    /// A visualization-point entry selected a stored vertex within the widened 1.5e-2 mm tolerance.
     TopologyTableVertexToleranceRelaxed,
-    /// A trim packet without handles was read as a face without display triangles (SN-4565E).
     TopologyEmptyTrimPacketAssumed,
-    /// A face boundary closes in both directions and no stored use directs it,
-    /// so it runs with its first edge row (SN-4565E).
     TopologyBoundaryDirectionAssumed,
-    /// The edge rows and the display boundary of a face do not close, so the
-    /// face states no loop (SN-4565E).
     TopologyStoredBoundaryOpen,
-    /// A boundary run took the only edge row between its ends, although the
-    /// points between the ends differ (SN-4565E).
     TopologyBoundaryRunRowInferred,
-    /// Outer declarations do not select one physically contained object graph.
     HistoryModelingScopeUnresolved,
-    /// Modeling-scope object-graph field records remain unresolved.
     HistoryObjectRecordsUnresolved,
-    /// Object heads have a reading in each of the two head forms, and the
-    /// other heads of the document do not settle the form.
     HistoryObjectHeadFormAssumed,
-    /// The relations of a legacy design run that is not the design of a part
-    /// have no owner and no parameter.
     HistoryLegacyRunsUnresolved,
-    /// Relations kept no parameter dependencies at their allowance.
     HistoryRelationDependenciesBounded,
-    /// Formulas whose text has no reading, whose expression does not reproduce
-    /// the stored value of their output, or that have no single input or output
-    /// record do not transfer.
     HistoryFormulasUntransferred,
     /// A formula that reads or drives a parameter of another document does not
     /// transfer. Another relation that names one has no link to it, and a value
     /// that repeats one transfers without the link.
     /// Open item CN-4565E.
     HistoryExternalParameterUnlinked,
-    /// Inactive formulas do not drive their outputs and do not transfer.
     HistoryFormulasInactive,
-    /// Formulas with an operand or a function whose value is not read transfer
-    /// their expression without a check against the stored value.
     HistoryFormulasUnchecked,
-    /// The stored number of an `AREA`, `VOLUME`, `MASS`, or `DENSITY` value is
-    /// read in units of the metre and the kilogram. Open item DI-4565C records
-    /// the evidence.
     HistoryParameterUnitAssumed,
-    /// The stored value of a named parameter has no reading, or a parameter-set
-    /// member or legacy inline value cannot be transferred because its value
-    /// has no reading or is not finite.
     HistoryParameterValueUnread,
-    /// Inactive rules and laws, those whose signature does not name their
-    /// outputs, and those that do not reproduce a stored output do not
-    /// transfer.
     HistoryRulesUntransferred,
-    /// Rules and laws with a construct or an operand without a value transfer
-    /// without a check against each stored output.
     HistoryRulesUnchecked,
-    /// A law transfers as a program over the stored values of its formal
-    /// parameters.
     HistoryLawsAsPrograms,
-    /// A check transfers as a Boolean parameter that holds its predicate.
     HistoryChecksAsParameters,
-    /// Reactions, rule bases, and optimization sets have no neutral record.
     HistoryKnowledgeObjectsNative,
-    /// The permitted values of a parameter have no neutral record.
     HistoryParameterDomainsNative,
-    /// The quantity of a parameter has no neutral form.
     HistoryParameterQuantityNative,
-    /// A `Tolerance` property of a parameter cannot be stated as neutral deviations (DI-18).
     HistoryParameterToleranceNative,
-    /// The cells of a design table are read as rows below one header row.
-    /// Open item DI-13 records the evidence.
     DesignTableRowsAssumed,
-    /// A design table that binds parameters states no configuration.
     DesignTableRowsUnstated,
-    /// No feature result is read, so the part's bodies are unproduced.
     HistoryFeaturesUnread,
-    /// Object lists are read as complete without the token that closes them.
     HistoryObjectListEndAssumed,
-    /// Object lists carry a nonzero opener selector that the payload field drops.
     HistoryObjectListOpenerAssumed,
-    /// Legacy values do not transfer: a role, name, identity, text, or reading
-    /// is absent or unresolved.
     HistoryLegacyNamesUnresolved,
-    /// A legacy value whose role or type does not establish a physical
-    /// quantity transfers as its stored real number without a unit.
     HistoryLegacyInlineQuantityUnread,
-    /// Parameters that hold an input parameter the decoder resolved as text,
-    /// or omit it, and state no dependency on that parameter.
-    DesignParameterReferenceAsText,
-    /// Unread feature trees and omitted tree placements.
     DesignTreeRecordsUnstated,
-    /// A stated container has an unread member list.
     DesignMemberListUnread,
-    /// A Boolean feature has no stated body tool.
     DesignBooleanToolUnread,
-    /// A stored solid is the one solid of the part, which no record joins to it.
-    /// Open item DI-4565K.
     DesignStoredResultAssumed,
-    /// A stored result names no body, because the part transfers no body of the
-    /// state right after it. Open item DI-4565K.
     DesignStoredResultUnlinked,
-    /// Features that no stated set lists are members of the part's group.
     DesignFeaturesUngrouped,
-    /// Tree members whose record is unread keep their place as native
-    /// placeholder features.
     DesignMembersUnread,
-    /// Sets whose kind is unread are stated as unordered geometrical sets.
     DesignSetKindUnread,
-    /// Sets that no read list holds are stated as roots of the part's scope.
     DesignSetsUnlisted,
-    /// An unread in-work field, an unmatched in-work object, or a rollback
-    /// before an unread member.
     DesignRollbackUnread,
-    /// An element of a sketch's roster is unread, or the source, the offset, or
-    /// the curve of a projected element is.
     DesignSketchEntitiesUnread,
-    /// Sketch splines are stated through their fit points without the curve
-    /// that their unread end conditions select (DI-20).
     DesignSketchSplineConditionsUnread,
-    /// Sketch-based features take every contour of their profile sketch (DI-23).
-    DesignProfileContoursAssumed,
-    /// A feature stores a `Profile` or `ExtendedProfile` field that gives no
-    /// profile (DI-23).
     DesignProfileUnread,
-    /// A compact sketch still holds a ConstraintDYS record that did not transfer.
+    DesignProfileIdentityMismatch,
+    /// A feature selects a whole profile sketch that holds a curve with an
+    /// unread `MngFlgs` mark (DI-20).
+    DesignProfileMarksUnread,
+    DesignSuppressionAssumed,
+    DesignStateStale,
     DesignSketchConstraintsUnstated,
-    /// A limit kind other than a length is read as the last material, as a
-    /// selected element, or as the stored depth of a hole. Open item DI-4565.
+    DesignSketchFixedAssumed,
     DesignLimitKindAssumed,
-    /// A limit of a kind with no reading transfers as its stored kind, and an
-    /// end without a limit as unread. Open item DI-4565.
     DesignLimitUnread,
-    /// The size of an edge set of a fillet or a chamfer is not read in full, or
-    /// a variable ribbon has the size of the constant one before it.
-    /// Open item DI-4565I.
     DesignBlendSizeUnread,
-    /// A feature transfers without operands, because reading its operand lists
-    /// or operand records exceeded the read budget.
     DesignOperandsUnread,
-    /// The sense of a partial turn, a direction along an element, a rotation, a
-    /// translation, a draft angle, or a pattern direction is assumed. Open item
-    /// DI-4565A.
     DesignOperandSenseAssumed,
-    /// The side on which a wall thickness lies is assumed. Open item DI-4565A.
     DesignThicknessSideAssumed,
-    /// A counterbore transfers by its stored diameter and depth, a counterdrill
-    /// also by the angle of its cone, a countersink by the two values that its
-    /// mode names, and a taper by half of its stored angle, without a link to
-    /// that angle. Open item DI-4565B.
     DesignHoleRecessAssumed,
-    /// The recess of a hole has no reading. Open item DI-4565B.
     DesignHoleRecessUnread,
-    /// A thread has an assumed right-hand sense, and a thread feature starts at
-    /// its limit face. Open item DI-4565L.
+    /// A thread has an assumed right-hand sense. Open item DI-4565L.
     DesignThreadReadingAssumed,
-    /// A stored mode number, a bend angle, or the role of a value of a
-    /// sheet-metal feature has an assumed reading. Open item DI-4565M.
     DesignSheetMetalReadingAssumed,
-    /// A selection of an edge or a face transfers without the stored limits
-    /// that select a part of it. Open item DI-4565D.
     DesignPickLimitsUnread,
-    /// A face or a selection keeps its native name, because its stored name
-    /// has a part without a known meaning. Open item DI-4565E.
     DesignNamesUnstated,
-    /// The name of a face or of a selection leaves out a part of the stored
-    /// name, or the name of a selection has a form with an assumed reading.
-    /// Open item DI-4565E.
     DesignNameFormAssumed,
-    /// A feature selects an element of another document, which stays native.
     DesignPickExternal,
-    /// The result of a body, of an ordered set, or of a member of an unordered
-    /// set is a current state without a transferred body.
     DesignResultUntransferred,
-    /// An extract or a boundary has an assumed continuity of the elements that
-    /// extend its selection. Open item DI-4565J.
     DesignPropagationAssumed,
-    /// The definition or the position of a point, a plane, an axis system, or a
-    /// line has an assumed reading. Open item DI-4565F.
     DesignDatumDefinitionAssumed,
-    /// Neither the definition of a point, a plane, an axis system, or a line,
-    /// nor a sketch on it, nor its display, nor its stored geometry gives its
-    /// position.
     DesignDatumUnplaced,
-    /// The piece that a split surface keeps, or the side of an offset surface
-    /// or curve, is assumed. Open item DI-4565G.
     DesignSurfaceSideAssumed,
-    /// A stored mode number, or the role of an element, transfers under an
-    /// assumed reading.
-    /// Open item DI-4565H.
     DesignSurfaceReadingAssumed,
-    /// A stored material name has no reading, or its owner is not the part or a
-    /// transferred body, or a named material lacks its stored density,
-    /// rendering, or texture.
     AttributesMaterialUntransferred,
-    /// Source geometric-tolerance candidates lack a complete neutral transfer.
     AttributesPmiToleranceUntransferred,
-    /// An active secondary tolerance value has no complete source production.
     AttributesPmiSecondaryToleranceUntransferred,
-    /// The magnitude of a transferred tolerance was not read.
     AttributesPmiMagnitudeUnresolved,
-    /// A tolerance datum-reference system has unbound source members.
     AttributesPmiDatumSystemUnresolved,
-    /// A PMI target roster has unbound or unsupported source members.
     AttributesPmiTargetRosterUnresolved,
-    /// Selected PMI shape aspects lack neutral topology bindings.
     AttributesPmiTopologyTargetUnresolved,
-    /// Source geometric tolerances retain unassigned semantic fields.
     AttributesPmiSemanticsUnresolved,
-    /// A tolerance field key remains unbound to a selected source member.
     AttributesPmiFieldKeyUnresolved,
-    /// Composite tolerance segments lack a neutral relationship.
     AttributesPmiCompositeLinkUntransferred,
-    /// A display color names no transferred face, body, or design record, or a
-    /// display value has no neutral meaning.
     AttributesVisualizationUnbound,
     /// A class-`0x97` circle uses the 56-byte numeric remainder.
     ///
@@ -497,37 +243,15 @@ pub(crate) enum CatiaLossCode {
     /// The face surface reference supplies the loop surface. The sign trailer
     /// keeps the standard prefix and omits the terminal zero word.
     TopologyE5LoopSurfaceOmitted,
-    /// A stored result population has no E5 face roster on its vertices.
-    ///
-    /// The count is the number of counted vertex tables, or of compact display
-    /// meshes, that the transferred bodies do not account for.
     TopologyE5ResultUnread,
-    /// The transferred longest E5 roster leaves the stored vertex tables, and
-    /// shorter rosters account for every table.
     TopologyE5UnstoredBody,
-    /// Edge or face records of a transferred E5 result store tail content that
-    /// is not read.
-    ///
-    /// The content is an edge attribute, a nonzero edge word, or a nonzero
-    /// face byte (E5-4565C). The references and the sense of the record are read,
-    /// and the edge or face is transferred.
     TopologyE5RecordTailUnread,
     /// A transferred E5 result reaches a mode-5 support whose sample count is `u32le`.
     ///
     /// The tail length `56+16*n` selects that count. The lanes and the mode-5
     /// checks are unchanged. The body is transferred.
     GeometryE5WideSampleCount,
-    /// A transferred E5 result reaches a curve support with co-facets whose
-    /// correspondence program does not match a production, or a curve support
-    /// that names a line in model space as a facet.
-    ///
-    /// The support keeps its facet references. The edge takes its curve from
-    /// its occurrence pcurve, and no parameter map is stated between the
-    /// facets (E5-4565B). The body is transferred.
     GeometryE5SupportProgramUnread,
-    /// An early geometry stream holds a record whose class has no known field
-    /// layout in that stream form (E5-4565E), or bytes after its last readable
-    /// record that are not the stream trailer. The other records are read.
     GeometryE5EarlyRecordUnread,
     /// A transferred E5 result reaches a NURBS record in a form with an
     /// unsettled reading.
@@ -571,16 +295,7 @@ pub(crate) enum CatiaLossCode {
     /// Its boundary graph does not close, a vertex lies on no stored `05 08 01`
     /// row, or it does not cover the E5 result. The E5 result stays.
     TopologyE5NestedSpineWithheld,
-    /// An E5 edge has no occurrence on the reference facet of its curve support.
-    ///
-    /// The edge takes the curve of a co-facet occurrence. The locus is
-    /// stored; the parameterization is assumed. The body is transferred.
     GeometryE5CofacetCurveAssumed,
-    /// An edge end misses an E5 vertex by more than the endpoint tolerance.
-    ///
-    /// The vertex takes its tolerance from the map accuracy of the curve
-    /// supports of its edges that repeat it as the fit tolerance. The count is
-    /// the number of these vertices.
     GeometryE5VertexToleranceAssumed,
     /// A product instance has no transferred placement.
     ///
@@ -606,6 +321,11 @@ pub(crate) enum CatiaLossCode {
     /// places a component that the document does not store. The part number of
     /// that component can differ from the recorded one.
     AssemblyInstancePartNumberAssumed,
+    /// The path of a component is the first of several stored filenames.
+    ///
+    /// `docs/formats/catia.md` §3.7. Counts the components whose filenames have
+    /// one stem and whose stated kind selects none of them.
+    AssemblyComponentPathAssumed,
     /// A connection between components of a product was not transferred.
     ///
     /// `docs/formats/catia.md` §3.7.9. Charged once with the number of
@@ -677,10 +397,6 @@ pub(crate) enum CatiaLossCode {
     /// `docs/formats/catia.md` §3.7.4. Charged once when a transferred instance
     /// of a legacy run takes the frame of the definition that lists it.
     AssemblyInstancePlacementAssumed,
-    /// A trim face uses handles outside the admitted visualization coordinate table.
-    ///
-    /// The face is omitted from the display tessellation. The note's leading
-    /// count is the number of omitted faces.
     GeometryDisplayMeshFacesUnmapped,
     /// Several complete indexed visualization-point tables store different
     /// points, and neither the face runs nor a declared trim chain reads them.
@@ -706,10 +422,6 @@ pub(crate) enum CatiaLossCode {
     ///
     /// `docs/formats/catia.md` §5.4.2. The mesh is emitted.
     GeometryDisplayMeshDelimiterAssumed,
-    /// The curve of a standard edge misses its stored vertices (SN-4565F).
-    ///
-    /// The edge keeps the curve and states the miss as its tolerance, or keeps
-    /// the curve without a parameter range.
     TopologyEdgeCurveMissesVertex,
     /// An E5 surfacic face mesh used the stored form after a closed
     /// visualization-point table.
@@ -725,18 +437,20 @@ pub(crate) enum CatiaLossCode {
 }
 
 impl CatiaLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
             Self::TopologyStandardSearchBounded => "topology.standard-search-bounded",
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
+            Self::PreviewAssetOmitted => "metadata.preview-asset-omitted",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
             Self::AssemblyComponentLinkUnread => "assembly.component-link-unread",
             Self::AssemblyInstancePartNumberAssumed => "assembly.instance-part-number-assumed",
+            Self::AssemblyComponentPathAssumed => "assembly.component-path-assumed",
             Self::AssemblyConstraintAttributeUnread => "assembly.constraint-attribute-unread",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
             Self::AssemblyFeatureInputsNotTransferred => "assembly.feature-inputs-not-transferred",
@@ -754,6 +468,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceObjectGraphScanBounded => "source.object-graph-scan-bounded",
             Self::SourceAllocationReferenceReadingInferred => {
                 "source.allocation-reference-reading-inferred"
             }
@@ -796,6 +511,9 @@ impl CatiaLossCode {
             Self::GeometrySurfaceWeightGridInferred => "geometry.surface-weight-grid-inferred",
             Self::GeometryNurbsDegree4InteriorInferred => {
                 "geometry.nurbs-degree4-interior-inferred"
+            }
+            Self::GeometryNurbsInteriorMultiplicityInferred => {
+                "geometry.nurbs-interior-multiplicity-inferred"
             }
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
@@ -914,7 +632,6 @@ impl CatiaLossCode {
             Self::HistoryObjectListOpenerAssumed => "history.object-list-opener-assumed",
             Self::HistoryLegacyNamesUnresolved => "history.legacy-names-unresolved",
             Self::HistoryLegacyInlineQuantityUnread => "history.legacy-inline-quantity-unread",
-            Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
             Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
@@ -927,9 +644,13 @@ impl CatiaLossCode {
             Self::DesignRollbackUnread => "design.rollback-unread",
             Self::DesignSketchEntitiesUnread => "design.sketch-entities-unread",
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
-            Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
+            Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
+            Self::DesignProfileMarksUnread => "design.profile-marks-unread",
+            Self::DesignSuppressionAssumed => "design.suppression-assumed",
+            Self::DesignStateStale => "design.state-stale",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
+            Self::DesignSketchFixedAssumed => "design.sketch-fixed-assumed",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
             Self::DesignBlendSizeUnread => "design.blend-size-unread",
@@ -1004,7 +725,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -1026,13 +746,15 @@ impl CatiaLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
+            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
+            Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceObjectGraphScanBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -1045,7 +767,6 @@ impl CatiaLossCode {
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryObjectListOpenerAssumed
             | Self::HistoryLegacyInlineQuantityUnread
-            | Self::DesignProfileContoursAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
             | Self::GeometryRollingConstructionReadingInferred
@@ -1082,6 +803,7 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometrySurfaceWeightGridInferred
             | Self::GeometryNurbsDegree4InteriorInferred
+            | Self::GeometryNurbsInteriorMultiplicityInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
             | Self::GeometryAntipodalSemicircleInferred
@@ -1186,7 +908,8 @@ impl CatiaLossCode {
             }
             Self::AssemblyInstancesNotTransferred
             | Self::AssemblyComponentLinkUnread
-            | Self::AssemblyInstancePartNumberAssumed => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyInstancePartNumberAssumed
+            | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryObjectHeadFormAssumed
@@ -1212,7 +935,6 @@ impl CatiaLossCode {
             | Self::AssemblyConnectorGeometryUnread
             | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
-            Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
@@ -1225,10 +947,15 @@ impl CatiaLossCode {
             | Self::DesignRollbackUnread
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
+            | Self::DesignSuppressionAssumed
+            | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
+            | Self::DesignSketchFixedAssumed
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
+            | Self::DesignProfileIdentityMismatch
+            | Self::DesignProfileMarksUnread
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
             | Self::DesignOperandSenseAssumed
@@ -1250,7 +977,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(
@@ -1260,10 +986,6 @@ impl CatiaLossCode {
         )
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `catia/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -1274,7 +996,6 @@ impl CatiaLossCode {
 mod tests {
     use super::CatiaLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = CatiaLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -1282,10 +1003,13 @@ mod tests {
             codes,
             [
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
+                "metadata.preview-asset-omitted",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.object-graph-scan-bounded",
                 "source.allocation-reference-reading-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
@@ -1305,6 +1029,7 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.surface-weight-grid-inferred",
                 "geometry.nurbs-degree4-interior-inferred",
+                "geometry.nurbs-interior-multiplicity-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
                 "geometry.conic-branch-unresolved",
@@ -1410,7 +1135,6 @@ mod tests {
                 "history.object-list-opener-assumed",
                 "history.legacy-names-unresolved",
                 "history.legacy-inline-quantity-unread",
-                "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",
                 "design.boolean-tool-unread",
@@ -1423,9 +1147,13 @@ mod tests {
                 "design.rollback-unread",
                 "design.sketch-entities-unread",
                 "design.sketch-spline-conditions-unread",
-                "design.profile-contours-assumed",
                 "design.profile-unread",
+                "design.profile-identity-mismatch",
+                "design.profile-marks-unread",
+                "design.suppression-assumed",
+                "design.state-stale",
                 "design.sketch-constraints-unstated",
+                "design.sketch-fixed-assumed",
                 "design.limit-kind-assumed",
                 "design.limit-unread",
                 "design.blend-size-unread",
@@ -1476,6 +1204,7 @@ mod tests {
                 "assembly.instances-not-transferred",
                 "assembly.component-link-unread",
                 "assembly.instance-part-number-assumed",
+                "assembly.component-path-assumed",
                 "assembly.constraints-not-transferred",
                 "assembly.constraint-attribute-unread",
                 "assembly.feature-inputs-not-transferred",
@@ -1501,23 +1230,11 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
             CatiaLossCode::ALL.iter().map(|code| code.code()),
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in CatiaLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
     }
 }

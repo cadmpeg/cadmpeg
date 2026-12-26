@@ -14,11 +14,6 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::terminations::reversed_end_specs;
 
 impl Patcher<'_> {
-    /// Writes `0` to the end-spec reversal word of the extrusion `feature`
-    /// in every lane that holds it, and drops the attribute of its record
-    /// that states the flag. Names each lane outside the active
-    /// configuration whose flag it clears: where the part has fewer than two
-    /// configurations, every lane holds the model's state.
     pub(super) fn clear_reversal(&mut self, feature: &Feature) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
         let record = &self.native.feature_histories[history].features[at];

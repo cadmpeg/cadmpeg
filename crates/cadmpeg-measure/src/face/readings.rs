@@ -9,9 +9,9 @@
 //! puts the face in conflict. Otherwise the area is measured under the
 //! declared reading with the complement as a candidate.
 
-use crate::area::{domain_area, region_area, Area};
+use crate::area::{domain_area_with_bases, region_area_with_bases, Area};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::Measure;
 use crate::reason::UnavailableReason;
@@ -22,38 +22,27 @@ use crate::value::{
     Unavailable, Unit,
 };
 
-/// What the area of one face reads.
 pub(super) struct AreaInput<'a, 'b, 'ir> {
     pub(super) id: &'a str,
     pub(super) chart: &'a Chart<'ir>,
     pub(super) region: &'a Region,
     pub(super) shapes: &'a [Option<LoopShape>],
     pub(super) resolved: &'a [Option<&'b ResolvedLoop<'ir>>],
-    /// The length quadrature targets are relative to.
     pub(super) scale: f64,
-    /// The boundary term of the model uncertainty.
     pub(super) boundary_model: f64,
-    /// The placement term of an area.
     pub(super) placement: &'a dyn Fn(f64) -> f64,
+    pub(super) span_bases: Option<&'a FaceSpanBases>,
 }
 
-/// What the readings of a declared-orientation face settle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// The region rule does not rest on the orientation.
     Settled,
-    /// A witness confirms the declared reading.
     Confirmed,
-    /// The declared reading is empty: the complement is the region.
     Conflict,
-    /// No witness decides; the declared reading is reported.
     Unconfirmed,
-    /// A witness contradicts the declared reading; the values that depend
-    /// on the reading are unavailable with both readings as candidates.
     Contradicted,
 }
 
-/// The parts of a value that two readings compare.
 pub(crate) trait Coordinates {
     fn coordinates(&self) -> Vec<f64>;
 }
@@ -89,7 +78,6 @@ impl Coordinates for BoxValue {
     }
 }
 
-/// Whether two readings give the same value within their errors.
 fn same<T: Coordinates>(a: &Measured<T>, b: &Measured<T>) -> bool {
     let allowed = a.numeric_error().get()
         + b.numeric_error().get()
@@ -103,8 +91,6 @@ fn same<T: Coordinates>(a: &Measured<T>, b: &Measured<T>) -> bool {
             .all(|(x, y)| (x - y).abs() <= allowed)
 }
 
-/// A face value under the declared reading and, for a face whose region
-/// rests on its declared orientation, under the complement reading.
 #[derive(Debug, Clone)]
 pub(crate) struct Readings<T> {
     pub(crate) declared: Quantity<T>,
@@ -112,7 +98,6 @@ pub(crate) struct Readings<T> {
 }
 
 impl<T: Clone + Coordinates> Readings<T> {
-    /// A value that does not depend on the reading.
     pub(crate) const fn single(value: Quantity<T>) -> Self {
         Self {
             declared: value,
@@ -120,8 +105,6 @@ impl<T: Clone + Coordinates> Readings<T> {
         }
     }
 
-    /// The value the face reports under `verdict`. Readings that agree
-    /// within their errors give one value with no reading tag.
     pub(crate) fn reported(&self, verdict: Verdict, entity: &str) -> Quantity<T> {
         let Some(complement) = &self.complement else {
             return self.declared.clone();
@@ -170,7 +153,6 @@ impl<T: Clone + Coordinates> Readings<T> {
     }
 }
 
-/// A face's area under both readings and the verdict of its readings.
 pub(super) struct FaceArea {
     pub(super) area: Readings<Scalar>,
     pub(super) verdict: Verdict,
@@ -196,21 +178,20 @@ impl AreaInput<'_, '_, '_> {
         )
     }
 
-    /// Whether an area is zero within its error.
     fn empty(&self, area: Area) -> bool {
         area.value.abs() <= area.numeric_error + self.boundary_model
     }
 }
 
-/// The area of a face under its region rule.
 pub(super) fn face_area(eval: &Eval<'_, '_>, input: &AreaInput<'_, '_, '_>) -> Measure<FaceArea> {
-    let declared = region_area(
+    let declared = region_area_with_bases(
         eval,
         input.chart,
         input.region,
         input.shapes,
         input.resolved,
         input.scale,
+        input.span_bases,
     )?;
     if input.region.rule != RegionRule::DeclaredOrientation {
         return Ok(FaceArea {
@@ -218,7 +199,7 @@ pub(super) fn face_area(eval: &Eval<'_, '_>, input: &AreaInput<'_, '_, '_>) -> M
             verdict: Verdict::Settled,
         });
     }
-    let domain = domain_area(eval, input.chart, input.scale)?;
+    let domain = domain_area_with_bases(eval, input.chart, input.scale, input.span_bases)?;
     let complement = Area {
         value: domain.value - declared.value,
         numeric_error: domain.numeric_error + declared.numeric_error,

@@ -2,13 +2,14 @@
 //! Lower sketch extrusions.
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::codec::write::{feature_lowered, value_unwritable};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch};
 use cadmpeg_ir::design::ops::swept::{
-    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeOrigin, HoleDraft,
+    DraftNeutral, Extrude, ExtrudeOption, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, ProfileRef, SymmetricMeasure, Targets,
@@ -17,6 +18,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -39,7 +41,10 @@ pub(super) fn record(
     suppressed: bool,
 ) -> Result<Value, CodecError> {
     let name = feature.name.as_deref().unwrap_or("Extrude");
-    if extrude.fit.is_some() || extrude.outside.is_some() || extrude.sheet_cut.is_some() {
+    if extrude
+        .options()
+        .any(|option| !matches!(option, ExtrudeOption::Origin | ExtrudeOption::Draft))
+    {
         return Err(refuse("has unsupported options"));
     }
     if !matches!(extrude.output.body, None | Some(BodyForm::Solid)) {
@@ -47,17 +52,12 @@ pub(super) fn record(
     }
     let (sketch, sketch_id, profiles) = profile(ir, lineage, &extrude.profile, extrude.loops)?;
     let operation = operation(extrude.output.boolean.as_ref())?;
-    let reversed = match &extrude.direction {
-        None
-        | Some(ExtrudeDirection::ProfileNormal {
-            reversed: None | Some(Dimension::Literal(false)),
-        }) => false,
-        Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
-        }) => true,
-        _ => return Err(refuse("has an unsupported direction")),
+    let normal = super::sketch::fixed_normal(sketch);
+    let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
+        return Err(refuse("has an unsupported direction"));
     };
-    let mut extent = json!({"direction": if reversed { "negative" } else { "positive" }});
+    let side = |against| if against { "negative" } else { "positive" };
+    let mut extent = json!({"direction": side(reversed)});
     let dim = |d| {
         super::expr::dimension(
             Some(d),
@@ -66,27 +66,40 @@ pub(super) fn record(
             " mm",
         )
     };
+    let against = extrude
+        .span
+        .as_ref()
+        .and_then(Span::one_sided)
+        .is_some_and(|(_, against)| against);
     match &extrude.span {
-        Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::Amount(_)) => {
-            let Limit::Amount(second) = start.as_ref() else {
-                return Err(refuse("has an unsupported start limit"));
-            };
-            let Limit::Amount(first) = end.as_ref() else {
-                return Err(refuse("has an unsupported end limit"));
-            };
-            extent["distance"] = json!(dim(first)?);
-            extent["distance2"] = json!(dim(second)?);
-        }
-        Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::AtOrigin) => {
-            match end.as_ref() {
-                Limit::Amount(value) => extent["distance"] = json!(dim(value)?),
-                Limit::ThroughAll => {
-                    extent["distance"] = json!("1 mm");
-                    extent["through_all"] = json!(true);
+        Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
+            (Limit::AtOrigin, Limit::Amount(amount)) | (Limit::Amount(amount), Limit::AtOrigin) => {
+                let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
+                if depth == Some(0.0) {
+                    return Err(refuse("has a zero depth"));
                 }
-                _ => return Err(refuse("has an unsupported end limit")),
+                let turned = depth.is_some_and(|depth| depth < 0.0);
+                let distance = dim(amount)?;
+                extent["distance"] = json!(match amount {
+                    _ if !turned => distance,
+                    Dimension::Literal(depth) => format!("{} mm", -depth.get()),
+                    _ => format!("-({distance})"),
+                });
+                extent["direction"] = json!(side(reversed ^ against ^ turned));
             }
-        }
+            (Limit::Amount(second), Limit::Amount(first)) => {
+                extent["distance"] = json!(dim(first)?);
+                extent["distance2"] = json!(dim(second)?);
+            }
+            (Limit::AtOrigin, Limit::ThroughAll) => {
+                extent["distance"] = json!("1 mm");
+                extent["through_all"] = json!(true);
+            }
+            (Limit::AtOrigin | Limit::Amount(_), _) => {
+                return Err(refuse("has an unsupported end limit"));
+            }
+            _ => return Err(refuse("has an unsupported span")),
+        },
         Some(Span::Symmetric {
             amount: Some(value),
             measure,
@@ -148,10 +161,15 @@ pub(super) fn record(
         _ => return Err(refuse("has an unsupported origin")),
     }
     if let Some(draft) = &extrude.draft {
+        let (near, far) = if against {
+            (&draft.start, &draft.end)
+        } else {
+            (&draft.end, &draft.start)
+        };
         if !matches!(draft.neutral, None | Some(DraftNeutral::Origin))
             || !matches!(draft.holes, None | Some(HoleDraft::WithRegion))
-            || (draft.start.is_some() && extent.get("distance2").is_none())
-            || (draft.end.is_some() && draft.start.is_none() && extent.get("distance2").is_some())
+            || (far.is_some() && extent.get("distance2").is_none())
+            || (near.is_some() && far.is_none() && extent.get("distance2").is_some())
         {
             return Err(refuse("has unsupported draft options"));
         }
@@ -164,15 +182,42 @@ pub(super) fn record(
             )
             .map(|value| format!("-({value})"))
         };
-        if let Some(value) = &draft.end {
+        if let Some(value) = near {
             extent["taper"] = json!(angle(value)?);
         }
-        if let Some(value) = &draft.start {
+        if let Some(value) = far {
             extent["taper2"] = json!(angle(value)?);
         }
     }
     let mut result = json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation});
     set_targets(&mut result, lineage, extrude.output.boolean.as_ref())?;
+    let mut losses = lineage.losses.borrow_mut();
+    losses.extend(value_unwritable(
+        "SolidCraft",
+        "stores no option for these source options, whose effect is not established",
+        extrude
+            .native_options
+            .keys()
+            .map(|option| format!("{} {option}", feature.id)),
+    ));
+    losses.extend(feature_lowered(
+        "SolidCraft",
+        "writes a solid for the form of the result that these features do not state",
+        extrude
+            .output
+            .body
+            .is_none()
+            .then(|| feature.id.to_string()),
+    ));
+    losses.extend(value_unwritable(
+        "SolidCraft",
+        "writes the sketch normal in place of the unread reference of a direction",
+        extrude
+            .direction_inputs()
+            .iter()
+            .map(|_| feature.id.to_string()),
+    ));
+    drop(losses);
     Ok(result)
 }
 
@@ -256,21 +301,8 @@ pub(super) fn profile<'a>(
     let Picks::Named(picks) = &profile.picks else {
         return Err(refuse("has an unsupported profile"));
     };
-    let sketch = picks
-        .as_slice()
-        .first()
-        .and_then(|pick| match &pick.target {
-            PickTarget::Sketch(id)
-            | PickTarget::SketchRegion { sketch: id, .. }
-            | PickTarget::SketchLoopRegion { sketch: id, .. } => Some(id),
-            PickTarget::SketchEntity(id) => ir
-                .design
-                .sketch_entities
-                .iter()
-                .find(|e| &e.id == id)
-                .map(|e| &e.sketch),
-            _ => None,
-        })
+    let sketch = profile
+        .sketch(&ir.design.sketch_entities)
         .ok_or_else(|| refuse("has an unsupported profile"))?;
     let entity_map = lineage
         .sketches
@@ -292,19 +324,16 @@ pub(super) fn profile<'a>(
         }
         _ => None,
     };
-    let profiles = match nesting {
-        Some(LoopNesting::EveryLevel) if whole.is_some() => json!({"type": "all"}),
-        None | Some(LoopNesting::Alternate) => {
-            let ellipse = match picks.as_slice() {
-                [pick] => picked_ellipse(ir, sketch, entity_map, pick),
-                _ => None,
-            };
-            match ellipse {
-                Some(curve) => json!({"type":"curves","loops":[[curve]]}),
-                None => profile_selection(ir, sketch, entity_map, profile, whole)?,
-            }
+    let ellipse = match picks.as_slice() {
+        [pick] => picked_ellipse(ir, sketch, entity_map, pick),
+        _ => None,
+    };
+    let profiles = match (nesting, ellipse) {
+        (Some(LoopNesting::EveryLevel), _) if whole.is_some() => json!({"type": "all"}),
+        (None | Some(LoopNesting::Alternate), Some(curve)) => {
+            json!({"type":"curves","loops":[[curve]]})
         }
-        _ => return Err(refuse("has unsupported profile loop nesting")),
+        _ => profile_selection(ir, sketch, entity_map, profile, nesting, whole)?,
     };
     let sketch_id = *lineage
         .features
@@ -364,10 +393,11 @@ fn profile_selection(
     sketch: &Sketch,
     map: &super::sketch::SketchEntityMap,
     profile: &ProfileRef,
+    nesting: Option<LoopNesting>,
     whole: Option<&Picked>,
 ) -> Result<Value, CodecError> {
     let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch.id).map_err(refuse)?;
-    let taken = match arrangement.taken_in(profile, sketch) {
+    let taken = match arrangement.taken_as_alternate(profile, sketch, nesting) {
         Ok(taken) => taken,
         Err(_) if whole.is_some() && is_single_closed_non_analytic_sketch(ir, &sketch.id) => {
             return Ok(json!({"type": "all"}));

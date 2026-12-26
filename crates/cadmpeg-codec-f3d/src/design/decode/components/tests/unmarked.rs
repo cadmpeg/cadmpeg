@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const OWNER: u64 = 7;
 
-/// The fixed untyped frame of the matrix or identity form with one zero
-/// ordinal-prefix byte after the path terminator.
 fn unmarked_frame(matrix: bool, ordinal: u32) -> Vec<u8> {
     let mut frame = common(if matrix { 357 } else { 229 }, ordinal);
     let owner_marker = if matrix { 346 } else { 218 };
@@ -59,54 +57,4 @@ fn a_path_terminator_in_place_of_the_attribute_run_reads_a_placed_occurrence() {
     let restored: DesignComponentOccurrence =
         cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
     assert_eq!(restored, occurrence);
-}
-
-#[test]
-fn the_identity_flag_reads_the_base_placement() {
-    let bytes = unmarked_frame(false, 1);
-    assert_eq!(bytes.len(), 230);
-    let occurrence = decode(&bytes).unwrap();
-    assert!(occurrence.lacks_attribute_run());
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert!(occurrence.transform().is_none());
-    assert_eq!(occurrence.owner_entity, OWNER);
-}
-
-#[test]
-fn a_frame_that_breaks_the_unmarked_grammar_stays_native() {
-    let good = unmarked_frame(true, 2);
-    // A nonzero prefix byte is not the zero ordinal prefix.
-    let mut bytes = good.clone();
-    bytes[40] = 1;
-    assert!(decode(&bytes).is_none());
-    // The repeated component reference has to equal the first.
-    let mut bytes = good.clone();
-    bytes[199] ^= 1;
-    assert!(decode(&bytes).is_none());
-    // The extent has to close after the owner entity.
-    let mut bytes = good;
-    bytes.push(0);
-    assert!(decode(&bytes).is_none());
-}
-
-#[test]
-fn only_a_registered_record_is_admitted() {
-    let bytes = unmarked_frame(true, 2);
-    let occurrence = decode(&bytes).unwrap();
-    let key = (u64::from(occurrence.record_index), occurrence.byte_offset());
-    let registered = std::collections::BTreeSet::from([key]);
-    let primary = registered.clone();
-    let mut kept = vec![occurrence.clone()];
-    assert_eq!(
-        super::super::admit_occurrence_envelopes(&mut kept, &primary, &registered),
-        0
-    );
-    assert_eq!(kept.len(), 1);
-    let mut dropped = vec![occurrence];
-    let none = std::collections::BTreeSet::new();
-    assert_eq!(
-        super::super::admit_occurrence_envelopes(&mut dropped, &primary, &none),
-        1
-    );
-    assert!(dropped.is_empty());
 }

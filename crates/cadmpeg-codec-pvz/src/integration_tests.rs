@@ -10,6 +10,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::ContainerSummary;
@@ -22,6 +23,7 @@ use crate::test_support::{
 use crate::PvzCodec;
 
 mod curved_solids;
+mod hostile;
 
 fn inspect(bytes: &[u8]) -> ContainerSummary {
     PvzCodec
@@ -193,12 +195,29 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::tessellation::Meshed::definition(definition.id.clone())
         );
     }
+    let property = |definition: usize, name: &str, value: &str| {
+        (
+            AttributeTarget::ProductDefinition(model.product_definitions[definition].id.clone()),
+            name.to_owned(),
+            vec![Some(AttributeValue::String(value.to_owned()))],
+        )
+    };
     assert_eq!(
-        model.product_definitions[0]
-            .bom_properties
-            .values()
+        model
+            .attributes
+            .iter()
+            .map(|attribute| {
+                (
+                    attribute.target.entity.clone(),
+                    attribute.name.clone(),
+                    attribute.values.clone(),
+                )
+            })
             .collect::<Vec<_>>(),
-        ["TOP-001"]
+        [
+            property(0, "PART_NUMBER", "TOP-001"),
+            property(2, "MATERIAL", "STEEL"),
+        ]
     );
 
     let turned = model
@@ -284,7 +303,6 @@ fn a_pinned_decode_refuses_an_exact_stream_that_does_not_decode() {
     assert_eq!(rejection.loss().message, given_up.message);
 }
 
-/// A package whose structure places one leaf definition `count` times.
 fn wide_package(count: usize) -> Vec<u8> {
     use crate::test_support::pvs::{self, definition, occurrence, Node, Place};
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&[])).encode();
@@ -521,13 +539,8 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
 #[test]
 fn an_unreadable_central_directory_is_recovered_and_charged() {
     let bytes = stored_archive(&[("model.pvs", PVS_0304), ("model.ol", OL_09)]);
-    let central = bytes
-        .windows(4)
-        .position(|window| window == b"PK\x01\x02")
-        .unwrap();
-    let local_only = &bytes[..central];
 
-    let result = decode(local_only);
+    let result = decode(cadmpeg_test_support::zip_fixture::local_members(&bytes));
     assert_eq!(primary_dialect(&result), "pvz:pvs-0304");
     assert_eq!(
         loss_kinds(&result),

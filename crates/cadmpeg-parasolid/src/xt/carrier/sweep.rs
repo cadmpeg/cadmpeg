@@ -12,35 +12,35 @@ use super::geometry_work::GeometryWorkBudget;
 use super::offset::refine_offset_surface_parameters_with_index_and_budget;
 use super::offset_basis;
 use super::revolution::refine_surface_parameters;
+use crate::precision::MM_PER_METRE;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
-    finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
-    nurbs_curve_parameter_domain,
+    curve_second_derivative_solved, curve_tangent_solved, finite_or_refusal,
+    model_curve_point_by_id, model_surface_point_by_id, nurbs_curve_parameter_domain,
 };
 use cadmpeg_ir::geometry::{procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Directrix samples per directrix control point in the unseeded search.
 const SWEEP_DIRECTRIX_SAMPLES_PER_CONTROL_POINT: usize = 2;
 
-/// Fewest directrix samples of a NURBS directrix in the unseeded search.
 const MIN_SWEEP_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Most directrix samples of a NURBS directrix in the unseeded search.
 // resource-cap: MAX_SWEEP_DIRECTRIX_SAMPLES = 4
 const MAX_SWEEP_DIRECTRIX_SAMPLES: usize = 256;
 
-/// Directrix samples over one turn of a circle or ellipse directrix.
 const SWEEP_CONIC_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Offset-chain links followed from a surface to its linear sweep.
 // resource-cap: MAX_SWEEP_OFFSET_DEPTH = 2
 const MAX_SWEEP_OFFSET_DEPTH: usize = 8;
 
-/// The directrix and direction of the linear sweep a surface is, or offsets.
+/// The `SWEPT_SURF` scale, in metres, of a section without curvature.
+const STRAIGHT_SECTION_SCALE: f64 = 1.0e4;
+
+const SCALE_RELATIVE_TOLERANCE: f64 = 1.0e-9;
+
 struct SweepFrame<'a> {
     directrix: &'a CurveId,
     direction: Vector3,
@@ -48,8 +48,6 @@ struct SweepFrame<'a> {
 }
 
 impl SweepFrame<'_> {
-    /// The sweep parameter that brings the directrix point `directrix` to
-    /// the plane through `point` perpendicular to the sweep direction.
     fn sweep_parameter(&self, directrix: Point3, point: Point3) -> f64 {
         let displacement = Vector3::new(
             point.x - directrix.x,
@@ -58,6 +56,67 @@ impl SweepFrame<'_> {
         );
         displacement.dot(self.direction) / self.direction.dot(self.direction)
     }
+}
+
+/// Whether a `SWEPT_SURF` scale, in metres, is the least curvature radius of
+/// its section (`parasolid.md` §6.1).
+pub(crate) fn scale_is_section_radius(
+    admission: EvaluationAdmission<'_, '_>,
+    section: &SolvedCurveGeometry,
+    scale: f64,
+) -> Result<bool, ResourceLimit> {
+    let samples = match section {
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_) => vec![vec![0.0]],
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
+                return Ok(false);
+            };
+            let [start, end] = domain.endpoints();
+            let span_midpoints = nurbs
+                .knots()
+                .windows(2)
+                .filter(|span| start <= span[0] && span[0] < span[1] && span[1] <= end)
+                .map(|span| span[0].midpoint(span[1]))
+                .collect();
+            vec![span_midpoints, vec![start, end]]
+        }
+        _ => return Ok(false),
+    };
+    let scale = scale * MM_PER_METRE;
+    'samples: for parameters in samples {
+        let mut least = STRAIGHT_SECTION_SCALE * MM_PER_METRE;
+        for parameter in parameters {
+            let Some(radius) = curvature_radius(admission, section, parameter)? else {
+                continue 'samples;
+            };
+            least = least.min(radius);
+        }
+        if (scale - least).abs() <= SCALE_RELATIVE_TOLERANCE * least {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn curvature_radius(
+    admission: EvaluationAdmission<'_, '_>,
+    curve: &SolvedCurveGeometry,
+    parameter: f64,
+) -> Result<Option<f64>, ResourceLimit> {
+    let Some(first) = finite_or_refusal(curve_tangent_solved(admission, curve, parameter))? else {
+        return Ok(None);
+    };
+    let Some(second) =
+        finite_or_refusal(curve_second_derivative_solved(admission, curve, parameter))?
+    else {
+        return Ok(None);
+    };
+    let (first, second) = (first.get(), second.get());
+    let speed = first.norm();
+    let radius = speed * speed * speed / first.cross(second).norm();
+    Ok((!radius.is_nan()).then_some(radius))
 }
 
 fn sweep_frame<'a>(index: &'a ModelIndex<'_>, surface: &SurfaceId) -> Option<SweepFrame<'a>> {
@@ -72,10 +131,6 @@ fn sweep_frame<'a>(index: &'a ModelIndex<'_>, surface: &SurfaceId) -> Option<Swe
     })
 }
 
-/// The directrix parameters the unseeded search samples: evenly spaced over
-/// the knot domain of a NURBS directrix and over one turn of a circle or
-/// ellipse. A line directrix sweeps a plane, which one Newton step inverts
-/// from any start.
 fn directrix_samples(index: &ModelIndex<'_>, directrix: &CurveId) -> Option<Vec<f64>> {
     let curve = index.curves(directrix.as_str(), StandardIndex)?;
     let ([start, end], samples) = match curve.geometry.solved()? {
@@ -122,8 +177,6 @@ fn evaluate(
     .map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
-/// The sampled start whose surface point is nearest `point`, each sample
-/// taking the sweep parameter of its directrix point.
 fn nearest_sampled_start(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,
@@ -166,11 +219,6 @@ fn nearest_sampled_start(
     Ok(best.map(|(start, _)| start))
 }
 
-/// Surface parameters of `point` on a linear sweep, or on an offset of one,
-/// whose image lies within `fit_tolerance` of `point`. A seed is the start;
-/// without a seed, the nearest sampled directrix parameter with its sweep
-/// parameter is the start. Any other surface returns `None` without
-/// evaluation.
 pub(super) fn linear_sweep_surface_parameters_with_index_and_budget(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,

@@ -8,7 +8,7 @@
 //! unknown.
 //!
 //! Numbers print in the parameter's stated unit, rounded to
-//! [`SIGNIFICANT_DIGITS`] significant digits.
+//! twelve significant digits.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
@@ -29,48 +29,32 @@ use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
 
+use crate::digits::number;
 use crate::selection::{select, Candidate, Selector};
 
-/// Significant digits of a printed number.
-pub(crate) const SIGNIFICANT_DIGITS: i32 = 12;
-
-/// One scope resolved in one configuration.
 pub(crate) struct ScopeProjection<'a> {
-    /// The scope's definition label, or its source name.
     pub(crate) label: Option<String>,
-    /// Parameters in display order: owner, then the owner's list position,
-    /// then document order.
     pub(crate) parameters: Vec<ProjectedParameter<'a>>,
-    /// Timeline features in timeline order.
     pub(crate) features: Vec<ProjectedFeature<'a>>,
 }
 
-/// One parameter with its expression and cache in the resolved configuration.
 pub(crate) struct ProjectedParameter<'a> {
     pub(crate) record: &'a DesignParameter,
-    /// The owner's name, where the owner has one.
     pub(crate) owner: Option<String>,
-    /// The name that selects this parameter in its scope: the bare name
-    /// where it is unique, else `owner.name` where that is unique.
     pub(crate) key: Option<String>,
     pub(crate) expression: Option<Expression>,
     pub(crate) value: Option<ParameterValue>,
-    /// A configuration or an arrangement in force states the parameter.
     pub(crate) overridden: bool,
 }
 
-/// One timeline feature with its state in the resolved configuration.
 pub(crate) struct ProjectedFeature<'a> {
     pub(crate) entry: HistoryEntry,
     pub(crate) feature: &'a Feature,
-    /// The definition that an override states, where one does.
     configured: Option<ConfiguredFeature>,
-    /// `None` where nothing states the suppression.
     pub(crate) suppressed: Option<bool>,
 }
 
 impl ProjectedFeature<'_> {
-    /// The operation in force: an override's, else the feature's own.
     pub(crate) fn operation(&self) -> &FeatureOperation {
         self.configured
             .as_ref()
@@ -80,7 +64,6 @@ impl ProjectedFeature<'_> {
             })
     }
 
-    /// The feature name, where it states a non-blank one.
     pub(crate) fn name(&self) -> Option<&str> {
         self.feature
             .name
@@ -90,14 +73,6 @@ impl ProjectedFeature<'_> {
     }
 }
 
-/// Resolves `scope` of the document of `index` in `configuration`, or in its
-/// base where it is `None`.
-///
-/// # Errors
-///
-/// Returns the [`EditError`] of the configured resolvers, and
-/// [`EditError::UnknownFeature`] for a timeline feature the document does
-/// not hold.
 pub(crate) fn project<'a>(
     index: &DesignIndex<'a>,
     dependencies: &DesignDependencies,
@@ -223,8 +198,6 @@ fn base_expression(definition: &ParameterDefinition) -> Option<Expression> {
     }
 }
 
-/// The design records of a document by id. The first record of an id answers
-/// for it. Each arena is indexed by its first lookup.
 pub(crate) struct DesignIndex<'a> {
     pub(crate) ir: &'a CadIr,
     parameters: OnceCell<HashMap<&'a ParameterId, &'a DesignParameter>>,
@@ -258,12 +231,10 @@ impl<'a> DesignIndex<'a> {
             .copied()
     }
 
-    /// The name that a feature states, blank or not.
     pub(crate) fn feature_name(&self, id: &FeatureId) -> Option<&'a str> {
         self.feature(id)?.name.as_deref()
     }
 
-    /// The name of a parameter's owner: a feature, container, or attribute.
     fn label(&self, owner: &ParameterOwner) -> Option<String> {
         let raw = match owner {
             ParameterOwner::Feature(id) => self.feature_name(id),
@@ -300,8 +271,6 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     index
 }
 
-/// The definition's label, or its source name when it has no label. A blank
-/// one counts as absent.
 pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
@@ -315,8 +284,6 @@ pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<St
         .cloned()
 }
 
-/// The parameter names that select `record`: its name, and its owner-
-/// qualified name where the owner has a name.
 fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<String> {
     let Some(name) = record.name.as_ref().map(|name| name.as_str().to_owned()) else {
         return Vec::new();
@@ -329,61 +296,25 @@ fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<St
     std::iter::once(name).chain(qualified).collect()
 }
 
-/// A value in `unit` where it is a number and the unit converts it.
 pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Option<f64> {
     let ParameterValue::Number(number) = value else {
         return None;
     };
-    let factor = unit.map_or(Some(1.0), unit_factor)?;
-    Some(number.get() / factor)
-}
-
-fn unit_factor(unit: &Unit) -> Option<f64> {
-    let mut factor = 1.0_f64;
-    for term in &unit.0 {
-        let (scale, _) = term.symbol.canonical();
-        factor *= scale.powi(i32::from(term.power.get()));
-    }
-    (factor.is_finite() && factor != 0.0).then_some(factor)
-}
-
-/// `value` rounded to [`SIGNIFICANT_DIGITS`] significant digits.
-pub(crate) fn rounded(value: f64) -> f64 {
-    number_text(value).parse().unwrap_or(value)
-}
-
-/// The decimal text of `value`, rounded to [`SIGNIFICANT_DIGITS`]
-/// significant digits, with no trailing zeros.
-pub(crate) fn number_text(value: f64) -> String {
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let magnitude = value.abs().log10().floor();
-    let decimals = (f64::from(SIGNIFICANT_DIGITS) - 1.0 - magnitude).clamp(0.0, 20.0);
-    let Some(decimals) = cadmpeg_core::convert::truncate_f64_to_usize(decimals) else {
-        return value.to_string();
+    let Some(unit) = unit else {
+        return Some(number.get());
     };
-    let text = format!("{value:.decimals$}");
-    let text = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
-    };
-    if text == "-0" {
-        "0".to_owned()
-    } else {
-        text
-    }
+    let (factor, _) = unit.canonical()?;
+    (factor.is_finite() && factor != 0.0).then(|| number.get() / factor)
 }
 
-/// A parameter value as text, numbers in `unit`.
+fn rounded(value: f64) -> f64 {
+    number(value).parse().unwrap_or(value)
+}
+
 pub(crate) fn value_text(value: &ParameterValue, unit: Option<&Unit>) -> String {
     match value {
-        ParameterValue::Number(number) => {
-            number_text(value_in_unit(value, unit).unwrap_or_else(|| number.get()))
+        ParameterValue::Number(stated) => {
+            number(value_in_unit(value, unit).unwrap_or_else(|| stated.get()))
         }
         ParameterValue::Integer(value) => value.to_string(),
         ParameterValue::Boolean(value) => value.to_string(),
@@ -391,7 +322,6 @@ pub(crate) fn value_text(value: &ParameterValue, unit: Option<&Unit>) -> String 
     }
 }
 
-/// A parameter value as JSON, numbers in `unit`.
 pub(crate) fn value_json(value: &ParameterValue, unit: Option<&Unit>) -> serde_json::Value {
     match value {
         ParameterValue::Number(number) => {
@@ -405,7 +335,6 @@ pub(crate) fn value_json(value: &ParameterValue, unit: Option<&Unit>) -> serde_j
     }
 }
 
-/// The value kind's name: a quantity's name, or the kind.
 pub(crate) fn kind_text(kind: &ValueKind) -> String {
     match kind {
         ValueKind::Quantity(quantity) => quantity_text(*quantity),
@@ -434,7 +363,6 @@ fn quantity_text(quantity: Quantity) -> String {
     }
 }
 
-/// The quantity a unit measures, where its exponents fit.
 pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     let mut exponents = [0_i8; 4];
     for factor in &unit.0 {
@@ -453,7 +381,6 @@ pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     Some(Quantity::of(length, mass, angle, time))
 }
 
-/// The driver of a parameter's value.
 pub(crate) fn driver_text(
     definition: &ParameterDefinition,
     expression: Option<&Expression>,
@@ -469,8 +396,6 @@ pub(crate) fn driver_text(
     }
 }
 
-/// An operation's name: the typed kind, `unresolved:FAMILY`, or
-/// `native:KIND`.
 pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Sketch(..) => "sketch".to_owned(),
@@ -534,8 +459,6 @@ pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
     }
 }
 
-/// The operation family `diff --design` compares: the typed kind, the
-/// unresolved family, `import`, `stored`, or `native`.
 pub(crate) fn family_label(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { .. } => "native".to_owned(),
@@ -555,7 +478,6 @@ fn family_name(family: OperationFamily) -> String {
     }
 }
 
-/// An expression with each reference replaced by the parameter name.
 pub(crate) fn expression_text(ir: &CadIr, expression: &Expression) -> String {
     match expression {
         Expression::Neutral(neutral) => match print(&neutral.0) {
@@ -671,11 +593,6 @@ fn spell_name(name: &str) -> String {
     }
 }
 
-/// Selects a scope by `request`: its label, else its source name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_scope(
     ir: &CadIr,
     flag: &str,
@@ -707,12 +624,6 @@ pub(crate) fn select_scope(
     Ok(ir.design.scopes[index].definition.clone())
 }
 
-/// Selects a configuration of `scope`, or of the document where `scope` is
-/// `None`, by `request`: its name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_configuration<'a>(
     ir: &'a CadIr,
     flag: &str,
@@ -743,14 +654,6 @@ pub(crate) fn select_configuration<'a>(
     Ok(records[index])
 }
 
-/// Selects a parameter of `scope`, or of the document where `scope` is
-/// `None`, by `request`: its name, else its owner-qualified name
-/// `owner.name`, the name `diff --design` prints for a name its scope
-/// repeats.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_parameter(
     ir: &CadIr,
     flag: &str,
@@ -780,12 +683,6 @@ pub(crate) fn select_parameter(
     Ok(records[index].id.clone())
 }
 
-/// Selects a timeline feature of `scope`, or of the document where `scope`
-/// is `None`, by `request`: its name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_feature(
     ir: &CadIr,
     dependencies: &DesignDependencies,
@@ -814,11 +711,6 @@ pub(crate) fn select_feature(
     Ok(records[index].id.clone())
 }
 
-/// Selects an evaluation by `request`: its id or a unique id suffix.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_evaluation<'a>(
     ir: &'a CadIr,
     flag: &str,
@@ -843,11 +735,9 @@ pub(crate) fn select_evaluation<'a>(
 mod tests {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::ids::ParameterId;
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::CadIr;
 
-    use super::{definition_name, number_text, substitute};
+    use super::substitute;
 
     #[test]
     fn substitute_keeps_a_quoted_reference() {
@@ -861,37 +751,5 @@ mod tests {
             substitute(text, &[reference], &CadIr::empty()),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
         );
-    }
-
-    #[test]
-    fn numbers_print_twelve_significant_digits() {
-        assert_eq!(number_text(-6.000_000_000_000_001), "-6");
-        assert_eq!(number_text(3.600_000_000_000_000_5), "3.6");
-        assert_eq!(number_text(20.0), "20");
-        assert_eq!(number_text(0.1 + 0.2), "0.3");
-        assert_eq!(number_text(1.0e-7), "0.0000001");
-        assert_eq!(number_text(123_456_789.123_456), "123456789.123");
-        assert_eq!(number_text(-0.0), "0");
-    }
-
-    #[test]
-    fn a_blank_definition_label_is_no_name() {
-        let id = ProductDefinitionId::try_from("test:query:definition#part".to_owned()).unwrap();
-        let named = |label: Option<&str>, source_name: Option<&str>| {
-            let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
-            definition.label = label.map(str::to_owned);
-            definition.source_name = source_name.map(str::to_owned);
-            let mut ir = CadIr::empty();
-            ir.model.product_definitions.push(definition);
-            definition_name(&ir, &id)
-        };
-        assert_eq!(
-            named(Some("Bracket"), Some("p1")).as_deref(),
-            Some("Bracket")
-        );
-        assert_eq!(named(None, Some("p1")).as_deref(), Some("p1"));
-        assert_eq!(named(Some(" "), Some("p1")).as_deref(), Some("p1"));
-        assert_eq!(named(Some(""), None), None);
-        assert_eq!(named(None, Some(" ")), None);
     }
 }

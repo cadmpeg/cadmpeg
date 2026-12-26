@@ -32,81 +32,44 @@ pub struct ArrayWrite {
     pub values: Vec<f64>,
 }
 
-/// Byte length of a type-45 value-array header after its type tag.
-pub const ARRAY_HEADER_LEN: usize = arr_hdr::LEN;
-
-/// Byte length of a short `B_CURVE` payload after its type tag.
-pub const B_CURVE_SHORT_LEN: usize = b_curve::LEN;
-
-/// Offsets of a compact tag-zero value array.
 pub(crate) mod compact_arr {
-    /// Record layout constant.
     pub(crate) const COUNT: usize = 1;
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 2;
 }
 
 /// Offsets of the type-136 curve descriptor after its type tag.
 pub(crate) mod curve_desc {
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 0;
-    /// Record layout constant.
     pub(crate) const DEGREE: usize = 2;
-    /// Record layout constant.
     pub(crate) const CONTROL_COUNT: usize = 4;
-    /// Record layout constant.
     pub(crate) const DIMENSION: usize = 8;
-    /// Record layout constant.
     pub(crate) const KNOT_COUNT: usize = 10;
-    /// Record layout constant.
     pub(crate) const PERIODIC: usize = 15;
-    /// Record layout constant.
     pub(crate) const RATIONAL: usize = 17;
-    /// Record layout constant.
     pub(crate) const CONTROL_ATTR: usize = 19;
-    /// Record layout constant.
     pub(crate) const MULTIPLICITY_ATTR: usize = 21;
-    /// Record layout constant.
     pub(crate) const KNOT_ATTR: usize = 23;
 }
 
 /// Offsets of the type-126 surface descriptor after its type tag.
 pub(crate) mod surf_desc {
-    /// Record layout constant.
     pub(crate) const LEN: usize = 42;
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 0;
-    /// Record layout constant.
     pub(crate) const U_PERIODIC: usize = 2;
-    /// Record layout constant.
     pub(crate) const V_PERIODIC: usize = 3;
-    /// Record layout constant.
     pub(crate) const U_DEGREE: usize = 4;
-    /// Record layout constant.
     pub(crate) const V_DEGREE: usize = 6;
-    /// Record layout constant.
     pub(crate) const U_POLE_COUNT: usize = 8;
-    /// Record layout constant.
     pub(crate) const V_POLE_COUNT: usize = 12;
-    /// Record layout constant.
     pub(crate) const U_KNOT_TYPE: usize = 16;
-    /// Record layout constant.
     pub(crate) const V_KNOT_TYPE: usize = 17;
-    /// Record layout constant.
     pub(crate) const U_DISTINCT_KNOT_COUNT: usize = 18;
-    /// Record layout constant.
     pub(crate) const V_DISTINCT_KNOT_COUNT: usize = 22;
-    /// Record layout constant.
     pub(crate) const RATIONAL: usize = 26;
-    /// Record layout constant.
     pub(crate) const U_CLOSED: usize = 27;
-    /// Record layout constant.
     pub(crate) const V_CLOSED: usize = 28;
-    /// Record layout constant.
     pub(crate) const SURFACE_FORM: usize = 29;
-    /// Record layout constant.
     pub(crate) const VERTEX_DIM: usize = 30;
-    /// Record layout constant.
     pub(crate) const ARRAY_REFS: usize = 32;
 }
 
@@ -133,16 +96,14 @@ struct CurveDescriptor {
     degree: u32,
     control_count: usize,
     dimension: usize,
-    /// The descriptor's `rational` logical, which tells a rational
-    /// two-dimensional curve (`dimension` 3: `u·w v·w w`) from a polynomial
-    /// model-space one with the same `dimension`.
     rational: bool,
+    knot_count: usize,
     control_attr: u32,
+    multiplicity_attr: u32,
     knot_attr: u32,
 }
 
 impl CurveDescriptor {
-    /// A model-space curve: `x y z`, or `x·w y·w z·w w`.
     fn spatial(&self) -> bool {
         self.dimension == 4 || (self.dimension == 3 && !self.rational)
     }
@@ -163,7 +124,6 @@ struct SurfaceDescriptor {
     refs: [u32; 5],
 }
 
-/// Largest value count one retained array may declare.
 // resource-cap: MAX_ARRAY_VALUES = 2
 pub(crate) const MAX_ARRAY_VALUES: usize = 1_000_000;
 
@@ -192,9 +152,6 @@ fn parse_surface_descriptor_at(bytes: &[u8], payload: usize) -> Option<SurfaceDe
     let v_degree_usize = usize::try_from(v_degree).ok()?;
     let u_count = usize::try_from(View::u32_be_at(bytes, p + surf_desc::U_POLE_COUNT)?).ok()?;
     let v_count = usize::try_from(View::u32_be_at(bytes, p + surf_desc::V_POLE_COUNT)?).ok()?;
-    // Knot-type bytes, closure flags, and surface form have no IR fields, but
-    // their positions are part of the fixed descriptor and are consumed here
-    // so the following count and reference fields cannot slide into them.
     let _u_knot_type = *bytes.get(p + surf_desc::U_KNOT_TYPE)?;
     let _v_knot_type = *bytes.get(p + surf_desc::V_KNOT_TYPE)?;
     let u_knot_count = usize::try_from(View::u32_be_at(
@@ -351,8 +308,8 @@ fn parse_curve_descriptor(bytes: &[u8], p: usize) -> Option<(u32, CurveDescripto
     let control_count =
         View::u32_be_at(bytes, p + curve_desc::CONTROL_COUNT).map(index_from_u32)?;
     let dimension = View::u16_be_at(bytes, p + curve_desc::DIMENSION).map(usize::from)?;
-    let _knot_count = View::u32_be_at(bytes, p + curve_desc::KNOT_COUNT).map(index_from_u32)?;
-    let ([control_attr, _multiplicity_attr, knot_attr], at) = descriptor_refs(
+    let knot_count = View::u32_be_at(bytes, p + curve_desc::KNOT_COUNT).map(index_from_u32)?;
+    let ([control_attr, multiplicity_attr, knot_attr], at) = descriptor_refs(
         bytes,
         p,
         [
@@ -370,7 +327,9 @@ fn parse_curve_descriptor(bytes: &[u8], p: usize) -> Option<(u32, CurveDescripto
             control_count,
             dimension,
             rational: logical_byte(bytes, p + curve_desc::RATIONAL)?,
+            knot_count,
             control_attr,
+            multiplicity_attr,
             knot_attr,
         },
         at,
@@ -403,7 +362,6 @@ fn curve_descriptor<'a>(
         .and_then(|(reference, _)| descriptors.get(&reference))
 }
 
-/// The `B_CURVE` pointers between its node identifier and its sense byte.
 const B_CURVE_POINTERS: usize = (b_curve::SENSE - b_curve::ATTRIBUTES) / std::mem::size_of::<u16>();
 /// Bytes a tripled pointer cell adds to a short pointer (`parasolid.md` §1).
 const TRIPLED_CELL_EXTRA: usize = 1;
@@ -414,9 +372,6 @@ fn bare_b_curve_nurbs(bytes: &[u8], attr_at: usize) -> Option<(u32, usize)> {
     wrapper_fields(bytes, attr_at).map(|(_, descriptor, end)| (descriptor, end))
 }
 
-/// The `nurbs` pointer of the tripled `B_CURVE` whose attribute is at
-/// `attr_at` and the end of that pointer, when the record frames: five
-/// `[hi][lo][01]` cells, then the sense byte and the `nurbs` cell.
 fn tripled_b_curve_nurbs(bytes: &[u8], attr_at: usize) -> Option<(u32, usize)> {
     let mut first = attr_at;
     crate::pointer::read_at(bytes, &mut first)?;
@@ -452,21 +407,6 @@ fn unique_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
         }
     }
     (values, multiplicities)
-}
-
-fn array_span(bytes: &[u8], tag: u8, attr: u32) -> Option<(usize, usize)> {
-    for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
-        let Some(p) = array_body(bytes, off, tag) else {
-            continue;
-        };
-        let Some(count) = View::u32_be_at(bytes, p + arr_hdr::COUNT).map(index_from_u32) else {
-            continue;
-        };
-        if array_header(bytes, p).map(|(_, attr, _)| attr) == Some(attr) {
-            return Some((array_header(bytes, p)?.2, count));
-        }
-    }
-    None
 }
 
 fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
@@ -529,7 +469,7 @@ fn unique_control_span(
     selected
 }
 
-fn unique_surface_knot_span(
+fn unique_knot_span(
     bytes: &[u8],
     arrays: &Arrays,
     (knot_attr, multiplicity_attr): (u32, u32),
@@ -556,7 +496,7 @@ fn unique_surface_knot_span(
                 continue;
             };
             let Some((knots, multiplicities)) =
-                surface_knot_arrays(&knots, &multiplicities, declared_count)
+                declared_knots(&knots, &multiplicities, declared_count)
             else {
                 continue;
             };
@@ -576,6 +516,45 @@ fn unique_surface_knot_span(
     match pairs.as_slice() {
         [(knots, _)] => Some(*knots),
         _ => None,
+    }
+}
+
+struct KnotEdit {
+    old: Vec<f64>,
+    multiplicities: Vec<usize>,
+    new: Vec<f64>,
+}
+
+impl KnotEdit {
+    fn new(old: &[f64], new: &[f64]) -> Option<Self> {
+        let (old, multiplicities) = unique_knots(old);
+        let (new, new_multiplicities) = unique_knots(new);
+        (multiplicities == new_multiplicities).then_some(Self {
+            old,
+            multiplicities,
+            new,
+        })
+    }
+
+    fn write(
+        self,
+        bytes: &[u8],
+        arrays: &Arrays,
+        attrs: (u32, u32),
+        declared_count: usize,
+    ) -> Option<ArrayWrite> {
+        let span = unique_knot_span(
+            bytes,
+            arrays,
+            attrs,
+            declared_count,
+            &self.old,
+            &self.multiplicities,
+        )?;
+        Some(ArrayWrite {
+            start: span.start,
+            values: self.new,
+        })
     }
 }
 
@@ -652,7 +631,7 @@ fn scan_surface_descriptors(bytes: &[u8]) -> HashMap<u32, SurfaceDescriptor> {
     out
 }
 
-fn surface_knot_arrays<'a>(
+fn declared_knots<'a>(
     unique: &'a [f64],
     multiplicities: &'a [u16],
     declared_count: usize,
@@ -664,8 +643,6 @@ fn surface_knot_arrays<'a>(
     Some((unique.get(..declared_count)?, declared))
 }
 
-/// The first `declared_count` multiplicities, when each is non-zero and every
-/// later one is zero.
 fn declared_multiplicities(multiplicities: &[u16], declared_count: usize) -> Option<&[u16]> {
     if declared_count == 0 {
         return None;
@@ -675,18 +652,11 @@ fn declared_multiplicities(multiplicities: &[u16], declared_count: usize) -> Opt
         .then_some(declared)
 }
 
-/// The descriptor attribute the record at `attr_at` links, with the end of
-/// the link. A tripled or bare `B_CURVE` links the descriptor its `nurbs`
-/// pointer names, or none. A record that neither form frames links the first
-/// descriptor pointer between the node identifier and the end of the short
-/// record.
 fn curve_descriptor_link(
     bytes: &[u8],
     attr_at: usize,
     descriptors: &HashMap<u32, CurveDescriptor>,
 ) -> Option<(u32, usize)> {
-    // The tripled frame checks five cell flags, so it goes first: a tripled
-    // record can also read as a bare one.
     if let Some((nurbs, end)) =
         tripled_b_curve_nurbs(bytes, attr_at).or_else(|| bare_b_curve_nurbs(bytes, attr_at))
     {
@@ -726,11 +696,7 @@ pub fn curve_patch_plan(
     {
         return None;
     }
-    let (old_unique, old_mult) = unique_knots(old.knots());
-    let (new_unique, new_mult) = unique_knots(new.knots());
-    if old_mult != new_mult || old_unique.len() != new_unique.len() {
-        return None;
-    }
+    let knots = KnotEdit::new(old.knots(), new.knots())?;
     let mut p = wrapper_offset.checked_add(2)?;
     if bytes.get(p) == Some(&0xff) {
         p += 1;
@@ -743,21 +709,28 @@ pub fn curve_patch_plan(
     {
         return None;
     }
+    let arrays = scan_arrays(
+        bytes,
+        &HashSet::from([
+            descriptor.control_attr,
+            descriptor.multiplicity_attr,
+            descriptor.knot_attr,
+        ]),
+    );
+    let old_poles = homogeneous_poles(old.pole_rows(), scale)?;
     let poles = homogeneous_poles(new.pole_rows(), scale)?;
-    let (control_start, control_count) = array_span(bytes, 0x2d, descriptor.control_attr)?;
-    let (knot_start, knot_count) = array_span(bytes, 0x80, descriptor.knot_attr)?;
-    if control_count != poles.len() || knot_count != new_unique.len() {
-        return None;
-    }
+    let control_span = unique_control_span(bytes, &arrays, descriptor.control_attr, &old_poles)?;
     Some(vec![
         ArrayWrite {
-            start: control_start,
+            start: control_span.start,
             values: poles,
         },
-        ArrayWrite {
-            start: knot_start,
-            values: new_unique,
-        },
+        knots.write(
+            bytes,
+            &arrays,
+            (descriptor.knot_attr, descriptor.multiplicity_attr),
+            descriptor.knot_count,
+        )?,
     ])
 }
 
@@ -781,23 +754,9 @@ pub fn surface_patch_plan(
     {
         return None;
     }
-    let (old_u, old_u_mult) = unique_knots(old.u_knots());
-    let (new_u, new_u_mult) = unique_knots(new.u_knots());
-    let (old_v, old_v_mult) = unique_knots(old.v_knots());
-    let (new_v, new_v_mult) = unique_knots(new.v_knots());
-    if old_u_mult != new_u_mult
-        || old_v_mult != new_v_mult
-        || old_u.len() != new_u.len()
-        || old_v.len() != new_v.len()
-    {
-        return None;
-    }
+    let u_knots = KnotEdit::new(old.u_knots(), new.u_knots())?;
+    let v_knots = KnotEdit::new(old.v_knots(), new.v_knots())?;
     let descriptors = scan_surface_descriptors(bytes);
-    let attrs = descriptors
-        .values()
-        .flat_map(|descriptor| descriptor.refs)
-        .collect::<HashSet<_>>();
-    let arrays = scan_arrays(bytes, &attrs);
     let mut p = wrapper_offset.checked_add(2)?;
     if bytes.get(p) == Some(&0xff) {
         p += 1;
@@ -807,7 +766,8 @@ pub fn surface_patch_plan(
         .map(|(_, descriptor, _)| descriptor)
         .or_else(|| word_at(bytes, descriptor_at))?;
     let descriptor = descriptors.get(&descriptor_attr)?;
-    let [control_attr, _, _, u_knot_attr, v_knot_attr] = descriptor.refs;
+    let [control_attr, u_multiplicity_attr, v_multiplicity_attr, u_knot_attr, v_knot_attr] =
+        descriptor.refs;
     let dimension = if old.weights().is_some() { 4 } else { 3 };
     if descriptor.u_degree != old.u_degree()
         || descriptor.v_degree != old.v_degree()
@@ -819,44 +779,27 @@ pub fn surface_patch_plan(
     {
         return None;
     }
+    let arrays = scan_arrays(bytes, &HashSet::from(descriptor.refs));
     let old_poles = homogeneous_grid_poles(old.pole_grid(), scale)?;
     let poles = homogeneous_grid_poles(new.pole_grid(), scale)?;
     let control_span = unique_control_span(bytes, &arrays, control_attr, &old_poles)?;
-    let u_knot_span = unique_surface_knot_span(
-        bytes,
-        &arrays,
-        (u_knot_attr, descriptor.refs[1]),
-        descriptor.u_knot_count,
-        &old_u,
-        &old_u_mult,
-    )?;
-    let v_knot_span = unique_surface_knot_span(
-        bytes,
-        &arrays,
-        (v_knot_attr, descriptor.refs[2]),
-        descriptor.v_knot_count,
-        &old_v,
-        &old_v_mult,
-    )?;
-    if control_span.count < poles.len()
-        || u_knot_span.count < new_u.len()
-        || v_knot_span.count < new_v.len()
-    {
-        return None;
-    }
     Some(vec![
         ArrayWrite {
             start: control_span.start,
             values: poles,
         },
-        ArrayWrite {
-            start: u_knot_span.start,
-            values: new_u,
-        },
-        ArrayWrite {
-            start: v_knot_span.start,
-            values: new_v,
-        },
+        u_knots.write(
+            bytes,
+            &arrays,
+            (u_knot_attr, u_multiplicity_attr),
+            descriptor.u_knot_count,
+        )?,
+        v_knots.write(
+            bytes,
+            &arrays,
+            (v_knot_attr, v_multiplicity_attr),
+            descriptor.v_knot_count,
+        )?,
     ])
 }
 

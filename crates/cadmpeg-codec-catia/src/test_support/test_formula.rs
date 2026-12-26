@@ -6,36 +6,26 @@ use crate::test_support::test_object_graph::{
     object_graph_record,
 };
 
-/// Head of the object records in this module.
 const HEAD: [u8; 4] = [0x14, 0x01, 0x85, 0x82];
 
-/// Type bytes of a text property.
 const TEXT_TYPE: [u8; 2] = [0xc0, 0x12];
 
-/// Value of one payload field.
 pub(crate) enum Field<'a> {
     Entity(u8),
     List(&'a [u8]),
-    /// An entity of another document, whose number there is the byte.
     Linked(u8),
-    /// A list of one entity of another document.
     LinkedList(u8),
 }
 
-/// The descriptor of an entity of another document.
 const DESCRIPTOR: [u8; 8] = [0xe5, 3, 0, 0, 0, 7, 8, 9];
 
-/// Value of one property.
 pub(crate) enum Stored<'a> {
     Text(&'a str),
     Texts(&'a [&'a str]),
-    /// A number from 0 through 79.
     Integer(u8),
     Reals(&'a [f64]),
 }
 
-/// Paired entity and object records with one catalog. The first record has the
-/// identity one.
 pub(crate) struct FormulaStream {
     names: Vec<String>,
     entities: Vec<u8>,
@@ -53,7 +43,6 @@ impl FormulaStream {
         }
     }
 
-    /// The one-byte field token of the catalog entry `name`.
     pub(crate) fn field(&mut self, name: &str) -> u8 {
         let entry = self
             .names
@@ -89,12 +78,10 @@ impl FormulaStream {
             .push(object_graph_record(&HEAD, object_payload));
     }
 
-    /// A formula entity with the texts `body` and `param`.
     fn expression(&mut self, source: &str, signature: &str) {
         self.text("Formula", source, signature);
     }
 
-    /// An entity of `class` with the texts `body` and `param`.
     pub(crate) fn text(&mut self, class: &str, source: &str, signature: &str) {
         let properties = [
             ("body", Stored::Text(source)),
@@ -103,7 +90,6 @@ impl FormulaStream {
         self.record((class, class), &[], &properties);
     }
 
-    /// A record of the class and the second name `names`.
     pub(crate) fn record(
         &mut self,
         names: (&str, &str),
@@ -172,25 +158,10 @@ impl FormulaStream {
         table
     }
 
-    /// A `String` value with an empty suffix class slot and an unread value.
-    pub(crate) fn unread_string(&mut self, name: &str) {
-        let class = self.field("String");
-        let second = self.field(name);
-        self.push(
-            2,
-            (class, second),
-            &[0xfe],
-            &[0x85, 0x93, 0x82, 0xfe],
-            &[0xfe],
-        );
-    }
-
-    /// A `String` value with `properties`.
     pub(crate) fn string(&mut self, name: &str, text: &str, properties: &[(&str, Stored<'_>)]) {
         self.typed_text(("String", name), text, properties);
     }
 
-    /// A text value of the type `value_type` with `properties`.
     pub(crate) fn typed_text(
         &mut self,
         (value_type, name): (&str, &str),
@@ -204,7 +175,6 @@ impl FormulaStream {
         self.push(2, (class, second), &table, &suffix, &[0xfe]);
     }
 
-    /// A value of the quantity `value_type` with `properties`.
     pub(crate) fn quantity(
         &mut self,
         (value_type, name): (&str, &str),
@@ -220,14 +190,10 @@ impl FormulaStream {
         self.push(2, (class, second), &table, &suffix, &[0xfe]);
     }
 
-    /// A relation that reads `inputs`, applies the entity `expression` and
-    /// drives `output`.
     fn relation(&mut self, expression: u8, inputs: &[u8], output: u8) {
         self.relation_with_activity(expression, inputs, output, None);
     }
 
-    /// The relation of [`Self::relation`] with the entity `active` in its
-    /// `active` field.
     fn relation_with_activity(
         &mut self,
         expression: u8,
@@ -262,7 +228,6 @@ impl FormulaStream {
         self.push(0, (class, class), &[0xfe], &[], &payload);
     }
 
-    /// A named value: an `ANGLE` in degrees, a `LENGTH` in millimetres.
     pub(crate) fn parameter(
         &mut self,
         value_type: &str,
@@ -302,7 +267,6 @@ impl FormulaStream {
         self.push(2, (class, second), &[0xfe], &suffix, object_payload);
     }
 
-    /// A `Boolean` value.
     pub(crate) fn flag(&mut self, name: &str, value: bool) {
         let class = self.field("Boolean");
         let second = self.field(name);
@@ -325,21 +289,9 @@ fn catpart_with_stream(stream: Vec<u8>) -> Vec<u8> {
     crate::test_support::test_container::standard_catpart_with_outer_body(stream)
 }
 
-/// One formula entity that no relation applies.
 pub(crate) fn standard_catpart_with_relation_expression(source: &str, signature: &str) -> Vec<u8> {
     let mut stream = FormulaStream::new();
     stream.expression(source, signature);
-    stream.finish()
-}
-
-/// One named value of `value_type`.
-pub(crate) fn standard_catpart_with_named_value(
-    value_type: &str,
-    name: &str,
-    value: Option<f64>,
-) -> Vec<u8> {
-    let mut stream = FormulaStream::new();
-    stream.parameter(value_type, name, value, &[0xfe]);
     stream.finish()
 }
 
@@ -396,10 +348,6 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs(
     )
 }
 
-/// The entities are the relation, its expression, the inputs, a copy of the
-/// first input when `duplicate_input`, and the parameter `Result`.
-/// `input_options` holds the object payload of the inputs and the index of an
-/// input without a value.
 pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     output_entity_id: u8,
     duplicate_input: bool,
@@ -442,8 +390,6 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     stream.finish()
 }
 
-/// The lengths `Input` 1 mm and `Result` 2 mm, with the formulas `#1_+1mm` and
-/// `#1_+5mm` for `Result`. `active` holds the activity of each formula.
 pub(crate) fn standard_catpart_with_alternative_formulas(active: [bool; 2]) -> Vec<u8> {
     let mut stream = FormulaStream::new();
     stream.relation_with_activity(2, &[3], 4, Some(7));
@@ -462,20 +408,19 @@ pub(crate) fn standard_catpart_with_alternative_formulas(active: [bool; 2]) -> V
 pub(crate) enum FormulaChainCase {
     Linear,
     Cyclic,
+    ReadCycle,
     DuplicateTerminal,
     DuplicateIntermediate,
     IncompatibleDownstream,
 }
 
-/// The lengths `Input` 1 mm, `Intermediate` and `Final`, with one formula for
-/// each of the last two.
 pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec<u8> {
     const TYPED: &str = "(#1_ : #In LENGTH) : LENGTH";
     const INPUT: u8 = 3;
     const INTERMEDIATE: u8 = 4;
     const FINAL: u8 = 7;
 
-    let cyclic = case == FormulaChainCase::Cyclic;
+    let cyclic = matches!(case, FormulaChainCase::Cyclic | FormulaChainCase::ReadCycle);
     let duplicate_terminal = case == FormulaChainCase::DuplicateTerminal;
     let incompatible = case == FormulaChainCase::IncompatibleDownstream;
     let mut stream = FormulaStream::new();
@@ -494,7 +439,7 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         stream.relation(6, &[INTERMEDIATE], FINAL);
     }
     match case {
-        FormulaChainCase::Cyclic => stream.expression("#1_ ", TYPED),
+        _ if cyclic => stream.expression("#1_ ", TYPED),
         FormulaChainCase::IncompatibleDownstream => {
             stream.expression("#1_ +1", "(#1_ : #In Real) : Real");
         }
@@ -506,6 +451,11 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         Some(3.0),
         &[0xfe],
     );
+    if case == FormulaChainCase::ReadCycle {
+        stream.relation(9, &[INTERMEDIATE], 10);
+        stream.expression("#1_ +1mm", TYPED);
+        stream.parameter("LENGTH", "Reader", Some(4.0), &[0xfe]);
+    }
     if case == FormulaChainCase::DuplicateIntermediate {
         stream.relation(9, &[INPUT], INTERMEDIATE);
         stream.expression("#1_ +1mm", TYPED);

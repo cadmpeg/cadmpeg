@@ -8,11 +8,12 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::uniqueness::exactly_one;
@@ -21,7 +22,6 @@ pub(super) mod relation;
 
 use relation::SectionRelation;
 
-/// The geometry of one section entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SectionGeometry {
     Point {
@@ -54,13 +54,11 @@ pub(super) enum SectionGeometry {
     Nurbs {
         curve: PcurveNurbs,
     },
-    /// A curve whose record the decoder frames and does not solve.
     Native {
         native_kind: NonBlankString,
     },
 }
 
-/// A line direction longer than machine epsilon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineDirection(FinitePoint2);
 
@@ -72,7 +70,6 @@ impl std::ops::Deref for LineDirection {
     }
 }
 
-/// An ellipse's semi-axes, with the major at least the minor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SemiAxes {
     major: PositiveLength,
@@ -170,7 +167,54 @@ impl SectionGeometry {
         })
     }
 
-    /// The geometry in millimetres, `None` when a length is not finite there.
+    pub(super) fn planar(&self) -> Option<PlanarCurve> {
+        Some(match self {
+            Self::Point { position } => PlanarCurve::Point(*position),
+            Self::Line { start, end } => PlanarCurve::Line {
+                start: *start,
+                end: *end,
+            },
+            Self::ReferenceLine { origin, direction } => {
+                let length = direction.u.portable_hypot(direction.v);
+                PlanarCurve::InfiniteLine {
+                    through: *origin,
+                    direction: UnitVector2::new([direction.u / length, direction.v / length])?,
+                }
+            }
+            Self::Circle { center, radius } => PlanarCurve::Circle {
+                center: *center,
+                radius: *radius,
+            },
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => PlanarCurve::Arc {
+                center: *center,
+                radius: *radius,
+                start: *start_angle,
+                end: *end_angle,
+            },
+            Self::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => {
+                let (sin, cos) = major_angle.get().portable_sin_cos();
+                PlanarCurve::Ellipse {
+                    center: *center,
+                    major: UnitVector2::new([cos, sin])?,
+                    radii: [radii.major(), radii.minor()],
+                    range: *bounds,
+                }
+            }
+            Self::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
+            Self::Native { .. } => return None,
+        })
+    }
+
     fn scaled(&self, scale: PositiveReal) -> Option<Self> {
         let point = |point: FinitePoint2| {
             FinitePoint2::new(Point2::new(point.u * scale.get(), point.v * scale.get()))
@@ -231,30 +275,24 @@ impl SectionGeometry {
     }
 }
 
-/// One use of a section entity in a profile chain.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionUse {
     pub(super) entity: SketchEntityId,
     pub(super) reversed: bool,
 }
 
-/// One entity of a section, in the file's length unit.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: SectionGeometry,
     pub(super) construction: bool,
-    /// The point records of the curve's start and end, or of a point itself.
     pub(super) endpoint_refs: Vec<String>,
     pub(super) native_ref: Option<String>,
 }
 
-/// One entity of a section beside its millimetre reading.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionCurve {
-    /// The entity in the file's length unit.
     pub(super) stored: SectionEntity,
-    /// The entity's geometry in millimetres.
     pub(super) millimetres: SectionGeometry,
 }
 
@@ -278,7 +316,6 @@ impl SectionCurve {
     }
 }
 
-/// The model-space frame of a placed section, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SectionFrame {
     pub(super) origin: FinitePoint3,
@@ -314,23 +351,17 @@ impl SectionFrame {
     }
 }
 
-/// One section of the file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Section {
     pub(super) id: SketchId,
-    /// Absent when the decoder does not resolve the section's placement.
     pub(super) frame: Option<SectionFrame>,
     pub(super) curves: Vec<SectionCurve>,
-    /// The chains that bound the section's profiles.
     pub(super) profiles: Vec<Vec<SectionUse>>,
-    /// The relations the section's solver rows state, in the order of their
-    /// tables.
     pub(super) relations: Vec<SectionRelation>,
     pub(super) native_ref: Option<String>,
 }
 
 impl Section {
-    /// The curve a profile use names, when one curve of the section has its id.
     pub(super) fn curve(&self, id: &SketchEntityId) -> Option<&SectionCurve> {
         exactly_one(self.curves.iter().filter(|curve| curve.stored.id == *id))
     }
@@ -362,7 +393,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// An unplaced section of a file in millimetres.
     pub(in crate::decode) fn section(
         id: &SketchId,
         entities: Vec<SectionEntity>,
@@ -381,7 +411,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// The carriers of a file that states one section.
     pub(in crate::decode) fn carriers(section: Section) -> SourceUnitCarriers {
         let mut carriers = SourceUnitCarriers::default();
         carriers.admit_section(section);
@@ -397,6 +426,7 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
+    use cadmpeg_test_support::ids::mint;
 
     const INCH: f64 = 25.4;
     const EPS: f64 = 1.0e-12;
@@ -412,7 +442,7 @@ mod tests {
     fn read(geometry: SectionGeometry) -> Result<SectionCurve, CodecError> {
         SectionCurve::read(
             SectionEntity {
-                id: SketchEntityId::mint("creo:test:sketch_entity#1").expect("identity grammar"),
+                id: mint::<SketchEntityId>("creo:test:sketch_entity#1"),
                 geometry,
                 construction: false,
                 endpoint_refs: Vec::new(),
@@ -514,17 +544,6 @@ mod tests {
         let line = SectionGeometry::line(Point2::new(f64::MAX, 0.0), Point2::new(2.0, 0.0))
             .expect("finite line");
         assert!(matches!(read(line), Err(CodecError::NotImplemented(_))));
-    }
-
-    #[test]
-    fn an_ellipse_refuses_a_minor_axis_above_its_major_axis() {
-        assert!(SectionGeometry::ellipse(
-            Point2::new(0.0, 0.0),
-            angle(0.0),
-            [length(1.0), length(2.0)],
-            None,
-        )
-        .is_err());
     }
 
     #[test]

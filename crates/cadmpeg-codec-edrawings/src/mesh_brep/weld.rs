@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Deterministic spatial-grid vertex welding.
+//! Deterministic vertex welding.
 
-use std::collections::BTreeMap;
+use cadmpeg_ir::math::point_grid::PointGrid;
 
-use super::geom::{cell_of, sub, Cell, Slot, NONE, V3};
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::MeshBrepError;
 
-/// Welded vertex table.
 pub(super) struct Welded {
-    /// Representative positions, numbered in order of first use.
     pub(super) positions: Vec<V3>,
-    /// Input index to welded index; `NONE` for unreferenced input points.
-    pub(super) map: Vec<usize>,
+    pub(super) map: Vec<u32>,
 }
 
-/// Weld every point referenced by `triangles` to the lowest-numbered
-/// representative within `tolerance` (Euclidean). Points are visited in input
-/// order and the 27 grid cells around each point are searched, so two points
-/// closer than the tolerance weld even when they straddle a cell boundary.
 pub(super) fn weld(
     positions: &[V3],
     triangles: &[[u32; 3]],
@@ -26,69 +19,38 @@ pub(super) fn weld(
     let mut used = vec![false; positions.len()];
     for triangle in triangles {
         for &index in triangle {
-            let slot = usize::try_from(index)
-                .ok()
-                .and_then(|i| used.get_mut(i))
-                .ok_or(MeshBrepError::Internal("triangle index out of range"))?;
-            *slot = true;
+            *used
+                .get_mut(to_usize(index)?)
+                .ok_or(MeshBrepError::Internal("triangle index out of range"))? = true;
         }
     }
-    weld_marked(positions, &used, tolerance)
+    let mut grid = PointGrid::new(tolerance);
+    let mut map = vec![NONE; positions.len()];
+    for ((&position, used), target) in positions.iter().zip(used).zip(&mut map) {
+        if used {
+            *target = to_u32(grid.weld(position))?;
+        }
+    }
+    Ok(Welded {
+        positions: grid.into_points(),
+        map,
+    })
 }
 
-/// Weld the points flagged in `used` to the lowest-numbered representative
-/// within `tolerance`; unflagged points map to `NONE`.
-pub(super) fn weld_marked(
+pub(super) fn weld_subset(
     positions: &[V3],
-    used: &[bool],
+    subset: &[u32],
     tolerance: f64,
-) -> Result<Welded, MeshBrepError> {
-    let inverse = 1.0 / tolerance;
-    let limit = tolerance * tolerance;
-    let mut grid: BTreeMap<Cell, Vec<usize>> = BTreeMap::new();
-    let mut welded = Welded {
-        positions: Vec::new(),
-        map: vec![NONE; positions.len()],
-    };
-    for (index, (&position, &is_used)) in positions.iter().zip(used).enumerate() {
-        if !is_used {
-            continue;
+) -> Result<(Vec<u32>, usize), MeshBrepError> {
+    let mut grid = PointGrid::new(tolerance);
+    let mut kept: Vec<u32> = Vec::new();
+    let mut reps: Vec<u32> = Vec::with_capacity(subset.len());
+    for &vertex in subset {
+        let number = grid.weld(*positions.slot(to_usize(vertex)?)?);
+        if number == kept.len() {
+            kept.push(vertex);
         }
-        let cell = cell_of(position, inverse)?;
-        let mut best = NONE;
-        for dx in -1_i64..=1 {
-            for dy in -1_i64..=1 {
-                for dz in -1_i64..=1 {
-                    let (Some(x), Some(y), Some(z)) = (
-                        cell[0].checked_add(dx),
-                        cell[1].checked_add(dy),
-                        cell[2].checked_add(dz),
-                    ) else {
-                        continue;
-                    };
-                    let Some(members) = grid.get(&[x, y, z]) else {
-                        continue;
-                    };
-                    for &candidate in members {
-                        let delta = sub(*welded.positions.slot(candidate)?, position);
-                        let distance2 =
-                            delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-                        if distance2 <= limit && candidate < best {
-                            best = candidate;
-                        }
-                    }
-                }
-            }
-        }
-        let target = if best == NONE {
-            let id = welded.positions.len();
-            welded.positions.push(position);
-            grid.entry(cell).or_default().push(id);
-            id
-        } else {
-            best
-        };
-        *welded.map.slot_mut(index)? = target;
+        reps.push(*kept.slot(number)?);
     }
-    Ok(welded)
+    Ok((reps, subset.len() - kept.len()))
 }

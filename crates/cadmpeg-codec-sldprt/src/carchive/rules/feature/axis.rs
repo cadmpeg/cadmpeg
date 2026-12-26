@@ -6,34 +6,26 @@ use super::{
     f64s, isclass, list, next_named_object, next_object_within, objat, two_handle_at, M12345,
     TWO_HANDLE_RUN,
 };
+use crate::axis_tail::{unit_direction, AxisTail};
 use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 
-/// How far an axis tail's direction may lie from unit length.
-const EPS_AXIS_TAIL_UNIT: f64 = 1e-9;
-
 /// The bytes of an axis's seven f64.
 const AXIS_VALUES: usize = 56;
-/// How far before an axis's values its reference's -12345 run can end.
 const AXIS_HANDLE_BACK: usize = 64;
 /// The bytes from the end of that run to the axis's values: u32 `0`, the
 /// version word and twenty zero bytes.
 const AXIS_HANDLE_TAIL: usize = 28;
 
-/// The zero bytes after the version of an axis's two-value handle block.
 const AXIS_TWO_HANDLE_ZEROS: usize = 12;
-/// The shorter zero run after the version of an axis's two-value handle
-/// block.
 const AXIS_TWO_HANDLE_NARROW_ZEROS: usize = 8;
 
-/// The zero bytes of an axis's two-value handle block that its reference can leave unread.
 const AXIS_TWO_HANDLE_REST: usize = 4;
 /// The bytes from the start of that block's run to those zero bytes: the run, u32 `0`, the version
 /// and twelve zero bytes.
 const AXIS_TWO_HANDLE_BACK: usize = 28;
 
-/// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     if (r.p >= tail_prefix::LEN
         && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
@@ -42,7 +34,7 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
             r.p - tail_prefix::LEN + tail_prefix::ZEROS,
             &tail_prefix::ZEROS_VALUE,
         )
-        && unit_direction_at(r, r.p + record_tail::DIRECTION)
+        && unit_direction(r.slice(r.p, record_tail::LEN), record_tail::DIRECTION).is_some()
         && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE))
         || framed_axis_tail(r)
     {
@@ -149,13 +141,7 @@ pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
 /// Whether the seven f64 at `at` are a positive length, a finite point and a
 /// unit direction, followed by a zero byte.
 pub(super) fn tail_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pf64(at + record_tail::LENGTH)
-        .is_ok_and(|value| value.is_finite() && value > 0.0)
-        && (0..3).all(|index| {
-            r.pf64(at + record_tail::POINT + 8 * index)
-                .is_ok_and(f64::is_finite)
-        })
-        && unit_direction_at(r, at + record_tail::DIRECTION)
+    AxisTail::at(r.slice(at, record_tail::LEN), 0).is_some()
         && r.eq(at + record_tail::ZERO, &record_tail::ZERO_VALUE)
 }
 
@@ -169,19 +155,6 @@ fn axis_values(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(ax))
 }
 
-/// Whether the three f64 at `at` are a unit direction.
-fn unit_direction_at(r: &Reader<'_>, at: usize) -> bool {
-    let mut square = 0.0;
-    for index in 0..3 {
-        let Ok(value) = r.pf64(at + 8 * index) else {
-            return false;
-        };
-        square += value * value;
-    }
-    (square - 1.0).abs() <= EPS_AXIS_TAIL_UNIT
-}
-
-/// How far the second reference and the next named feature can stand.
 const TWO_REFERENCE_REACH: usize = 4096;
 
 /// `moTwoAxisRefPointData_c` (two axes), `moAxisSurfaceRefPointData_c` (an axis and a surface): the

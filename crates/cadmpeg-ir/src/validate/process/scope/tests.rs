@@ -27,7 +27,7 @@ use crate::validate::process::fixture::{
 fn every_setup_machines_a_design_scope() {
     let mut ir = document();
     ir.process.setups[0].scope = design::id("definition", "missing");
-    assert_error(&ir, "names no definition with a design scope");
+    assert_error(&ir, "process.setup-scope-names-no-definition-design");
 }
 
 #[test]
@@ -35,10 +35,7 @@ fn workpiece_indices_index_their_setups_workpieces() {
     let mut ir = document();
     ir.process.operations[2].geometry[0].source =
         GeometrySource::Selection(vec![workpiece_selection(Some(1))]);
-    assert_error(
-        &ir,
-        "workpiece 1 at /geometry/0/source/value/0 indexes none of the 1 workpieces",
-    );
+    assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 
     let mut ir = document();
     ir.process.features[0].geometry = vec![ProcessGeometry {
@@ -47,10 +44,7 @@ fn workpiece_indices_index_their_setups_workpieces() {
         slot: None,
         combine: None,
     }];
-    assert_error(
-        &ir,
-        "workpiece 3 at /geometry/0/source/value/0 indexes none",
-    );
+    assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 }
 
 #[test]
@@ -68,7 +62,7 @@ fn a_list_holds_one_selection_of_unplaced_entities() {
 
     ir.process.operations[2].geometry[0].source =
         GeometrySource::Selection(vec![workpiece_selection(None), workpiece_selection(None)]);
-    assert_error(&ir, "holds at most one whose `workpiece` is absent");
+    assert_error(&ir, "process.record-holds-several-workpiece-none");
 }
 
 #[test]
@@ -110,7 +104,7 @@ fn a_profile_plane_indexes_its_setup_workpiece() {
             },
             curves: Vec::new(),
         });
-    assert_error(&ir, "workpiece 1 at /geometry/0/source/value indexes none");
+    assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 }
 
 #[test]
@@ -122,7 +116,10 @@ fn a_process_selection_is_anchored_current_or_pinned_in_the_scope() {
     {
         selections[0].selection.at = Anchor::Input;
     }
-    assert_error(&ir, "is anchored `input`");
+    assert_error(
+        &ir,
+        "process.selection-anchored-input-process-selection-anchored",
+    );
 
     let mut ir = document();
     if let GeometrySource::Selection(selections) = &mut ir.process.operations[2].geometry[0].source
@@ -137,7 +134,7 @@ fn a_process_selection_is_anchored_current_or_pinned_in_the_scope() {
         selections[0].selection.at =
             Anchor::Pinned(Position::After(Member::Feature(design::feature("missing"))));
     }
-    assert_error(&ir, "names no member of a container");
+    assert_error(&ir, "design.names-no-member-container-no-ordered");
 }
 
 #[test]
@@ -150,11 +147,9 @@ fn a_record_no_setup_uses_holds_no_selection() {
         slot: None,
         combine: None,
     }];
-    assert_error(&ir, "no setup uses the record, so it holds no selection");
+    assert_error(&ir, "process.no-setup-uses-record-holds-no");
 }
 
-/// The fixture with a second part, its own scope, and a setup machining it
-/// that uses the fixture's machine.
 #[test]
 fn the_setups_that_use_a_record_machine_one_scope() {
     let mut ir = document();
@@ -173,11 +168,9 @@ fn the_setups_that_use_a_record_machine_one_scope() {
     setup.scope = design::id("definition", "second");
     setup.steps.clear();
     ir.process.setups.push(setup);
-    assert_error(&ir, "the setups that use the record machine several scopes");
+    assert_error(&ir, "process.setups-use-record-machine-several-scopes");
 }
 
-/// A `through` path steps from the setup's scope into the occurrences it
-/// places.
 #[test]
 fn a_through_path_resolves_from_the_setups_scope() {
     let mut ir = document();
@@ -188,26 +181,17 @@ fn a_through_path_resolves_from_the_setups_scope() {
     assert_no_process_finding(&ir);
 
     ir.process.operations[2].technology.stepdown = through("missing");
-    assert_error(
-        &ir,
-        "an occurrence path names occurrence test:design:occurrence#missing, which does not exist",
-    );
+    assert_error(&ir, "design.occurrence-path-names-occurrence-does-not");
 
     ir.process.operations[2].technology.stepdown = through("nested");
-    assert_error(
-        &ir,
-        "occurrence path step test:design:occurrence#nested is not an occurrence of the previous step's prototype",
-    );
+    assert_error(&ir, "design.occurrence-path-step-not-occurrence-previous");
 
     ir.process.operations[2].technology.stepdown = None;
     ir.process.parameters[0].owner = ProcessOwner::Tool(id("tool", "1"));
     ir.process.tools[0].nc.number = Some(Dimension::Parameter(reference("pin")));
     assert_no_process_finding(&ir);
     ir.process.tools[0].nc.number = Some(Dimension::Parameter(reference("nested")));
-    assert_error(
-        &ir,
-        "occurrence path step test:design:occurrence#nested is not an occurrence",
-    );
+    assert_error(&ir, "design.occurrence-path-step-not-occurrence-previous");
 }
 
 /// A path step's `configuration` follows the `ConfigurationRef` rule for the
@@ -234,11 +218,10 @@ fn a_path_steps_configuration_is_one_of_its_prototype() {
     assert_no_process_finding(&configured(ConfigurationRef::Named(named)));
     assert_error(
         &configured(ConfigurationRef::Local(design::id("configuration", "base"))),
-        "names no configuration of the prototype's scope",
+        "design.configuration-reference-names-no-configuration-prototype",
     );
 }
 
-/// The name of a face that `feature` generates.
 fn face_of(feature: &str) -> TopoName {
     TopoName::Generated {
         kind: NameKind::Face,
@@ -249,7 +232,6 @@ fn face_of(feature: &str) -> TopoName {
     }
 }
 
-/// A pick of the face `feature` generates, resolved to `resolved`.
 fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
     Picked {
         target: PickTarget::Entity(face_of(feature)),
@@ -262,8 +244,6 @@ fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
     }
 }
 
-/// The fixture with the cube's first face named as a face of the extrude,
-/// and the operation's geometry a selection of `pick` in the current state.
 fn picking(pick: Picked) -> CadIr {
     let mut ir = document();
     let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
@@ -290,12 +270,12 @@ fn a_process_pick_resolves_in_the_current_geometry_of_its_setup_scope() {
     assert_finding(
         &picking(named("fillet", None)),
         Severity::Warning,
-        "matches no entity of its anchored state",
+        "design.entity-pick-name-matches-no-entity",
     );
     let elsewhere = EntityRef::Face(design::id("face", "elsewhere"));
     assert_error(
         &picking(named("extrude", Some(vec![elsewhere]))),
-        "is not a record of its anchored state",
+        "design.pick-resolved-entity-not-record-anchored",
     );
 }
 
@@ -341,7 +321,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     let outside = |ir: &CadIr| {
         process_findings(ir)
             .iter()
-            .any(|finding| finding.message.contains("outside its selected workpiece"))
+            .any(|finding| finding.rule.as_str() == "design.process-pick-outside-workpiece")
     };
     assert!(outside(&ir));
     let GeometrySource::Selection(selections) = &ir.process.operations[2].geometry[0].source else {
@@ -439,7 +419,7 @@ fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
     let outside = |ir: &CadIr| {
         process_findings(ir)
             .iter()
-            .any(|finding| finding.message.contains("outside its selected workpiece"))
+            .any(|finding| finding.rule.as_str() == "design.process-pick-outside-workpiece")
     };
     assert!(outside(&ir));
     ir.process.setups[0].workpieces[0].workpiece.picks = Picks::Unread;
@@ -509,7 +489,7 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
     assert!(
         findings
             .iter()
-            .any(|finding| finding.message.contains("outside its selected workpiece")),
+            .any(|finding| finding.rule.as_str() == "design.process-pick-outside-workpiece"),
         "{findings:?}"
     );
 }
@@ -523,7 +503,6 @@ fn asserts_rule(ir: &CadIr, rule: &str) {
     );
 }
 
-/// A current selection of `body` by an explicit resolved entry.
 fn body_selection(body: crate::ids::BodyId) -> SetSelection {
     Selection {
         at: Anchor::Current,
@@ -543,21 +522,6 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
     }
 }
 
-#[test]
-fn a_record_holds_at_most_one_selection_with_no_workpiece() {
-    let mut ir = document();
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None)]);
-    assert_no_process_finding(&ir);
-
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None), workpiece_selection(None)]);
-    asserts_rule(&ir, "process.record-holds-several-workpiece-none");
-}
-
-/// The fixture plus a second body, both listed by the part and its current
-/// state, and a second setup in the same scope whose operation uses the
-/// fixture's machining feature. The feature names workpiece index 0.
 fn shared_feature(first: impl Fn(&CadIr) -> crate::ids::BodyId, second_body: bool) -> CadIr {
     let mut ir = document();
     let first_body = ir.geometry.bodies[0].id.clone();

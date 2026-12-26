@@ -1,44 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-arrangement and profile-containment computational geometry.
 
-use crate::design::sketches::{SketchEntityUse, SketchGeometry};
-use crate::history_records::sole_relation_members;
+use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use crate::design::profile_select::historical_face_points;
 use crate::design::trimmed_regions::TrimmedRegions;
-use crate::history_records::fast_map::FastMap;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use crate::records::{
+use cadmpeg_core::decode::AtomicWorkPool;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::matching;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::{
     sketch_relations::SketchRelationOperand,
     topology::extrude_selection::DesignExtrudeSelectionMember,
 };
-use cadmpeg_core::decode::AtomicWorkPool;
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, point_chord_distance, PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
+    PlanarSegment,
 };
+use cadmpeg_ir::math::planar::{ellipse, encloses};
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-const EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12: f64 = 1.0e-12;
 const EPS_GEOMETRY_TANGENT_NESTED_LINE_PROFILE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_ARC_ANGULAR_TOLERANCE_E9: f64 = 1.0e-9;
+const ELLIPSE_DEPARTURE_STEP: f64 = 1.0e-3;
 
 macro_rules! geometric {
     ($value:expr) => {
@@ -49,36 +55,29 @@ macro_rules! geometric {
     };
 }
 
-mod counted_incidence;
+pub(super) mod counted_incidence;
 mod curve_pieces;
 mod detached_curves;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
+pub(super) mod ring_assumptions;
+
+use ring_assumptions::RingAssumptions;
 
 pub(crate) use detached_curves::detached_curves;
 
 use curve_pieces::{circle_angles, split_parameters};
 
-/// Radians between the departure tangents of two arrangement edges at one
-/// node that leave in the same direction.
 const ARRANGEMENT_TANGENT_TOLERANCE: f64 = 1.0e-9;
-/// Inverse millimetres between the signed curvatures of two arrangement
-/// edges that leave a node with the same tangent and bend alike.
 const ARRANGEMENT_CURVATURE_TOLERANCE: f64 = 1.0e-12;
-/// Fraction of a piece's coordinate magnitude that widens its bounds in
-/// the separation sweep.
 const CERTIFIED_SWEEP_BOUNDS_SLACK: f64 = 1.0e-9;
 
-/// Local work cap for arrangement edge retention walks, shared by every walk
-/// of one decode. An exhausted cap skips the arrangement.
 // resource-cap: MAX_ARRANGEMENT_WALK_WORK = 4
 pub(crate) const MAX_ARRANGEMENT_WALK_WORK: usize = 50_000_000;
 
 // resource-cap: MAX_CROSSING_RUN_MATCH_WORK = 4
 const MAX_CROSSING_RUN_MATCH_WORK: usize = 50_000_000;
 
-/// Local cap on the certified tubes of one NURBS span. A span that needs
-/// more skips the certification that uses it.
 // resource-cap: MAX_SUBDIVISIONS = 4
 const MAX_SUBDIVISIONS: f64 = 100_000.0;
 
@@ -89,12 +88,11 @@ type MemberFaceCacheKey = (
 );
 type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 
-/// Local work caps of the sketch-profile geometry that binds extrude profile
-/// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
-    /// The arrangement budget of each tracker of [`Self::with_isolated_flags`].
     pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
+    join_envelope_capped: Cell<bool>,
+    join_envelope_features: RefCell<NamedRecords>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
@@ -132,39 +130,32 @@ pub(crate) struct ProfileGeometryWork {
     cap_outline_assumed_selections: Cell<usize>,
     cap_carrier_assumed: Cell<bool>,
     cap_carrier_assumed_selections: Cell<usize>,
-    spatial_transition_assumed: Cell<bool>,
-    spatial_transition_assumed_selections: Cell<usize>,
+    shortest_loop_assumed: Cell<bool>,
+    shortest_loop_assumed_selections: Cell<usize>,
     hole_boundary_inferred_selections: Cell<usize>,
     region_hole_inferred_selections: Cell<usize>,
     crossing_runs_assumed: Cell<bool>,
     crossing_runs_assumed_selections: Cell<usize>,
-    unresolved_profile_groups: Cell<usize>,
     composed_profile_groups: Cell<usize>,
     body_circle_rings_assumed_selections: Cell<usize>,
+    counted_features: RefCell<[NamedRecords; COUNTERS]>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
-    /// The builds this work has charged, with the work of each.
     paid_builds: RefCell<PaidBuilds>,
 }
 
+pub(crate) type AssumedFlags = [bool; 14];
+
 type PaidBuilds = FastMap<(ArrangementMode, ArrangementKey), usize>;
 
-/// The arrangement that the profile lookups inside one
-/// [`ProfileGeometryWork::reusing_arrangement`] call share, once built.
 struct ArrangementReuse {
     key: ArrangementKey,
     built: Option<ArrangementBuild<SketchArrangementFace>>,
 }
 
-/// One arrangement build that a later call for its key takes in place of
-/// building again.
 enum ArrangementBuild<T> {
-    /// The faces of a build that left the cap unexhausted and set no flag or
-    /// inferred count, and the arrangement work it charged.
     Charged(Option<Arc<Vec<T>>>, usize),
-    /// The faces of a build that began with the cap exhausted and set no
-    /// inferred count, and the flags it set.
     Exhausted(Option<Arc<Vec<T>>>, [bool; SEARCH_FLAGS]),
 }
 
@@ -185,8 +176,6 @@ impl<T> ArrangementBuild<T> {
     }
 }
 
-/// Keep `build` for `key`. A build of an exhausted cap states less, so it
-/// does not replace a charged one.
 fn keep_build<T, S: std::hash::BuildHasher>(
     builds: &RwLock<HashMap<ArrangementKey, ArrangementBuild<T>, S>>,
     key: ArrangementKey,
@@ -200,42 +189,23 @@ fn keep_build<T, S: std::hash::BuildHasher>(
     }
 }
 
-/// The number of flags a search sets for the open selection.
-const SEARCH_FLAGS: usize = 13;
+const SEARCH_FLAGS: usize = 12;
 
-/// The addresses of a sketch and of its entity slice, the slice length, and
-/// the bits of a tolerance.
 type ArrangementKey = (usize, usize, usize, u64);
 
-/// The arrangements that [`ProfileGeometryWork::reusing_arrangement`] calls
-/// inside one [`ProfileGeometryWork::sharing_arrangements`] call left
-/// reusable, for keys of the sketches and entities that call holds borrowed.
 struct SharedArrangements {
-    /// The addresses the borrowed sketches occupy.
     sketches: std::ops::Range<usize>,
-    /// The address and length of the borrowed entity slice.
     entities: (usize, usize),
     built: RwLock<HashMap<ArrangementKey, ArrangementBuild<SketchArrangementFace>>>,
-    /// The endpoint scale of the borrowed entities, once a profile loop
-    /// needs it.
     scale: OnceLock<f64>,
-    /// The index of the first borrowed entity of each id, once a lookup
-    /// needs it.
     positions: OnceLock<HashMap<String, usize>>,
-    /// The positions of the borrowed entities of each sketch, in slice
-    /// order, once a lookup needs them.
     sketch_members: OnceLock<
         HashMap<cadmpeg_ir::design::ids::SketchId, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     >,
-    /// The profile layout of each key that a region test read.
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
-    /// The atomic sketch regions of each key.
     atomic_regions: RwLock<FastMap<ArrangementKey, ArrangementBuild<AtomicSketchRegion>>>,
-    /// Per-key single-flight locks for atomic arrangement computation.
     atomic_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
-    /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
     refined_samples: RwLock<RefinedSamplesMap>,
-    /// Per-key single-flight locks for refined region sample computation.
     refined_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     trimmed: OnceLock<TrimmedRegions>,
 }
@@ -255,6 +225,13 @@ impl Bounds {
             low: Point2::new(self.low.u.min(other.low.u), self.low.v.min(other.low.v)),
             high: Point2::new(self.high.u.max(other.high.u), self.high.v.max(other.high.v)),
         }
+    }
+
+    fn misses(self, other: Self) -> bool {
+        self.high.u < other.low.u
+            || other.high.u < self.low.u
+            || self.high.v < other.low.v
+            || other.high.v < self.low.v
     }
 
     fn excludes(self, point: Point2) -> bool {
@@ -319,32 +296,21 @@ struct ProfileEntitiesBounds {
     members: Vec<(usize, Option<Bounds>)>,
 }
 
-/// The boundaries of the profiles of one sketch, which of them strictly
-/// contains which, and the positions of the entities of each profile.
 struct ProfileLayout {
     boundaries: Vec<ProfileBoundary>,
-    /// The profiles that each profile strictly contains.
     nesting: Nesting,
     profile_entities: Vec<ProfileEntitiesBounds>,
 }
 
-/// A profile layout, `None` when a profile has no boundary, and whether its
-/// computation skipped a densification.
 type ProfileLayoutBuild = (Option<Arc<ProfileLayout>>, bool);
 
 impl SharedArrangements {
-    /// Whether `key` names a sketch of the borrowed sketches over the
-    /// borrowed entities, so that it names the same arrangement for as long
-    /// as the call lasts.
     fn holds(&self, key: ArrangementKey) -> bool {
         let (sketch, entities, len, _) = key;
         self.sketches.contains(&sketch) && self.entities == (entities, len)
     }
 }
 
-/// The key of `sketch`, `entities`, and `tolerance`. The scope that holds a
-/// key keeps the sketch and the slice borrowed, so an equal key names the
-/// same sketch and entities.
 fn arrangement_key(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -358,8 +324,6 @@ fn arrangement_key(
     )
 }
 
-/// The samples of one set of atomic regions, keyed by the bits of the
-/// tolerance and of each region polyline.
 struct RegionSampleEntry {
     tolerance: u64,
     polylines: Vec<Vec<Point2>>,
@@ -376,13 +340,39 @@ pub(super) struct ProfileForks {
     paid_builds: PaidBuilds,
 }
 
+const COUNTERS: usize = 23;
+
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 24],
+    join_envelope_features: NamedRecords,
+    counts: [usize; COUNTERS],
+    counted_features: [NamedRecords; COUNTERS],
     arrangement: usize,
     crossing: usize,
-    /// The builds that `arrangement` counts, with the work of each.
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
+}
+
+/// One open profile selection of [`ProfileGeometryWork::open_selection`].
+pub(super) struct OpenSelection<'a> {
+    work: &'a ProfileGeometryWork,
+    owner: String,
+    before: [usize; COUNTERS],
+    coincident: [usize; 2],
+    losses: &'a RefCell<Vec<LossNote>>,
+}
+
+impl Drop for OpenSelection<'_> {
+    fn drop(&mut self) {
+        self.work.finish_selection();
+        self.work.name_counted(&self.owner, self.before);
+        let mut losses = self.losses.borrow_mut();
+        for loss in self.work.coincident_losses(self.coincident, &self.owner) {
+            // Several selections of one owner give one loss.
+            if !losses.contains(&loss) {
+                losses.push(loss);
+            }
+        }
+    }
 }
 
 impl ProfileForks {
@@ -428,7 +418,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 24] {
+    fn counters(&self) -> [&Cell<usize>; COUNTERS] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
@@ -447,11 +437,10 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
+            &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.crossing_runs_assumed_selections,
-            &self.unresolved_profile_groups,
             &self.composed_profile_groups,
             &self.body_circle_rings_assumed_selections,
         ]
@@ -467,7 +456,9 @@ impl ProfileGeometryWork {
         }
         Some(SelectionWork {
             join_envelope_limit: self.join_envelope_limit.get(),
-            counts: self.counters().map(Cell::get),
+            join_envelope_features: self.join_envelope_features.borrow().clone(),
+            counts: self.counts(),
+            counted_features: self.counted_features.borrow().clone(),
             arrangement: self.arrangement.consumed(),
             crossing: self.crossing_run_matches.consumed(),
             paid_builds: self
@@ -480,12 +471,13 @@ impl ProfileGeometryWork {
         })
     }
 
-    /// Add the work of a forked selection. A build that an earlier selection
-    /// has charged is not charged again.
     pub(super) fn merge(&self, work: &SelectionWork) {
         if let Some(limit) = work.join_envelope_limit {
-            self.note_join_envelope_capped(limit);
+            self.join_envelope_limit.set(Some(limit));
         }
+        self.join_envelope_features
+            .borrow_mut()
+            .append(&work.join_envelope_features);
         let mut paid_builds = self.paid_builds.borrow_mut();
         let repeated: usize = work
             .paid_builds
@@ -503,18 +495,48 @@ impl ProfileGeometryWork {
         for (count, add) in self.counters().into_iter().zip(work.counts) {
             count.set(count.get() + add);
         }
+        let mut counted_features = self.counted_features.borrow_mut();
+        for (features, add) in counted_features.iter_mut().zip(&work.counted_features) {
+            features.append(add);
+        }
+    }
+
+    pub(super) fn counts(&self) -> [usize; COUNTERS] {
+        self.counters().map(Cell::get)
+    }
+
+    pub(super) fn name_counted(&self, feature: &str, before: [usize; COUNTERS]) {
+        if self.join_envelope_capped.take() {
+            self.join_envelope_features.borrow_mut().push(feature);
+        }
+        let mut counted_features = self.counted_features.borrow_mut();
+        for ((features, count), before) in
+            counted_features.iter_mut().zip(self.counts()).zip(before)
+        {
+            if count > before {
+                features.push(feature);
+            }
+        }
+    }
+
+    fn counted_in(&self, counter: &Cell<usize>) -> String {
+        self.counters()
+            .iter()
+            .zip(self.counted_features.borrow().iter())
+            .find(|(counted, features)| std::ptr::eq(**counted, counter) && !features.is_empty())
+            .map(|(_, features)| format!(" Records: {features}."))
+            .unwrap_or_default()
     }
 
     pub(crate) fn note_join_envelope_capped(&self, limit: usize) {
         self.join_envelope_limit.set(Some(limit));
+        self.join_envelope_capped.set(true);
     }
 
     pub(crate) fn new() -> Self {
         Self::with_arrangement_work(MAX_ARRANGEMENT_WALK_WORK)
     }
 
-    /// Creates a fresh work tracker with isolated flags and budgets while
-    /// reusing the caller's shared sketch arrangement cache.
     pub(crate) fn with_isolated_flags(&self) -> Self {
         let mut work = Self::with_arrangement_work(self.isolated_limit);
         work.isolated_limit = self.isolated_limit;
@@ -524,8 +546,16 @@ impl ProfileGeometryWork {
         work
     }
 
-    /// Note for the open selection each search that `other`, a tracker with a
-    /// budget of its own, skipped at a work cap.
+    /// Counts the selections that `other` finished as selections of this work.
+    pub(super) fn count_notes_of(&self, other: &Self) {
+        if let Some(limit) = other.join_envelope_limit.get() {
+            self.note_join_envelope_capped(limit);
+        }
+        for (count, add) in self.counters().into_iter().zip(other.counters()) {
+            count.set(count.get() + add.get());
+        }
+    }
+
     pub(super) fn note_skips_of(&self, other: &Self) {
         for (flag, skipped) in [
             (&self.arrangement_skipped, &other.arrangement_skipped),
@@ -536,16 +566,12 @@ impl ProfileGeometryWork {
         }
     }
 
-    /// Whether the open selection skipped a search at a work cap.
     pub(super) fn skipped(&self) -> bool {
         self.arrangement_skipped.get()
             || self.crossing_run_skipped.get()
             || self.densification_skipped.get()
     }
 
-    /// Charge walks over `curves` curves to the arrangement cap. `None` is a
-    /// number that overflows. A refusal notes that the open selection skipped
-    /// a search.
     pub(super) fn charge_walks(&self, curves: Option<usize>) -> bool {
         let charged = curves.is_some_and(|curves| self.arrangement.charge_by(curves));
         if !charged {
@@ -558,6 +584,8 @@ impl ProfileGeometryWork {
         Self {
             isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
             join_envelope_limit: Cell::new(None),
+            join_envelope_capped: Cell::new(false),
+            join_envelope_features: RefCell::default(),
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),
             crossing_run_matches: WorkBudget::new(MAX_CROSSING_RUN_MATCH_WORK),
@@ -595,15 +623,15 @@ impl ProfileGeometryWork {
             cap_outline_assumed_selections: Cell::new(0),
             cap_carrier_assumed: Cell::new(false),
             cap_carrier_assumed_selections: Cell::new(0),
-            spatial_transition_assumed: Cell::new(false),
-            spatial_transition_assumed_selections: Cell::new(0),
+            shortest_loop_assumed: Cell::new(false),
+            shortest_loop_assumed_selections: Cell::new(0),
             hole_boundary_inferred_selections: Cell::new(0),
             region_hole_inferred_selections: Cell::new(0),
             crossing_runs_assumed: Cell::new(false),
             crossing_runs_assumed_selections: Cell::new(0),
-            unresolved_profile_groups: Cell::new(0),
             composed_profile_groups: Cell::new(0),
             body_circle_rings_assumed_selections: Cell::new(0),
+            counted_features: RefCell::default(),
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
@@ -611,8 +639,6 @@ impl ProfileGeometryWork {
         }
     }
 
-    /// The first entity of `entities` with `id`, through
-    /// [`Self::entity_position`].
     pub(crate) fn find_entity<'a>(
         &self,
         entities: &'a [crate::design::sketches::SketchEntity],
@@ -621,22 +647,11 @@ impl ProfileGeometryWork {
         entities.get(self.entity_position(entities, id)?)
     }
 
-    /// A same-sketch extrude profile group did not resolve to one selection.
-    pub(crate) fn note_unresolved_profile_group(&self) {
-        self.unresolved_profile_groups
-            .set(self.unresolved_profile_groups.get() + 1);
-    }
-
-    /// A same-sketch extrude profile group composed its operand regions as their union.
     pub(crate) fn note_composed_profile_group(&self) {
         self.composed_profile_groups
             .set(self.composed_profile_groups.get() + 1);
     }
 
-    /// Run `run` with one shared build of the arrangement of `sketch` and
-    /// `entities` at `tolerance` for the region lookups inside it. Inside a
-    /// [`Self::sharing_arrangements`] call that holds the sketch and the
-    /// entities, the build is shared with the other calls for the same key.
     pub(super) fn reusing_arrangement<T>(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -677,9 +692,6 @@ impl ProfileGeometryWork {
         result
     }
 
-    /// Run `run` with the arrangement builds that
-    /// [`Self::reusing_arrangement`] shares across its calls for sketches of
-    /// `sketches` over `entities`.
     pub(crate) fn sharing_arrangements<T>(
         &self,
         sketches: &[crate::design::sketches::Sketch],
@@ -710,9 +722,6 @@ impl ProfileGeometryWork {
         result
     }
 
-    /// The index of the first entity of `entities` with `id`. Inside a
-    /// [`Self::sharing_arrangements`] call that holds `entities`, the
-    /// positions of the borrowed slice are indexed once for the call.
     fn entity_position(
         &self,
         entities: &[crate::design::sketches::SketchEntity],
@@ -740,9 +749,6 @@ impl ProfileGeometryWork {
             .copied()
     }
 
-    /// The entities of `entities` that belong to `sketch`, in slice order.
-    /// Inside a [`Self::sharing_arrangements`] call that holds `entities`,
-    /// the borrowed entities are grouped by sketch once for the call.
     fn sketch_members<'e>(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -776,10 +782,6 @@ impl ProfileGeometryWork {
             })
     }
 
-    /// The profile layout `compute` gives for `key`. Inside a
-    /// [`Self::sharing_arrangements`] call that holds the sketch and the
-    /// entities of `key`, it is computed once for the call, and each later
-    /// lookup sets the densification flag that the computation set.
     fn profile_layout(
         &self,
         key: ArrangementKey,
@@ -824,9 +826,6 @@ impl ProfileGeometryWork {
         Ok(layout)
     }
 
-    /// The neutral region that `outer` and `holes` bound in `sketch`. Inside a
-    /// [`Self::sharing_arrangements`] call that holds the sketch and the
-    /// entities, the sketch is cut once for the call.
     pub(crate) fn trimmed_sketch_region<H>(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -854,8 +853,6 @@ impl ProfileGeometryWork {
         }
     }
 
-    /// Cached carrier-refined samples for `(sketch, entities, tolerance)` inside
-    /// [`Self::sharing_arrangements`].
     pub(super) fn refined_region_samples(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -911,9 +908,6 @@ impl ProfileGeometryWork {
         result
     }
 
-    /// The endpoint scale `compute` gives for `entities`. Inside a
-    /// [`Self::sharing_arrangements`] call that holds `entities`, it is
-    /// computed once for the call.
     fn entity_scale(
         &self,
         entities: &[crate::design::sketches::SketchEntity],
@@ -933,9 +927,6 @@ impl ProfileGeometryWork {
         Ok(*shared.scale.get_or_init(|| scale))
     }
 
-    /// The faces `build` makes for `key`. Inside a
-    /// [`Self::reusing_arrangement`] call for `key`, a later call takes the
-    /// faces of an earlier build that [`Self::takes_build`].
     fn arrangement_faces(
         &self,
         key: ArrangementKey,
@@ -961,11 +952,6 @@ impl ProfileGeometryWork {
         })
     }
 
-    /// Whether a call can take `built`, which another call made for `key`.
-    /// This work charges a build once, whichever thread ran it, so its total
-    /// does not depend on the timing of the threads. False when the cap does
-    /// not hold that work, or when the build is of an exhausted cap and this
-    /// cap is not exhausted.
     fn takes_build<T>(
         &self,
         key: (ArrangementMode, ArrangementKey),
@@ -996,8 +982,6 @@ impl ProfileGeometryWork {
         }
     }
 
-    /// Run `build` for `key`, and give it to `keep` for later calls unless
-    /// its outcome holds for this call alone.
     fn run_build<T>(
         &self,
         key: (ArrangementMode, ArrangementKey),
@@ -1029,7 +1013,6 @@ impl ProfileGeometryWork {
         Ok(faces)
     }
 
-    /// Every flag a search sets for the open selection.
     fn flag_cells(&self) -> [&Cell<bool>; SEARCH_FLAGS] {
         [
             &self.arrangement_skipped,
@@ -1044,12 +1027,9 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed,
             &self.cap_outline_assumed,
             &self.cap_carrier_assumed,
-            &self.spatial_transition_assumed,
         ]
     }
 
-    /// The samples `sample` takes of `regions` at `tolerance`. Each distinct
-    /// tolerance and set of region polylines is sampled once.
     pub(super) fn region_samples(
         &self,
         regions: &[AtomicSketchRegion],
@@ -1119,7 +1099,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 13] {
+    pub(crate) fn assumed_flags(&self) -> AssumedFlags {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -1134,10 +1114,11 @@ impl ProfileGeometryWork {
             self.piece_partition_assumed.get(),
             self.coincident_circle_piece_assumed.get(),
             self.later_curve_boundary_assumed.get(),
+            self.shortest_loop_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 13]) {
+    pub(crate) fn set_assumed_flags(&self, flags: AssumedFlags) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -1151,9 +1132,34 @@ impl ProfileGeometryWork {
         self.piece_partition_assumed.set(flags[10]);
         self.coincident_circle_piece_assumed.set(flags[11]);
         self.later_curve_boundary_assumed.set(flags[12]);
+        self.shortest_loop_assumed.set(flags[13]);
     }
 
-    /// The number of assumptions that the closed selections made.
+    pub(crate) fn coincident_selections(&self) -> [usize; 2] {
+        [
+            self.coincident_direction_assumed_selections.get(),
+            self.coincident_circle_piece_assumed_selections.get(),
+        ]
+    }
+
+    /// One loss that names `owner` for each assumption on coincident curves
+    /// that a selection closed after the counts `before` made.
+    pub(crate) fn coincident_losses(&self, before: [usize; 2], owner: &str) -> Vec<LossNote> {
+        let [direction, circle_piece] = self.coincident_selections();
+        let mut losses = Vec::new();
+        if direction != before[0] {
+            losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
+                "{owner} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
+            )));
+        }
+        if circle_piece != before[1] {
+            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
+                "{owner} selects a profile through a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
+            )));
+        }
+        losses
+    }
+
     pub(crate) fn assumptions(&self) -> usize {
         [
             &self.crossing_runs_assumed_selections,
@@ -1169,7 +1175,7 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
+            &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.composed_profile_groups,
@@ -1180,7 +1186,6 @@ impl ProfileGeometryWork {
         .sum()
     }
 
-    /// The result of `run`, and whether it made an assumption.
     pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
         let outer = self.assumed_flags();
         let counted = self.assumptions();
@@ -1192,8 +1197,6 @@ impl ProfileGeometryWork {
         (result, assumed)
     }
 
-    /// Each flag that the open selection can set, with the count of closed
-    /// selections that set it.
     fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
         [
             (
@@ -1269,14 +1272,29 @@ impl ProfileGeometryWork {
                 &self.cap_carrier_assumed_selections,
             ),
             (
-                &self.spatial_transition_assumed,
-                &self.spatial_transition_assumed_selections,
+                &self.shortest_loop_assumed,
+                &self.shortest_loop_assumed_selections,
             ),
         ]
     }
 
-    /// Close one profile selection. Count it against each cap that skipped a
-    /// search since the previous selection closed.
+    /// Open a selection of `owner`. The end of the returned value closes it as
+    /// [`Self::finish_selection`] does, and adds its
+    /// [`Self::coincident_losses`] to `losses`.
+    pub(super) fn open_selection<'a>(
+        &'a self,
+        owner: String,
+        losses: &'a RefCell<Vec<LossNote>>,
+    ) -> OpenSelection<'a> {
+        OpenSelection {
+            work: self,
+            owner,
+            before: self.counts(),
+            coincident: self.coincident_selections(),
+            losses,
+        }
+    }
+
     pub(crate) fn finish_selection(&self) {
         for (skipped, selections) in self.selection_flags() {
             if skipped.take() {
@@ -1285,8 +1303,6 @@ impl ProfileGeometryWork {
         }
     }
 
-    /// Record that the open selection took regions from a self-crossing
-    /// stored loop split by curve-use counts.
     pub(crate) fn note_crossing_loop_assumed(&self) {
         self.crossing_loop_assumed.set(true);
     }
@@ -1295,10 +1311,6 @@ impl ProfileGeometryWork {
         self.crossing_runs_assumed.set(true);
     }
 
-    /// Record that the member flags of an edge of coincident curves decided
-    /// a counted member ring of the open selection.
-    /// Record that the open selection joined stored loops to faces through
-    /// the assumed reading of each entry's first operand.
     pub(crate) fn note_loop_flags_assumed(&self) {
         self.loop_flags_assumed.set(true);
     }
@@ -1307,236 +1319,222 @@ impl ProfileGeometryWork {
         self.coincident_direction_assumed.set(true);
     }
 
-    /// Whether the open selection depends on the member flags of an edge of
-    /// coincident curves.
     pub(super) fn coincident_direction_assumed(&self) -> bool {
         self.coincident_direction_assumed.get()
     }
 
-    /// Record that the open selection took regions from the faces a cut
-    /// changed.
+    pub(super) fn coincident_circle_piece_assumed(&self) -> bool {
+        self.coincident_circle_piece_assumed.get()
+    }
+
     pub(crate) fn note_cut_regions_assumed(&self) {
         self.cut_regions_assumed.set(true);
     }
 
-    /// Record that the open selection took the regions a cut removed from the
-    /// planes it changed in place of the stored profile reading, with region
-    /// boundaries that include curves outside the stored profile.
     pub(crate) fn note_cut_regions_beyond_profile(&self) {
         self.cut_regions_beyond_profile.set(true);
     }
 
-    /// Record that the open selection took a face that a curve outside the
-    /// arrangement can lie inside, as a face without that curve's island.
     pub(crate) fn note_island_absence_assumed(&self) {
         self.island_absence_assumed.set(true);
     }
 
-    /// Record that the open selection matched counted members to a joined
-    /// face ring through the member-list piece partition.
     pub(crate) fn note_piece_partition_assumed(&self) {
         self.piece_partition_assumed.set(true);
     }
 
-    /// Record that the open selection took the one face that every named
-    /// curve bounds, with boundary curves that the member list does not name.
     pub(crate) fn note_later_curve_boundary_assumed(&self) {
         self.later_curve_boundary_assumed.set(true);
     }
 
-    /// Record that the open selection took the one of several equal faces
-    /// that lies on one side of the Revolve axis.
     pub(crate) fn note_revolve_axis_side_assumed(&self) {
         self.revolve_axis_side_assumed.set(true);
     }
 
-    /// Record that the open selection read a piece of a circle with a
-    /// coincident twin over a partition with an assumed node at angle pi.
     pub(crate) fn note_coincident_circle_piece_assumed(&self) {
         self.coincident_circle_piece_assumed.set(true);
     }
 
-    /// Record that the polyline side of a projected point decided the face
-    /// of the open selection.
     pub(crate) fn note_polyline_side_assumed(&self) {
         self.polyline_side_assumed.set(true);
     }
 
-    /// Drop the island assumptions of the open selection, whose profile took
-    /// no sketch regions.
     pub(crate) fn discard_island_assumptions(&self) {
         self.island_absence_assumed.set(false);
         self.polyline_side_assumed.set(false);
     }
 
-    /// Record that the open selection took regions from an end cap whose
-    /// outline was compared partly by samples.
     pub(crate) fn note_cap_outline_assumed(&self) {
         self.cap_outline_assumed.set(true);
     }
 
-    /// Record that the open selection took regions from an end cap with an
-    /// edge read from its samples.
     pub(crate) fn note_cap_carrier_assumed(&self) {
         self.cap_carrier_assumed.set(true);
     }
 
-    /// Record that the open selection stated the stored spatial profiles of a
-    /// spatial Sketch frame that the Extrude transition did not certify.
-    pub(crate) fn note_spatial_transition_assumed(&self) {
-        self.spatial_transition_assumed.set(true);
+    pub(crate) fn note_shortest_loop_assumed(&self) {
+        self.shortest_loop_assumed.set(true);
     }
 
-    /// One loss for each cap that made a closed selection skip a search.
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if let Some(limit) = self.join_envelope_limit.get() {
+            let features = self.join_envelope_features.borrow();
+            let named = if features.is_empty() {
+                String::new()
+            } else {
+                format!(" Records: {features}.")
+            };
             losses.push(F3dLossCode::FeatureProfileJoinEnvelopeCapped.note(format!(
-                "Join profile envelope searches exceeded MAX_JOIN_ENVELOPE_COMPARISONS ({limit}); their selections retain native identities.",
+                "Join profile envelope searches exceeded MAX_JOIN_ENVELOPE_COMPARISONS ({limit}); their selections retain native identities.{named}"
             )));
         }
         let arrangement = self.arrangement_skipped_selections.get();
         if arrangement != 0 {
+            use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
             losses.push(F3dLossCode::FeatureProfileArrangementCapped.note(format!(
-                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK})."
+                "{arrangement} profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces.{}",
+                self.counted_in(&self.arrangement_skipped_selections)
             )));
         }
         let densification = self.densification_skipped_selections.get();
         if densification != 0 {
             losses.push(F3dLossCode::FeatureProfileDensificationCapped.note(format!(
-                "{densification} extrude profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes."
+                "{densification} profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes.{}",
+                self.counted_in(&self.densification_skipped_selections)
             )));
         }
         let crossing_skipped = self.crossing_loop_skipped_selections.get();
         if crossing_skipped != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingLoopCapped.note(format!(
-                "{crossing_skipped} extrude profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop."
+                "{crossing_skipped} profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop.{}",
+                self.counted_in(&self.crossing_loop_skipped_selections)
             )));
         }
         let crossing_assumed = self.crossing_loop_assumed_selections.get();
         if crossing_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingLoopAssumed.note(format!(
-                "{crossing_assumed} extrude profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected."
+                "{crossing_assumed} profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected.{}",
+                self.counted_in(&self.crossing_loop_assumed_selections)
             )));
         }
         let flags = self.loop_flags_assumed_selections.get();
         if flags != 0 {
             losses.push(F3dLossCode::FeatureProfileLoopFlagsAssumed.note(format!(
-                "{flags} extrude profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked."
-            )));
-        }
-        let coincident = self.coincident_direction_assumed_selections.get();
-        if coincident != 0 {
-            losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
-                "{coincident} extrude profile selection(s) depended on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
+                "{flags} profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked.{}",
+                self.counted_in(&self.loop_flags_assumed_selections)
             )));
         }
         let cut_assumed = self.cut_regions_assumed_selections.get();
         if cut_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{cut_assumed} extrude profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries."
+                "{cut_assumed} profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries.{}",
+                self.counted_in(&self.cut_regions_assumed_selections)
             )));
         }
         let beyond = self.cut_regions_beyond_profile_selections.get();
         if beyond != 0 {
             losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{beyond} extrude profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries."
+                "{beyond} profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries.{}",
+                self.counted_in(&self.cut_regions_beyond_profile_selections)
             )));
         }
         let piece_partition = self.piece_partition_assumed_selections.get();
         if piece_partition != 0 {
             losses.push(F3dLossCode::FeatureProfilePiecePartitionAssumed.note(format!(
-                "{piece_partition} extrude profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500)."
+                "{piece_partition} profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500).{}",
+                self.counted_in(&self.piece_partition_assumed_selections)
             )));
         }
         let later_curve = self.later_curve_boundary_assumed_selections.get();
         if later_curve != 0 {
             losses.push(F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed.note(format!(
-                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076)."
+                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076).{}",
+                self.counted_in(&self.later_curve_boundary_assumed_selections)
             )));
         }
         let axis_side = self.revolve_axis_side_assumed_selections.get();
         if axis_side != 0 {
             losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
-                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076)."
-            )));
-        }
-        let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
-        if coincident_circle != 0 {
-            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
-                "{coincident_circle} extrude profile selection(s) read a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
+                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076).{}",
+                self.counted_in(&self.revolve_axis_side_assumed_selections)
             )));
         }
         let island_absence = self.island_absence_assumed_selections.get();
         if island_absence != 0 {
             losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
-                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS whose box meets or holds a piece of the face boundary or lies in a face with islands, or another curve without a box. The region was taken without an island of that curve (DR-124)."
+                "{island_absence} profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).{}",
+                self.counted_in(&self.island_absence_assumed_selections)
             )));
         }
         let polyline_side = self.polyline_side_assumed_selections.get();
         if polyline_side != 0 {
             losses.push(F3dLossCode::FeatureProfilePolylineSideAssumed.note(format!(
-                "{polyline_side} extrude profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124)."
+                "{polyline_side} profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124).{}",
+                self.counted_in(&self.polyline_side_assumed_selections)
             )));
         }
         let cap_outline = self.cap_outline_assumed_selections.get();
         if cap_outline != 0 {
             losses.push(F3dLossCode::FeatureProfileCapOutlineAssumed.note(format!(
-                "{cap_outline} extrude profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points."
+                "{cap_outline} profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points.{}",
+                self.counted_in(&self.cap_outline_assumed_selections)
             )));
         }
         let cap_carrier = self.cap_carrier_assumed_selections.get();
         if cap_carrier != 0 {
             losses.push(F3dLossCode::FeatureProfileCapCarrierAssumed.note(format!(
-                "{cap_carrier} extrude profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample."
+                "{cap_carrier} profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample.{}",
+                self.counted_in(&self.cap_carrier_assumed_selections)
             )));
         }
-        let spatial_transition = self.spatial_transition_assumed_selections.get();
-        if spatial_transition != 0 {
-            losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
-                "{spatial_transition} extrude profile selection(s) stated the spatial profiles that the stored selection of a spatial Sketch frame names, or the one profile of the Sketch. The Extrude transition did not certify the stored spatial selection: its far caps were not compared with the union of the profiles (DR-780)."
+        let shortest_loop = self.shortest_loop_assumed_selections.get();
+        if shortest_loop != 0 {
+            losses.push(F3dLossCode::FeatureProfileShortestLoopAssumed.note(format!(
+                "{shortest_loop} profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.{}",
+                self.counted_in(&self.shortest_loop_assumed_selections)
             )));
         }
         let hole_inferred = self.hole_boundary_inferred_selections.get();
         if hole_inferred != 0 {
             losses.push(F3dLossCode::FeatureProfileHoleBoundaryInferred.note(format!(
-                "{hole_inferred} extrude profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile."
+                "{hole_inferred} profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.{}",
+                self.counted_in(&self.hole_boundary_inferred_selections)
             )));
         }
         let region_hole_inferred = self.region_hole_inferred_selections.get();
         if region_hole_inferred != 0 {
             losses.push(F3dLossCode::FeatureProfileRegionHoleInferred.note(format!(
-                "{region_hole_inferred} extrude profile selection(s) assume that an inserted region's holes belong to the selected profile."
+                "{region_hole_inferred} profile selection(s) assume that an inserted region's holes belong to the selected profile.{}",
+                self.counted_in(&self.region_hole_inferred_selections)
             )));
         }
         let crossing_capped = self.crossing_run_skipped_selections.get();
         if crossing_capped != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsCapped.note(format!(
-                "{crossing_capped} profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK})."
+                "{crossing_capped} profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK}).{}",
+                self.counted_in(&self.crossing_run_skipped_selections)
             )));
         }
         let crossing_runs = self.crossing_runs_assumed_selections.get();
         if crossing_runs != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsAssumed.note(format!(
-                "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity."
-            )));
-        }
-        let unresolved_groups = self.unresolved_profile_groups.get();
-        if unresolved_groups != 0 {
-            losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-                "{unresolved_groups} extrude profile group(s) remain native because their sketch-profile regions did not resolve to one selection."
+                "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity.{}",
+                self.counted_in(&self.crossing_runs_assumed_selections)
             )));
         }
         let composed_groups = self.composed_profile_groups.get();
         if composed_groups != 0 {
             losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
-                "{composed_groups} extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165)."
+                "{composed_groups} extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165).{}",
+                self.counted_in(&self.composed_profile_groups)
             )));
         }
         let body_circle_rings_assumed = self.body_circle_rings_assumed_selections.get();
         if body_circle_rings_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileBodyCircleRingsAssumed.note(format!(
-                "{body_circle_rings_assumed} extrude profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder."
+                "{body_circle_rings_assumed} profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder.{}",
+                self.counted_in(&self.body_circle_rings_assumed_selections)
             )));
         }
         losses
@@ -1547,38 +1545,21 @@ impl ProfileGeometryWork {
 struct SketchArrangementEdge {
     nodes: [usize; 2],
     boundary: crate::design::profiles::SketchProfileBoundaryUse,
-    /// The index of the boundary curve in the entities the arrangement was
-    /// built from.
     entity: usize,
     polyline: Vec<Point2>,
-    /// Curves of coincident edges merged into this edge, each with its
-    /// direction along the edge from its first node to its second.
     coincident: Vec<crate::design::sketches::SketchEntityUse>,
 }
 
-/// One stored fragment of a ring: consecutive edges of one curve that meet
-/// at a synthetic circle split node are one fragment.
 #[derive(Clone)]
 struct ArrangementFragment {
     crossing_join: bool,
-    /// The fragment's curve and traversal direction.
     curve: crate::design::sketches::SketchEntityUse,
-    /// Curves of coincident edges merged into the fragment's edges, each
-    /// with its traversal direction.
     coincident: Vec<crate::design::sketches::SketchEntityUse>,
-    /// The fragment's parameter interval of `curve`, low end first. A
-    /// circle interval is modulo a full turn. `None` when `curve` replaced
-    /// an unnamed curve.
     range: Option<[f64; 2]>,
-    /// The curve of each edge that meets the node where the walk enters
-    /// the fragment, `curve` included, once per edge.
     joint_curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
 impl ArrangementFragment {
-    /// The fragment without the curves in `removed`. It keeps its curve and
-    /// traversal range when that curve stays; otherwise its first remaining
-    /// coincident curve takes its place. `None` when no curve remains.
     fn without(&self, removed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>) -> Option<Self> {
         let mut kept = std::iter::once(&self.curve)
             .chain(&self.coincident)
@@ -1595,23 +1576,18 @@ impl ArrangementFragment {
         })
     }
 
-    /// Whether `member` names one of the fragment's curves with that curve's
-    /// traversal direction.
     fn names(&self, member: &crate::design::sketches::SketchEntityUse) -> bool {
         std::iter::once(&self.curve)
             .chain(&self.coincident)
             .any(|curve| curve == member)
     }
 
-    /// Whether `entity` is named by any curve on this fragment.
     fn names_entity(&self, entity: &cadmpeg_ir::design::ids::SketchEntityId) -> bool {
         std::iter::once(&self.curve)
             .chain(&self.coincident)
             .any(|curve| &curve.entity == entity)
     }
 
-    /// The interval of `curve` that the walk covers along `first` and then
-    /// along `second`, which continues it.
     fn joined_range(
         first: Option<[f64; 2]>,
         second: Option<[f64; 2]>,
@@ -1627,11 +1603,9 @@ impl ArrangementFragment {
     }
 }
 
-/// One closed boundary walk of an arrangement.
 #[derive(Clone)]
 struct ArrangementRing {
     boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
-    /// Boundary fragments in walk order.
     fragments: Vec<ArrangementFragment>,
 }
 
@@ -1685,7 +1659,6 @@ impl ArrangementRing {
         })
     }
 
-    /// The fragment and coincident curves of the ring.
     fn curves(&self) -> impl Iterator<Item = &cadmpeg_ir::design::ids::SketchEntityId> {
         self.fragments.iter().flat_map(|fragment| {
             std::iter::once(&fragment.curve.entity)
@@ -1693,8 +1666,6 @@ impl ArrangementRing {
         })
     }
 
-    /// Whether `members` name the ring's fragment and coincident curves with
-    /// their multiplicities.
     fn has_curves(&self, members: &[crate::design::sketches::SketchEntityUse]) -> bool {
         let mut curves = self.curves().collect::<Vec<_>>();
         if curves.len() != members.len() {
@@ -1706,9 +1677,6 @@ impl ArrangementRing {
         curves == named
     }
 
-    /// Whether `members` have the ring's curves, and each fragment has a
-    /// distinct member that names one of its curves with that curve's
-    /// traversal direction.
     fn matches_members(&self, members: &[crate::design::sketches::SketchEntityUse]) -> bool {
         if !self.has_curves(members) {
             return false;
@@ -1725,16 +1693,13 @@ impl ArrangementRing {
             };
             free.swap_remove(index);
         }
-        let mut owners = vec![None; free.len()];
-        (0..shared.len()).all(|fragment| {
-            let mut seen = vec![false; free.len()];
-            assign_fragment(fragment, &shared, &free, &mut owners, &mut seen)
-        })
+        let named = |fragment: usize| {
+            let fragment: &ArrangementFragment = shared[fragment];
+            (0..free.len()).filter(|member| fragment.names(free[*member]))
+        };
+        matching::complete(shared.len(), named).is_some()
     }
 
-    /// Whether `members` match every non-coincident fragment 1-to-1 and every
-    /// remaining coincident member/fragment mutually covers at least one counterpart,
-    /// leaving interval coverage verification to `counted_incidence::ring_holds`.
     pub(super) fn matches_counted_coincident_members(
         &self,
         members: &[crate::design::sketches::SketchEntityUse],
@@ -1763,9 +1728,6 @@ impl ArrangementRing {
             })
     }
 
-    /// The ring that remains when the curves in `later` are removed from every
-    /// fragment. A fragment with no other curve leaves the ring. `None` when
-    /// no fragment remains.
     fn without_later(
         &self,
         later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1786,8 +1748,6 @@ impl ArrangementRing {
         })
     }
 
-    /// The ring without the `later` curves, then without the `unnamed`
-    /// curves.
     fn without_unnamed_or_later(
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1801,8 +1761,6 @@ impl ArrangementRing {
         }
     }
 
-    /// The ring that remains when the curves in `unnamed` are removed from
-    /// every fragment. `None` when a fragment has no named curve.
     fn without_unnamed(
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1821,9 +1779,6 @@ impl ArrangementRing {
         }))
     }
 
-    /// The ring in which consecutive fragments with one curve and direction
-    /// join where only curves outside the ring meet that curve. `None` when
-    /// no fragments join.
     fn joined_at_foreign_nodes(&self) -> Option<Self> {
         let ring_curves = self.curves().collect::<HashSet<_>>();
         let joins = |previous: &ArrangementFragment, fragment: &ArrangementFragment| {
@@ -1873,7 +1828,6 @@ impl ArrangementRing {
         })
     }
 
-    /// The number of fragments with a coincident curve.
     pub(super) fn shared_fragments(&self) -> usize {
         self.fragments
             .iter()
@@ -1882,97 +1836,30 @@ impl ArrangementRing {
     }
 }
 
-/// Whether `shared[fragment]` takes a member of `free` that no other fragment
-/// of `shared` holds, moving earlier assignments in `owners` along an
-/// augmenting path.
-fn assign_fragment(
-    fragment: usize,
-    shared: &[&ArrangementFragment],
-    free: &[&crate::design::sketches::SketchEntityUse],
-    owners: &mut [Option<usize>],
-    seen: &mut [bool],
-) -> bool {
-    for (index, member) in free.iter().enumerate() {
-        if seen[index] || !shared[fragment].names(member) {
-            continue;
-        }
-        seen[index] = true;
-        let owner = owners[index];
-        if owner.is_none_or(|owner| assign_fragment(owner, shared, free, owners, seen)) {
-            owners[index] = Some(fragment);
-            return true;
-        }
-    }
-    false
-}
-
 impl SketchArrangementFace {
-    /// Whether the face holds `point`, decided by the exact lines and arcs
-    /// and the certified NURBS tubes of its boundary. `None` when a piece
-    /// lies within `tolerance` of the point.
     fn holds(&self, point: Point2, tolerance: f64) -> Option<bool> {
-        self.pieces
-            .iter()
-            .all(|piece| piece.clears_point_by(point, tolerance))
-            .then(|| point_in_segment_loop(point, self.loop_segments()))
+        pieces_hold(&self.pieces, point, tolerance)
     }
 
-    /// Whether the face holds the component of `members`, decided by the
-    /// first member node that lies farther than `tolerance` from every
-    /// boundary piece. `None` when no member node does.
     fn holds_component(&self, members: &[Point2], tolerance: f64) -> Option<bool> {
         members.iter().find_map(|node| self.holds(*node, tolerance))
     }
-
-    /// The segments of the boundary pieces, each followed by a line to the
-    /// start of the next piece, so that the loop closes where adjacent
-    /// pieces evaluate a shared node differently.
-    fn loop_segments(&self) -> impl Iterator<Item = PlanarSegment> + '_ {
-        self.pieces
-            .iter()
-            .zip(self.pieces.iter().cycle().skip(1))
-            .flat_map(|(piece, next)| {
-                [
-                    piece.segment(),
-                    PlanarSegment::Line {
-                        start: piece.end(),
-                        end: next.start(),
-                    },
-                ]
-            })
-    }
 }
 
-/// How the non-construction curves outside the arrangement relate to a face.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ExcludedIsland {
-    /// Each such curve lies outside the face.
     Absent,
-    /// Such a curve can lie inside the face.
     Possible,
-    /// Such a curve lies inside the face, which holds no island.
     Present,
 }
 
 struct SketchArrangementFace {
     ring: ArrangementRing,
-    /// The index of the curve of each `ring.boundary` use in the entities
-    /// the arrangement was built from.
     boundary_entities: Vec<usize>,
     polyline: Vec<Point2>,
-    /// The outer walk of each arrangement component that lies inside the
-    /// face and inside no smaller face. `None` when such a component has no
-    /// unique outer walk, when the face belongs to a component that has no
-    /// unique outer walk and lies inside another face, when no node of
-    /// another component clears the face's boundary pieces, or when no face
-    /// around a component inside the face is the innermost.
     holes: Option<Vec<ArrangementRing>>,
     excluded_island: ExcludedIsland,
-    /// The certified pieces of the boundary curves in walk order.
     pieces: Vec<CertifiedPiece>,
-    /// The lowest and highest corners of a box that holds the face's
-    /// boundary curves: exact for lines and circular arcs, and the certified
-    /// tube bounds for other curves.
     bounds: [Point2; 2],
 }
 
@@ -2063,7 +1950,7 @@ pub(super) fn arrangement_region_containing_points(
                     break;
                 }
                 Some(true) => {}
-                None if point_in_polygon(*point, &face.polyline) => assumed_in = true,
+                None if encloses(face.polyline.iter().copied(), *point) => assumed_in = true,
                 None => assumed_out = true,
             }
         }
@@ -2092,8 +1979,6 @@ pub(super) fn arrangement_region_containing_points(
     )
 }
 
-/// A box that holds the whole of `entity`, or `None` when the curve has no
-/// bounded box this reading knows: a reference line or a bounded ellipse.
 fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Point(position)) => {
@@ -2116,7 +2001,6 @@ fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> O
     }
 }
 
-/// Whether the box `outer` holds the box `inner` within `tolerance`.
 fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
     outer[0].u <= inner[0].u + tolerance
         && outer[0].v <= inner[0].v + tolerance
@@ -2124,15 +2008,6 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
         && outer[1].v + tolerance >= inner[1].v
 }
 
-/// The sketch and entities restricted to the units that can change the faces
-/// of the `focus` curves. A unit is a profile loop or a curve in no loop. The
-/// box that holds the focus units grows over every unit whose box meets it
-/// within `tolerance`: such a unit can cross a focus face or lie inside it.
-/// A unit whose box misses that box does neither. A loop whose box holds that
-/// box can hold the focus faces as islands and stays. Every other unit drops,
-/// so the kept faces are the faces of the whole arrangement, up to the faces
-/// that drop units would split or fill. Text stays. `None` when a curve has
-/// no box, no focus curve is in the sketch, or every unit stays.
 fn arrangement_focus(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2159,7 +2034,6 @@ fn arrangement_focus(
             Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
         ]
     };
-    // Units: the profile loops, then the curves in no loop.
     let mut units = Vec::<(Vec<&SketchEntityId>, [Point2; 2], bool)>::new();
     let mut in_loop = HashSet::new();
     for profile in &sketch.profiles {
@@ -2302,19 +2176,6 @@ pub(super) fn arrangement_region_matching_curve_program(
     Ok(selected.and_then(arrangement_face_region))
 }
 
-/// The regions that counted member rings select in the arrangement of the
-/// non-construction lines, circles, circular arcs, bounded ellipses, and
-/// nonperiodic NURBS of `sketch`. Each ring names its curves and whether the
-/// boundary traverses each against the curve's direction. A ring that
-/// matches the outer ring of a face selects that face, and a ring that
-/// matches the outer walk of an island of a selected face is a hole ring of
-/// that face's region. `None` when the rings are empty, the arrangement is
-/// undefined, a ring matches no walk or several walks, two rings match one
-/// face or one hole ring, a hole ring belongs to a face that no ring
-/// selects, a selected face has an island that no ring names or `None`
-/// holes, a curve outside the arrangement lies inside a selected face, a
-/// region does not form, or the work budget runs out, which also marks
-/// `arrangement_skipped`.
 pub(super) fn arrangement_regions_matching_member_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2340,12 +2201,6 @@ pub(super) fn arrangement_regions_matching_member_rings(
     )
 }
 
-/// The regions that counted member rings select, as
-/// [`arrangement_regions_matching_member_rings`] states, where each member
-/// also carries its piece ordinal and piece count. A face ring also matches
-/// when its consecutive fragments of one curve, joined where only curves
-/// outside the ring meet that curve, match the ring and every member names
-/// its piece of the ring's own partition.
 pub(super) fn arrangement_regions_matching_counted_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2382,9 +2237,6 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     )
 }
 
-/// The regions that counted member rings select in the arrangement of `own`,
-/// the curves of the rings themselves. Every member names its piece of the
-/// partition of its ring.
 pub(super) fn arrangement_regions_of_own_rings(
     sketch: &crate::design::sketches::Sketch,
     own: &[crate::design::sketches::SketchEntity],
@@ -2414,8 +2266,6 @@ pub(super) fn arrangement_regions_of_own_rings(
     )
 }
 
-/// Whether two or more non-construction sketch entities lie on the same
-/// geometric line or circle within `tolerance`.
 pub(super) fn entities_share_carrier(
     entities: &[&crate::design::sketches::SketchEntity],
     tolerance: f64,
@@ -2474,8 +2324,6 @@ pub(super) fn entities_share_carrier(
     }
 }
 
-/// One member ring where curves split from a single primary identity are
-/// represented as their shared geometric carrier set.
 pub(super) struct SplitMemberRing {
     pub(super) concrete: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
     pub(super) split_carriers: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
@@ -2517,8 +2365,50 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
         .all(|id| spec.concrete.contains(id) || split_set.contains(id))
 }
 
-/// Resolve member rings where at least one curve primary identity was split
-/// into same-carrier sub-curves in the current sketch.
+/// The regions of the faces `outers`, whose holes are the island rings `holes`,
+/// and whether a curve outside the arrangement can lie in one of them. `None`
+/// when a hole lies in no such face, a face has another hole, or such a curve
+/// does lie in a face.
+fn regions_of_matches(
+    faces: &[SketchArrangementFace],
+    outers: &[usize],
+    holes: &[(usize, usize)],
+) -> Option<(
+    Vec<crate::design::profiles::SketchProfileRegion>,
+    RingAssumptions,
+)> {
+    if holes.iter().any(|(face, _)| !outers.contains(face)) {
+        return None;
+    }
+    let mut assumptions = RingAssumptions::NONE;
+    let mut regions = Vec::new();
+    for face_index in outers {
+        let face = &faces[*face_index];
+        if face.excluded_island == ExcludedIsland::Present {
+            return None;
+        }
+        assumptions |=
+            RingAssumptions::ISLAND_ABSENCE.when(face.excluded_island == ExcludedIsland::Possible);
+        let islands = face.holes.as_ref()?;
+        let named = holes
+            .iter()
+            .filter(|(face, _)| face == face_index)
+            .map(|(_, hole)| islands[*hole].boundary.clone())
+            .collect::<Vec<_>>();
+        if named.len() != islands.len() {
+            return None;
+        }
+        regions.push(
+            crate::design::profiles::SketchProfileRegion::trimmed(
+                face.ring.boundary.clone(),
+                named,
+            )
+            .ok()?,
+        );
+    }
+    Some((regions, assumptions))
+}
+
 pub(super) fn arrangement_regions_matching_split_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2527,7 +2417,13 @@ pub(super) fn arrangement_regions_matching_split_rings(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+) -> Result<
+    Option<(
+        Vec<crate::design::profiles::SketchProfileRegion>,
+        RingAssumptions,
+    )>,
+    CodecError,
+> {
     if split_rings.is_empty() {
         return Ok(None);
     }
@@ -2584,39 +2480,9 @@ pub(super) fn arrangement_regions_matching_split_rings(
             _ => return Ok(None),
         }
     }
-    if holes.iter().any(|(face, _)| !outers.contains(face)) {
-        return Ok(None);
-    }
-    let mut regions = Vec::new();
-    for face_index in outers {
-        let face = &faces[face_index];
-        if face.excluded_island != ExcludedIsland::Absent {
-            return Ok(None);
-        }
-        let Some(islands) = face.holes.as_ref() else {
-            return Ok(None);
-        };
-        let named = holes
-            .iter()
-            .filter(|(face, _)| *face == face_index)
-            .map(|(_, hole)| islands[*hole].boundary.clone())
-            .collect::<Vec<_>>();
-        if named.len() != islands.len() {
-            return Ok(None);
-        }
-        let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
-            face.ring.boundary.clone(),
-            named,
-        ) else {
-            return Ok(None);
-        };
-        regions.push(region);
-    }
-    Ok(Some(regions))
+    Ok(regions_of_matches(&faces, &outers, &holes))
 }
 
-/// Resolve named boundaries only when unnamed curves split their faces and
-/// the full arrangement has no walk on the same boundary curves.
 pub(super) fn arrangement_regions_matching_counted_named_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2768,10 +2634,11 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
     )?;
     Ok(selected.map(|mut selected| {
         selected.unnamed_split_ignored = true;
-        selected.assumptions.island_absence |= full_faces.iter().any(|face| {
+        let possible = full_faces.iter().any(|face| {
             face.excluded_island == ExcludedIsland::Possible
                 || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         });
+        selected.assumptions |= RingAssumptions::ISLAND_ABSENCE.when(possible);
         selected
     }))
 }
@@ -2966,10 +2833,7 @@ fn match_member_rings(
     let mut alternatives = None;
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    let mut joined_rings = 0usize;
-    let mut crossing_runs = false;
-    let mut coincident = false;
-    let mut coincident_circle_piece = false;
+    let mut assumptions = RingAssumptions::NONE;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -3026,7 +2890,8 @@ fn match_member_rings(
                     ring.has_curves(members)
                 };
                 identity_matches += usize::from(has_curves);
-                coincident |= ring.shared_fragments() != 0 && has_curves;
+                assumptions |=
+                    RingAssumptions::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -3069,7 +2934,7 @@ fn match_member_rings(
                     if !holds {
                         continue;
                     }
-                    coincident_circle_piece |= used_twin_pi;
+                    assumptions |= RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(used_twin_pi);
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -3078,107 +2943,43 @@ fn match_member_rings(
             }
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
-                crossing_runs |= crossing;
+                assumptions |= RingAssumptions::CROSSING_RUNS.when(crossing);
                 break;
             }
         }
         let (face, hole, joined) = geometric!(found);
-        joined_rings += usize::from(joined);
+        assumptions |= RingAssumptions::PIECE_PARTITION.when(joined);
         match hole {
             None if !outers.contains(&face) => outers.push(face),
             Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
             _ => return Ok(None),
         }
     }
-    if holes.iter().any(|(face, _)| !outers.contains(face)) {
-        return Ok(None);
-    }
-    let mut regions = Vec::new();
-    let mut island_absence = false;
-    for face_index in outers {
-        let face = &faces[face_index];
-        match face.excluded_island {
-            ExcludedIsland::Present => return Ok(None),
-            ExcludedIsland::Possible => island_absence = true,
-            ExcludedIsland::Absent => {}
-        }
-        let islands = geometric!(face.holes.as_ref());
-        let named = holes
-            .iter()
-            .filter(|(face, _)| *face == face_index)
-            .map(|(_, hole)| islands[*hole].boundary.clone())
-            .collect::<Vec<_>>();
-        if named.len() != islands.len() {
-            return Ok(None);
-        }
-        regions.push(geometric!(
-            crate::design::profiles::SketchProfileRegion::trimmed(
-                face.ring.boundary.clone(),
-                named
-            )
-            .ok()
-        ));
-    }
+    let (regions, islands) = geometric!(regions_of_matches(faces, &outers, &holes));
+    assumptions |= islands;
     Ok(Some(MemberRingRegions {
-        multiplicity: if crossing_runs {
-            MemberRingMultiplicity::CrossingRuns
-        } else {
-            MemberRingMultiplicity::Fragments
-        },
         unnamed_split_ignored: false,
         identity_unique,
         regions,
-        assumptions: MemberRingAssumptions {
-            coincident,
-            island_absence,
-            coincident_circle_piece,
-        },
-        joined_rings,
+        assumptions,
     }))
 }
 
-/// Member rings, each member with its piece ordinal and piece count.
 type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>];
 
-/// The members of each ring, and for counted rings the same members with
-/// their piece ordinals and piece counts.
 #[derive(Clone, Copy)]
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
-    /// Whether each ring must hold the counted pieces of its members, also a
-    /// ring that matches a face ring by its curves alone.
     every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
-enum MemberRingMultiplicity {
-    Fragments,
-    CrossingRuns,
-}
-
-/// The regions that counted member rings select.
 pub(super) struct MemberRingRegions {
-    multiplicity: MemberRingMultiplicity,
     pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
-    pub(super) assumptions: MemberRingAssumptions,
-    /// The number of rings that matched a joined face ring through the
-    /// member-list piece partition.
-    pub(super) joined_rings: usize,
-}
-
-/// The selection assumptions that the loss policy charges.
-pub(super) struct MemberRingAssumptions {
-    /// Keep coincident-edge matches for the selection loss policy.
-    pub(super) coincident: bool,
-    /// Whether a curve outside the arrangement can lie inside a selected
-    /// face, so that its region assumes that the curve makes no island in it.
-    pub(super) island_absence: bool,
-    /// Whether a coincident twin circle took an assumed node at angle pi
-    /// that canceled across adjacent pieces.
-    pub(super) coincident_circle_piece: bool,
+    pub(super) assumptions: RingAssumptions,
 }
 
 impl MemberRingRegions {
@@ -3186,14 +2987,13 @@ impl MemberRingRegions {
         allow_assumptions || !self.unnamed_split_ignored
     }
 
-    pub(super) fn crossing_runs_assumed(&self) -> bool {
-        matches!(self.multiplicity, MemberRingMultiplicity::CrossingRuns)
+    pub(super) fn assumed(&self, allow_assumptions: bool) -> RingAssumptions {
+        let by_identity = !allow_assumptions && self.identity_unique;
+        self.assumptions
+            .without(RingAssumptions::COINCIDENT.when(by_identity))
     }
 }
 
-/// Whether the arrangement of every curve holds `entity`: a line, circle,
-/// circular arc, bounded ellipse, or nonperiodic NURBS, or a point or text,
-/// which bound no face.
 fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
     matches!(
         &entity.geometry,
@@ -3204,7 +3004,8 @@ fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
 
 /// The lowest and highest corners of a box that holds a curve outside the
 /// arrangement families: the box of the control points of a periodic NURBS
-/// without a negative weight. `None` for every other curve.
+/// without a negative weight, or the box of the whole ellipse of an ellipse or
+/// an arc of one. `None` for every other curve.
 fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
@@ -3220,14 +3021,25 @@ fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Optio
                     .collect::<Vec<_>>(),
             )
         }
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            ..
+        }) => {
+            let [along, across] = radii.map(PositiveLength::get);
+            let [axis_u, axis_v] = major.get();
+            let half_u = (along * axis_u).portable_hypot(across * axis_v);
+            let half_v = (along * axis_v).portable_hypot(across * axis_u);
+            Some([
+                Point2::new(center.u - half_u, center.v - half_v),
+                Point2::new(center.u + half_u, center.v + half_v),
+            ])
+        }
         _ => None,
     }
 }
 
-/// Whether the face holds a curve outside the arrangement with the box
-/// `bounds`. The box, widened by `tolerance`, lies wholly inside or outside
-/// the face when it meets and holds no boundary piece. `None` when the box
-/// meets or holds a piece, or the curve has no box.
 fn excluded_side(
     face: &SketchArrangementFace,
     bounds: Option<[Point2; 2]>,
@@ -3259,16 +3071,12 @@ fn excluded_side(
     face.holds(center, tolerance)
 }
 
-/// How one curve outside the arrangement relates to each face, from its
-/// side of each face in `sides`. When every side is decided, the curve lies
-/// in the region of the smallest face that holds it and outside every
-/// other face. Otherwise each face that holds or can hold it can have it as
-/// an island.
 fn excluded_islands(
     faces: &[SketchArrangementFace],
     sides: &[Option<bool>],
+    closes: bool,
 ) -> Vec<ExcludedIsland> {
-    if sides.iter().any(Option::is_none) {
+    if !closes || sides.iter().any(Option::is_none) {
         return sides
             .iter()
             .map(|side| match side {
@@ -3297,8 +3105,6 @@ fn excluded_islands(
         .collect()
 }
 
-/// The lowest and highest corners of the box of `points`, or `None` when
-/// there is no point.
 fn polyline_bounds(points: &[Point2]) -> Option<[Point2; 2]> {
     let first = *points.first()?;
     Some(points.iter().fold([first, first], |[low, high], point| {
@@ -3309,7 +3115,6 @@ fn polyline_bounds(points: &[Point2]) -> Option<[Point2; 2]> {
     }))
 }
 
-/// Whether two boxes overlap or lie within `tolerance` of each other.
 fn bounds_meet(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
     left[0].u <= right[1].u + tolerance
         && right[0].u <= left[1].u + tolerance
@@ -3324,15 +3129,6 @@ enum ArrangementMode {
     CrossingRuns,
 }
 
-/// The bounded faces of the arrangement of the non-construction lines,
-/// circles, circular arcs, bounded ellipses, and nonperiodic NURBS of
-/// `sketch` when `all_curves` holds or the sketch has no profile loop, and
-/// otherwise of the curves of its profile loops. The nodes are the end points
-/// of these curves and the intersection points of every two non-construction
-/// lines, circular arcs, or circles that are not collinear line segments. A
-/// node splits a line, circular arc, or circle that passes through it.
-/// `None` when the arrangement is undefined, which includes two edges that
-/// meet away from their common nodes.
 fn curve_arrangement_faces(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3364,18 +3160,12 @@ fn curve_arrangement_faces_with_mode(
     sketch_arrangement_faces_with_nodes(sketch, entities, tolerance, work, ctx, nodes, mode)
 }
 
-/// A region that one arrangement face bounds.
 pub(super) struct ArrangementRegion {
     pub(super) region: crate::design::profiles::SketchProfileRegion,
-    /// Whether the polyline side of a projected point within the tolerance
-    /// of a NURBS tube of the face boundary decided the face.
     pub(super) polyline_side_assumed: bool,
-    /// Whether a curve outside the arrangement can lie inside the face.
     pub(super) island_absence_assumed: bool,
 }
 
-/// The region `face` bounds when no arrangement component and no curve
-/// outside the arrangement lies inside it.
 fn arrangement_face_region(face: &SketchArrangementFace) -> Option<ArrangementRegion> {
     use crate::design::profiles::SketchProfileRegion;
 
@@ -3409,22 +3199,14 @@ fn sketch_arrangement_faces(
     )
 }
 
-/// One bounded face of the arrangement every non-construction curve of a
-/// sketch makes: its directed boundary and its boundary polyline.
 #[derive(Clone)]
 pub(super) struct AtomicSketchRegion {
     pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
-    /// Whether an island lies inside the face, so its boundary is not the
-    /// whole region.
     pub(super) encloses_island: bool,
-    /// Whether a curve outside the arrangement can lie inside the face.
     pub(super) island_absence_assumed: bool,
 }
 
-/// The bounded faces of the arrangement of every non-construction curve of
-/// `sketch`, profiled or not, split at every crossing, cached on
-/// [`SharedArrangements`].
 pub(super) fn atomic_sketch_regions_cached(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3506,8 +3288,6 @@ pub(super) fn atomic_sketch_regions_cached(
     })
 }
 
-/// The bounded faces of the arrangement of every non-construction curve of
-/// `sketch`, profiled or not, split at every crossing.
 pub(super) fn atomic_sketch_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3521,18 +3301,15 @@ pub(super) fn atomic_sketch_regions(
     )
 }
 
-/// A sketch curve, or a part of one, whose crossings with others are found.
 enum ArrangementCurveKind {
     Analytic(PlanarSegment),
     Nurbs {
         spans: PlanarSpans,
-        /// The part of the curve. `None` is the whole curve.
         range: Option<[f64; 2]>,
     },
 }
 
 impl ArrangementCurveKind {
-    /// The whole curve of `entity`. `None` where its crossings are not read.
     fn of(entity: &crate::design::sketches::SketchEntity) -> Option<Self> {
         match &entity.geometry {
             SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
@@ -3550,7 +3327,6 @@ impl ArrangementCurveKind {
         }
     }
 
-    /// The part of a curve that `edge` runs.
     fn of_edge(
         edge: &SketchArrangementEdge,
         entity: &crate::design::sketches::SketchEntity,
@@ -3572,9 +3348,6 @@ impl ArrangementCurveKind {
         bounds.iter().all(Point2::is_finite).then_some(bounds)
     }
 
-    /// Adds to `found` the points where two curves meet, and returns whether
-    /// they are all found: a spline that runs close along another curve can
-    /// have crossings that no search separates.
     fn meet(&self, other: &Self, tolerance: f64, found: &mut Vec<Point2>) -> bool {
         let mut work = MAX_PAIR_EVALS;
         let points = match (self, other) {
@@ -3727,21 +3500,15 @@ fn arrangement_intersection_nodes(
     Some(nodes)
 }
 
-/// The boundary curves that no member list names: curves the Sketch gained
-/// after the named ones, and curves that a member list never names.
 pub(super) struct UnnamedBoundaryCurves {
     pub(super) later: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     pub(super) ignored: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    /// The axis of a Revolve that turns fully, in the Sketch plane. It
-    /// separates faces that mirror one another about it.
     pub(super) mirror_axis: Option<MirrorAxis>,
 }
 
-/// A Revolve axis in the coordinates of the Sketch.
 #[derive(Clone, Copy)]
 pub(super) struct MirrorAxis {
     pub(super) origin: Point2,
-    /// The unit direction of the axis.
     pub(super) direction: Point2,
     pub(super) tolerance: f64,
 }
@@ -3769,42 +3536,16 @@ impl MirrorAxis {
         matches(&reflected, right) && matches(right, &reflected)
     }
 
-    /// Which side of the axis a polyline lies on: `Some(true)` for the left
-    /// of the direction. `None` when the polyline crosses the axis or lies on
-    /// it.
     fn side(&self, polyline: &[Point2]) -> Option<bool> {
-        let mut side = None;
-        for point in polyline {
-            let offset = (point.u - self.origin.u) * self.direction.v
-                - (point.v - self.origin.v) * self.direction.u;
-            if offset.abs() <= self.tolerance {
-                continue;
-            }
-            if *side.get_or_insert(offset < 0.0) != (offset < 0.0) {
-                return None;
-            }
+        let left = LinearForm::left_of(self.origin, [self.direction.u, self.direction.v]);
+        match Side::of(left.hull(polyline.iter().copied())?, self.tolerance) {
+            Side::Positive => Some(true),
+            Side::Negative => Some(false),
+            Side::On | Side::Both => None,
         }
-        side
     }
 }
 
-/// The regions that counted member rings select when no face walk matches a
-/// ring because curves that the member lists do not name also bound the
-/// face. Each ring selects the one atomic face whose boundary holds every
-/// curve of the ring, where every other boundary curve is in `later` or
-/// `ignored`. A neighbouring face across a
-/// later boundary curve that holds a curve of the ring is part of the region
-/// that the later curve split: it joins the ring's selection as a further
-/// region when only curves of the ring, later curves and ignored curves bound
-/// it, and any other such neighbour leaves the selection native.
-/// A ring can also select a face that only its curves bound, when another
-/// selected face holds a later curve. When several faces hold a ring and the
-/// Revolve axis is known, the selection takes one face of each ring on one
-/// side of the axis, and a neighbour on the other side joins no face.
-/// `None` when a ring is empty, a ring has no such face or several, a face
-/// has an island or can hold an unlisted curve, two rings select one face,
-/// or the work budget runs out. The arrangement is built here and not
-/// before.
 pub(super) fn arrangement_regions_holding_named_curves(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3922,12 +3663,6 @@ pub(super) fn arrangement_regions_holding_named_curves(
         if face.encloses_island || face.island_absence_assumed || selected.contains(&index) {
             return Ok(None);
         }
-        // A neighbouring face across a later curve that holds a named curve
-        // of this ring is a part of the region that the later curve divided:
-        // it joins the selection when only named, later and ignored curves
-        // bound it. Any other neighbour that holds a named curve leaves the
-        // selection native. After a choice of side, a neighbour on the other
-        // side of the axis is no part of the region.
         let mut group = vec![index];
         let mut at = 0;
         while at < group.len() {
@@ -3992,27 +3727,14 @@ pub(super) fn arrangement_regions_holding_named_curves(
     Ok(Some(regions))
 }
 
-/// Most atomic regions whose boundaries lie in one stored loop that the
-/// subset search weighs.
 // resource-cap: MAX_CROSSING_LOOP_CANDIDATES = 4
 const MAX_CROSSING_LOOP_CANDIDATES: usize = 16;
 
-/// The regions a self-crossing stored loop bounds.
 pub(super) struct CrossingLoopRegions {
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
-    /// Whether a curve outside the arrangement can lie inside a selected
-    /// face.
     pub(super) island_absence_assumed: bool,
 }
 
-/// The atomic regions a stored loop bounds when the loop crosses itself.
-///
-/// The loop lists one sketch curve per boundary use. The selected regions are
-/// the unique non-empty set of atomic regions of the sketch whose boundaries
-/// use only loop curves and use every loop curve as often as the loop lists
-/// it. `None` when a loop curve is not a line or circular arc, when a
-/// selected region encloses an island, or when no set or more than one set
-/// satisfies the counts.
 pub(super) fn arrangement_regions_of_crossing_loop(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -4044,8 +3766,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     let regions = geometric!(atomic_sketch_regions(
         sketch, entities, tolerance, work, ctx
     )?);
-    // Boundary uses per entity of each candidate region, with consecutive
-    // pieces of one carrier counted once, as the loop lists them.
     let mut candidates = Vec::new();
     let mut candidate_regions = Vec::new();
     for region in &regions {
@@ -4058,8 +3778,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         if curves.len() > 1 && curves.first() == curves.last() {
             curves.pop();
         }
-        // A face that encloses an island is never selected, so it is no
-        // candidate; the other faces are still weighed.
         if !region.encloses_island && curves.iter().all(|curve| wanted.contains_key(curve)) {
             candidates.push(curves);
             candidate_regions.push(region);
@@ -4072,8 +3790,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     if candidates.len() < 2 {
         return Ok(None);
     }
-    // Each subset traverses the runs of its candidates and compares the
-    // counts of every wanted curve.
     let runs = candidates
         .iter()
         .map(Vec::len)
@@ -4103,7 +3819,6 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         }
     }
     let mask = geometric!(chosen);
-    // The mask indexes the same filtered candidates the search weighed.
     let mut selected = Vec::new();
     let mut island_absence_assumed = false;
     for (index, region) in candidate_regions.iter().enumerate() {
@@ -4133,14 +3848,32 @@ fn sketch_arrangement_faces_with_nodes(
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
     use crate::design::profiles::SketchProfileBoundaryUse;
 
-    let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.points().len();
-    let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
+    let mut endpoint_nodes = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
-    if all_curves || sketch.profiles.is_empty() {
+    let mut entity_map: FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    > = FastMap::default();
+    for entity in work.sketch_members(sketch, entities) {
+        entity_map.entry(entity.id()).or_insert(entity);
+    }
+    let loops = sketch
+        .profiles
+        .iter()
+        .filter(|profile| {
+            profile.iter().all(|use_| {
+                entity_map
+                    .get(&use_.entity)
+                    .is_none_or(|entity| arrangement_family(entity))
+            })
+        })
+        .collect::<Vec<_>>();
+    let every_curve = !matches!(mode, ArrangementMode::ProfileLoops) || loops.is_empty();
+    if every_curve {
         for entity in work
             .sketch_members(sketch, entities)
             .into_iter()
@@ -4159,20 +3892,7 @@ fn sketch_arrangement_faces_with_nodes(
             });
         }
     } else {
-        for use_ in sketch.profiles.iter().flat_map(|profile| profile.iter()) {
-            let entity = use_.entity.clone();
-            candidate_uses.push(SketchEntityUse {
-                entity,
-                reversed: use_.reversed,
-            });
-        }
-    }
-    let mut entity_map: FastMap<
-        &cadmpeg_ir::design::ids::SketchEntityId,
-        &crate::design::sketches::SketchEntity,
-    > = FastMap::default();
-    for entity in work.sketch_members(sketch, entities) {
-        entity_map.entry(entity.id()).or_insert(entity);
+        candidate_uses.extend(loops.into_iter().flatten().cloned());
     }
     for use_ in candidate_uses {
         let index = geometric!(work.entity_position(entities, &use_.entity));
@@ -4266,8 +3986,6 @@ fn sketch_arrangement_faces_with_nodes(
     }
     for (index, range) in closed_nurbs {
         let entity = &entities[index];
-        // A closed curve without a node between its ends needs one, so that it
-        // forms two edges between distinct nodes.
         let parameters = split_parameters(&entity.geometry, range, nodes.points(), tolerance);
         if parameters.is_some_and(|parameters| parameters.len() >= 3) {
             continue;
@@ -4394,7 +4112,6 @@ fn sketch_arrangement_faces_with_nodes(
         work.arrangement_skipped.set(true);
         return Ok(None);
     }
-    // Two edges close a face: a circle split at two nodes, or a lens.
     if edges.len() < 2 {
         return Ok(None);
     }
@@ -4466,15 +4183,8 @@ fn sketch_arrangement_faces_with_nodes(
         {
             continue;
         }
-        if !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
-            && !arrangement_edges_meet_only_at_nodes(
-                left,
-                right,
-                &entity_map,
-                nodes,
-                &[],
-                tolerance,
-            )
+        if !arrangement_edges_meet_only_at_nodes(left, right, &entity_map, nodes, &[], tolerance)
+            && !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
         {
             return Ok(None);
         }
@@ -4703,7 +4413,6 @@ fn sketch_arrangement_faces_with_nodes(
                 None => undecided.push(index),
             }
         }
-        // Containers nest, and the innermost lies inside every other one.
         let mut innermost = Vec::new();
         for candidate in &containers {
             let inner = geometric!(component_nodes.get(&face_components[*candidate]));
@@ -4756,23 +4465,57 @@ fn sketch_arrangement_faces_with_nodes(
             }
         }
     }
-    if all_curves || sketch.profiles.is_empty() {
-        let outside = work
-            .sketch_members(sketch, entities)
-            .into_iter()
-            .filter(|entity| !entity.construction && !arrangement_family(entity))
-            .map(outside_curve_bounds)
+    let mut outside = Vec::new();
+    let mut in_loops = HashSet::new();
+    for profile in &sketch.profiles {
+        let curves = profile
+            .iter()
+            .map(|use_| entity_map.get(&use_.entity).copied())
             .collect::<Vec<_>>();
+        if curves
+            .iter()
+            .flatten()
+            .all(|curve| arrangement_family(curve))
+        {
+            continue;
+        }
+        in_loops.extend(profile.iter().map(|use_| &use_.entity));
+        let boxes = curves
+            .into_iter()
+            .map(|curve| arrangement_focus_bounds(curve?))
+            .collect::<Option<Vec<_>>>();
+        outside.push((
+            boxes.and_then(|boxes| polyline_bounds(&boxes.concat())),
+            true,
+        ));
+    }
+    if every_curve {
+        outside.extend(
+            work.sketch_members(sketch, entities)
+                .into_iter()
+                .filter(|entity| {
+                    !entity.construction
+                        && !arrangement_family(entity)
+                        && !in_loops.contains(entity.id())
+                })
+                .map(|entity| {
+                    let closes = entity.geometry.curve().is_some_and(PlanarCurve::closes);
+                    (outside_curve_bounds(entity), closes)
+                }),
+        );
+    }
+    if !outside.is_empty() {
         let mut relations = faces
             .iter()
             .map(|_| ExcludedIsland::Absent)
             .collect::<Vec<_>>();
-        for bounds in &outside {
+        for (bounds, closes) in &outside {
             let sides = faces
                 .iter()
                 .map(|face| excluded_side(face, *bounds, tolerance))
                 .collect::<Vec<_>>();
-            for (relation, island) in relations.iter_mut().zip(excluded_islands(&faces, &sides)) {
+            let islands = excluded_islands(&faces, &sides, *closes);
+            for (relation, island) in relations.iter_mut().zip(islands) {
                 *relation = (*relation).max(island);
             }
         }
@@ -4783,8 +4526,6 @@ fn sketch_arrangement_faces_with_nodes(
     Ok((!faces.is_empty()).then_some(faces))
 }
 
-/// The direction in which an arrangement edge leaves a node, and its signed
-/// curvature there, positive when it turns left.
 #[derive(Clone, Copy)]
 struct Departure {
     angle: f64,
@@ -4793,11 +4534,8 @@ struct Departure {
 
 #[derive(Clone, Copy)]
 enum DepartureCurvature {
-    /// The signed curvature in inverse millimetres.
     Exact(f64),
-    /// The sign of the curvature: -1, 0, or 1.
     Sign(f64),
-    /// The departure is the direction of the polyline's first chord.
     Unknown,
 }
 
@@ -4815,12 +4553,6 @@ impl DepartureCurvature {
     }
 }
 
-/// How `edge` leaves its start node, or its end node when `reverse`. A line
-/// leaves along its direction with curvature zero, a circular arc along its
-/// tangent with curvature `1 / r` signed by its turn, and a clamped NURBS end
-/// along its first nonzero control leg with the sign of its first turn.
-/// Another edge leaves along the first chord of its polyline with an unknown
-/// curvature. `None` when the edge has no polyline step.
 fn arrangement_departure(
     edge: &SketchArrangementEdge,
     reverse: bool,
@@ -4886,10 +4618,6 @@ fn arrangement_departure(
     }
 }
 
-/// How a clamped NURBS leaves its start, or its end: along its first nonzero
-/// control leg, with the sign of the turn to the first later leg that is not
-/// parallel to it. `None` when that end is not clamped, a weight is not
-/// positive, or every leg is zero.
 fn nurbs_departure(
     curve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     at_start: bool,
@@ -5000,9 +4728,6 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
     certain
 }
 
-/// Order a group of departures with the same tangent by increasing signed
-/// curvature, and return whether all of them can be told apart. Where one has
-/// no exact curvature, they order by its sign.
 fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
     let curvature = |index: usize| departures[index].curvature;
     let exact = group
@@ -5031,9 +4756,6 @@ fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
     keyed.windows(2).all(|pair| pair[1].0 - pair[0].0 > least)
 }
 
-/// The lowest and highest corners of a box that holds `edge`: its end
-/// points for a line, its end points and the axis extremes inside its swept
-/// angle for a circular arc, and the `certified` tube bounds otherwise.
 fn arrangement_edge_box(
     edge: &SketchArrangementEdge,
     entities: &[crate::design::sketches::SketchEntity],
@@ -5077,8 +4799,6 @@ fn arrangement_edge_box(
     }
 }
 
-/// Add `other` to the coincident curves of a fragment. `false` when the
-/// fragment already holds the curve in the other direction.
 fn merge_coincident(
     coincident: &mut Vec<crate::design::sketches::SketchEntityUse>,
     other: crate::design::sketches::SketchEntityUse,
@@ -5251,15 +4971,6 @@ fn arrangement_nurbs_edges_meet_only_at_nodes(
     }))
 }
 
-/// Whether `angle` lies strictly inside the directed arc from `start` to `end`
-/// on a circle of radius `radius`, with `tolerance` a length on that circle.
-///
-/// The arc's length is positive and finite: a sketch circle or arc has a
-/// positive finite radius and a parameter range with distinct finite
-/// endpoints. An arc no longer than twice the tolerance has no strict
-/// interior, because every point of it is then within `tolerance` of an
-/// endpoint; that is the state the arc-length fraction has no answer for, and
-/// it is answered here rather than capped.
 fn angle_strictly_inside_arc(
     angle: f64,
     start: f64,
@@ -5474,9 +5185,6 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
         })
 }
 
-/// The overlap length of two line segments that lie on one line within
-/// `tolerance`, or `None` when either segment is not a line or the lines
-/// diverge by more than `tolerance`.
 pub(super) fn collinear_line_segments(
     left: &PlanarSegment,
     right: &PlanarSegment,
@@ -5507,7 +5215,6 @@ pub(super) fn collinear_line_segments(
     Some(length.min(c_along.max(d_along)) - 0.0_f64.max(c_along.min(d_along)))
 }
 
-/// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
 /// ULP multiplier for IEEE-754 rounding tolerance in segment touch recovery.
@@ -5657,8 +5364,6 @@ fn arc_intersection_points(
     )
 }
 
-/// The cycle-search work for `edge_count` edges over `node_count` nodes, or
-/// `None` when the count leaves `usize`.
 fn arrangement_cycle_work(edge_count: usize, node_count: usize) -> Option<usize> {
     node_count.checked_add(edge_count)?.checked_add(1)
 }
@@ -5666,7 +5371,7 @@ fn arrangement_cycle_work(edge_count: usize, node_count: usize) -> Option<usize>
 fn interior_crossing_nodes(
     edges: &[SketchArrangementEdge],
     intersection_count: usize,
-    endpoints: &crate::history_records::fast_map::FastSet<usize>,
+    endpoints: &cadmpeg_f3d_native::history_records::fast_map::FastSet<usize>,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> HashSet<usize> {
     let mut incident = FastMap::<usize, Vec<&SketchArrangementEdge>>::default();
@@ -5717,26 +5422,15 @@ fn interior_crossing_nodes(
         .collect()
 }
 
-/// Remove curve fragments that cannot bound a planar face.
-///
-/// A sketch can contain construction-like open branches in the solved entity
-/// stream even when the source profile table is empty. Such branches are graph
-/// bridges, not profile boundaries. Retaining only edges with an alternate
-/// path between their endpoints leaves the bounded-face arrangement intact
-/// while preserving intersections and nested loops.
 fn arrangement_retain_cycle_edges(
     edges: &mut Vec<SketchArrangementEdge>,
     node_count: usize,
     budget: &WorkBudget,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    // Linear Tarjan bridge-finding over the undirected multigraph: O(V + E).
-    // A work count past `usize` exhausts the slice like any count above it.
     let charged =
         arrangement_cycle_work(edges.len(), node_count).is_some_and(|work| budget.charge_by(work));
     if !charged {
-        // An exhausted budget leaves the edges as they are; the caller
-        // then projects no arrangement.
         budget.exhaust();
         return Ok(());
     }
@@ -5749,10 +5443,6 @@ fn arrangement_retain_cycle_edges(
     Ok(())
 }
 
-/// Whether each edge of a graph, given by the numbers of the nodes it joins, is
-/// a bridge: an edge on no cycle, which bounds no face. An edge from a node to
-/// itself and edges between the same two nodes lie on cycles. The work is
-/// linear in the edges and the nodes.
 fn bridge_marks(
     edges: impl ExactSizeIterator<Item = [usize; 2]> + Clone,
     node_count: usize,
@@ -5952,8 +5642,6 @@ fn certified_pieces_bounds(pieces: &[CertifiedPiece]) -> Option<[Point2; 2]> {
     }))
 }
 
-/// Certify one arrangement edge in its direction: a line or arc exactly, or
-/// a whole non-periodic NURBS as chord tubes.
 fn arrangement_edge_pieces(
     edge: &SketchArrangementEdge,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6078,9 +5766,6 @@ fn profile_use_polyline(
     .flat_map(|point| [point.u.abs(), point.v.abs()])
     .fold(1.0_f64, f64::max);
     let target = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
-    // This bounded polyline supplies tangent order, winding sign, and
-    // intersection witnesses only. Exact output retains source parameter
-    // intervals rather than this derived representation.
     let count = if travel.is_finite() {
         geometric!(truncate_f64_to_usize(
             (travel / target).ceil().clamp(2.0, 256.0)
@@ -6125,22 +5810,28 @@ fn sketch_geometry_speed_bound(
     }
 }
 
+pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<Point2> {
+    match curve {
+        PlanarCurve::Line { start, end } => Some(Point2::new(
+            start.u + parameter * (end.u - start.u),
+            start.v + parameter * (end.v - start.v),
+        )),
+        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
+            Some(Point2::new(
+                center.u + radius.get() * parameter.cos(),
+                center.v + radius.get() * parameter.sin(),
+            ))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn sketch_geometry_point(
     geometry: &crate::design::sketches::SketchGeometry,
     parameter: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Point2>, CodecError> {
     Ok(match geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some(Point2::new(
-            start.u + parameter * (end.u - start.u),
-            start.v + parameter * (end.v - start.v),
-        )),
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some(Point2::new(
-            center.u + radius.get() * parameter.cos(),
-            center.v + radius.get() * parameter.sin(),
-        )),
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
@@ -6153,12 +5844,11 @@ pub(super) fn sketch_geometry_point(
             ))?
             .map(Point2::from)
         }
-        _ => None,
+        SketchGeometry::Curve(curve) => line_or_arc_point(curve, parameter),
+        SketchGeometry::Text(_) => None,
     })
 }
 
-/// Whether `point` lies on the part of `entity`, the curve of `use_`, that
-/// the use's parameter interval bounds.
 fn point_on_profile_boundary_use(
     point: Point2,
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
@@ -6187,25 +5877,6 @@ fn point_on_profile_boundary_use(
     }
 }
 
-/// The exact carrier one profile boundary use traces over its parameter
-/// interval, in the interval's stored direction.
-pub(super) enum BoundaryCarrier {
-    Line {
-        start: Point2,
-        end: Point2,
-    },
-    /// From `start` radians through `sweep` radians about `center`; a
-    /// negative sweep turns clockwise.
-    Arc {
-        center: Point2,
-        radius: f64,
-        start: f64,
-        sweep: f64,
-    },
-}
-
-/// `count + 1` points evenly spaced in parameter along `use_`, from its
-/// first end to its last. `None` when the curve cannot be evaluated there.
 pub(super) fn boundary_use_samples(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6216,7 +5887,6 @@ pub(super) fn boundary_use_samples(
     boundary_use_samples_entity(entity, use_, count, ctx)
 }
 
-/// Indexed variant of [`boundary_use_samples`] using `work`'s entity map.
 pub(super) fn boundary_use_samples_indexed(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6247,21 +5917,19 @@ fn boundary_use_samples_entity(
     Ok(Some(points))
 }
 
-/// The line or circular arc `use_` traces. `None` for any other curve.
 pub(super) fn boundary_use_carrier(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let entity = entities.iter().find(|entity| entity.id() == &use_.entity)?;
     boundary_use_carrier_entity(entity, use_)
 }
 
-/// Indexed variant of [`boundary_use_carrier`] using `work`'s entity map.
 pub(super) fn boundary_use_carrier_indexed(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     work: &ProfileGeometryWork,
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let entity = work.find_entity(entities, &use_.entity)?;
     boundary_use_carrier_entity(entity, use_)
 }
@@ -6269,7 +5937,7 @@ pub(super) fn boundary_use_carrier_indexed(
 fn boundary_use_carrier_entity(
     entity: &crate::design::sketches::SketchEntity,
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let [from, to] = use_.parameter_range.endpoints();
     match entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
@@ -6280,18 +5948,18 @@ fn boundary_use_carrier_entity(
                     start.v + parameter * (end.v - start.v),
                 )
             };
-            Some(BoundaryCarrier::Line {
+            Some(PlanarSegment::Line {
                 start: at(from),
                 end: at(to),
             })
         }
         SketchGeometry::Curve(
             PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some(BoundaryCarrier::Arc {
+        ) => Some(PlanarSegment::Arc {
             center: center.get(),
-            radius: radius.get(),
-            start: from,
-            sweep: to - from,
+            radius,
+            start_angle: from,
+            end_angle: to,
         }),
         _ => None,
     }
@@ -6307,30 +5975,29 @@ pub(super) fn curve_overlaps_boundary_use(
         return false;
     };
     match (&curve.geometry, carrier) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-            BoundaryCarrier::Line { start: a, end: b },
-        ) => collinear_line_segments(
-            &PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            },
-            &PlanarSegment::Line { start: a, end: b },
-            tolerance,
-        )
-        .is_some_and(|overlap| overlap > tolerance),
+        (SketchGeometry::Curve(PlanarCurve::Line { start, end }), PlanarSegment::Line { .. }) => {
+            collinear_line_segments(
+                &PlanarSegment::Line {
+                    start: start.get(),
+                    end: end.get(),
+                },
+                &carrier,
+                tolerance,
+            )
+            .is_some_and(|overlap| overlap > tolerance)
+        }
         (
             SketchGeometry::Curve(PlanarCurve::Circle { center, radius }),
-            BoundaryCarrier::Arc {
+            PlanarSegment::Arc {
                 center: other,
                 radius: other_radius,
-                sweep,
-                ..
+                start_angle,
+                end_angle,
             },
         ) => {
             point_distance(center.get(), other) <= tolerance
-                && (radius.get() - other_radius).abs() <= tolerance
-                && sweep.abs() * other_radius > tolerance
+                && (radius.get() - other_radius.get()).abs() <= tolerance
+                && (end_angle - start_angle).abs() * other_radius.get() > tolerance
         }
         _ => false,
     }
@@ -6342,8 +6009,6 @@ fn signed_polygon_area(vertices: &[Point2]) -> f64 {
         * 0.5
 }
 
-/// The profile layout of `sketch` over `entities`. `None` when a profile has
-/// no boundary.
 fn profile_layout(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6407,7 +6072,7 @@ pub(super) fn region_containing_points(
     } = &*layout;
     let mut projected = Vec::new();
     for point in points {
-        let projected_point = project_to_sketch(sketch, *point);
+        let projected_point = sketch.frame.project(*point);
         projected.push(projected_point);
     }
     let mut incidences = Vec::new();
@@ -6430,56 +6095,73 @@ pub(super) fn region_containing_points(
     }
     let covers = |outer: usize| {
         let holes = nesting.inside(outer);
-        projected.iter().zip(&incidences).all(|(point, incident)| {
-            incident.contains(&outer)
-                || holes.iter().any(|hole| incident.contains(hole))
-                || incident.is_empty()
-                    && boundaries[outer].contains_point(*point)
-                    && holes
-                        .iter()
-                        .all(|hole| !boundaries[*hole].contains_point(*point))
-        })
+        every(projected.iter().zip(&incidences).map(|(point, incident)| {
+            if incident.contains(&outer) || holes.iter().any(|hole| incident.contains(hole)) {
+                Some(true)
+            } else if incident.is_empty() {
+                every(
+                    std::iter::once(boundaries[outer].contains_point(*point)).chain(
+                        holes.iter().map(|hole| {
+                            boundaries[*hole]
+                                .contains_point(*point)
+                                .map(|inside| !inside)
+                        }),
+                    ),
+                )
+            } else {
+                Some(false)
+            }
+        }))
     };
-    let closure_matches = (0..boundaries.len())
-        .filter(|&outer| covers(outer))
-        .collect::<Vec<_>>();
-    if let [outer] = closure_matches.as_slice() {
-        let mut converted_holes = Vec::new();
-        for hole in nesting.inside(*outer) {
-            let hole = geometric!(u32::try_from(*hole).ok());
-            converted_holes.push(hole);
-        }
-        return Ok(SketchProfileRegion::loops(
-            geometric!(u32::try_from(*outer).ok()),
-            converted_holes,
-        )
-        .ok());
-    }
-    if incidences.iter().any(|incident| !incident.is_empty()) {
-        return Ok(None);
-    }
-    let mut containing = Vec::new();
-    for (index, boundary) in boundaries.iter().enumerate() {
-        if projected
-            .iter()
-            .all(|point| boundary.contains_point(*point))
-        {
-            containing.push(index);
+    let mut closure_matches = Vec::new();
+    for outer in 0..boundaries.len() {
+        if geometric!(covers(outer)) {
+            closure_matches.push(outer);
         }
     }
-    if containing.iter().enumerate().any(|(left_index, left)| {
-        containing
-            .iter()
-            .skip(left_index + 1)
-            .any(|right| !nesting.related(*left, *right))
-    }) {
+    let outer = if let [outer] = closure_matches.as_slice() {
+        *outer
+    } else {
+        if incidences.iter().any(|incident| !incident.is_empty()) {
+            return Ok(None);
+        }
+        let mut containing = Vec::new();
+        for (index, boundary) in boundaries.iter().enumerate() {
+            let inside = every(
+                projected
+                    .iter()
+                    .map(|point| boundary.contains_point(*point)),
+            );
+            if geometric!(inside) {
+                containing.push(index);
+            }
+        }
+        if containing.iter().enumerate().any(|(left_index, left)| {
+            containing
+                .iter()
+                .skip(left_index + 1)
+                .any(|right| !nesting.related(*left, *right))
+        }) {
+            return Ok(None);
+        }
+        *geometric!(containing.iter().find(|candidate| {
+            containing
+                .iter()
+                .all(|other| other == *candidate || nesting.contains(*other, **candidate))
+        }))
+    };
+    let bounds = |index: usize| profile_entities[index].bounds;
+    let clear = (0..boundaries.len()).all(|other| {
+        other == outer
+            || bounds(outer)
+                .zip(bounds(other))
+                .is_some_and(|(outer, other)| outer.misses(other))
+            || nested_or_apart(nesting, boundaries, outer, other)
+            || boundaries[outer].lies_beside(&boundaries[other], tolerance)
+    });
+    if !clear {
         return Ok(None);
     }
-    let &outer = geometric!(containing.iter().find(|candidate| {
-        containing
-            .iter()
-            .all(|other| other == *candidate || nesting.contains(*other, **candidate))
-    }));
     let mut converted_holes = Vec::new();
     for hole in nesting.inside(outer) {
         let hole = geometric!(u32::try_from(*hole).ok());
@@ -6488,8 +6170,18 @@ pub(super) fn region_containing_points(
     Ok(SketchProfileRegion::loops(geometric!(u32::try_from(outer).ok()), converted_holes).ok())
 }
 
-/// Return true when every selected closed profile bounds a disjoint region.
-/// Nested or intersecting loops require explicit region semantics.
+fn every(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut all = Some(true);
+    for answer in answers {
+        match answer {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => all = None,
+        }
+    }
+    all
+}
+
 pub(super) fn profile_loops_are_independent(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6536,88 +6228,13 @@ pub(crate) fn profile_nesting(
         }) {
             return None;
         }
-        let circle = if let [use_] = profile.as_slice() {
-            let entity = work.find_entity(entities, &use_.entity)?;
-            if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-                Some(ProfileBoundary::Circle {
-                    center: center.get(),
-                    radius,
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let boundary = circle
-            .or_else(|| {
-                line_profile_vertices(profile, entities, tolerance, &work)
-                    .map(ProfileBoundary::Polygon)
-            })
-            .or_else(|| {
-                circular_arc_profile_segments(profile, entities, tolerance, &work)
-                    .map(ProfileBoundary::CircularArcLoop)
-            })
-            .or_else(|| {
+        let boundary =
+            exact_profile_boundary(profile, entities, tolerance, &work).or_else(|| {
                 nesting_spline_loop(profile, entities, tolerance, &work)
                     .map(ProfileBoundary::CertifiedLoop)
             })?;
-        if let ProfileBoundary::Polygon(vertices) = &boundary {
-            let area = polygon_edges(vertices)
-                .map(|(a, b)| a.u * b.v - b.u * a.v)
-                .sum::<f64>();
-            if !area.is_finite() || area == 0.0 {
-                return None;
-            }
-        }
-        let segments = match &boundary {
-            ProfileBoundary::Polygon(vertices) => polygon_edges(vertices)
-                .map(|(start, end)| PlanarSegment::Line { start, end })
-                .collect(),
-            ProfileBoundary::CircularArcLoop(segments) => segments.clone(),
-            ProfileBoundary::CertifiedLoop(_) => Vec::new(),
-            ProfileBoundary::Circle { .. } => Vec::new(),
-        };
-        if segments.iter().any(|segment| {
-            let (start, end) = segment.ends();
-            start == end
-        }) {
+        if boundary.meets_itself()? {
             return None;
-        }
-        for i in 0..segments.len() {
-            for j in i + 1..segments.len() {
-                if j != i + 1
-                    && !(i == 0 && j + 1 == segments.len())
-                    && boundary_segments_intersect(&segments[i], &segments[j])
-                {
-                    return None;
-                }
-            }
-        }
-        if let ProfileBoundary::CertifiedLoop(loop_) = &boundary {
-            let mut events: Vec<_> = loop_
-                .pieces
-                .iter()
-                .enumerate()
-                .map(|(index, piece)| Some((index, sweep_bounds(piece)?)))
-                .collect::<Option<_>>()?;
-            events.sort_by(|a, b| a.1[0].u.total_cmp(&b.1[0].u));
-            let mut active: Vec<(usize, [Point2; 2])> = Vec::new();
-            for (index, bounds) in events {
-                active.retain(|(_, previous)| previous[1].u >= bounds[0].u);
-                for (other, previous) in &active {
-                    let adjacent = index.abs_diff(*other) == 1
-                        || index.abs_diff(*other) + 1 == loop_.pieces.len();
-                    if !adjacent
-                        && previous[0].v <= bounds[1].v
-                        && bounds[0].v <= previous[1].v
-                        && !loop_.pieces[index].separated_from(&loop_.pieces[*other])
-                    {
-                        return None;
-                    }
-                }
-                active.push((index, bounds));
-            }
         }
         boundaries.push(boundary);
     }
@@ -6630,15 +6247,12 @@ pub(crate) fn profile_nesting(
         .then_some(nesting)
 }
 
-/// Which of `boundaries` strictly contains which others.
 fn strict_nesting(boundaries: &[ProfileBoundary]) -> Nesting {
     Nesting::new(boundaries.len(), |outer, inner| {
         boundaries[outer].strictly_contains(&boundaries[inner])
     })
 }
 
-/// Whether one of two boundaries contains the other, or they provably lie
-/// apart.
 fn nested_or_apart(
     nesting: &Nesting,
     boundaries: &[ProfileBoundary],
@@ -6661,6 +6275,20 @@ fn nesting_spline_loop(
         let mut added = Vec::new();
         if let Some(segment) = profile_use_segment(entity, usage.reversed) {
             added.push(CertifiedPiece::Exact(segment));
+        } else if let SketchGeometry::Curve(curve @ PlanarCurve::Ellipse { center, radii, .. }) =
+            &entity.geometry
+        {
+            let scale = [
+                center.u.abs(),
+                center.v.abs(),
+                radii[0].get(),
+                radii[1].get(),
+            ]
+            .into_iter()
+            .fold(1.0_f64, f64::max);
+            let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
+            let tubes = certified_ellipse_tubes(curve, target_error, work)?;
+            added.extend(tubes.into_iter().map(CertifiedPiece::Tube));
         } else {
             let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
                 return None;
@@ -6734,12 +6362,12 @@ fn nesting_spline_loop(
                     }
                 }
             }
-            if usage.reversed {
-                added.reverse();
-                for piece in &mut added {
-                    if let CertifiedPiece::Tube(tube) = piece {
-                        std::mem::swap(&mut tube.start, &mut tube.end);
-                    }
+        }
+        if usage.reversed {
+            added.reverse();
+            for piece in &mut added {
+                if let CertifiedPiece::Tube(tube) = piece {
+                    std::mem::swap(&mut tube.start, &mut tube.end);
                 }
             }
         }
@@ -6774,12 +6402,9 @@ struct CertifiedProfileLoop {
     pieces: Vec<CertifiedPiece>,
 }
 
-/// One piece of a certified boundary curve.
 #[derive(Clone, Copy)]
 enum CertifiedPiece {
-    /// A sketch line or circular arc, which the tests use exactly.
     Exact(PlanarSegment),
-    /// A chord within `error` of one NURBS span.
     Tube(CertifiedCurveTube),
 }
 
@@ -6791,8 +6416,69 @@ struct CertifiedCurveTube {
 }
 
 impl ProfileBoundary {
-    /// Conservative outer bounding box `(min, max)` containing every point of
-    /// the boundary (exact for polygons and circles).
+    /// Whether two pieces of the loop that are not neighbours can meet, or the
+    /// loop encloses no area. `None` when a piece has no bounds.
+    fn meets_itself(&self) -> Option<bool> {
+        if let Self::Polygon(vertices) = self {
+            let area = polygon_edges(vertices)
+                .map(|(a, b)| a.u * b.v - b.u * a.v)
+                .sum::<f64>();
+            if !area.is_finite() || area == 0.0 {
+                return Some(true);
+            }
+        }
+        let segments = match self {
+            Self::Polygon(vertices) => polygon_edges(vertices)
+                .map(|(start, end)| PlanarSegment::Line { start, end })
+                .collect(),
+            Self::CircularArcLoop(segments) => segments.clone(),
+            Self::CertifiedLoop(_) => Vec::new(),
+            Self::Circle { .. } => Vec::new(),
+        };
+        if segments.iter().any(|segment| {
+            let (start, end) = segment.ends();
+            start == end
+        }) {
+            return Some(true);
+        }
+        for i in 0..segments.len() {
+            for j in i + 1..segments.len() {
+                if j != i + 1
+                    && !(i == 0 && j + 1 == segments.len())
+                    && boundary_segments_intersect(&segments[i], &segments[j])
+                {
+                    return Some(true);
+                }
+            }
+        }
+        if let Self::CertifiedLoop(loop_) = self {
+            let mut events: Vec<_> = loop_
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(index, piece)| Some((index, sweep_bounds(piece)?)))
+                .collect::<Option<_>>()?;
+            events.sort_by(|a, b| a.1[0].u.total_cmp(&b.1[0].u));
+            let mut active: Vec<(usize, [Point2; 2])> = Vec::new();
+            for (index, bounds) in events {
+                active.retain(|(_, previous)| previous[1].u >= bounds[0].u);
+                for (other, previous) in &active {
+                    let adjacent = index.abs_diff(*other) == 1
+                        || index.abs_diff(*other) + 1 == loop_.pieces.len();
+                    if !adjacent
+                        && previous[0].v <= bounds[1].v
+                        && bounds[0].v <= previous[1].v
+                        && !loop_.pieces[index].separated_from(&loop_.pieces[*other])
+                    {
+                        return Some(true);
+                    }
+                }
+                active.push((index, bounds));
+            }
+        }
+        Some(false)
+    }
+
     fn outer_bounds(&self) -> Option<(Point2, Point2)> {
         match self {
             Self::Polygon(vertices) => {
@@ -6847,8 +6533,6 @@ impl ProfileBoundary {
         }
     }
 
-    /// Bounding box of guaranteed points on the boundary (exact for polygons
-    /// and circles; endpoint box for arc loops).
     fn sample_bounds(&self) -> Option<(Point2, Point2)> {
         match self {
             Self::Polygon(_) | Self::Circle { .. } => self.outer_bounds(),
@@ -6875,16 +6559,18 @@ impl ProfileBoundary {
         }
     }
 
-    fn contains_point(&self, point: Point2) -> bool {
+    fn contains_point(&self, point: Point2) -> Option<bool> {
         if let Some((min, max)) = self.outer_bounds() {
             if point.u < min.u || point.u > max.u || point.v < min.v || point.v > max.v {
-                return false;
+                return Some(false);
             }
         }
         match self {
-            Self::Polygon(vertices) => point_in_polygon(point, vertices),
-            Self::CircularArcLoop(segments) => point_in_circular_arc_loop(point, segments),
-            Self::Circle { center, radius } => point_distance(*center, point) < radius.get(),
+            Self::Polygon(vertices) => Some(encloses(vertices.iter().copied(), point)),
+            Self::CircularArcLoop(segments) => {
+                Some(point_in_segment_loop(point, segments.iter().copied()))
+            }
+            Self::Circle { center, radius } => Some(point_distance(*center, point) < radius.get()),
             Self::CertifiedLoop(loop_) => loop_.contains_point(point),
         }
     }
@@ -6917,12 +6603,12 @@ impl ProfileBoundary {
                     < outer_radius.get()
             }
             (Self::Polygon(outer), Self::Circle { center, radius }) => {
-                point_in_polygon(*center, outer)
+                encloses(outer.iter().copied(), *center)
                     && polygon_edges(outer)
                         .all(|edge| point_chord_distance(*center, edge) > radius.get())
             }
             (Self::CircularArcLoop(outer), Self::Circle { center, radius }) => {
-                point_in_circular_arc_loop(*center, outer)
+                point_in_segment_loop(*center, outer.iter().copied())
                     && outer
                         .iter()
                         .all(|segment| segment.distance(*center) > radius.get())
@@ -6937,19 +6623,19 @@ impl ProfileBoundary {
                 !polygon_arc_loop_intersects(outer, inner)
                     && inner
                         .first()
-                        .is_some_and(|segment| point_in_polygon(segment.ends().0, outer))
+                        .is_some_and(|segment| encloses(outer.iter().copied(), segment.ends().0))
             }
             (Self::CircularArcLoop(outer), Self::Polygon(inner)) => {
                 !polygon_arc_loop_intersects(inner, outer)
                     && inner
                         .first()
-                        .is_some_and(|point| point_in_circular_arc_loop(*point, outer))
+                        .is_some_and(|point| point_in_segment_loop(*point, outer.iter().copied()))
             }
             (Self::CircularArcLoop(outer), Self::CircularArcLoop(inner)) => {
                 !arc_loops_intersect(outer, inner)
-                    && inner
-                        .first()
-                        .is_some_and(|segment| point_in_circular_arc_loop(segment.ends().0, outer))
+                    && inner.first().is_some_and(|segment| {
+                        point_in_segment_loop(segment.ends().0, outer.iter().copied())
+                    })
             }
             (outer, inner) => {
                 let Some(outer) = outer.certified_loop() else {
@@ -7016,6 +6702,24 @@ impl ProfileBoundary {
         !intersects && !self.strictly_contains(other) && !other.strictly_contains(self)
     }
 
+    fn lies_beside(&self, other: &Self, tolerance: f64) -> bool {
+        let (Some(left), Some(right)) = (self.certified_loop(), other.certified_loop()) else {
+            return false;
+        };
+        let mut met = [HashSet::new(), HashSet::new()];
+        let meet_at_ends =
+            certified_pieces_related(&left.pieces, &right.pieces, |left_index, right_index| {
+                met[0].insert(left_index);
+                met[1].insert(right_index);
+                left.pieces[left_index].meets_at_ends(&right.pieces[right_index], tolerance)
+            });
+        let [met_left, met_right] = met;
+        meet_at_ends
+            && !met_left.is_empty()
+            && !left.holds_part_of(&right.pieces, &met_right, tolerance)
+            && !right.holds_part_of(&left.pieces, &met_left, tolerance)
+    }
+
     fn certified_loop(&self) -> Option<std::borrow::Cow<'_, CertifiedProfileLoop>> {
         use std::borrow::Cow;
 
@@ -7041,7 +6745,6 @@ impl ProfileBoundary {
 }
 
 impl CertifiedProfileLoop {
-    /// Fewer than three chords bound no area; one arc can close a loop.
     fn new(pieces: Vec<CertifiedPiece>) -> Option<Self> {
         (pieces.len() >= 3 || pieces.iter().any(CertifiedPiece::is_arc)).then_some(Self { pieces })
     }
@@ -7056,19 +6759,34 @@ impl CertifiedProfileLoop {
         Self::new(segments.into_iter().map(CertifiedPiece::Exact).collect())
     }
 
-    /// A point outside every tube has the winding number of the chord and
-    /// exact-segment loop, because each span deforms to its chord inside its
-    /// own tube without crossing the point.
-    fn contains_point(&self, point: Point2) -> bool {
-        self.pieces.iter().all(|piece| piece.clears_point(point))
-            && point_in_segment_loop(point, self.pieces.iter().map(CertifiedPiece::segment))
+    fn contains_point(&self, point: Point2) -> Option<bool> {
+        pieces_hold(&self.pieces, point, 0.0)
+    }
+
+    fn holds_part_of(
+        &self,
+        pieces: &[CertifiedPiece],
+        met: &HashSet<usize>,
+        tolerance: f64,
+    ) -> bool {
+        met.iter().any(|&index| {
+            let piece = &pieces[index];
+            let next = (index + 1) % pieces.len();
+            let holds =
+                |point: Point2, margin: f64| pieces_hold(&self.pieces, point, margin) == Some(true);
+            piece
+                .samples()
+                .into_iter()
+                .any(|point| holds(point, piece.error() + tolerance))
+                || !met.contains(&next) && holds(pieces[next].start(), pieces[next].error())
+        })
     }
 
     fn strictly_contains(&self, inner: &Self) -> bool {
         inner
             .pieces
             .first()
-            .is_some_and(|piece| self.contains_point(piece.start()))
+            .is_some_and(|piece| self.contains_point(piece.start()) == Some(true))
             && certified_pieces_separated(&self.pieces, &inner.pieces)
     }
 }
@@ -7078,7 +6796,6 @@ impl CertifiedPiece {
         matches!(self, Self::Exact(PlanarSegment::Arc { .. }))
     }
 
-    /// The exact segment, or the chord of a tube.
     fn segment(&self) -> PlanarSegment {
         match *self {
             Self::Exact(segment) => segment,
@@ -7097,8 +6814,6 @@ impl CertifiedPiece {
         self.segment().ends().1
     }
 
-    /// A box around the piece: an arc's whole circle, or a tube's chord
-    /// widened by its error.
     fn bounds(&self) -> [Point2; 2] {
         let (first, second, margin) = match *self {
             Self::Exact(PlanarSegment::Line { start, end }) => (start, end, 0.0),
@@ -7119,40 +6834,67 @@ impl CertifiedPiece {
         ]
     }
 
-    /// Whether `point` is off the piece, or outside the tube of a NURBS span.
-    fn clears_point(&self, point: Point2) -> bool {
-        self.clears_point_by(point, 0.0)
-    }
-
-    /// Whether `point` lies farther than `margin` from the piece, or from the
-    /// tube of a NURBS span.
-    fn clears_point_by(&self, point: Point2, margin: f64) -> bool {
+    fn error(&self) -> f64 {
         match self {
-            Self::Exact(segment) => segment.distance(point) > margin,
-            Self::Tube(tube) => {
-                point_chord_distance(point, (tube.start, tube.end)) > tube.error + margin
-            }
+            Self::Exact(_) => 0.0,
+            Self::Tube(tube) => tube.error,
         }
     }
 
-    /// The piece traversed from its end to its start.
-    fn reversed(&self) -> Self {
-        match *self {
-            Self::Exact(PlanarSegment::Line { start, end }) => Self::Exact(PlanarSegment::Line {
-                start: end,
-                end: start,
-            }),
-            Self::Exact(PlanarSegment::Arc {
+    fn clears_point_by(&self, point: Point2, margin: f64) -> bool {
+        self.segment().distance(point) > self.error() + margin
+    }
+
+    fn samples(&self) -> [Point2; 3] {
+        let segment = self.segment();
+        let (start, end) = segment.ends();
+        let middle = match segment {
+            PlanarSegment::Line { .. } => {
+                Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v))
+            }
+            PlanarSegment::Arc {
                 center,
                 radius,
                 start_angle,
                 end_angle,
-            }) => Self::Exact(PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle: end_angle,
-                end_angle: start_angle,
-            }),
+            } => {
+                let half = PlanarSegment::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle: f64::midpoint(start_angle, end_angle),
+                };
+                half.ends().1
+            }
+        };
+        [start, middle, end]
+    }
+
+    fn meets_at_ends(&self, other: &Self, tolerance: f64) -> bool {
+        let near = |point: Point2, end: Point2| point_distance(point, end) <= tolerance;
+        let ends = [self.start(), self.end(), other.start(), other.end()];
+        match (self, other) {
+            (Self::Exact(left), Self::Exact(right)) => analytic_segment_intersections(left, right)
+                .is_none_or(|points| {
+                    points
+                        .into_iter()
+                        .flatten()
+                        .all(|point| ends.iter().any(|end| near(point, *end)))
+                }),
+            (Self::Exact(segment), Self::Tube(tube)) | (Self::Tube(tube), Self::Exact(segment)) => {
+                [tube.start, tube.end]
+                    .iter()
+                    .any(|end| segment.distance(*end) <= tolerance)
+            }
+            (Self::Tube(left), Self::Tube(right)) => [left.start, left.end]
+                .iter()
+                .any(|end| near(*end, right.start) || near(*end, right.end)),
+        }
+    }
+
+    fn reversed(&self) -> Self {
+        match *self {
+            Self::Exact(segment) => Self::Exact(segment.reversed()),
             Self::Tube(tube) => Self::Tube(CertifiedCurveTube {
                 start: tube.end,
                 end: tube.start,
@@ -7161,7 +6903,6 @@ impl CertifiedPiece {
         }
     }
 
-    /// Whether the two pieces provably have no common point.
     fn separated_from(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Exact(left), Self::Exact(right)) => !boundary_segments_intersect(left, right),
@@ -7176,39 +6917,54 @@ impl CertifiedPiece {
     }
 }
 
-/// Tests only the piece pairs whose widened bounds overlap, by a sweep
-/// along `u`.
+fn pieces_hold(pieces: &[CertifiedPiece], point: Point2, margin: f64) -> Option<bool> {
+    pieces
+        .iter()
+        .all(|piece| piece.clears_point_by(point, margin))
+        .then(|| point_in_segment_loop(point, pieces.iter().map(CertifiedPiece::segment)))
+}
+
 fn certified_pieces_separated(left: &[CertifiedPiece], right: &[CertifiedPiece]) -> bool {
+    certified_pieces_related(left, right, |_, _| false)
+}
+
+fn certified_pieces_related(
+    left: &[CertifiedPiece],
+    right: &[CertifiedPiece],
+    mut related: impl FnMut(usize, usize) -> bool,
+) -> bool {
+    let mut holds = |left_index: usize, right_index: usize| {
+        left[left_index].separated_from(&right[right_index]) || related(left_index, right_index)
+    };
     let mut events = Vec::with_capacity(left.len() + right.len());
     for (side, pieces) in [(0_usize, left), (1, right)] {
-        for piece in pieces {
+        for (index, piece) in pieces.iter().enumerate() {
             let Some(bounds) = sweep_bounds(piece) else {
-                return left
-                    .iter()
-                    .all(|left| right.iter().all(|right| left.separated_from(right)));
+                return (0..left.len())
+                    .all(|left| (0..right.len()).all(|right| holds(left, right)));
             };
-            events.push((side, bounds, piece));
+            events.push((side, bounds, index));
         }
     }
     events.sort_by(|first, second| first.1[0].u.total_cmp(&second.1[0].u));
-    let mut active: [Vec<([Point2; 2], &CertifiedPiece)>; 2] = [Vec::new(), Vec::new()];
-    for (side, bounds, piece) in events {
+    let mut active: [Vec<([Point2; 2], usize)>; 2] = [Vec::new(), Vec::new()];
+    for (side, bounds, index) in events {
         let [low, high] = bounds;
         let others = &mut active[1 - side];
         others.retain(|([_, other_high], _)| other_high.u >= low.u);
-        let touches = others.iter().any(|([other_low, other_high], other)| {
+        let unrelated = others.iter().any(|([other_low, other_high], other)| {
             other_low.v <= high.v
                 && low.v <= other_high.v
                 && !if side == 0 {
-                    piece.separated_from(other)
+                    holds(index, *other)
                 } else {
-                    other.separated_from(piece)
+                    holds(*other, index)
                 }
         });
-        if touches {
+        if unrelated {
             return false;
         }
-        active[side].push((bounds, piece));
+        active[side].push((bounds, index));
     }
     true
 }
@@ -7234,8 +6990,6 @@ fn sweep_bounds(piece: &CertifiedPiece) -> Option<[Point2; 2]> {
         .then_some(widened)
 }
 
-/// Whether each of `points` lies inside the closed profile loop `profile`;
-/// `None` when the loop's boundary is not resolved.
 pub(super) fn profile_loop_contains_points(
     profile: &[crate::design::sketches::SketchEntityUse],
     entities: &[crate::design::sketches::SketchEntity],
@@ -7251,12 +7005,35 @@ pub(super) fn profile_loop_contains_points(
         work,
         ctx
     )?);
-    Ok(Some(
-        points
-            .iter()
-            .map(|point| boundary.contains_point(*point))
-            .collect(),
-    ))
+    Ok(points
+        .iter()
+        .map(|point| boundary.contains_point(*point))
+        .collect())
+}
+
+/// The boundary of a profile that is one circle, or that lines and circular
+/// arcs make.
+fn exact_profile_boundary(
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<ProfileBoundary> {
+    if let [use_] = profile {
+        let entity = work.find_entity(entities, &use_.entity)?;
+        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
+            return Some(ProfileBoundary::Circle {
+                center: center.get(),
+                radius,
+            });
+        }
+    }
+    line_profile_vertices(profile, entities, tolerance, work)
+        .map(ProfileBoundary::Polygon)
+        .or_else(|| {
+            circular_arc_profile_segments(profile, entities, tolerance, work)
+                .map(ProfileBoundary::CircularArcLoop)
+        })
 }
 
 fn profile_boundary(
@@ -7266,21 +7043,8 @@ fn profile_boundary(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ProfileBoundary>, CodecError> {
-    let entities = sources.entities;
-    if let [use_] = profile {
-        let entity = geometric!(work.find_entity(entities, &use_.entity));
-        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-            return Ok(Some(ProfileBoundary::Circle {
-                center: center.get(),
-                radius,
-            }));
-        }
-    }
-    if let Some(polygon) = line_profile_vertices(profile, entities, tolerance, work) {
-        return Ok(Some(ProfileBoundary::Polygon(polygon)));
-    }
-    if let Some(arc_loop) = circular_arc_profile_segments(profile, entities, tolerance, work) {
-        return Ok(Some(ProfileBoundary::CircularArcLoop(arc_loop)));
+    if let Some(exact) = exact_profile_boundary(profile, sources.entities, tolerance, work) {
+        return Ok(Some(exact));
     }
     Ok(
         certified_profile_loop(profile, sources, tolerance, work, ctx)?
@@ -7288,8 +7052,6 @@ fn profile_boundary(
     )
 }
 
-/// The entities that profile loops are read from, with the scale of their
-/// endpoints computed once, on first use.
 struct ProfileEntities<'a> {
     entities: &'a [crate::design::sketches::SketchEntity],
     scale: Cell<Option<f64>>,
@@ -7303,8 +7065,6 @@ impl<'a> ProfileEntities<'a> {
         }
     }
 
-    /// The largest endpoint coordinate magnitude of the entities, and at
-    /// least 1.
     fn scale(
         &self,
         work: &ProfileGeometryWork,
@@ -7338,10 +7098,6 @@ fn certified_profile_loop(
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
     let entities = sources.entities;
     let scale = sources.scale(work, ctx)?;
-    // The tube need only separate the selected point and peer boundaries; it
-    // is not a geometric approximation exposed by the codec.  A square-root
-    // scale keeps the conservative tube practical while exact boundary tests
-    // continue to govern the source linear tolerance.
     let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
     let mut pieces = Vec::new();
     let mut previous_end = None;
@@ -7350,13 +7106,15 @@ fn certified_profile_loop(
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {
-            let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
-                return Ok(None);
+            let mut tubes = match &entity.geometry {
+                SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+                    geometric!(certified_nurbs_tubes(curve, target_error, work, ctx)?)
+                }
+                SketchGeometry::Curve(curve) => {
+                    geometric!(certified_ellipse_tubes(curve, target_error, work))
+                }
+                SketchGeometry::Text(_) => return Ok(None),
             };
-            if curve.periodic() {
-                return Ok(None);
-            }
-            let mut tubes = geometric!(certified_nurbs_tubes(curve, target_error, work, ctx)?);
             if use_.reversed {
                 tubes.reverse();
                 for tube in &mut tubes {
@@ -7470,6 +7228,35 @@ fn certified_nurbs_tubes_in_range(
     Ok((!tubes.is_empty()).then_some(tubes))
 }
 
+fn certified_ellipse_tubes(
+    curve: &PlanarCurve,
+    target_error: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<CertifiedCurveTube>> {
+    let PlanarCurve::Ellipse { radii, range, .. } = curve else {
+        return None;
+    };
+    let [first, last] = range.map_or([0.0, std::f64::consts::TAU], |range| range.map(Angle::get));
+    let sweep = last - first;
+    let radius = radii[0].get().max(radii[1].get());
+    let step = (8.0 * target_error / radius)
+        .sqrt()
+        .min(std::f64::consts::FRAC_PI_2);
+    let steps = subdivision_count(sweep.abs(), step, work)?;
+    let count = f64_from_index(steps)?;
+    let error = radius * (sweep / count).powi(2) / 8.0;
+    let mut tubes = Vec::new();
+    let mut start = curve.conic_point(first)?.get();
+    for index in 1..=steps {
+        let end = curve
+            .conic_point(first + sweep * (f64_from_index(index)? / count))?
+            .get();
+        tubes.push(CertifiedCurveTube { start, end, error });
+        start = end;
+    }
+    Some(tubes)
+}
+
 fn subdivision_count(
     travel_bound: f64,
     target_error: f64,
@@ -7531,39 +7318,16 @@ fn circular_arc_profile_segments(
     .then_some(segments)
 }
 
-/// The sketch line or circular arc of one profile use, in use direction.
 fn profile_use_segment(
     entity: &crate::design::sketches::SketchEntity,
     reversed: bool,
 ) -> Option<PlanarSegment> {
-    match entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            let [start, end] = if reversed { [end, start] } else { [start, end] };
-            Some(PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            })
-        }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => {
-            let (start_angle, end_angle) = if reversed {
-                (end_angle.get(), start_angle.get())
-            } else {
-                (start_angle.get(), end_angle.get())
-            };
-            Some(PlanarSegment::Arc {
-                center: center.get(),
-                radius,
-                start_angle,
-                end_angle,
-            })
-        }
-        _ => None,
-    }
+    let segment = entity.geometry.segment()?;
+    Some(if reversed {
+        segment.reversed()
+    } else {
+        segment
+    })
 }
 
 fn line_profile_vertices(
@@ -7599,88 +7363,8 @@ fn line_profile_vertices(
     Some(vertices)
 }
 
-fn point_in_circular_arc_loop(point: Point2, segments: &[PlanarSegment]) -> bool {
-    point_in_segment_loop(point, segments.iter().copied())
-}
-
-fn point_in_segment_loop(point: Point2, segments: impl Iterator<Item = PlanarSegment>) -> bool {
-    segments
-        .map(|segment| match segment {
-            PlanarSegment::Line { start, end } => {
-                let crosses_up = start.v <= point.v && point.v < end.v;
-                let crosses_down = end.v <= point.v && point.v < start.v;
-                if !(crosses_up || crosses_down)
-                    || point.u
-                        >= start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
-                {
-                    0
-                } else if crosses_up {
-                    1
-                } else {
-                    -1
-                }
-            }
-            PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => horizontal_ray_arc_winding(point, center, radius.get(), start_angle, end_angle),
-        })
-        .sum::<i32>()
-        != 0
-}
-
-fn horizontal_ray_arc_winding(
-    point: Point2,
-    center: Point2,
-    radius: f64,
-    start_angle: f64,
-    end_angle: f64,
-) -> i32 {
-    let ordinate = (point.v - center.v) / radius;
-    if ordinate.abs() > 1.0 {
-        return 0;
-    }
-    let principal = ordinate.asin();
-    let sweep = end_angle - start_angle;
-    let angles = if principal.cos().abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-        [Some(principal), None]
-    } else {
-        [Some(principal), Some(std::f64::consts::PI - principal)]
-    };
-    angles
-        .into_iter()
-        .flatten()
-        .filter(|angle| center.u + radius * angle.cos() > point.u)
-        .filter_map(|angle| {
-            let parameter = directed_angle_parameter(angle, start_angle, end_angle)?;
-            let derivative = radius * angle.cos() * sweep;
-            let second_derivative = -radius * angle.sin() * sweep * sweep;
-            let direction = if parameter <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-                && derivative.abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-            {
-                second_derivative
-            } else if parameter >= 1.0 - EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-                && derivative.abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-            {
-                -second_derivative
-            } else {
-                derivative
-            };
-            if parameter <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                (direction > 0.0).then_some(1)
-            } else if parameter >= 1.0 - EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                (direction < 0.0).then_some(-1)
-            } else if direction > EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                Some(1)
-            } else if direction < -EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                Some(-1)
-            } else {
-                None
-            }
-        })
-        .sum()
+fn point_in_segment_loop(point: Point2, segments: impl IntoIterator<Item = PlanarSegment>) -> bool {
+    loop_winding(point, segments) != 0
 }
 
 fn boundary_segment_max_distance(point: Point2, segment: &PlanarSegment) -> f64 {
@@ -7704,28 +7388,10 @@ fn boundary_segment_max_distance(point: Point2, segment: &PlanarSegment) -> f64 
     }
 }
 
-pub(super) fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
-    (start.v > point.v) != (end.v > point.v)
-        && point.u < start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
-}
-
-pub(super) fn point_in_polygon(point: Point2, vertices: &[Point2]) -> bool {
-    let Some(&last) = vertices.last() else {
-        return false;
-    };
-    let mut inside = false;
-    let mut start = last;
-    for &end in vertices {
-        if ray_crosses(point, start, end) {
-            inside = !inside;
-        }
-        start = end;
-    }
-    inside
-}
-
 fn polygon_strictly_contains(outer: &[Point2], inner: &[Point2]) -> bool {
-    inner.iter().all(|point| point_in_polygon(*point, outer))
+    inner
+        .iter()
+        .all(|point| encloses(outer.iter().copied(), *point))
         && !polygon_edges(outer).any(|outer_edge| {
             polygon_edges(inner).any(|inner_edge| chords_meet(outer_edge, inner_edge))
         })
@@ -7823,9 +7489,9 @@ fn arcs_intersect(
 
 pub(super) fn historical_member_points_in_state(
     member: &DesignExtrudeSelectionMember,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<Point3>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let (kind, entity_ref) = match &member.historical {
         Some(binding) => (binding.kind, binding.entity_ref),
@@ -7848,11 +7514,11 @@ pub(super) fn historical_member_points_in_state(
 }
 
 fn historical_entity_positions(
-    kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
     local_id: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<Point3>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut positions = Vec::new();
     let mut edge_refs = Vec::new();
@@ -7917,12 +7583,13 @@ fn historical_entity_positions(
             }
         }
         AsmHistoricalEntityKind::Face => {
-            let points = historical_face_points(local_id, topology)?;
+            let points = FacePoints::new(topology).complete(local_id)?;
             for point in points {
                 positions.push(point);
             }
         }
         AsmHistoricalEntityKind::Surface => {
+            let face_points = FacePoints::new(topology);
             let mut found = false;
             for binding in topology
                 .face_surfaces
@@ -7930,7 +7597,7 @@ fn historical_entity_positions(
                 .filter(|binding| binding.carrier == local_id)
             {
                 found = true;
-                let points = historical_face_points(binding.entity, topology)?;
+                let points = face_points.complete(binding.entity)?;
                 for point in points {
                     positions.push(point);
                 }
@@ -7943,8 +7610,9 @@ fn historical_entity_positions(
         | AsmHistoricalEntityKind::Region
         | AsmHistoricalEntityKind::Shell => {
             let faces = historical_owned_faces(kind, local_id, topology)?;
+            let face_points = FacePoints::new(topology);
             for face in faces {
-                let points = historical_face_points(face, topology)?;
+                let points = face_points.complete(face)?;
                 for point in points {
                     positions.push(point);
                 }
@@ -7969,11 +7637,11 @@ fn historical_entity_positions(
 }
 
 fn historical_owned_faces(
-    kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
     local_id: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut faces = Vec::new();
     match kind {
@@ -8010,7 +7678,7 @@ fn historical_owned_faces(
 
 fn append_historical_shell_faces(
     shell: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     faces: &mut Vec<i64>,
 ) -> bool {
     let Some(members) = sole_relation_members(&topology.shell_faces, shell) else {
@@ -8023,7 +7691,7 @@ fn append_historical_shell_faces(
 }
 
 fn historical_vertex_positions(
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     vertex_ref: i64,
 ) -> impl Iterator<Item = Point3> + '_ {
     topology
@@ -8039,97 +7707,23 @@ fn historical_vertex_positions(
         })
 }
 
-pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point: Point3) -> Point2 {
-    let crate::design::sketches::SketchFrame {
-        origin,
-        normal,
-        u_axis,
-    } = sketch.frame;
-    let offset = point.vector_from(origin.get());
-    let v_axis = normal.cross(u_axis.get());
-    Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis))
-}
-
-/// Whether `point` lies within `tolerance` of the bounded curve of `geometry`.
-/// A periodic spline, a conic other than a circle, and a text have no answer
-/// here and give `false`.
 pub(super) fn point_on_sketch_curve(
     point: Point2,
     geometry: &SketchGeometry,
     tolerance: f64,
 ) -> bool {
-    let SketchGeometry::Curve(curve) = geometry else {
-        return false;
-    };
-    match curve {
-        PlanarCurve::Point(position) => point_distance(point, position.get()) <= tolerance,
-        PlanarCurve::Line { start, end } => {
-            point_chord_distance(point, (start.get(), end.get())) <= tolerance
-        }
-        PlanarCurve::Circle { center, radius } => {
-            (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
-                && angle_in_sweep(
-                    (point.v - center.v).atan2(point.u - center.u),
-                    start.get(),
-                    end.get(),
-                    tolerance / radius.get(),
-                )
-        }
-        PlanarCurve::Nurbs(curve) => {
-            if curve.periodic()
-                || Bounds::curve(geometry, tolerance).is_some_and(|bounds| bounds.excludes(point))
-            {
-                return false;
-            }
-            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-            cadmpeg_ir::eval::nurbs_pcurve_contains_point(
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                point,
-                tolerance,
-            ) == Some(true)
-        }
-        _ => false,
-    }
-}
-
-/// Whether `angle` lies in the sweep from `start` to `end`, or within
-/// `tolerance` of either end. An `end` below `start` is a clockwise sweep.
-pub(super) fn angle_in_sweep(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
-    use std::f64::consts::TAU;
-
-    let sweep = (end - start).abs();
-    if sweep >= TAU - tolerance {
-        return true;
-    }
-    let from_start = if end >= start {
-        angle - start
-    } else {
-        start - angle
-    };
-    (from_start + tolerance).rem_euclid(TAU) <= sweep + 2.0 * tolerance
+    geometry
+        .curve()
+        .is_some_and(|curve| neutral_curve(curve).passes_through(point, tolerance))
 }
 
 fn point_distance(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).hypot(a.v - b.v)
 }
 
-/// Closed profile loops and unprofiled curves for one planar sketch.
 #[derive(Debug, Default, Clone)]
 pub(super) struct ClosedSketchProfiles {
     pub(super) profiles: Vec<Vec<crate::design::sketches::SketchEntityUse>>,
-    /// Curves in no closed profile loop, each with its loss. The caller emits
-    /// the loss after it knows whether a feature selects a region the curve bounds.
     pub(super) unprofiled: Vec<(
         cadmpeg_ir::design::ids::SketchEntityId,
         cadmpeg_ir::report::loss::LossNote,
@@ -8180,7 +7774,9 @@ pub(super) fn closed_sketch_profiles<'a>(
     {
         if matches!(
             entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            SketchGeometry::Curve(
+                PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
+            )
         ) {
             let id = entity.id().clone();
             let profile = vec![SketchEntityUse {
@@ -8257,7 +7853,11 @@ pub(super) fn closed_sketch_profiles<'a>(
         let lines_and_arcs = component.iter().all(|edge| {
             matches!(
                 &edges[*edge].0.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
+                SketchGeometry::Curve(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Ellipse { .. }
+                )
             )
         });
         if !lines_and_arcs {
@@ -8435,7 +8035,6 @@ pub(super) fn closed_sketch_profiles<'a>(
     })
 }
 
-/// How a half-edge along a line or an arc leaves its start node.
 fn half_edge_departure(
     half_edge: usize,
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
@@ -8462,6 +8061,25 @@ fn half_edge_departure(
                 curvature: DepartureCurvature::Exact(turn / radius.get()),
             }
         }
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            major,
+            radii,
+            range: Some(range),
+            ..
+        }) => {
+            let counterclockwise = (range[1].get() >= range[0].get()) != reversed;
+            let turn = if counterclockwise { 1.0 } else { -1.0 };
+            let at = range[usize::from(reversed)].get();
+            let (sin, cos) = at.portable_sin_cos();
+            let [along, across] = radii.map(PositiveLength::get);
+            let speed = ellipse::speed([along, across], at + turn * ELLIPSE_DEPARTURE_STEP);
+            let (x, y) = (-turn * along * sin, turn * across * cos);
+            let [axis_u, axis_v] = major.get();
+            Departure {
+                angle: (x * axis_v + y * axis_u).portable_atan2(x * axis_u - y * axis_v),
+                curvature: DepartureCurvature::Exact(turn * along * across / speed.powi(3)),
+            }
+        }
         _ => {
             let (from, to) = if reversed { (end, start) } else { (start, end) };
             Departure {
@@ -8472,8 +8090,6 @@ fn half_edge_departure(
     }
 }
 
-/// Order the half-edges that leave one node counterclockwise around it. Those
-/// that no order tells apart run in the order of their names.
 fn order_outgoing_half_edges(
     half_edges: &mut Vec<usize>,
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
@@ -8489,9 +8105,6 @@ fn order_outgoing_half_edges(
     *half_edges = order.into_iter().map(|index| half_edges[index]).collect();
 }
 
-/// Half-edge walk over one branched line component. The local `outgoing` map
-/// is the only adjacency this walk needs: it is built here from `edge_nodes`,
-/// so every half-edge reaches its twin by construction.
 fn branched_line_profiles(
     component: &[usize],
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
@@ -8539,6 +8152,7 @@ fn branched_line_profiles(
         let mut current = start;
         let mut profile = Vec::new();
         let mut twice_area = 0.0;
+        let mut about = None;
         loop {
             if !visited.insert(current) {
                 if current != start {
@@ -8554,24 +8168,26 @@ fn branched_line_profiles(
             } else {
                 (stored_start, stored_end)
             };
-            match &edges[edge].0.geometry {
-                SketchGeometry::Curve(PlanarCurve::Arc {
+            let about = *about.get_or_insert(from);
+            twice_area += match &edges[edge].0.geometry {
+                SketchGeometry::Curve(PlanarCurve::Ellipse {
                     center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
+                    radii: [along, across],
+                    range: Some([start, end]),
+                    ..
                 }) => {
-                    let s = start_angle.get();
-                    let e = end_angle.get();
-                    let d_theta = if reversed { s - e } else { e - s };
-                    let r = radius.get();
-                    let c = center.get();
-                    twice_area += r * r * d_theta + c.u * (to.v - from.v) - c.v * (to.u - from.u);
+                    let swept = end.get() - start.get();
+                    let swept = if reversed { -swept } else { swept };
+                    along.get() * across.get() * swept + (center.u - about.u) * (to.v - from.v)
+                        - (center.v - about.v) * (to.u - from.u)
                 }
-                _ => {
-                    twice_area += from.u * to.v - from.v * to.u;
-                }
-            }
+                _ => profile_use_segment(edges[edge].0, reversed)
+                    .unwrap_or(PlanarSegment::Line {
+                        start: from,
+                        end: to,
+                    })
+                    .doubled_area(about),
+            };
             let id = edges[edge].0.id().clone();
             profile.push(SketchEntityUse {
                 entity: id,
@@ -8587,16 +8203,6 @@ fn branched_line_profiles(
     profiles
 }
 
-/// Resolve a tangent nested pair that has one shared corner.
-///
-/// The ordinary half-edge walk needs a strict angular order at every node.
-/// Two profile boundaries that touch at a corner have coincident outgoing
-/// rays, so that walk can consume both boundaries as one zero-area exterior
-/// traversal. A neutral profile can still represent the saved face when the
-/// graph proves one source-oriented outer cycle and one contained
-/// oppositely-oriented inner cycle. The two cycles are then one connected
-/// boundary with a tangent notch. Other tangent branch shapes remain
-/// unresolved rather than choosing a profile by geometry alone.
 fn tangent_nested_line_profile(
     component: &[usize],
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
@@ -8748,7 +8354,7 @@ fn tangent_nested_line_profile(
         })
     };
     let contains = |outer: usize, inner: usize| {
-        probe(&cycles[inner]).is_some_and(|point| point_in_polygon(point, &points[outer]))
+        probe(&cycles[inner]).is_some_and(|point| encloses(points[outer].iter().copied(), point))
     };
     let outer = if areas[0].abs() > areas[1].abs() && contains(0, 1) {
         0
@@ -8803,49 +8409,12 @@ pub(super) fn sketch_entity_endpoints(
     entity: &crate::design::sketches::SketchEntity,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[Point2; 2]>, CodecError> {
-    Ok(match &entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some([start.get(), end.get()]),
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => Some([
-            Point2::new(
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ),
-            Point2::new(
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ),
-        ]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
-            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-            let start_parameter = curve.knots()[index_from_u32(curve.degree())];
-            let end_parameter = curve.knots()[lanes.points().len()];
-            let start = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                ctx,
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                start_parameter,
-            ))?;
-            let end = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                ctx,
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                end_parameter,
-            ))?;
-            start
-                .zip(end)
-                .map(|(start, end)| [*start.as_raw(), *end.as_raw()])
-        }
-        _ => None,
-    })
+    let Some(curve) = entity.geometry.curve() else {
+        return Ok(None);
+    };
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(cadmpeg_ir::units::FinitePoint2::get)))
 }
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {

@@ -8,6 +8,7 @@ use super::pointer;
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
+use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
@@ -146,6 +147,7 @@ pub(super) fn project(
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
+    let mut operands = BTreeSet::new();
     let mut losses = Vec::new();
 
     for entry in directory.iter().filter(|entry| {
@@ -159,15 +161,8 @@ pub(super) fn project(
             );
             continue;
         };
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -326,7 +321,6 @@ pub(super) fn project(
             );
             continue;
         };
-        let factor = global.length_factor_mm();
         let Some(profile) = pointer(record, 1) else {
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -407,14 +401,8 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -498,14 +486,14 @@ pub(super) fn project(
         }
         boolean_definitions.insert(entry.sequence, terms);
     }
-    let operands = boolean_definitions.iter().map(|(&sequence, terms)| {
+    let named_by_boolean = boolean_definitions.iter().map(|(&sequence, terms)| {
         let named = terms.iter().filter_map(|term| match term {
             BooleanTerm::Operand(target) => Some(*target),
             BooleanTerm::Operation => None,
         });
         (sequence, named)
     });
-    let cyclic: BTreeSet<u32> = keyed_cycles(operands).unordered().collect();
+    let cyclic: BTreeSet<u32> = keyed_cycles(named_by_boolean).unordered().collect();
     let mut boolean_validity = BTreeMap::new();
     for sequence in boolean_definitions.keys() {
         let entry = entries[sequence];
@@ -525,15 +513,8 @@ pub(super) fn project(
             );
             continue;
         }
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -543,6 +524,14 @@ pub(super) fn project(
             continue;
         }
         decoded.insert(*sequence);
+        operands.extend(
+            boolean_definitions[sequence]
+                .iter()
+                .filter_map(|term| match term {
+                    BooleanTerm::Operand(target) => Some(*target),
+                    BooleanTerm::Operation => None,
+                }),
+        );
     }
 
     for entry in directory
@@ -557,7 +546,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(_tree) = pointer(record, 1).filter(|sequence| {
+        let Some(tree) = pointer(record, 1).filter(|sequence| {
             decoded.contains(sequence)
                 && entries
                     .get(sequence)
@@ -579,15 +568,8 @@ pub(super) fn project(
             );
             continue;
         }
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -597,6 +579,20 @@ pub(super) fn project(
             continue;
         }
         decoded.insert(entry.sequence);
+        operands.insert(tree);
+    }
+
+    for sequence in decoded.difference(&operands) {
+        let entry = entries[sequence];
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            IgesLossCode::CsgSolidUnsynthesized,
+            format_args!(
+                "IGES entity type {} form {} is a constructed solid and has no body",
+                entry.entity_type, entry.form
+            ),
+        );
     }
 
     Ok(ProjectionOutcome { decoded, losses })

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `PmApp` unfold-rule records and the active unfold-rule selection.
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
-use crate::pmdc::{Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) const RULE_TYPE: [u8; 16] = [
     0x3e, 0x0b, 0x6b, 0xda, 0xf5, 0x41, 0x7a, 0x64, 0x8d, 0xa9, 0x1f, 0xbd, 0x09, 0x3f, 0xe2, 0x13,
@@ -18,13 +19,9 @@ pub(crate) const RULE_TYPE: [u8; 16] = [
 pub(crate) const SELECTION_TYPE: [u8; 16] = [
     0x20, 0xd0, 0xa6, 0xfd, 0xd2, 0x11, 0x8f, 0x93, 0x60, 0x00, 0xa1, 0xb7, 0x0b, 0x02, 0xec, 0xb0,
 ];
-/// Style category of the unfold-rule selection.
 const UNFOLD_CATEGORY: &[u8] = b"SheetMetalUnfold";
-/// Unit suffix of a unitless expression text.
 const UNITLESS_SUFFIX: &str = " ul";
-/// First `PmApp` segment major version with the unfold-rule layout.
 const FIRST_SUPPORTED_MAJOR: u8 = 17;
-/// Last `PmApp` segment major version without the style-prefix padding word.
 const LAST_UNPADDED_MAJOR: u8 = 23;
 
 pub(crate) type Rule = Located<RulePayload>;
@@ -96,7 +93,6 @@ fn suffix(ctx: &DecodeContext<'_>, cursor: Cursor<'_>) -> Result<NativeBytes<Vec
     )
 }
 
-/// Whether a `PmApp` segment major version has the unfold-rule layout.
 pub(crate) const fn version_supported(version: u8) -> bool {
     version >= FIRST_SUPPORTED_MAJOR
 }
@@ -156,8 +152,6 @@ pub(crate) fn parse_rule(
     })
 }
 
-/// The selection payload of a style-category record, when its category is
-/// the unfold-rule category.
 pub(crate) fn parse_selection(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -165,14 +159,10 @@ pub(crate) fn parse_selection(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("style-category header value")?;
     let header_id = cursor.u16("style-category header id")?;
-    let count = cursor.u32("style-category name length")?;
-    let mut view = cursor.into_view();
-    let len = bounded_len(u64::from(count), 1, view.remaining())
-        .ok_or_else(|| CodecError::malformed("Inventor style-category name exceeds record"))?;
-    if crate::reader::take(&mut view, len, "style-category name")? != UNFOLD_CATEGORY {
+    let len = index_from_u32(cursor.u32("style-category name length")?);
+    if cursor.take(len, "style-category name")? != UNFOLD_CATEGORY {
         return Ok(None);
     }
-    let mut cursor = Cursor::new(view);
     let value = cursor.u32("style-category value")?;
     let reference = cursor.reference("style-category reference")?;
     let form = cursor.u32("style-category form")?;
@@ -181,7 +171,7 @@ pub(crate) fn parse_selection(
         .then(|| cursor.u32_array::<2>("style-category entry values"))
         .transpose()?;
     let count = cursor
-        .view()
+        .view
         .counted(u64::from(count), 8)
         .ok_or_else(|| CodecError::malformed("Inventor style-category entries exceed record"))?;
     let mut entries = Vec::new();
@@ -203,8 +193,6 @@ pub(crate) fn parse_selection(
     }))
 }
 
-/// Admit the unfold-rule and unfold-selection records of every `PmApp`
-/// segment.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
@@ -216,13 +204,10 @@ pub(crate) fn admit(
         if segment.kind != SegmentKind::PmApp {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let token = segment.pair.token.key();
@@ -256,26 +241,23 @@ pub(crate) fn admit(
                 _ => continue,
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor unfold-rule issue")?;
-                issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: token.clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    token,
+                    record.ordinal,
+                    "admit Inventor unfold-rule issue",
+                    error,
+                )?;
             }
         }
     }
     Ok(())
 }
 
-/// The K-factor of an unfold-rule expression text: a decimal with an
-/// optional unitless suffix.
 pub(crate) fn factor(text: &str) -> Option<FiniteReal> {
     let number = text.strip_suffix(UNITLESS_SUFFIX).unwrap_or(text);
     let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
@@ -286,9 +268,6 @@ pub(crate) fn factor(text: &str) -> Option<FiniteReal> {
     FiniteReal::new(number.parse().ok()?)
 }
 
-/// The active unfold rule. The document has one unfold-rule selection with
-/// one entry, and the entry names a rule record of the same segment by its
-/// name and by its one-based record index.
 pub(crate) fn active_rule<'a>(rules: &'a [Rule], selections: &[Selection]) -> Option<&'a Rule> {
     let [selection] = selections else {
         return None;

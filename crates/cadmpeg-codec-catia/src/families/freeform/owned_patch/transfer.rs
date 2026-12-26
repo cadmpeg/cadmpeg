@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -14,6 +17,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
@@ -49,63 +53,56 @@ struct ComponentOutcome {
     closed_solid: bool,
 }
 
-fn closed_shell_signed_volume(patches: &[&Patch]) -> Option<f64> {
-    let mut sum = [0.0_f64; 3];
-    let mut vertex_count = 0_usize;
+fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecError> {
+    let mut volume = ShellVolume::default();
     for patch in patches {
-        for side in &patch.sides {
-            for (_, p) in side.vertices {
-                sum[0] += p.x;
-                sum[1] += p.y;
-                sum[2] += p.z;
-                vertex_count += 1;
-            }
-        }
-    }
-    let count = u32::try_from(vertex_count).ok()?;
-    if count == 0 {
-        return None;
-    }
-    let inv = f64::from(count).recip();
-    let origin = Point3::new(sum[0] * inv, sum[1] * inv, sum[2] * inv);
-    let mut six_volume = 0.0_f64;
-    for patch in patches {
+        let mut rings = Vec::new();
         let mut start = 0;
-        let ends = patch
-            .inner_starts
-            .iter()
-            .copied()
-            .chain([patch.sides.len()]);
-        let mut face_anchor = None;
-        for end in ends {
-            let sides = &patch.sides[start..end];
-            start = end;
+        let ends = patch.inner_starts.iter().copied();
+        for end in ends.chain([patch.sides.len()]) {
             let mut ring = Vec::new();
-            for side in sides {
-                let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+            for side in &patch.sides[start..end] {
+                let range = side.curve.full_knot_endpoints().endpoints();
                 for step in 0..VOLUME_EDGE_STEPS {
                     let fraction = f64::from(step) / f64::from(VOLUME_EDGE_STEPS);
-                    let f = if side.forward {
+                    let fraction = if side.forward {
                         fraction
                     } else {
                         1.0 - fraction
                     };
-                    let p = curve_point(&side.curve, interval_parameter([lo, hi], f))?;
-                    ring.push(p.vector_from(origin));
+                    let at = interval_parameter(range, fraction);
+                    let Some(point) = curve_point(&side.curve, at) else {
+                        return Ok(None);
+                    };
+                    ring.push(point);
                 }
             }
-            if ring.len() < 3 {
-                return None;
-            }
-            let anchor = *face_anchor.get_or_insert(ring[0]);
-            for index in 0..ring.len() {
-                let a = ring[index] - anchor;
-                let b = ring[(index + 1) % ring.len()] - anchor;
-                six_volume += anchor.dot(a.cross(b));
-            }
+            start = end;
+            rings.push(ring);
+        }
+        if volume.add_face(&rings, inside_point(patch)?).is_none() {
+            return Ok(None);
         }
     }
-    six_volume.is_finite().then_some(six_volume / 6.0)
+    Ok(volume.signed())
+}
+
+fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
+    let mut middles = Vec::new();
+    for side in &patch.sides {
+        let range = side.curve.full_knot_endpoints().endpoints();
+        let middle = interval_parameter(range, 0.5);
+        let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, middle);
+        let Some(uv) = finite_or_refusal(uv)? else {
+            return Ok(None);
+        };
+        middles.push(uv.get());
+    }
+    let Some(uv) = mean_chart_point(&middles) else {
+        return Ok(None);
+    };
+    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
+    Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -443,8 +440,6 @@ pub(super) fn append_with_wires(
     })
 }
 
-// Use the admitted vertex when a geometrically matching occurrence of the
-// same edge corroborates it. Retain the independently fitted curve endpoints.
 fn repair_corroborated_vertices(
     patch: &mut Patch,
     prior: &[Patch],
@@ -564,8 +559,6 @@ fn compatible_patches(
     let mut vertices = BTreeMap::<usize, Point3>::new();
     let mut edges = AdmittedEdges::new();
     let witnesses = endpoint_witnesses(patches);
-    // Keep the native candidate intact if admission fails after a partial repair.
-    // The partially aligned reading remains available only as a deferred retry.
     let mut deferred = BTreeMap::new();
     for index in 0..patches.len() {
         let (prior, rest) = patches.split_at_mut(index);
@@ -725,8 +718,6 @@ fn compatible_patches(
     admitted
 }
 
-// The representative must satisfy each independently fitted endpoint at GAP_MM.
-// A midpoint is admitted only after checking the entire incident set.
 fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
     let anchor = *points.first()?;
     if points.iter().all(|point| point.distance(anchor) <= GAP_MM) {
@@ -982,7 +973,7 @@ fn append_component(
             }
         });
     let signed_volume = if manifold_closed {
-        closed_shell_signed_volume(patches)
+        closed_shell_signed_volume(patches)?
     } else {
         None
     };
@@ -1040,8 +1031,6 @@ fn append_component(
         .regions
         .iter()
         .any(|candidate| candidate.id == region);
-    // Keep the first (exterior) shell of a region outward-oriented and any
-    // subsequent (void/cavity) shells in the same class-60 container inward.
     let flip_shell = match signed_volume {
         Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
         Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,

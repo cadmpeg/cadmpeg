@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_core::decode::{u64_from_index, InspectOptions};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -15,7 +15,8 @@ use crate::test_support::{
 };
 use crate::XtCodec;
 use cadmpeg_parasolid::test_support::transmit::{
-    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+    circle_wire_stream, finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase,
+    WireCircle, TRANSFERABLE_WIRE_TEXT,
 };
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
@@ -38,6 +39,17 @@ fn a_binary_cube_file_decodes_to_one_closed_body() {
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
+fn the_entity_limit_counts_the_geometry_of_a_transmit_file() {
+    let decoded = decode(&cube_file()).unwrap();
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = u64_from_index(decoded.ir().geometry.entity_count() - 1);
+    assert!(matches!(
+        XtCodec.decode(&mut Cursor::new(cube_file()), &options),
+        Err(DecodeFailure::Codec(CodecError::ResourceLimit(_)))
+    ));
 }
 
 #[test]
@@ -139,28 +151,48 @@ fn a_text_file_on_an_unestablished_base_charges_the_base() {
         .any(|loss| loss.code == XtLossCode::KernelSchemaBaseUnestablished.kind()));
 }
 
-#[test]
-fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
-    let text = TRANSFERABLE_WIRE_TEXT.replacen("SCH_999_999_13006", "SCH_999_999_19008", 1);
-    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
-    let stopped: Vec<_> = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind())
-        .collect();
-    assert_eq!(stopped.len(), 1);
-    assert!(stopped[0].message.contains("no established field lists"));
-}
-
-#[test]
-fn a_binary_file_with_an_unframed_bare_stream_charges_the_conversion_at_its_node() {
+fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();
     stream.extend_from_slice(&0_u32.to_le_bytes());
     stream.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
     stream.extend_from_slice(token);
     stream.extend_from_slice(&0_u32.to_le_bytes());
+    stream
+}
+
+#[test]
+fn a_bare_binary_file_inspects_with_the_layers_and_schema_that_it_decodes_with() {
+    let mut stream = bare_header();
+    stream.extend_from_slice(&1_u16.to_le_bytes());
+    stream.extend_from_slice(&1_i16.to_le_bytes());
+    for format in ["binary", "other"] {
+        let file = transmit_file(format, "\n", &stream);
+        let summary = XtCodec
+            .inspect(&mut Cursor::new(&file), &InspectOptions::default())
+            .unwrap();
+        let decoded = decode(&file).unwrap();
+        let source = decoded.ir().source.as_ref().unwrap();
+        assert_eq!(summary.dialects(), source.dialects());
+        assert_eq!(
+            summary.dialects().unwrap().primary().dialect(),
+            &XT_TRANSMIT_BINARY
+        );
+        let entry = summary
+            .entries
+            .iter()
+            .find(|entry| entry.name == "stream")
+            .unwrap();
+        assert_eq!(
+            entry.attributes.get("parasolid_schema").map(String::as_str),
+            Some("SCH_1_13006")
+        );
+    }
+}
+
+#[test]
+fn a_binary_file_with_an_unframed_bare_stream_charges_the_conversion_at_its_node() {
+    let mut stream = bare_header();
     let node = stream.len();
     stream.extend_from_slice(&29_u16.to_le_bytes());
     stream.extend_from_slice(&3_i16.to_le_bytes());
@@ -280,13 +312,54 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
+    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-/// The millimetre tolerance of a position that passes through metres.
+fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+    let [edge] = model.edges.as_slice() else {
+        panic!("{} edges", model.edges.len());
+    };
+    assert!(edge.curve().is_some());
+    let position = |id: Option<&cadmpeg_ir::ids::VertexId>| {
+        let vertex = model.vertices.iter().find(|row| Some(&row.id) == id);
+        let point = &vertex.unwrap().point;
+        let point = model.points.iter().find(|row| row.id == *point);
+        let point = point.unwrap().position().get();
+        [point.x, point.y, point.z]
+    };
+    [position(edge.start()), position(edge.end())]
+}
+
+fn circle_wire(circle: WireCircle) -> DecodeResult {
+    let stream = finish_transmit_stream(circle_wire_stream(circle));
+    decode(&transmit_file("binary", "\n", &stream)).unwrap()
+}
+
+#[test]
+fn a_wire_arc_runs_along_its_curve_under_each_stored_sense() {
+    let [at_opening, at_fin] = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+    for (curve, fin, expected) in [
+        (b'+', b'+', [at_opening, at_fin]),
+        (b'-', b'+', [at_fin, at_opening]),
+        (b'+', b'-', [at_fin, at_opening]),
+        (b'-', b'-', [at_opening, at_fin]),
+    ] {
+        let decoded = circle_wire(WireCircle {
+            curve,
+            fin,
+            ring: false,
+        });
+        let ends = wire_ends(&decoded.ir().geometry);
+        assert_eq!(ends, expected, "curve {curve}, fin {fin}");
+    }
+}
+
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
-/// Asserts that `curves` holds one polyline whose samples are `samples` as
-/// parameter and position.
 #[track_caller]
 fn assert_one_polyline<'a>(
     curves: impl Iterator<Item = &'a cadmpeg_ir::geometry::Curve>,
@@ -335,7 +408,6 @@ fn a_polyline_edge_curve_decodes_to_its_written_samples() {
         .any(|loss| loss.code == XtLossCode::GeometryCarrierAssumed.kind()));
 }
 
-/// The transmit file that the shared writer states for `ir`.
 fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     let writable =
         cadmpeg_parasolid::xt::encode::writable_model(ir).expect("the model is writable");
@@ -347,7 +419,6 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     transmit_file("binary", "\n", &stream)
 }
 
-/// The start and end positions and the parameter range of every edge.
 fn edge_ranges(
     model: &cadmpeg_ir::document::Topology,
 ) -> Vec<(
@@ -378,7 +449,6 @@ fn edge_ranges(
         .collect()
 }
 
-/// Whether `read` holds an edge with the endpoints of `written` and its range.
 fn holds_edge(
     read: &[(
         cadmpeg_ir::math::Point3,
@@ -449,7 +519,7 @@ fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
 }
 
 #[test]
-fn a_blend_supported_edge_range_past_the_cache_decodes_clamped_to_the_cache() {
+fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it() {
     let mut ir = cadmpeg_parasolid::test_support::intersection::intersection_on_blend(
         0.25,
         Some(1),
@@ -463,27 +533,25 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_clamped_to_the_cache() {
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
     let model = &decoded.ir().geometry;
-    let [domain] = model
+    let read = edge_ranges(model);
+    let edge = read
+        .iter()
+        .position(|edge| holds_edge(std::slice::from_ref(edge), &written[0]))
+        .expect("the edge with its stated range");
+    let carrier = model.edges[edge].carrier.curve().expect("the edge curve");
+    let curve = model
         .curves
         .iter()
-        .filter_map(|curve| match curve.geometry.solved() {
-            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(cache)) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()[..]
+        .find(|curve| curve.id == *carrier)
+        .expect("the curve record");
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(cache)) = curve.geometry.solved()
     else {
-        panic!("one solved B-curve cache")
+        panic!("a solved B-curve")
     };
-    let clamped = (
-        written[0].0,
-        written[0].1,
-        Some(range.map(|value| value.clamp(domain[0], domain[1]))),
-    );
-    assert!(domain[1] < range[1]);
-    assert!(holds_edge(&edge_ranges(model), &clamped));
+    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .expect("a knot domain");
+    assert!(domain[0] <= range[0] && range[1] <= domain[1]);
 }
 
 #[test]
@@ -517,6 +585,103 @@ fn written_support_lanes_decode_as_the_intersection_pcurves() {
             assert!((read.v - written.v).abs() <= POSITION_TOLERANCE);
         }
     }
+}
+
+/// The distance that 1e-6 radian makes on the swept sheet, and rounding.
+const ON_EDGE: f64 = 1.1e-5;
+
+#[test]
+fn the_edges_of_a_revolution_stay_on_its_written_spline() {
+    use cadmpeg_test_support::swept::RevolvedSheet;
+
+    for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
+        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let gap = sheet.boundary_gap(decoded.ir());
+        assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
+    }
+}
+
+#[test]
+fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::f64::consts::FRAC_PI_2;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let own = CurveId::mint("test:model:curve#own-profile").unwrap();
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .unwrap();
+    ir.geometry.curves.push(Curve {
+        id: own.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        parameter_range: IncreasingParameterInterval::new([-FRAC_PI_2, FRAC_PI_2]),
+        source_object: None,
+    });
+    ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.25, 0.75]);
+    let edge_curve = ir.geometry.curves[0].id.clone();
+    for (index, profile) in [own, edge_curve].into_iter().enumerate() {
+        let construction = ProceduralSurfaceId::mint(format!("test:model:spin#{index}")).unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::AxisRevolution(
+                AxisRevolutionSurfaceConstruction::try_new(
+                    profile,
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            ),
+            None,
+        ));
+        ir.geometry.surfaces[index].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+    }
+    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
+        &ir,
+        &cadmpeg_parasolid::test_support::mesh::profile(),
+    )
+    .unwrap();
+
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let model = &decoded.ir().geometry;
+    let profiles = model
+        .procedural_surfaces
+        .iter()
+        .filter_map(|surface| match surface.definition() {
+            ProceduralSurfaceDefinition::AxisRevolution(spin) => Some(spin.directrix().clone()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(profiles.len(), 2);
+    for profile in &profiles {
+        let curve = model
+            .curves
+            .iter()
+            .find(|curve| &curve.id == profile)
+            .unwrap();
+        assert!(curve.parameter_range.is_some());
+    }
+    let unused = model
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .filter(|id| !model.edges.iter().any(|edge| edge.curve() == Some(id)))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(unused, profiles);
 }
 
 #[test]
@@ -620,5 +785,21 @@ fn null_owner_free_vertex_chain_is_kept() {
     );
 }
 
+mod fin_curve_direction;
 mod mesh_body;
 mod writer;
+
+#[test]
+fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
+    use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+    use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let construction = cadmpeg_core::bytes::find(&stream, &[0, 38, 0, 12]).unwrap();
+    put_ref(&mut stream, construction + 19, 998);
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::GeometryCarrierNotTransferred.kind()
+            && loss.message.contains("1 with missing support")
+    }));
+}

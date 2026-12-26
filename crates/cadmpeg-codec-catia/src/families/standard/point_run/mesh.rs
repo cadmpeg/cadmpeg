@@ -9,13 +9,14 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::analytic::{
-    aabb_of, carrier_gap, collinear, decode_face, emit, in_aabb, line_form, normal_of,
-    parse_tables, ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
+    aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
+    ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, SolidFace, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
 use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel, Triangle};
@@ -28,29 +29,22 @@ use crate::families::standard::trim_packet::handle_width;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 
-/// Stored coordinates closer to zero than this value are zero.
 const ZERO_COORDINATE: f64 = 1.0e-9;
 
-/// A mesh vertex, by the bits of its coordinates.
 type Key = [u64; 3];
-/// A directed side of a mesh triangle, by vertex ordinal.
 type Segment = (u32, u32);
 
-/// The display triangles of one face.
 struct FaceMesh {
     triangles: Vec<Triangle>,
-    /// The boundary cycles of the triangles, by vertex ordinal.
     cycles: Vec<Vec<u32>>,
 }
 
-/// The place of a boundary segment in the edge run that holds it.
 struct RunStep {
     coedge: CoedgeUse,
     step: usize,
     steps: usize,
 }
 
-/// Mesh vertices by coordinates, in order of first use.
 #[derive(Default)]
 struct Vertices(HashMap<Key, u32>);
 
@@ -71,18 +65,15 @@ pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunMode
         .filter(|curve| matches!(curve, CurveForm::Samples { .. }))
         .count();
     let records: Vec<StandardSurfaceRecord> = freeform.iter().map(|face| face.record).collect();
-    Ok(emit(&solids)?.map(|(ir, face_families)| PointRunModel {
-        ir,
-        face_families,
+    Ok(emit(&solids)?.map(|model| PointRunModel {
         freeform,
         assumed_freeform_core: roster_uses_ffff_freeform(surfaces, &records),
         sampled_edges,
         fitted_cones,
+        ..model
     }))
 }
 
-/// The solid of every face run, the faces that name a freeform carrier, and
-/// the ordinals of the faces with a fitted cone.
 fn assemble(
     main: &[u8],
     surfaces: &[u8],
@@ -157,8 +148,6 @@ fn assemble(
     Some((solids, freeform, fitted_cones))
 }
 
-/// The population of run `index`: runs and populations of one key pair in
-/// source order when their numbers are equal.
 fn population_of<'a>(
     runs: &[Tables],
     index: usize,
@@ -200,7 +189,7 @@ fn solid(
     for (mesh, steps) in meshes.iter().zip(&steps) {
         loops.push(face_loops(mesh, steps)?);
     }
-    if !is_one_closed_shell(&loops, tables.rows.len(), meshes) {
+    if !is_one_closed_shell(&loops, meshes) {
         return None;
     }
     let mut carriers = Vec::with_capacity(tables.rows.len());
@@ -211,9 +200,13 @@ fn solid(
         mesh_face_start: Some(tables.face_start),
         vertices: tables.vertices.clone(),
         ends,
+        rows: tables.rows.clone(),
         curves: carriers,
-        faces,
-        loops,
+        faces: faces
+            .into_iter()
+            .zip(loops)
+            .map(|(face, loops)| SolidFace::new(face, loops))
+            .collect(),
     })
 }
 
@@ -227,8 +220,6 @@ fn key_of(point: [f64; 3]) -> Key {
     })
 }
 
-/// The mesh of one trim packet. A triangle with a repeated corner holds no
-/// area and is left out.
 fn face_mesh(
     vertices: &mut Vertices,
     display: &VisualizationTable,
@@ -254,7 +245,6 @@ fn face_mesh(
     Some(FaceMesh { triangles, cycles })
 }
 
-/// The directed segments of a boundary cycle.
 fn cycle_segments(cycle: &[u32]) -> impl Iterator<Item = Segment> + '_ {
     cycle
         .iter()
@@ -262,8 +252,6 @@ fn cycle_segments(cycle: &[u32]) -> impl Iterator<Item = Segment> + '_ {
         .zip(cycle.iter().copied().cycle().skip(1))
 }
 
-/// The carrier of `record`, tested against every vertex of the face mesh, and
-/// whether it is a cone that the mesh gives.
 fn face_carrier(
     surfaces: &[u8],
     record: &StandardSurfaceRecord,
@@ -320,9 +308,12 @@ fn face_carrier(
             .ok()?,
         ));
     }
-    if !corners()
-        .all(|point| carrier_gap(*point, &face.geometry).is_some_and(|gap| gap <= tolerance))
-    {
+    let carrier = face.geometry.solved()?;
+    if !corners().all(|point| {
+        carrier
+            .signed_distance(Point3::from(*point))
+            .is_some_and(|gap| gap.abs() <= tolerance)
+    }) {
         return None;
     }
     let mut agreement = 0.0;
@@ -344,7 +335,6 @@ fn face_carrier(
     Some((face, cone_is_fitted))
 }
 
-/// The cone on a stored axis through every vertex of the face mesh.
 fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<SurfaceGeometry> {
     let corners = || mesh.triangles.iter().flatten();
     let section = |corner: &[f64; 3]| {
@@ -375,12 +365,10 @@ fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<Surfa
         .ok()?,
     ));
     corners()
-        .all(|corner| carrier_gap(*corner, &cone).is_some_and(|gap| gap <= CARRIER_TOL))
+        .all(|corner| on_surface(*corner, &cone))
         .then_some(cone)
 }
 
-/// The vertex rows of both ends of every run. Each stored vertex is one point
-/// and ends a run.
 fn vertex_pairs(tables: &Tables) -> Option<Vec<(usize, usize)>> {
     let mut vertices = HashMap::new();
     for (index, vertex) in tables.vertices.iter().enumerate() {
@@ -402,8 +390,6 @@ fn vertex_pairs(tables: &Tables) -> Option<Vec<(usize, usize)>> {
     (used.len() == tables.vertices.len()).then_some(ends)
 }
 
-/// The edge run of every boundary segment of each face. One face boundary
-/// follows every run forward, one follows it backward, and no segment is left.
 fn boundary_steps(
     vertices: &mut Vertices,
     rows: &[Vec<[f64; 3]>],
@@ -445,7 +431,6 @@ fn boundary_steps(
         .then_some(steps)
 }
 
-/// The only face whose boundary holds every segment of a path.
 fn one_owner(segments: &[Segment], owners: &HashMap<Segment, Vec<usize>>) -> Option<usize> {
     let mut faces = owners.get(segments.first()?)?.clone();
     for segment in segments {
@@ -455,7 +440,6 @@ fn one_owner(segments: &[Segment], owners: &HashMap<Segment, Vec<usize>>) -> Opt
     <[usize; 1]>::try_from(faces).ok().map(|[face]| face)
 }
 
-/// The edge uses of each boundary cycle of one face.
 fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<FaceCycles> {
     let mut loops = Vec::with_capacity(mesh.cycles.len());
     for cycle in &mesh.cycles {
@@ -478,27 +462,12 @@ fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<Face
     Some(loops)
 }
 
-/// Whether the edges join all faces and the triangles hold a positive volume.
-fn is_one_closed_shell(loops: &[FaceCycles], edge_count: usize, meshes: &[FaceMesh]) -> bool {
-    let mut faces_of_edge: Vec<Vec<usize>> = (0..edge_count).map(|_| Vec::new()).collect();
-    for (face, rings) in loops.iter().enumerate() {
-        for (edge, _) in rings.iter().flatten() {
-            if let Some(faces) = faces_of_edge.get_mut(*edge) {
-                faces.push(face);
-            }
-        }
-    }
-    let mut reached = HashSet::from([0]);
-    let mut stack = vec![0];
-    while let Some(face) = stack.pop() {
-        for (edge, _) in loops.get(face).into_iter().flatten().flatten() {
-            for next in faces_of_edge.get(*edge).into_iter().flatten() {
-                if reached.insert(*next) {
-                    stack.push(*next);
-                }
-            }
-        }
-    }
+fn is_one_closed_shell(loops: &[FaceCycles], meshes: &[FaceMesh]) -> bool {
+    let uses = loops.iter().enumerate().flat_map(|(face, rings)| {
+        let edges = rings.iter().flatten();
+        edges.map(move |(edge, _)| (face, *edge))
+    });
+    let joined = labels(loops.len(), uses).iter().all(|label| *label == 0);
     let triangles = || meshes.iter().flat_map(|mesh| &mesh.triangles);
     let Some([origin, _, _]) = triangles().next().copied() else {
         return false;
@@ -506,7 +475,7 @@ fn is_one_closed_shell(loops: &[FaceCycles], edge_count: usize, meshes: &[FaceMe
     let volume: f64 = triangles()
         .map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin))))
         .sum();
-    reached.len() == loops.len() && volume > 0.0
+    joined && volume > 0.0
 }
 
 fn edge_curve(row: &[[f64; 3]], curve: &StandardCurveGeometry, sag: f64) -> Option<CurveForm> {
@@ -523,8 +492,7 @@ fn edge_curve(row: &[[f64; 3]], curve: &StandardCurveGeometry, sag: f64) -> Opti
     }
 }
 
-/// The arc of a stored circle that follows the samples of `row`.
-fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveForm> {
+pub(super) fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveForm> {
     if row
         .iter()
         .any(|point| (distance(*point, center) - radius).abs() > CARRIER_TOL)
@@ -548,7 +516,7 @@ fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveF
     let mut sweep = 0.0;
     for (pair, turn) in radials.windows(2).zip(&turns) {
         let step = dot(*turn, axis).atan2(dot(pair[0], pair[1]));
-        if step <= 0.0 {
+        if step < 0.0 {
             return None;
         }
         sweep += step;

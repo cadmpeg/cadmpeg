@@ -7,12 +7,13 @@ use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
     EditError, Extent, Graph, History, Step,
 };
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
-use crate::document::Design;
-use crate::ids::ProductDefinitionId;
+use crate::design::timeline::Timelines;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
 /// One direct read of the node [`DesignDependencies::direct_edges`] names.
@@ -85,26 +86,22 @@ impl CadIr {
         let rollback_cutoffs = design
             .containers
             .iter()
-            .filter_map(|container| {
-                let Container::Ordered {
-                    id,
-                    members,
-                    rollback: Some(rollback),
-                    ..
-                } = container
-                else {
-                    return None;
-                };
-                let index = match rollback {
-                    Rollback::End => members.len(),
-                    Rollback::Before(before) => {
-                        members.iter().position(|member| member == before)?
-                    }
-                };
-                Some((id.clone(), index))
-            })
+            .filter_map(|container| Some((container.id().clone(), container.built()?.len())))
             .collect();
-        let timelines = history.timelines(design, &rollback_cutoffs);
+        let index = Timelines::new(design);
+        let mut timelines = BTreeMap::<_, Vec<_>>::new();
+        for scope in &design.scopes {
+            let timeline = index.of(scope);
+            timelines
+                .entry(scope.definition.clone())
+                .or_default()
+                .extend(timeline.features.iter().map(|entry| HistoryEntry {
+                    container: timeline.containers[entry.container].container.id().clone(),
+                    ordinal: entry.ordinal,
+                    feature: entry.feature.clone(),
+                    rolled_back: entry.rolled_back,
+                }));
+        }
         let evaluations = design
             .evaluations
             .iter()
@@ -131,40 +128,44 @@ impl CadIr {
             timelines,
         })
     }
-}
 
-impl History {
-    fn timelines(
-        &self,
-        design: &Design,
-        cutoffs: &BTreeMap<ContainerId, usize>,
-    ) -> BTreeMap<ProductDefinitionId, Vec<HistoryEntry>> {
-        let mut timelines = BTreeMap::<_, Vec<_>>::new();
-        for scope in &design.scopes {
-            let timeline = timelines.entry(scope.definition.clone()).or_default();
-            for root in &scope.roots {
-                for member in self.members_under(&Member::Container(root.clone())) {
-                    let Member::Feature(feature) = &member else {
-                        continue;
-                    };
-                    let Some(path) = self.path(&member) else {
-                        continue;
-                    };
-                    let Some(step) = path.last() else { continue };
-                    timeline.push(HistoryEntry {
-                        container: step.container.clone(),
-                        ordinal: step.index,
-                        feature: feature.clone(),
-                        rolled_back: path.iter().any(|step| {
-                            cutoffs
-                                .get(&step.container)
-                                .is_some_and(|&cut| step.index >= cut)
-                        }),
-                    });
-                }
-            }
+    /// The occurrences that do not exist in the document's current state: the
+    /// rollback of a container excludes the feature that creates them (§6.7,
+    /// Existence). An unstated rollback excludes no feature. An occurrence
+    /// that no stated feature creates, or that a member of an unordered
+    /// container creates, exists: a cut-and-paste moves an occurrence and
+    /// creates none.
+    #[must_use]
+    pub fn rolled_back_occurrences(&self) -> BTreeSet<&OccurrenceId> {
+        let design = &self.design;
+        let excludes = |container: &Container| {
+            container
+                .built()
+                .is_some_and(|built| built.len() < container.members().len())
+        };
+        if !design.containers.iter().any(excludes) {
+            return BTreeSet::new();
         }
-        timelines
+        let index = Timelines::new(design);
+        let mut absent = BTreeSet::new();
+        for scope in &design.scopes {
+            let timeline = index.of(scope);
+            absent.extend(
+                timeline
+                    .features
+                    .iter()
+                    .filter(|entry| {
+                        let holder = timeline.containers[entry.container].container;
+                        entry.rolled_back && !matches!(holder, Container::Unordered { .. })
+                    })
+                    .map(|entry| entry.feature),
+            );
+        }
+        creating_features(&design.features)
+            .into_iter()
+            .filter(|(_, (_, creating))| creating.iter().all(|feature| absent.contains(feature)))
+            .map(|(occurrence, _)| occurrence)
+            .collect()
     }
 }
 
@@ -288,6 +289,58 @@ impl DesignDependencies {
         }
     }
 
+    #[must_use]
+    pub(crate) fn named_outside(
+        &self,
+        features: &[FeatureId],
+        kept: &BTreeSet<FeatureId>,
+    ) -> DependencyImpact {
+        let position = |feature: &FeatureId| {
+            self.graph
+                .index
+                .get(&DependencyNode::Feature(feature.clone()))
+                .copied()
+        };
+        let mut queue = features.iter().filter_map(position).collect::<Vec<_>>();
+        let inside = queue.iter().copied().collect::<BTreeSet<_>>();
+        let mut reached = inside.clone();
+        let mut anchors = BTreeSet::new();
+        let mut outside = DependencyImpact::default();
+        while let Some(at) = queue.pop() {
+            let entry = &self.graph.entries[at];
+            match &entry.node {
+                DependencyNode::Parameter(id) => {
+                    outside.parameters.insert(id.clone());
+                }
+                DependencyNode::Feature(id) if !inside.contains(&at) => {
+                    outside.features.insert(id.clone());
+                    if kept.contains(id) {
+                        continue;
+                    }
+                }
+                DependencyNode::Feature(_) => {}
+            }
+            let states = entry
+                .context
+                .anchors(&entry.states, &self.currents)
+                .filter(|anchor| {
+                    self.history.scope_at(*anchor) != entry.context.scope.as_ref()
+                        && anchors.insert(*anchor)
+                })
+                .flat_map(|anchor| self.history.features_in(anchor))
+                .filter_map(|feature| position(&feature));
+            queue.extend(
+                entry
+                    .mentions
+                    .iter()
+                    .map(|&(target, _)| target)
+                    .chain(states)
+                    .filter(|target| reached.insert(*target)),
+            );
+        }
+        outside
+    }
+
     fn current_states(
         &self,
         include: impl Fn(&Position) -> bool,
@@ -332,25 +385,68 @@ impl DesignDependencies {
             if !anchors.insert(anchor) {
                 continue;
             }
-            let read = |id| {
+            for id in self.history.features_in(anchor) {
                 let target = DependencyNode::Feature(id);
                 if target != *node {
                     visit(target, DependencyEdgeKind::StateRead);
                 }
-            };
-            match self.history.extent(anchor) {
-                Some(Extent::Root(root)) => {
-                    self.history.features_of(root).into_iter().for_each(read);
-                }
-                Some(Extent::Path(steps, inclusive)) => {
-                    self.history
-                        .features_held(&steps, inclusive)
-                        .into_iter()
-                        .for_each(read);
-                }
-                None => {}
             }
         }
+    }
+
+    /// Returns the features that the state at `at` holds (§5.3): the features
+    /// before it in its container and in each container above, a container
+    /// up to its rollback. An unstated rollback excludes no feature. `None`
+    /// if `at` names a member without a place, or if one of the containers
+    /// states no order.
+    #[must_use]
+    pub fn features_at(&self, at: &Position) -> Option<BTreeSet<FeatureId>> {
+        let mut found = BTreeSet::new();
+        match self.history.extent(Anchor::At(at))? {
+            Extent::Root(root) => self.add_built(root, &mut found)?,
+            Extent::Path(steps, inclusive) => {
+                for (level, step) in steps.iter().enumerate() {
+                    let (_, members) = self.history.members(step.container.as_str())?;
+                    let before = match step.order {
+                        ContainerOrder::Ordered => members.get(..step.index)?,
+                        ContainerOrder::Unordered => &[],
+                        ContainerOrder::Unstated => return None,
+                    };
+                    let own = members
+                        .get(step.index)
+                        .filter(|_| inclusive && level + 1 == steps.len());
+                    for member in before.iter().chain(own) {
+                        self.add_built(member, &mut found)?;
+                    }
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// Adds the features under `member`, each container up to its rollback.
+    fn add_built(&self, member: &Member, found: &mut BTreeSet<FeatureId>) -> Option<()> {
+        let mut stack = vec![member];
+        let mut seen = BTreeSet::new();
+        while let Some(next) = stack.pop() {
+            match next {
+                Member::Feature(feature) => {
+                    found.insert(feature.clone());
+                }
+                Member::Container(id) if seen.insert(id) => {
+                    let Some((order, members)) = self.history.members(id.as_str()) else {
+                        continue;
+                    };
+                    if *order == ContainerOrder::Unstated {
+                        return None;
+                    }
+                    let end = self.rollback_cutoffs.get(id).copied();
+                    stack.extend(&members[..end.unwrap_or(members.len())]);
+                }
+                Member::Container(_) => {}
+            }
+        }
+        Some(())
     }
 
     /// Returns the features of `scope` in root order, visiting nested

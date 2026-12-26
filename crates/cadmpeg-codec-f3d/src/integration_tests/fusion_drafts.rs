@@ -11,8 +11,6 @@ use crate::F3dCodec;
 
 const ANGLE_TOLERANCE: f64 = 1.0e-9;
 
-/// The IR of a corpus file as JSON, after checking that its Draft takes the
-/// bottom face as its pull plane and one Sketch curve as its parting line.
 fn parting_draft(bytes: &[u8]) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

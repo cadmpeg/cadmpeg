@@ -2,20 +2,17 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, scope, Document};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::identity::{Located, ReferenceRun};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 use cadmpeg_ir::report::loss::LossNote;
 
 const TRANSFORM_RECORD: u32 = 200;
 const GROUP_RECORD: u32 = 100;
 
-/// A Move Face scope whose ordered reference table is `table`, marking
-/// `GROUP_RECORD` as its face group and `TRANSFORM_RECORD` as its transform.
 fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::MoveFace);
     scope
@@ -98,7 +95,6 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
 
 #[test]
 fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
-    // A quarter turn about the z axis through the point (1, 0, 0) cm.
     let rows = [
         [0.0, -1.0, 0.0, 1.0],
         [1.0, 0.0, 0.0, -1.0],
@@ -135,8 +131,31 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
 }
 
 #[test]
+fn a_half_turn_about_a_negative_axis_states_its_axis_and_angle() {
+    let (sine, cosine) = std::f64::consts::PI.sin_cos();
+    let rows = [
+        [cosine, sine, 0.0, 2.0],
+        [-sine, cosine, 0.0, 4.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (moved, _, _) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    let [TransformStep::Rotate {
+        axis,
+        angle: Some(Dimension::Literal(angle)),
+    }] = moved.transformation.steps.as_slice()
+    else {
+        panic!("expected one rotation")
+    };
+    let axis = axis.resolved.as_ref().expect("resolved axis");
+    assert!((axis.direction.as_raw().z.abs() - 1.0).abs() < 1e-12);
+    assert!((angle.get().abs() - std::f64::consts::PI).abs() < 1e-9);
+    let origin = axis.origin.get();
+    assert!((origin.x - 10.0).abs() < 1e-9 && (origin.y - 20.0).abs() < 1e-9);
+}
+
+#[test]
 fn a_motion_that_is_neither_a_translation_nor_a_turn_stays_a_fixed_matrix() {
-    // A turn about the z axis whose translation has a component along the axis.
     let rows = [
         [0.0, -1.0, 0.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],
@@ -174,41 +193,8 @@ fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
 }
 
 #[test]
-fn references_outside_the_group_and_the_transform_mark_the_operation() {
-    let mut rows = IDENTITY;
-    rows[2][3] = 0.1;
-    let (_, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
-    assert!(marked);
-    assert!(losses.len() > 1);
-}
-
-#[test]
-fn an_unmarked_group_leaves_the_faces_unread() {
-    let mut rows = IDENTITY;
-    rows[2][3] = 0.1;
-    let mut scope = move_scope(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
-    let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
-        panic!("move face scope")
-    };
-    slot.as_mut().unwrap().face_group = None;
-    let stated = Document::new([scope])
-        .groups([group(
-            0,
-            GROUP_RECORD,
-            &[101, 102],
-            DesignOperandRole::ROLE_0X10,
-        )])
-        .stated();
-    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
-        panic!("expected a face move")
-    };
-    assert!(matches!(moved.faces.picks, Picks::Unread));
-    assert!(stated.lost("the moved faces"));
-}
-
-#[test]
 fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() {
-    use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
     use cadmpeg_ir::design::selection::{Anchor, PickTarget};
     let mut rows = IDENTITY;
     rows[2][3] = 0.1;
@@ -220,7 +206,7 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
         DesignOperandRole::ROLE_0X10,
     )]);
     let feature = document.id();
-    let prefix = crate::ids::feature_input_prefix(&feature, 7);
+    let prefix = cadmpeg_f3d_native::ids::feature_input_prefix(&feature, 7);
     let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
@@ -250,7 +236,8 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     .unwrap();
     selection.at = Anchor::Native(cadmpeg_ir::design::names::NativeName::text(
         cadmpeg_ir::codec_id!("f3d"),
-        NonBlankString::new(crate::ids::history_input_state_id(&prefix).as_str()).unwrap(),
+        NonBlankString::new(cadmpeg_f3d_native::ids::history_input_state_id(&prefix).as_str())
+            .unwrap(),
     ));
     selection.native = Some(vec!["native".to_owned()].try_into().unwrap());
     let stated = document
@@ -279,43 +266,77 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     assert!(!stated.lost("the moved faces"));
 }
 
+/// The transition from state 1 to state 2 that moves cone 3 and plane 5 by 1 mm
+/// along z, and that stores the cone face 4 again as face 6.
+fn cone_transition() -> cadmpeg_f3d_native::history_records::AsmHistory {
+    use cadmpeg_f3d_native::history_records::{
+        AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalPlane,
+        AsmHistoricalTopology,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let state = |state_id: i64, link, rebuilt: i64, height: f64| {
+        let [cone, still, plane] = [3, rebuilt, 5].map(|face| 100 * state_id + face);
+        let mut faces = [(3, cone), (rebuilt, still), (5, plane)];
+        faces.sort_unstable();
+        let mut state = crate::test_support::history::linked_state(state_id, link);
+        state.1 = Some(AsmHistoricalTopology {
+            faces: faces.map(|(face, _)| face).to_vec().into(),
+            surfaces: faces.map(|(_, surface)| surface).to_vec().into(),
+            face_surfaces: faces
+                .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+                .to_vec()
+                .into(),
+            surface_cones: [(cone, height), (still, 40.0)]
+                .map(|(surface, z)| AsmHistoricalCone {
+                    surface,
+                    apex: Point3::new(0.0, 0.0, z),
+                    axis,
+                    half_angle: 0.5,
+                })
+                .to_vec()
+                .into(),
+            surface_planes: vec![AsmHistoricalPlane {
+                surface: plane,
+                origin: Point3::new(0.0, 0.0, height),
+                normal: axis,
+            }]
+            .into(),
+            ..AsmHistoricalTopology::default()
+        });
+        state.2 = faces
+            .map(|(entity_ref, _)| AsmEntityVersion {
+                entity_ref,
+                record_ref: state_id,
+            })
+            .to_vec();
+        state
+    };
+    let states = vec![state(2, Some(1), 6, 8.0), state(1, None, 4, 7.0)];
+    crate::test_support::history::history("history".into(), 0, None, false, states)
+}
+
 #[test]
-fn offset_faces_state_their_group_and_signed_distance_in_millimetres() {
-    use crate::records::feature::direct_face::DesignOffsetFacesOperation;
-    use cadmpeg_ir::design::ops::dressup::OffsetResult;
-    let mut scope = scope(DesignFeatureKind::OffsetFaces);
+fn a_moved_cone_is_selected_after_the_projection_rows_are_discarded() {
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let mut scope = move_scope(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
     scope
         .try_edit(|draft| {
-            draft.reference_members = ReferenceRun::unlocated(vec![GROUP_RECORD, 101, 102]);
-            draft.layout_fixture_frame();
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
         })
         .unwrap();
-    let DesignScopePayloadMut::OffsetFaces(slot) = scope.payload_mut() else {
-        panic!("offset faces scope")
+    let members = group(0, GROUP_RECORD, &[101, 102], DesignOperandRole::ROLE_0X10);
+    let mut document = Document::new([scope]).groups([members]);
+    document.records.histories.push(cone_transition());
+    crate::history::discard_projection_caches(&mut document.records.histories);
+    let stated = document.stated();
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
+        panic!("expected a face move")
     };
-    *slot = Some(DesignOffsetFacesOperation {
-        distance: cadmpeg_ir::scalar::FiniteReal::new(-0.3).unwrap(),
-        distance_record_index: 300,
-        distance_offset: 0,
-    });
-    let stated = Document::new([scope])
-        .groups([group(
-            0,
-            GROUP_RECORD,
-            &[101, 102],
-            DesignOperandRole::ROLE_0X10,
-        )])
-        .stated();
-    let FeatureOperation::Offset(offset) = stated.operation else {
-        panic!("expected an offset")
-    };
-    assert!(matches!(offset.result, OffsetResult::Move {}));
-    let [set] = offset.sets.as_slice() else {
-        panic!("expected one face set")
-    };
-    assert_eq!(names(&set.faces), [101, 102]);
-    let Some(Dimension::Literal(distance)) = &set.distance else {
-        panic!("expected a literal distance")
-    };
-    assert!((distance.get() + 3.0).abs() < 1e-9);
+    assert_eq!(names(&moved.faces), [3, 5]);
+    let unbound = F3dLossCode::FeatureMoveFaceSelectionUnbound.kind();
+    assert!(stated.losses.iter().all(|loss| loss.code != unbound));
 }

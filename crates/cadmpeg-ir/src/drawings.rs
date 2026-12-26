@@ -377,7 +377,6 @@ impl View {
     }
 }
 
-/// The sine of the angle at which the directions of a view give no x axis.
 const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 
 /// How a view is derived from another. An arm with no `of` is a view whose
@@ -466,6 +465,25 @@ pub enum ViewDerivation {
         )]
         radius: Option<PositiveLength>,
     },
+}
+
+impl View {
+    /// The scale in force where `group` lists the view, or no group does, on a
+    /// sheet of scale `sheet`.
+    #[must_use]
+    pub fn scale_in_force(
+        &self,
+        group: Option<&ProjectionGroup>,
+        sheet: Option<PositiveReal>,
+    ) -> Option<PositiveReal> {
+        let of_group = group.and_then(|group| group.scale);
+        let of_sheet = || {
+            [self.scale_from, group.and_then(|group| group.scale_from)]
+                .contains(&Some(ScaleFrom::Sheet))
+                .then_some(sheet)?
+        };
+        self.scale.or(of_group).or_else(of_sheet)
+    }
 }
 
 /// Views projected together.
@@ -932,8 +950,7 @@ pub enum DrawingCurveGeometry {
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// How far past a complete turn rounding can take an ellipse's sweep.
-const ELLIPSE_TURN_TOLERANCE: f64 = 1e-12;
+const TURN_RELATIVE_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {
     /// Check numeric and arc-form invariants.
@@ -944,6 +961,53 @@ impl DrawingCurve {
 }
 
 impl DrawingCurveGeometry {
+    /// The circle or the ellipse of `radii`, or the piece of it that `range`
+    /// states. `major` and `range` are as in [`Self::Ellipse`]. Equal radii make
+    /// a circle, and a range of a complete turn the complete curve. `None` where
+    /// a coordinate is not finite.
+    #[must_use]
+    pub fn conic_piece(
+        center: FiniteVector<2>,
+        major: UnitVector2,
+        radii: [PositiveLength; 2],
+        range: Option<[f64; 2]>,
+    ) -> Option<Self> {
+        let complete = std::f64::consts::TAU * (1.0 - TURN_RELATIVE_TOLERANCE);
+        let range = range.filter(|[start, end]| {
+            let turned = (end - start).abs() >= complete;
+            !turned
+        });
+        let [radius, minor] = radii;
+        if radius != minor {
+            let range = match range {
+                Some([start, end]) => Some([Angle::new(start)?, Angle::new(end)?]),
+                None => None,
+            };
+            return Some(Self::Ellipse {
+                center,
+                major,
+                radii,
+                range,
+            });
+        }
+        let Some([start, end]) = range else {
+            return Some(Self::Circle { center, radius });
+        };
+        let at = |parameter: f64| {
+            let (sin, cos) = parameter.portable_sin_cos();
+            let ([x, y], [cx, cy]) = (major.get(), center.get());
+            let [along, across] = [radius.get() * cos, radius.get() * sin];
+            FiniteVector::new([cx + along * x - across * y, cy + along * y + across * x])
+        };
+        Some(Self::Arc {
+            center,
+            radius,
+            start: at(start)?,
+            middle: at(f64::midpoint(start, end))?,
+            end: at(end)?,
+        })
+    }
+
     /// Check finite geometry and circular arc form in the caller's frame.
     #[must_use]
     pub fn is_valid(&self) -> bool {
@@ -956,7 +1020,7 @@ impl DrawingCurveGeometry {
                     && range.is_none_or(|[start, end]| {
                         let sweep = (end.get() - start.get()).abs();
                         sweep > 0.0
-                            && sweep <= std::f64::consts::TAU * (1.0 + ELLIPSE_TURN_TOLERANCE)
+                            && sweep <= std::f64::consts::TAU * (1.0 + TURN_RELATIVE_TOLERANCE)
                     })
             }
             DrawingCurveGeometry::Nurbs { .. } => true,
@@ -1023,6 +1087,14 @@ pub struct TemplateText {
         deserialize_with = "deserialize_template_text_height"
     )]
     pub height: Option<PositiveLength>,
+    /// The name of the title-block field of this template whose value the
+    /// text shows. Absent for a text that shows no field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_template_text_field"
+    )]
+    pub field: Option<NonBlankString>,
 }
 
 mod identity_rewrite;
@@ -1063,6 +1135,7 @@ cadmpeg_core::named_optional_field!(deserialize_visibility, CurveVisibility, "vi
 cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
 cadmpeg_core::named_optional_field!(deserialize_curve_source, CurveSource, "source");
 cadmpeg_core::named_optional_field!(deserialize_template_text_height, PositiveLength, "height");
+cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankString, "field");
 
 #[cfg(test)]
 mod tests {
@@ -1254,7 +1327,14 @@ mod tests {
         let wire = cadmpeg_core::json!({"text": "label", "position": [10.0, 9.0]});
         let text: super::TemplateText = json::from_value(wire.clone()).unwrap();
         assert!(text.height.is_none());
+        assert!(text.field.is_none());
         assert_eq!(json::to_value(text).unwrap(), wire);
+        let mut of_field = wire.clone();
+        of_field["field"] = cadmpeg_core::json!("Title");
+        let text: super::TemplateText = json::from_value(of_field.clone()).unwrap();
+        assert_eq!(json::to_value(text).unwrap(), of_field);
+        of_field["field"] = cadmpeg_core::json!(" ");
+        assert!(json::from_value::<super::TemplateText>(of_field).is_err());
         for invalid in [
             serde_json::Value::Null,
             cadmpeg_core::json!(0),
@@ -1267,11 +1347,90 @@ mod tests {
     }
 
     #[test]
-    fn an_option_map_refuses_a_blank_key() {
-        let mut wire = record(&cadmpeg_core::json!({
-            "kind": "view", "shows": [], "edge_classes": {}, "curves": []
-        }));
-        wire["native_options"] = cadmpeg_core::json!({"": {"kind": "text", "value": "x"}});
-        assert!(json::from_value::<Drawing>(wire).is_err());
+    fn a_view_takes_its_own_scale_then_its_group_s_then_its_sheet_s() {
+        use super::{ProjectionGroup, ScaleFrom, View};
+        use crate::scalar::PositiveReal;
+
+        let scale = |value: f64| PositiveReal::new(value);
+        let view = |scale, scale_from| View {
+            scale,
+            scale_from,
+            ..View::default()
+        };
+        let group = |scale, scale_from| ProjectionGroup {
+            scale,
+            scale_from,
+            ..ProjectionGroup::default()
+        };
+        let [own, of_group, of_sheet] = [2.0, 3.0, 5.0].map(scale);
+        let from_sheet = Some(ScaleFrom::Sheet);
+        for (view, group, expected) in [
+            (view(own, from_sheet), Some(group(of_group, None)), own),
+            (
+                view(None, from_sheet),
+                Some(group(of_group, None)),
+                of_group,
+            ),
+            (view(None, None), Some(group(None, from_sheet)), of_sheet),
+            (view(None, from_sheet), Some(group(None, None)), of_sheet),
+            (view(None, from_sheet), None, of_sheet),
+            (
+                view(None, Some(ScaleFrom::Own)),
+                Some(group(None, None)),
+                None,
+            ),
+            (view(None, None), None, None),
+        ] {
+            assert_eq!(view.scale_in_force(group.as_ref(), of_sheet), expected);
+        }
+    }
+
+    #[test]
+    fn a_piece_of_a_conic_is_complete_from_one_turn_on() {
+        use super::DrawingCurveGeometry as Geometry;
+        use crate::scalar::PositiveLength;
+        use crate::units::{FiniteVector, UnitVector2};
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+        let piece = |minor: f64, range| {
+            let radii = [2.0, minor].map(|radius| PositiveLength::new(radius).unwrap());
+            Geometry::conic_piece(
+                FiniteVector::new([1.0, 1.0]).unwrap(),
+                UnitVector2::new([0.0, 1.0]).unwrap(),
+                radii,
+                range,
+            )
+        };
+        for range in [None, Some([0.0, TAU]), Some([0.7, 0.7 - TAU])] {
+            assert!(matches!(piece(2.0, range), Some(Geometry::Circle { .. })));
+            assert!(matches!(
+                piece(1.0, range),
+                Some(Geometry::Ellipse { range: None, .. })
+            ));
+        }
+        let arc = piece(2.0, Some([0.0, -PI])).unwrap();
+        assert!(arc.is_valid());
+        let Geometry::Arc {
+            start, middle, end, ..
+        } = arc
+        else {
+            panic!("an arc: {arc:?}")
+        };
+        for (point, expected) in [
+            (start, [1.0, 3.0]),
+            (middle, [3.0, 1.0]),
+            (end, [1.0, -1.0]),
+        ] {
+            let [x, y] = point.get();
+            assert!((x - expected[0]).abs() < 1e-12 && (y - expected[1]).abs() < 1e-12);
+        }
+        let Some(Geometry::Ellipse {
+            range: Some(range), ..
+        }) = piece(1.0, Some([FRAC_PI_2, PI]))
+        else {
+            panic!("a piece of an ellipse")
+        };
+        assert_eq!(range.map(crate::scalar::Angle::get), [FRAC_PI_2, PI]);
+        assert_eq!(piece(2.0, Some([0.0, f64::NAN])), None);
     }
 }

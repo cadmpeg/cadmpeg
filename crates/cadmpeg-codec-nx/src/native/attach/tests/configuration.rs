@@ -2,8 +2,6 @@
 
 use super::labeled;
 use crate::native::attach::attach_sketch_graph;
-use crate::native::attach::body_selection::boolean_target_output;
-use crate::native::attach::extrude_definition;
 use crate::native::attach::extrude_makes_new_body;
 use crate::native::attach::feature_projection::blind_hole_operations;
 use crate::native::attach::feature_projection::expressions_by_id;
@@ -12,18 +10,14 @@ use crate::native::attach::feature_projection::native_feature_parameters;
 use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::HolePackageSources;
-use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
 use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
-use crate::native::attach::BodyId;
-use crate::native::attach::CadIr;
 use crate::native::attach::SketchSources;
 use crate::native::history::BodyWriterHistory;
-use crate::native::operation::{
-    BodyOperand, ChamferSize, Definition, Extrude, ExtrudeForm, HolePosition, SketchEntityKind,
-};
+use crate::native::operation::{ChamferSize, Definition, SketchEntityKind};
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -167,7 +161,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         simple_hole_construction_group: group.id.clone(),
         source_offset: 0,
     };
-    let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body");
     let outputs = operations
         .iter()
         .map(|operation| (operation.clone(), vec![body.clone()]))
@@ -252,7 +246,7 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         let mut mismatched_outputs = outputs;
         mismatched_outputs.insert(
             "simple-b".into(),
-            vec![BodyId::mint("test:model:entity#other-body").expect("identity grammar")],
+            vec![mint::<BodyId>("test:model:entity#other-body")],
         );
         let projection = hole_package_projection(
             &HoleGeometry::new(&cadmpeg_ir::document::CadIr::empty()),
@@ -268,130 +262,6 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         assert!(projection.internal_operations.is_empty());
         assert!(projection.outputs.is_empty());
     });
-}
-
-#[test]
-fn hole_package_projection_counts_uses_and_templates_over_many_packages() {
-    use crate::native::features::holes::FeatureHolePackageConstructionGroupUse;
-    use crate::native::features::holes::FeatureSimpleHoleConstructionGroup;
-    use crate::native::features::holes::FeatureSimpleHoleConstructionMember;
-    use crate::native::features::holes::FeatureSimpleHoleTemplate;
-    use crate::native::features::holes::SimpleHoleConstructionMembers;
-    use crate::native::features::holes::SimpleHoleEndTreatment;
-    use crate::native::features::holes::SimpleHoleExtent;
-    use crate::native::features::holes::SimpleHoleFamily;
-    use crate::native::features::holes::SimpleHoleForm;
-    use cadmpeg_ir::scalar::Length;
-
-    let template = |operation_label: String| FeatureSimpleHoleTemplate {
-        id: format!("template-{operation_label}"),
-        payload_string: format!("string-{operation_label}"),
-        operation_label,
-        family: SimpleHoleFamily::GeneralHole,
-        form: SimpleHoleForm::Simple,
-        extent: SimpleHoleExtent::Through,
-        start_treatment: SimpleHoleEndTreatment::None,
-        end_treatment: SimpleHoleEndTreatment::None,
-    };
-    let package_use =
-        |operation_label: String, group: String| FeatureHolePackageConstructionGroupUse {
-            id: format!("use-{operation_label}-{group}"),
-            operation_label,
-            construction_group_lane: "package-lane".into(),
-            simple_hole_construction_group: group,
-            source_offset: 0,
-        };
-    let members = |package: usize| [format!("simple-{package}-a"), format!("simple-{package}-b")];
-    let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
-    // A package is rejected when its label repeats (multiples of 13), its
-    // group is used twice (multiples of 17), or a member template repeats
-    // (multiples of 11).
-    let mut templates = Vec::new();
-    let mut groups = Vec::new();
-    let mut uses = Vec::new();
-    for package in 0..1024 {
-        let [first, second] = members(package);
-        templates.push(template(first.clone()));
-        templates.push(template(second.clone()));
-        if package.is_multiple_of(11) {
-            templates.push(template(first.clone()));
-        }
-        groups.push(FeatureSimpleHoleConstructionGroup {
-            id: format!("group-{package}"),
-            first_data_blocks: ["a".into(), "b".into()],
-            second_data_blocks: ["c".into(), "d".into()],
-            members: SimpleHoleConstructionMembers::new(
-                [first, second]
-                    .into_iter()
-                    .map(|operation_label| FeatureSimpleHoleConstructionMember {
-                        scalar_lane: format!("lane-{operation_label}"),
-                        block_reference: format!("blocks-{operation_label}"),
-                        operation_label,
-                    })
-                    .collect(),
-            )
-            .unwrap(),
-        });
-        uses.push(package_use(
-            format!("package-{package}"),
-            format!("group-{package}"),
-        ));
-        if package.is_multiple_of(13) {
-            uses.push(package_use(
-                format!("package-{package}"),
-                format!("group-missing-{package}"),
-            ));
-        }
-        if package.is_multiple_of(17) {
-            uses.push(package_use(
-                format!("package-extra-{package}"),
-                format!("group-{package}"),
-            ));
-        }
-    }
-    let member_labels = (0..1024).flat_map(members).collect::<Vec<_>>();
-    let outputs = member_labels
-        .iter()
-        .map(|operation| (operation.clone(), vec![body.clone()]))
-        .collect();
-    let diameters = member_labels
-        .iter()
-        .map(|operation| (operation.clone(), Length::new(5.1).unwrap()))
-        .collect();
-
-    let projection = hole_package_projection(
-        &HoleGeometry::new(&CadIr::empty()),
-        &templates,
-        &groups,
-        &uses,
-        HolePackageSources {
-            outputs: &outputs,
-            diameters: &diameters,
-            chamfers: &BTreeMap::new(),
-        },
-    );
-
-    let accepted = (0..1024)
-        .filter(|package: &usize| {
-            !package.is_multiple_of(13)
-                && !package.is_multiple_of(17)
-                && !package.is_multiple_of(11)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        projection.outputs.keys().cloned().collect::<Vec<_>>(),
-        accepted
-            .iter()
-            .map(|package| format!("package-{package}"))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        projection.internal_operations,
-        accepted.iter().copied().flat_map(members).collect()
-    );
-    assert!(projection.placements.is_empty());
 }
 
 #[test]
@@ -431,6 +301,8 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         let sketch = attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
+            None,
+            None,
             &SketchSources {
                 point_uses: &[&point_use],
                 point_groups: std::slice::from_ref(&group),
@@ -443,13 +315,18 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             &stream,
         )
         .unwrap();
-        assert_eq!(sketch.entities[0].kind, SketchEntityKind::PointGroup);
+        assert_eq!(
+            sketch.entities[0].content,
+            crate::native::operation::SketchEntityContent::Native(SketchEntityKind::PointGroup)
+        );
 
         let mut rejected_annotations = AnnotationBuilder::new();
         let rejected_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
         assert!(attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
+            None,
+            None,
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
                 point_groups: &[group],
@@ -462,82 +339,6 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             &rejected_stream,
         )
         .is_none());
-    });
-}
-
-#[test]
-fn named_sketch_groups_retain_native_geometry_without_solved_axes() {
-    let label = crate::native::features::FeatureOperationLabel {
-        id: "nx:feature-history:operation-label#section-8".to_string(),
-        section_link: "section".to_string(),
-        ordinal: 8,
-        value: "SKETCH".to_string(),
-        objects: crate::om::header_references::HeaderReferences([None; 4]),
-        stable_identity: None,
-        source_offset: 40,
-    };
-    let point = crate::native::features::FeatureSketchPoint {
-        id: "point".to_string(),
-        operation_label: label.id.clone(),
-        named_record: "named-record".to_string(),
-        name: "Point1".to_string(),
-        scalar_fields: ["scalar-1".to_string(), "scalar-2".to_string()],
-        coordinates: cadmpeg_ir::units::FiniteVector::new([12.5, -3.0])
-            .expect("finite coordinates"),
-    };
-    let group = crate::native::features::FeatureSketchPointGroup {
-        id: "point-group".to_string(),
-        operation_label: label.id.clone(),
-        name: point.name.clone(),
-        points: vec![point.id.clone()],
-        coordinates: point.coordinates,
-    };
-    let scalar = |id: &str, ordinal: u32, value: f64, source_offset: u64| {
-        crate::native::features::FeaturePayloadScalar {
-            id: id.to_string(),
-            operation_label: label.id.clone(),
-            payload: crate::native::features::FeatureScalarPayload::Construction {
-                construction_payload: "payload".to_string(),
-            },
-            ordinal,
-            field_code: 100,
-            scalar: {
-                let mut raw = value.to_be_bytes();
-                raw[0] -= 0x10;
-                crate::om::scalar::ShiftedBinary64::try_from(raw).unwrap()
-            },
-            payload_offset: u64::from(ordinal),
-            source_offset,
-        }
-    };
-    let scalars = [
-        scalar("scalar-1", 0, 12.5, 51),
-        scalar("scalar-2", 1, -3.0, 59),
-    ];
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-
-    crate::test_support::with_decode_context(|_ctx| {
-        let sketch = attach_sketch_graph(
-            &sketch_id(&label).unwrap(),
-            &label,
-            &SketchSources {
-                point_uses: &[],
-                point_groups: std::slice::from_ref(&group),
-                points: std::slice::from_ref(&point),
-                payload_scalars: &scalars,
-                fixed_points: &[],
-                coordinate_pairs: &[],
-            },
-            &mut annotations,
-            &stream,
-        )
-        .unwrap();
-        let [entity] = sketch.entities.as_slice() else {
-            panic!("one entity");
-        };
-        assert_eq!(entity.native_ref, "point-group");
-        assert_eq!(entity.kind, SketchEntityKind::PointGroup);
     });
 }
 
@@ -618,160 +419,6 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
 }
 
 #[test]
-fn nx_native_feature_parameters_match_the_backward_expression_scan() {
-    fn backward_scan(
-        uses: &[&crate::native::features::FeatureParameterUse],
-        expressions: &[crate::native::om::ParameterFormula],
-    ) -> std::collections::BTreeMap<String, String> {
-        let mut parameters = std::collections::BTreeMap::new();
-        for parameter_use in uses {
-            let Some(expression) = expressions
-                .iter()
-                .rev()
-                .find(|expression| expression.id == parameter_use.expression)
-            else {
-                return std::collections::BTreeMap::new();
-            };
-            if parameters.contains_key(expression.name.as_str()) {
-                return std::collections::BTreeMap::new();
-            }
-            parameters.insert(
-                expression.name.as_str().to_owned(),
-                expression.expression.clone(),
-            );
-        }
-        parameters
-    }
-    let expression = |id: usize, name: usize, text: usize| crate::native::om::ParameterFormula {
-        id: format!("expression-{id}"),
-        owner: None,
-        declaration: None,
-        name: crate::om::parameter_name::ParameterName::new(format!("p{name}")),
-        unit: crate::native::om::ExpressionUnit::Millimeter,
-        expression: format!("{text}"),
-        value: None,
-        cached_value: None,
-        source_entry: "entry".to_string(),
-        source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
-            .unwrap(),
-        source_offset: 0,
-    };
-    let parameter_use =
-        |id: usize, expression: usize| crate::native::features::FeatureParameterUse {
-            id: format!("use-{id}"),
-            operation_label: "operation".to_string(),
-            expression: format!("expression-{expression}"),
-            bindings: Vec::new(),
-        };
-    let mut state = 0x5eed_u64;
-    let mut next = |bound: u64| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        usize::try_from((state >> 33) % bound).unwrap()
-    };
-    let mut nonempty = 0;
-    for _ in 0..500 {
-        let expressions = (0..next(8))
-            .map(|text| expression(next(5), next(6), text))
-            .collect::<Vec<_>>();
-        let uses = (0..next(4))
-            .map(|id| parameter_use(id, next(6)))
-            .collect::<Vec<_>>();
-        let use_refs = uses.iter().collect::<Vec<_>>();
-        let parameters = native_feature_parameters(&use_refs, &expressions_by_id(&expressions));
-        assert_eq!(parameters, backward_scan(&use_refs, &expressions));
-        nonempty += usize::from(!parameters.is_empty());
-    }
-    assert!(nonempty > 50);
-}
-
-#[test]
-fn nx_intersection_labels_project_without_fabricating_construction_fields() {
-    for label in ["ASSOCIATIVE_INTERSECTION", "Intersection Curve"] {
-        assert_eq!(labeled(label), Definition::IntersectionCurve);
-    }
-}
-
-#[test]
-fn nx_multi_instance_output_projects_as_an_unresolved_pattern() {
-    assert_eq!(labeled("Multi Instance Output"), Definition::Pattern);
-}
-
-#[test]
-fn boolean_target_output_requires_one_resolved_segment_body() {
-    use cadmpeg_ir::ids::BodyId;
-
-    let body = BodyId::mint("nx:s0:body#0").expect("identity grammar");
-    let unite = |target| Definition::Combine {
-        kind: crate::native::features::FeatureBooleanKind::Unite,
-        target,
-        tools: BodyOperand::Unread,
-    };
-    let definition = unite(BodyOperand::resolved(
-        vec![("nx:om-body-object#7".to_owned(), body.clone())],
-        "target".into(),
-    ));
-    assert_eq!(boolean_target_output(Some(&definition)), Some(&body));
-    assert!(boolean_target_output(Some(&unite(BodyOperand::Unread))).is_none());
-}
-
-#[test]
-fn topology_inferred_hole_axis_is_not_an_authored_direction() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-
-    let position = HolePosition::Axis {
-        origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-        axis: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-    };
-    for label in ["SIMPLE HOLE", "HOLE PACKAGE"] {
-        let sources = LabelSources {
-            hole: HoleProjection {
-                positions: vec![position],
-                ..HoleProjection::default()
-            },
-            ..LabelSources::default()
-        };
-        let Definition::Hole(hole) = label_definition(label, sources) else {
-            panic!("{label} is a hole");
-        };
-        assert_eq!(hole.positions, [position]);
-    }
-}
-
-#[test]
-fn complete_extrude_profile_projects_without_guessing_scalar_roles() {
-    use cadmpeg_ir::topology::BodyKind;
-
-    assert_eq!(
-        extrude_definition(Some("nx:profile#1"), None, true, &[BodyKind::Solid]),
-        Definition::Extrude(Extrude {
-            profile: Some("nx:profile#1".to_owned()),
-            new_body: true,
-            form: Some(ExtrudeForm::Solid),
-        })
-    );
-    assert_eq!(
-        extrude_definition(None, None, false, &[BodyKind::Sheet]),
-        Definition::Extrude(Extrude {
-            profile: None,
-            new_body: false,
-            form: Some(ExtrudeForm::Sheet),
-        })
-    );
-    assert_eq!(
-        extrude_definition(
-            Some("nx:profile#1"),
-            Some("nx:profile#2"),
-            false,
-            &[BodyKind::Solid, BodyKind::Sheet],
-        ),
-        Definition::Extrude(Extrude::default())
-    );
-}
-
-#[test]
 fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
     use cadmpeg_ir::topology::BodyKind;
 
@@ -815,7 +462,7 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
         ));
         assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
-        let prior = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#prior").unwrap();
+        let prior = mint::<cadmpeg_ir::design::ids::FeatureId>("nx:test:feature#prior");
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);

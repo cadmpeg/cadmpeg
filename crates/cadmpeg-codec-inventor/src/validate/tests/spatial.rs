@@ -31,7 +31,11 @@ fn spatial_sketch_members_resolve_in_the_owning_segment() {
     data.pm_dc_spatial_sketches = vec![record];
     data.records = vec![raw];
     let mut findings = Vec::new();
-    super::super::validate_sketches(&data, &mut findings);
+    super::super::validate_sketches(
+        &data,
+        &super::super::StoredTypes::new(&data.records),
+        &mut findings,
+    );
     assert!(findings.is_empty());
     data.pm_dc_spatial_sketches[0].edit(|record| {
         record.entities = PmDcReferenceList::new(
@@ -41,7 +45,11 @@ fn spatial_sketch_members_resolve_in_the_owning_segment() {
         )
         .expect("member list");
     });
-    super::super::validate_sketches(&data, &mut findings);
+    super::super::validate_sketches(
+        &data,
+        &super::super::StoredTypes::new(&data.records),
+        &mut findings,
+    );
     assert_eq!(findings.len(), 1);
     assert_eq!(
         findings[0].check,

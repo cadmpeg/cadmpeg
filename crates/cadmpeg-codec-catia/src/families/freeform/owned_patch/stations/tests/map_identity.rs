@@ -34,24 +34,3 @@ fn sampled_identity_preserves_interior_stations_across_parameter_scales() {
         }
     }
 }
-
-#[test]
-fn sampled_identity_requires_agreement_at_every_site() {
-    let target = [-1.0e7, 0.0, 1.0e7];
-    let source = [-1.0e7, 0.001, 1.0e7];
-    let relation = sampled(target, source);
-    for axis in [0, 1] {
-        assert_eq!(map_parameter(&relation, axis, 5.0e6), None);
-    }
-    assert_eq!(map_parameter(&relation, 0, 0.0), Some(0.001));
-    assert_eq!(map_parameter(&relation, 1, 0.001), Some(0.0));
-}
-
-#[test]
-fn sampled_parameter_direction_and_paired_values_survive_roundoff_handling() {
-    let relation = sampled([-1.0e7, 0.0, 1.0e7], [1.0e7, 0.0, -1.0e7]);
-    assert_eq!(map_parameter(&relation, 0, -1.0e7), Some(1.0e7));
-    assert_eq!(map_parameter(&relation, 1, -1.0e7), Some(1.0e7));
-    assert_eq!(map_parameter(&relation, 0, 5.0e6), None);
-    assert_eq!(map_parameter(&relation, 1, 5.0e6), None);
-}

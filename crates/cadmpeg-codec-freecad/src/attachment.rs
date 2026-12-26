@@ -10,6 +10,8 @@ use crate::native::{
     sole_named_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord,
 };
 
+pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
+
 const MAP_MODE_NAMES: &[&str] = &[
     "Deactivated",
     "Translate",
@@ -113,10 +115,6 @@ impl std::fmt::Display for MapModeIndex {
 }
 
 impl serde::Serialize for MapModeIndex {
-    /// Writes the [`Display`](std::fmt::Display) spelling as a JSON string.
-    /// `collect_str` hands the serializer the formatting rather than a built
-    /// `String`, so a writer-backed serializer formats the digits straight into
-    /// its output and the value serializer owns one string instead of two.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -138,16 +136,18 @@ pub(crate) fn transfer(
         let Some(owned) = by_owner.get(object.id().as_str()) else {
             continue;
         };
-        let support = sole_named_property("attachment", owned, "AttachmentSupport")?;
+        let [current, former] = SUPPORT_NAMES;
+        let support = sole_named_property("attachment", owned, current)?;
         let mode = sole_named_property("attachment", owned, "MapMode")?;
-        let legacy_support = if crate::design::is_primitive(&object.type_name) && mode.is_some() {
-            sole_named_property("attachment", owned, "Support")?
+        let primitive = crate::design::is_primitive(&object.type_name);
+        let former = if mode.is_some() && (primitive || support.is_none()) {
+            sole_named_property("attachment", owned, former)?
         } else {
             None
         };
-        let support = match (support, legacy_support) {
+        let support = match (support, former) {
             (Some(_), Some(_)) => continue,
-            (support, legacy_support) => support.or(legacy_support),
+            (support, former) => support.or(former),
         };
         let placement = sole_named_property("attachment", owned, "Placement")?
             .and_then(crate::placement::placement_matrix_unreported);
@@ -191,33 +191,32 @@ pub(crate) fn effective_frame(
 }
 
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
-    if property.type_name != "App::PropertyLinkSubList" {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
-            property.id, property.type_name
-        )));
-    }
-    if property
+    let [_, former] = SUPPORT_NAMES;
+    let (list, item) = match property.type_name.as_str() {
+        "App::PropertyLinkSubList" => ("LinkSubList", "Link"),
+        "App::PropertyLinkSub" if property.name == former => ("LinkSub", "Sub"),
+        _ => {
+            return Err(CodecError::malformed(format_args!(
+                "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
+                property.id, property.type_name
+            )))
+        }
+    };
+    let is_list = property
         .values()
-        .first()
-        .is_none_or(|value| value.tag != "LinkSubList")
-        || property.values()[1..]
-            .iter()
-            .any(|value| value.tag != "Link")
-    {
+        .split_first()
+        .is_some_and(|(first, rest)| {
+            first.tag == list && rest.iter().all(|value| value.tag == item)
+        });
+    if !is_list {
         return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires one LinkSubList value",
+            "attachment property {} requires one {list} value",
             property.id
         )));
     }
-    let mut links = Vec::new();
-    for link in property.links() {
-        links.push(link.clone());
-    }
-    Ok(links)
+    Ok(property.links().to_vec())
 }
 
-/// The name of the attachment mode `property` stores.
 pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {
     let mode = map_mode_value(property).ok()?;
     MAP_MODE_NAMES.get(usize::from(mode.0)).copied()

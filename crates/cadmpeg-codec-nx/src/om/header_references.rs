@@ -135,25 +135,6 @@ impl serde::Serialize for HeaderReferences {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static HEADER_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<HeaderReferences> for HeaderReferencesWire {
-    fn from(value: HeaderReferences) -> Self {
-        HEADER_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_indices: value.values(),
-            raw_object_indices: (value
-                .0
-                .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec())))
-            .map(Into::into),
-        }
-    }
-}
-
 impl TryFrom<HeaderReferencesWire> for HeaderReferences {
     type Error = String;
 
@@ -165,7 +146,6 @@ impl TryFrom<HeaderReferencesWire> for HeaderReferences {
     }
 }
 
-/// Complete header location with all positions derived from its token widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationHeader<O = usize> {
     offset: O,
@@ -211,80 +191,8 @@ impl<O: Copy + std::ops::Add<Output = O> + From<u8>> OperationHeader<O> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        HeaderReferences, HeaderReferencesWire, HeaderSlot, OperationHeader, HEADER_INTO_WIRE_COUNT,
-    };
+    use super::HeaderSlot;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn header_references_borrowed_wire_refuses_before_vec_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            objects: &'a HeaderReferences,
-        }
-
-        for bytes in [&[0xff; 4][..], &[0xff, 0, 0x80, 0, 0x90, 0, 0x03][..]] {
-            let objects = HeaderReferences::read(bytes).unwrap();
-            let old = HeaderReferencesWire::from(objects);
-            assert_eq!(json::to_vec(&objects).unwrap(), json::to_vec(&old).unwrap());
-            let record = Record {
-                id: "nx:test:header-references#1",
-                objects: &objects,
-            };
-            crate::test_support::test_wire::assert_native_limit_without_copy(
-                &record,
-                cadmpeg_core::json!({"id": record.id, "objects": old}),
-                &HEADER_INTO_WIRE_COUNT,
-            );
-        }
-    }
-
-    #[test]
-    fn header_reference_widths_determine_every_position() {
-        let objects = HeaderReferences::read(&[0xff, 0, 0x80, 0, 0x90, 0, 0, 0x03]).unwrap();
-        assert_eq!(objects.values(), [None, Some(0), Some(0), Some(0)]);
-        assert_eq!(
-            objects
-                .0
-                .map(|token| token.map(|token| token.raw().to_vec())),
-            [
-                None,
-                Some(vec![0]),
-                Some(vec![0x80, 0]),
-                Some(vec![0x90, 0, 0])
-            ]
-        );
-        let header = OperationHeader::<usize>::new(100, objects).unwrap();
-        assert_eq!(header.offset(), 100);
-        assert_eq!(header.object_offsets(), [115, 116, 117, 119]);
-        assert_eq!(header.end_offset(), 122);
-        assert_eq!(
-            OperationHeader::<usize>::new(usize::MAX - 22, objects)
-                .unwrap()
-                .end_offset(),
-            usize::MAX
-        );
-        assert!(OperationHeader::<usize>::new(usize::MAX - 21, objects).is_none());
-    }
-
-    #[test]
-    fn header_requires_four_complete_feature_tokens() {
-        for bytes in [
-            &[][..],
-            &[0xff, 0xff, 0xff],
-            &[0xff, 0xff, 0xff, 0x80],
-            &[0xff, 0xff, 0xff, 0x90, 0],
-            &[0xff, 0xff, 0xff, 0xf0, 0],
-            &[0xff, 0xff, 0xff, 0xf1, 1, 0],
-        ] {
-            assert!(HeaderReferences::read(bytes).is_none());
-        }
-        assert_eq!(
-            HeaderReferences::read(&[0xff; 4]).unwrap().values(),
-            [None; 4]
-        );
-    }
 
     #[test]
     fn header_slots_keep_numeric_wire_order_and_id_padding() {

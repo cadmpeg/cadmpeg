@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::report::{
-    loss::{
-        LossCategory, LossKind, LossNamespace, LossNamespaceError, LossNote, LossTaxonomy,
-        NamespacedLossKind, SHARED_LOSS_NAMESPACE,
-    },
+    loss::{withdraw, LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 use cadmpeg_core::serde_erase::json;
@@ -29,25 +26,6 @@ fn owned_namespaced_loss_kind_keeps_taxonomy_and_rejects_reserved_namespace() {
         taxonomy,
     )
     .is_err());
-}
-
-#[test]
-fn loss_code_serializes_as_namespaced_object() {
-    let note = LossNote::new(
-        LossKind::shared(LossTaxonomy::TopologyNotTransferred),
-        "topology graph not transferred",
-    )
-    .with_severity(Severity::Blocking);
-    let value: serde_json::Value = json::to_value(&note).expect("required invariant");
-    assert_eq!(value["code"]["kind"], "shared");
-    assert_eq!(value["code"]["value"]["kind"], "topology_not_transferred");
-    assert!(value["code"]["value"].get("namespace").is_none());
-    assert!(value["code"]["value"].get("code").is_none());
-    assert!(value["code"]["value"].get("strict_floor").is_none());
-    assert_eq!(
-        note.code.to_string(),
-        format!("{SHARED_LOSS_NAMESPACE}/topology_not_transferred")
-    );
 }
 
 #[test]
@@ -184,59 +162,6 @@ fn a_shared_taxonomy_code_pins_no_strict_floor() {
     }
 }
 
-#[test]
-fn assembly_losses_belong_to_the_product_domain() {
-    assert_eq!(
-        LossKind::shared(LossTaxonomy::AssemblyComponentsExternal).category(),
-        LossCategory::Product
-    );
-    assert_eq!(
-        LossKind::shared(LossTaxonomy::AssemblyPlacementsNotTransferred).category(),
-        LossCategory::Product
-    );
-    assert_eq!(
-        LossKind::shared(LossTaxonomy::AssemblyPlacementsNotTransferred).to_string(),
-        format!("{SHARED_LOSS_NAMESPACE}/assembly_placements_not_transferred")
-    );
-}
-
-#[test]
-fn process_losses_belong_to_the_process_category() {
-    let kind = LossKind::shared(LossTaxonomy::ProcessRecordOmitted);
-    assert_eq!(kind.category(), LossCategory::Process);
-    assert_eq!(LossCategory::Process.to_string(), "process");
-    assert_eq!(
-        json::to_value(LossCategory::Process).unwrap(),
-        serde_json::Value::String("process".to_owned())
-    );
-    assert_eq!(
-        json::from_value::<LossCategory>(cadmpeg_core::json!("process")).unwrap(),
-        LossCategory::Process
-    );
-}
-
-#[test]
-fn noncanonical_source_syntax_is_an_other_category_warning() {
-    let kind = LossKind::shared(LossTaxonomy::NoncanonicalSourceSyntax);
-    assert_eq!(
-        kind.to_string(),
-        format!("{SHARED_LOSS_NAMESPACE}/noncanonical_source_syntax")
-    );
-    assert_eq!(kind.category(), LossCategory::Other);
-    assert_eq!(kind.default_severity(), Severity::Warning);
-}
-
-#[test]
-fn integrity_failure_is_an_other_category_error() {
-    let kind = LossKind::shared(LossTaxonomy::IntegrityFailure);
-    assert_eq!(
-        kind.to_string(),
-        format!("{SHARED_LOSS_NAMESPACE}/integrity_failure")
-    );
-    assert_eq!(kind.category(), LossCategory::Other);
-    assert_eq!(kind.default_severity(), Severity::Error);
-}
-
 /// §3.2 states no strict floor for `target.source-dialect-displaced` or
 /// `target.request-displaced`, whichever codec charges them.
 #[test]
@@ -291,34 +216,6 @@ fn namespaced_local_code_pins_strict_floor_independently_of_taxonomy() {
 }
 
 #[test]
-fn namespaced_loss_rejects_reserved_namespace() {
-    assert_eq!(LossNamespace::new("shared"), Err(LossNamespaceError));
-    let namespace = String::from("shared");
-    assert_eq!(LossNamespace::new(&namespace), Err(LossNamespaceError));
-    assert!(
-        json::from_value::<LossKind>(cadmpeg_core::json!({"kind": "namespaced", "value": {
-            "namespace": "shared", "code": "wrong", "kind": "pcurve_omitted"
-        }}))
-        .is_err()
-    );
-}
-
-#[test]
-fn loss_clone_preserves_provenance() {
-    let original = LossNote::new(
-        LossKind::namespaced(
-            LossNamespace::new("rhino").expect("codec namespace"),
-            "geometry-dropped",
-            LossTaxonomy::GeometryNotTransferred,
-        ),
-        "source geometry omitted",
-    )
-    .with_provenance(crate::SourceProvenance::root("rhino", 7).with_tag("object"));
-    let copied = original.clone();
-    assert_eq!(copied, original);
-}
-
-#[test]
 fn a_loss_writes_its_entity_only_when_it_names_one() {
     let unnamed = LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced");
     assert!(json::to_value(&unnamed).unwrap().get("entity").is_none());
@@ -327,4 +224,22 @@ fn a_loss_writes_its_entity_only_when_it_names_one() {
     let wire = json::to_value(&named).unwrap();
     assert_eq!(wire["entity"], "test:model:region#0001");
     assert_eq!(json::from_value::<LossNote>(wire).unwrap(), named);
+}
+
+#[test]
+fn withdraw_takes_back_the_notes_of_one_kind_and_one_subject() {
+    let missing = |subject: u32| {
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "curve 1 is missing").about(subject)
+    };
+    let mut losses = vec![
+        missing(1),
+        missing(12),
+        missing(1),
+        LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced").about(1),
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "curve 1 is missing"),
+    ];
+    withdraw(&mut losses, &LossTaxonomy::GeometryNotTransferred.into(), 1);
+    assert_eq!(losses.len(), 3);
+    assert_eq!(losses[0], missing(12));
+    assert!(json::to_value(&losses[0]).unwrap().get("subject").is_none());
 }

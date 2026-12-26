@@ -13,7 +13,7 @@
 
 use std::cell::Cell;
 
-use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit, ResourceLimits};
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 
@@ -50,8 +50,6 @@ pub fn from_str<T: DeserializeOwned>(text: &str, limits: &ResourceLimits) -> Res
     })
 }
 
-/// Runs `read` under the state-chain ceiling of `limits` and returns its
-/// result with the refusal of a chain past it.
 pub(crate) fn with_limits<R>(
     limits: &ResourceLimits,
     read: impl FnOnce() -> R,
@@ -75,8 +73,6 @@ impl Drop for Restore {
     }
 }
 
-/// Admits a chain of state bases `depth` states long, or refuses it past
-/// [`ResourceLimits::max_state_chain_depth`].
 pub(super) fn within_state_chain(depth: u64) -> Result<(), String> {
     let mut session = SESSION.get();
     let limit = session
@@ -85,14 +81,7 @@ pub(super) fn within_state_chain(depth: u64) -> Result<(), String> {
     if depth <= limit {
         return Ok(());
     }
-    let refusal = ResourceLimit::budget_exceeded(
-        ResourceDimension::RecursionDepth,
-        limit,
-        limit,
-        depth - limit,
-        "CADIR state base chain depth",
-    )
-    .with_scope(LimitScope::Session);
+    let refusal = super::state_chain::refusal(limit, 1);
     session.refusal.get_or_insert(refusal);
     SESSION.set(session);
     Err(format!(

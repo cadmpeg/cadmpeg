@@ -6,18 +6,17 @@ use crate::design::sketches::{
 };
 
 use crate::design::feature_project::unique_feature_match;
-use crate::history_records::fast_map::FastSet;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
-/// The roles a group that a Loft section-list entry names can have.
 pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
     DesignOperandRole::PROFILE,
     DesignOperandRole::ROLE_0X43,
@@ -25,42 +24,56 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
     DesignOperandRole::ROLE_0X21,
 ];
 
-/// The roles of a group that a Loft rail-list entry or the centerline reference
-/// names.
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,
-    /// The group that the marked reference before the scope body names.
     pub(crate) centerline: Option<&'a DesignConstructionOperandGroup>,
 }
 
 pub(crate) fn loft_groups<'a>(
-    construction: &crate::records::feature::path_features::DesignLoftConstruction,
+    construction: &cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction,
     groups: &[&'a DesignConstructionOperandGroup],
+    unclosed: &[u32],
 ) -> Result<LoftGroups<'a>, &'static str> {
-    let group = |record_index: u32| {
-        unique_feature_match(
+    let no_section = "a section-list entry names no construction-operand group of the scope";
+    let mut named = FastSet::default();
+    let mut entries = 0usize;
+    let mut group = |record_index: u32,
+                     roles: &[DesignOperandRole],
+                     missing: &'static str,
+                     other_role: &'static str|
+     -> Result<Option<&'a DesignConstructionOperandGroup>, &'static str> {
+        entries += 1;
+        named.insert(record_index);
+        if unclosed.contains(&record_index) {
+            return Ok(None);
+        }
+        let group = unique_feature_match(
             groups
                 .iter()
                 .copied()
                 .filter(|group| group.record_index == record_index),
         )
+        .ok_or(missing)?;
+        if roles.contains(&group.role()) {
+            Ok(Some(group))
+        } else {
+            Err(other_role)
+        }
     };
     let mut sections = Vec::new();
     for record in &construction.section_records {
-        let section = record
-            .checked_add(1)
-            .and_then(group)
-            .ok_or("a section-list entry names no construction-operand group of the scope")?;
-        if !LOFT_SECTION_ROLES.contains(&section.role()) {
-            return Err("a section group has a role outside the section roles");
-        }
-        sections.push(section);
+        sections.extend(group(
+            record.checked_add(1).ok_or(no_section)?,
+            &LOFT_SECTION_ROLES,
+            no_section,
+            "a section group has a role outside the section roles",
+        )?);
     }
-    if sections.len() < 2 {
+    if construction.section_records.len() < 2 {
         return Err("the section list names fewer than two sections");
     }
     let centerline = construction
@@ -68,36 +81,26 @@ pub(crate) fn loft_groups<'a>(
         .map(u32::try_from)
         .transpose()
         .map_err(|_| "the offset-33 reference target is not a record index")?;
-    let guide = |record: u32| {
-        let guide = group(record)
-            .ok_or("a rail or centerline names no construction-operand group of the scope")?;
-        if LOFT_RAIL_ROLES.contains(&guide.role()) {
-            Ok(guide)
-        } else {
-            Err("a rail or centerline group has a role outside the rail roles")
-        }
+    let mut guide = |record: u32| {
+        group(
+            record,
+            &LOFT_RAIL_ROLES,
+            "a rail or centerline names no construction-operand group of the scope",
+            "a rail or centerline group has a role outside the rail roles",
+        )
     };
-    let rails = construction
-        .rail_groups
-        .iter()
-        .copied()
-        .map(guide)
-        .collect::<Result<Vec<_>, _>>()?;
-    let centerline = centerline.map(guide).transpose()?;
-    let named = sections
-        .iter()
-        .chain(&rails)
-        .chain(&centerline)
-        .map(|group| group.record_index)
-        .collect::<FastSet<_>>();
-    if named.len() != sections.len() + rails.len() + usize::from(centerline.is_some()) {
+    let mut rails = Vec::new();
+    for record in &construction.rail_groups {
+        rails.extend(guide(*record)?);
+    }
+    let centerline = centerline.map(guide).transpose()?.flatten();
+    if named.len() != entries {
         return Err("two list entries name one group");
     }
     let bodies = groups
         .iter()
         .filter(|group| !named.contains(&group.record_index))
         .collect::<Vec<_>>();
-    // A Boolean operation on a state with no body has no body to name.
     if bodies.len() > usize::from(construction.operation != DesignExtrudeOperation::NewBody)
         || bodies.iter().any(|group| {
             !matches!(
@@ -117,7 +120,6 @@ pub(crate) fn loft_groups<'a>(
     })
 }
 
-/// The angles or the knot parameters of the ends of an arc or an open spline.
 fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     match geometry {
         SpatialSketchGeometry::Arc {
@@ -125,6 +127,9 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
             end_angle,
             ..
         } => Some([start_angle.get(), end_angle.get()]),
+        SpatialSketchGeometry::Ellipse {
+            range: Some(range), ..
+        } => Some(range.map(cadmpeg_ir::scalar::Angle::get)),
         SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
             let degree = usize::try_from(curve.degree()).ok()?;
             Some([curve.knots()[degree], curve.knots()[curve.pole_count()]])
@@ -133,7 +138,6 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     }
 }
 
-/// The point of an arc or a spline at an angle or a knot parameter.
 fn spatial_curve_point(
     ctx: &DecodeContext<'_>,
     geometry: &SpatialSketchGeometry,
@@ -152,6 +156,21 @@ fn spatial_curve_point(
             Ok(Some(center.translated(
                 reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
                 radius.get(),
+            )))
+        }
+        SpatialSketchGeometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            ..
+        } => {
+            let major = *reference_direction.as_raw();
+            let minor = normal.as_raw().cross(major);
+            Ok(Some(center.translated(
+                major.scale(radii.major().get() * at.cos())
+                    + minor.scale(radii.minor().get() * at.sin()),
+                1.0,
             )))
         }
         SpatialSketchGeometry::Nurbs { curve } => Ok(cadmpeg_ir::eval::finite_or_refusal(
@@ -179,8 +198,6 @@ fn spatial_sketch_entity_endpoints(
     Ok(start.zip(end).map(|(start, end)| [start, end]))
 }
 
-/// Closed profiles of one spatial sketch, or `None` when the chain search
-/// exhausts `budget`.
 pub(in crate::design) fn closed_spatial_sketch_profiles(
     ctx: &DecodeContext<'_>,
     entities: &[&crate::design::sketches::SpatialSketchEntity],
@@ -198,6 +215,13 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 center,
                 normal,
                 reference_direction,
+                ..
+            }
+            | SpatialSketchGeometry::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                range: None,
                 ..
             } => {
                 let boundary = vec![SpatialSketchEntityUse {
@@ -239,7 +263,6 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         for link in &uses {
             let (entity, ends) = &edges[link.curve];
             points.push(ends[usize::from(link.reversed)]);
-            // Two joints span no plane; the middle of an arc or a spline does.
             if uses.len() == 2 {
                 if let Some([start, end]) = spatial_curve_range(&entity.geometry) {
                     let middle = f64::midpoint(start, end);

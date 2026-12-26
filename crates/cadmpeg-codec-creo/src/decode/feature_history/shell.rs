@@ -11,10 +11,9 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::axes::model_feature_ids;
 use super::knit::{
-    feature_result_surface_ids, feature_result_surface_ids_by_feature, generated_surface_face_refs,
-    thicken_plane_offset,
+    feature_result_surface_ids, feature_result_surface_ids_by_feature, thicken_plane_offset,
 };
-use super::selections::feature_face_selection;
+use super::selections::{feature_face_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, ThickenSide};
@@ -44,9 +43,6 @@ fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<
     })
 }
 
-/// The faces a shell removes: the affected-geometry roster where the feature
-/// stores one, else the face its entity table references without an offset. The
-/// flag tells the second source from the first.
 pub(super) fn removed_faces(
     scan: &ContainerScan,
     feature_id: u32,
@@ -65,11 +61,11 @@ pub(super) fn removed_faces(
     let Some(id) = referenced_removed_face(scan, feature_id) else {
         return Ok((Faces::Unread, false));
     };
-    let faces = generated_surface_face_refs(
+    let faces = generated_entity_refs(
         &[id],
         &scan.surfaces.rows,
-        &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
         &model_feature_ids(scan)?,
+        &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
     )?;
     Ok(faces.map_or((Faces::Unread, false), |faces| {
         let native = format!("creo:allfeatur:shell_face_reference#{feature_id}:{id}");
@@ -77,9 +73,6 @@ pub(super) fn removed_faces(
     }))
 }
 
-/// The preceding surface of the only related-form class-214 entry, where the
-/// table holds a class-210 link and it is the only result surface without one
-/// among the producers of the named and the linked surfaces.
 fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32> {
     let entries = || {
         scan.features
@@ -130,7 +123,6 @@ fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32>
     Some(removed)
 }
 
-/// Infer the wall side from oriented source-unit carriers and the wall dimension.
 pub(super) fn wall_side(
     scan: &ContainerScan,
     feature_id: u32,
@@ -161,8 +153,9 @@ pub(super) fn wall_side(
             {
                 return None;
             }
-            planes.insert(source_id, oriented_plane(ir, carriers, source_id)?);
-            planes.insert(output_id, oriented_plane(ir, carriers, output_id)?);
+            for id in [source_id, output_id] {
+                planes.extend(oriented_plane(ir, carriers, id).map(|plane| (id, plane)));
+            }
             transitions.push((source_id, output_id));
         }
     }

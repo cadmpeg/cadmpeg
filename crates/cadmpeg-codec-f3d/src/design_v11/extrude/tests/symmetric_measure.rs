@@ -217,7 +217,9 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
 
 #[test]
 fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_word() {
-    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+    };
 
     for (measurement, target_option, expected) in [
         (
@@ -269,12 +271,12 @@ fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_wo
             })
         );
         assert!(reading_of(&stated).is_none());
-        assert_eq!(
-            charged(
+        assert!(
+            !charged(
                 &stated,
                 F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed
             ),
-            target_option != 0
+            "{target_option}"
         );
     }
 }

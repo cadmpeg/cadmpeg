@@ -11,8 +11,8 @@ use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 use super::{
-    body_colors, is_outside_populations, materials, places, standard_population_index,
-    state_bodies, state_materials, Lacking, Materials, Part, Place,
+    body_colors, materials, places, standard_population_index, state_bodies, state_materials,
+    Lacking, Materials, Part, Place,
 };
 use crate::container::scene_tree::SceneTree;
 use crate::decode::ModelingGraphScope;
@@ -53,8 +53,6 @@ const POPULATIONS: [(&str, BodyKind); 2] = [
     ("catia:standard:population-1/body#0", BodyKind::Solid),
 ];
 
-/// The tree of a part that displays import 5 of body 3 and import 6 of body
-/// 8.
 fn displayed_bodies(second_shown: bool) -> Vec<u8> {
     let leaf = |slot| build_rep95_leaf(slot, 2);
     let mut root = scene_node(
@@ -69,7 +67,6 @@ fn displayed_bodies(second_shown: bool) -> Vec<u8> {
     mds_from_body(root)
 }
 
-/// The places of the bodies of `ir` and what `read` takes from them.
 fn with_places<T>(
     stream: &[u8],
     mds: Option<&[u8]>,
@@ -85,7 +82,6 @@ fn with_places<T>(
     read(&part, &places)
 }
 
-/// The name and the visibility that the part gives to each body of `ir`.
 fn stated(
     stream: &[u8],
     mds: Option<&[u8]>,
@@ -140,7 +136,6 @@ fn a_body_below_a_hidden_node_is_hidden_and_keeps_its_name() {
     assert_eq!(ir.geometry.bodies.len(), 2);
 }
 
-/// A model with one solid outside the populations and the design of `stream`.
 fn designed(stream: &[u8]) -> CadIr {
     let mut ir = model(&[("catia:e5:body#7", BodyKind::Solid)]);
     let native = CatiaNative::decode(stream);
@@ -160,6 +155,7 @@ fn designed(stream: &[u8]) -> CadIr {
                 table: None,
                 constraints: &[],
                 operations: &[],
+                stale: &crate::design_v11::StaleRecords::default(),
             },
             &mut Vec::new(),
         )
@@ -416,32 +412,4 @@ fn unbound_points_body_is_not_standard_population_zero() {
         standard_population_index("catia:standard:population-2/body#unbound-points"),
         Some(2)
     );
-}
-
-#[test]
-fn a_solid_or_a_sheet_that_no_population_holds_is_outside_the_populations() {
-    assert!(is_outside_populations(&body(
-        "catia:owned-patch:body#1:2",
-        BodyKind::Sheet
-    )));
-    assert!(is_outside_populations(&body(
-        "catia:e5:body#7",
-        BodyKind::Solid
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:standard:body#0",
-        BodyKind::Solid
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:owned-wire:body#3:4",
-        BodyKind::Wire
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:e5:body#9",
-        BodyKind::General
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:e5:body#unbound-points",
-        BodyKind::Wire
-    )));
 }

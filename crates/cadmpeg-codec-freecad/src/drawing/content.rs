@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral sheet and persisted view geometry transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
@@ -13,11 +14,11 @@ use cadmpeg_ir::drawings::{
     TitleBlockField,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::loss::FreecadLossCode;
-use crate::native::PropertyRecord;
+use crate::native::{parse_finite, PropertyRecord};
 
 pub(crate) fn enrich(
     ctx: &DecodeContext<'_>,
@@ -48,23 +49,24 @@ pub(crate) fn enrich(
                 super::typed_property(owned, "EditableTexts", "App::PropertyMap")?
             {
                 let xml = ctx.parse_xml(property.xml.text(), "drawing title block")?;
+                let mut names = BTreeSet::new();
                 for item in xml
                     .root_element()
                     .children()
                     .filter(|n| n.has_tag_name("Map"))
                     .flat_map(|n| n.children().filter(|n| n.has_tag_name("Item")))
                 {
-                    let name = item.attribute("key").unwrap_or("");
-                    if let Some(name) = cadmpeg_core::text::NonBlankString::new(name.to_owned()) {
+                    let key = item.attribute("key").unwrap_or("");
+                    let name = NonBlankString::new(key.to_owned()).filter(|_| names.insert(key));
+                    if let Some(name) = name {
                         fields.push(TitleBlockField {
                             name,
                             value: item.attribute("value").unwrap_or("").to_owned(),
                         });
                     } else {
-                        losses.push(
-                            FreecadLossCode::DrawingTitleBlockNotTransferred
-                                .note(property.id.clone()),
-                        );
+                        losses.push(FreecadLossCode::DrawingTitleBlockNotTransferred.note(
+                            format!("{}: the text name {key:?} is blank or repeats", property.id),
+                        ));
                     }
                 }
             }
@@ -121,25 +123,43 @@ pub(crate) fn enrich(
                 continue;
             };
             let xml = ctx.parse_xml(property.xml.text(), "drawing curve XML")?;
-            for record in xml
+            let records = xml
                 .root_element()
                 .children()
                 .filter(roxmltree::Node::is_element)
                 .flat_map(|n| n.children().filter(|n| n.has_tag_name(record_tag)))
-            {
+                .collect::<Vec<_>>();
+            if matches!(drawing.definition, DrawingDefinition::View(_)) {
+                drawing.native_options.extend(super::formats::options(
+                    &property.name,
+                    record_tag,
+                    &records,
+                ));
+            }
+            let refused = |index: usize| {
+                loss.note(format!(
+                    "{}: {record_tag} {index} is not transferred",
+                    property.id
+                ))
+            };
+            let scale = match &drawing.definition {
+                DrawingDefinition::View(view) => view.scale.map(PositiveReal::get),
+                _ => None,
+            };
+            for (index, record) in records.into_iter().enumerate() {
                 let curve = match record_tag {
                     "CosmeticEdge" => cosmetic(record, source),
-                    "CenterLine" => center_line(record),
+                    "CenterLine" => center_line(record, scale),
                     _ => None,
                 };
                 if let Some(curve) = curve.filter(DrawingCurve::is_valid) {
                     if let DrawingDefinition::View(view) = &mut drawing.definition {
                         view.curves.push(curve);
                     } else {
-                        losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
+                        losses.push(refused(index));
                     }
                 } else {
-                    losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
+                    losses.push(refused(index));
                 }
             }
         }
@@ -147,8 +167,6 @@ pub(crate) fn enrich(
     Ok(())
 }
 
-/// The element of a list of curves a view stores, with the source its curves
-/// state and the loss of one that does not transfer.
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
     Some(match property.type_name.as_str() {
         "TechDraw::PropertyCosmeticEdgeList" => (
@@ -175,7 +193,6 @@ fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, F
     })
 }
 
-/// Whether [`enrich`] states or charges each entry of `property`.
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
     curve_list(property).is_some()
 }
@@ -207,7 +224,7 @@ fn svg_length(text: &str) -> Option<PositiveLength> {
     None
 }
 
-fn child<'a, 'input>(
+pub(super) fn child<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
     name: &str,
 ) -> Option<roxmltree::Node<'a, 'input>> {
@@ -215,11 +232,7 @@ fn child<'a, 'input>(
 }
 
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
-    child(node, name)?
-        .attribute("value")?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    parse_finite(child(node, name)?.attribute("value")?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
@@ -241,16 +254,23 @@ fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
     }
 }
 
+fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
+    let [x, y] = point(node)?.get();
+    FiniteVector::new([x, 0.0 - y])
+}
+
 fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<DrawingCurve> {
     let displayed = boolean(node, "Visible")?;
     let base = node;
+    let geometry_type = scalar(node, "GeometryType")?;
     let expected_source = match source {
+        CurveSource::Cosmetic if geometry_type == 2.0 => 0.0,
         CurveSource::Cosmetic => 1.0,
         CurveSource::CenterLine => 2.0,
     };
     if scalar(base, "Source")? != expected_source
         || scalar(base, "ExtractType")? != 0.0
-        || scalar(base, "GeomType")? != scalar(node, "GeometryType")?
+        || scalar(base, "GeomType")? != geometry_type
     {
         return None;
     }
@@ -262,10 +282,17 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     } else {
         CurveVisibility::Hidden
     };
-    let geometry = match scalar(node, "GeometryType")? {
+    let geometry = match geometry_type {
         1.0 => DrawingCurveGeometry::Circle {
+            center: point_y_down(child(node, "Center")?)?,
+            radius: PositiveLength::new(scalar(node, "Radius")?)?,
+        },
+        2.0 => DrawingCurveGeometry::Arc {
             center: point(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
+            start: point(child(node, "Start")?)?,
+            middle: point(child(node, "Middle")?)?,
+            end: point(child(node, "End")?)?,
         },
         7.0 => {
             let points: Vec<_> = child(node, "Points")?
@@ -276,8 +303,8 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
                 return None;
             };
             DrawingCurveGeometry::Line {
-                start: point(*start)?,
-                end: point(*end)?,
+                start: point_y_down(*start)?,
+                end: point_y_down(*end)?,
             }
         }
         _ => return None,
@@ -290,26 +317,50 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     })
 }
 
-fn center_line(node: roxmltree::Node<'_, '_>) -> Option<DrawingCurve> {
-    for name in ["HShift", "VShift", "Rotate", "Extend"] {
-        if scalar(node, name)? != 0.0 {
-            return None;
-        }
-    }
-    if boolean(node, "Flip")? {
+fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<DrawingCurve> {
+    let references = scalar(node, "Type")?;
+    if ![0.0, 1.0, 2.0].contains(&scalar(node, "Mode")?) || ![0.0, 1.0, 2.0].contains(&references) {
         return None;
     }
-    if ![0.0, 1.0, 2.0].contains(&scalar(node, "Mode")?)
-        || ![0.0, 1.0, 2.0].contains(&scalar(node, "Type")?)
-    {
-        return None;
-    }
-    let curve = cosmetic(node, CurveSource::CenterLine)?;
-    let DrawingCurveGeometry::Line { start, end } = curve.geometry else {
+    let mut curve = cosmetic(node, CurveSource::CenterLine)?;
+    let DrawingCurveGeometry::Line { start, end } = &mut curve.geometry else {
         return None;
     };
-    if point(child(node, "Start")?)? != start || point(child(node, "End")?)? != end {
+    if point(child(node, "Start")?)? != *start || point(child(node, "End")?)? != *end {
         return None;
     }
+    let shift = [scalar(node, "HShift")?, scalar(node, "VShift")?];
+    let turn = scalar(node, "Rotate")?;
+    let extend = scalar(node, "Extend")?;
+    let inward = boolean(node, "Flip")? && references == 2.0;
+    if inward {
+        std::mem::swap(start, end);
+    }
+    if shift == [0.0; 2] && turn == 0.0 && extend == 0.0 {
+        return Some(curve);
+    }
+    let ([ax, ay], [bx, by]) = (start.get(), end.get());
+    let middle = [f64::midpoint(ax, bx), f64::midpoint(ay, by)];
+    let half = [(bx - ax) / 2.0, (by - ay) / 2.0];
+    let length = half[0].hypot(half[1]);
+    let extension = if extend == 0.0 {
+        0.0
+    } else if inward {
+        -extend / scale?
+    } else {
+        extend / scale?
+    };
+    if length == 0.0 || length + extension <= 0.0 {
+        return None;
+    }
+    let reach = 1.0 + extension / length;
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let along = [
+        reach * (half[0] * cos - half[1] * sin),
+        reach * (half[0] * sin + half[1] * cos),
+    ];
+    let center = [middle[0] + shift[0], middle[1] + shift[1]];
+    *start = FiniteVector::new([center[0] - along[0], center[1] - along[1]])?;
+    *end = FiniteVector::new([center[0] + along[0], center[1] + along[1]])?;
     Some(curve)
 }

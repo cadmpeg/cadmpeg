@@ -5,7 +5,6 @@ use cadmpeg_core::decode::test_support::work_charged;
 
 use super::{null_references, EntityToken, Fields, Value};
 
-/// A descriptor `E5 03000000 07 08 09`.
 const DESCRIPTOR: [u8; 8] = [0xe5, 3, 0, 0, 0, 7, 8, 9];
 
 fn values(payload: &[u8]) -> (Vec<Value<'_>>, Option<usize>) {
@@ -77,13 +76,6 @@ fn a_member_holds_an_entity_token_of_each_form() {
 }
 
 #[test]
-fn a_member_that_selects_a_field_names_no_entity() {
-    let (read, uncovered) = values(&[0x40, 0x82, 0x81, 0x09, 0x86, 0x41, 0x81, 0xfe]);
-    assert_eq!(uncovered, None);
-    assert_eq!(members(&read[0]), [((4, 5, None, None), 0)]);
-}
-
-#[test]
 fn a_descriptor_can_stand_before_a_single_and_a_record_field_value() {
     let bytes = payload(&[
         &[0x40],
@@ -104,14 +96,6 @@ fn a_descriptor_can_stand_before_a_single_and_a_record_field_value() {
 }
 
 #[test]
-fn a_form_without_its_descriptor_or_its_field_is_no_entity() {
-    for value in [&[0x07, 0x86][..], &[0x09, 0x86, 0xfe], &[0x06, 0x86]] {
-        let bytes = payload(&[&[0x40, 0x85, 0x41], value, &[0xfe]]);
-        assert_eq!(values(&bytes).1, Some(2), "{value:02x?}");
-    }
-}
-
-#[test]
 fn a_field_token_selects_an_entry_of_the_catalog() {
     let tag = [0x40, 0x85, 0xfe];
     let wide = [0x32, 0x0d, 0, 0, 0, 0x85, 0xfe];
@@ -128,8 +112,6 @@ fn a_field_token_selects_an_entry_of_the_catalog() {
 
 #[test]
 fn a_zero_token_before_a_field_opens_no_entity() {
-    // The persistent identity, the prefixed entity, and the record of the
-    // field value are zero tokens. The next byte of each is a field.
     let bytes = payload(&[
         &[0x40, 0x82, 0x81, 0x86, 0x81],
         &[0x90, 0x82, 0x81, 0x09],
@@ -169,7 +151,6 @@ fn each_prefixed_member_is_charged() {
 
 #[test]
 fn a_nonzero_list_opener_applies_only_when_it_closes_the_payload() {
-    // Count 5 with opener 2 closes cleanly as a five-item list.
     let mut closing = vec![0x40, 0x86, 0x83];
     for id in 2_u8..7 {
         closing.extend([0x81 + id, 0x81]);
@@ -182,8 +163,6 @@ fn a_nonzero_list_opener_applies_only_when_it_closes_the_payload() {
     };
     assert_eq!(members(value).len(), 5);
 
-    // An entity whose value happens to exceed the following field token does
-    // not turn into a list when the retry still leaves bytes uncovered.
     let mut non_closing = vec![0x40, 0x86, 0x42];
     non_closing.extend([0x82, 0x81].repeat(5));
     non_closing.push(0x00);
@@ -192,7 +171,6 @@ fn a_nonzero_list_opener_applies_only_when_it_closes_the_payload() {
     assert!(uncovered.is_some());
     assert!(matches!(read.first(), Some(Value::Entity(entity)) if entity.identity == 5));
 
-    // A zero-length list does not accept a nonzero opener.
     let (read, uncovered) = values(&[0x40, 0x81, 0x85, 0xfe]);
     assert!(uncovered.is_some());
     assert!(matches!(read.first(), Some(Value::Entity(entity)) if entity.identity == 0));

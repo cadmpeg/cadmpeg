@@ -22,8 +22,6 @@ use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
 use super::{selections, Projected, Stated};
 
-/// The largest departure from ±1 of the cosine between the travel and the
-/// section normal at which the travel is the section normal.
 const PARALLEL: f64 = 1e-9;
 
 fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
@@ -54,24 +52,15 @@ pub(super) fn amount(value: NonZeroLength) -> Option<Dimension<Length>> {
 
 fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     Some(match value {
-        ExtrudeExtent::OneSided(length) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(amount(length)?)),
-        },
-        ExtrudeExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(Limit::Amount(amount(second)?)),
-            end: Box::new(Limit::Amount(amount(first)?)),
-        },
-        ExtrudeExtent::Symmetric(total) => Span::Symmetric {
-            amount: Some(amount(total)?),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        },
+        ExtrudeExtent::OneSided(length) => Span::one_side(Limit::Amount(amount(length)?)),
+        ExtrudeExtent::TwoSided { first, second } => Span::between(
+            Limit::Amount(amount(second)?),
+            Limit::Amount(amount(first)?),
+        ),
+        ExtrudeExtent::Symmetric(total) => Span::symmetric(amount(total)?, SymmetricMeasure::Total),
     })
 }
 
-/// The travel's sense against a resolved section normal, or its vector when
-/// the section frame is unread. A conflicting travel remains unstated.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;
@@ -139,10 +128,9 @@ pub(super) fn revolve(
         })))
     });
     let span = value.angle.and_then(|angle| {
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(angle.get())?))),
-        })
+        Some(Span::one_side(Limit::Amount(Dimension::Literal(
+            Angle::new(angle.get())?,
+        ))))
     });
     let output = output(value.effect, value.solid);
     Projected {

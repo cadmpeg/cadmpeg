@@ -8,7 +8,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::sketch::read::ReadSketch;
 
 use super::{
-    LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
+    closes, runs, LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
     EPS_PROFILE_WIRE_POINT_MM,
 };
 use crate::feature::edge_selection::geometry::EdgeGeometry;
@@ -18,46 +18,32 @@ use crate::feature::PmDcKernelEntityLink;
 pub(crate) struct SelectedPath {
     pub(crate) reference: PathRead,
     pub(crate) names: Vec<i64>,
-    /// The sketch curve each edge of `names` runs along in full, in model
-    /// space. Empty when the path stays a native reference.
     pub(crate) curves: Vec<PathCurve>,
     pub(crate) endpoints: [Point3; 2],
-    /// The edges in order from `endpoints[0]`, each with its model-space curve
-    /// and ends. Empty when `curves` is.
     pub(crate) spans: Vec<PathSpan>,
-    /// Whether consecutive edges meet with the same tangent line and run
-    /// onward on opposite sides of the joint.
     pub(crate) tangent: bool,
 }
 
-/// One edge of a sweep path, run from `from` to `to`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PathSpan {
     pub(crate) name: i64,
     pub(crate) curve: SweepCurve,
     pub(crate) from: Point3,
     pub(crate) to: Point3,
-    /// The curve point halfway between the ends of an arc.
     pub(crate) middle: Option<Point3>,
 }
 
-/// The closed wire of a sweep section.
 pub(crate) struct SectionWire {
-    /// Every edge of the wire in order, with the associative name of its
-    /// sketch curve. An edge cut by other curves repeats its name.
     pub(crate) curves: Vec<(i64, SweepCurve)>,
-    /// A point of the sketch plane and the plane normal.
     pub(crate) plane: (Point3, Vector3),
 }
 
-/// A line or arc of a sweep section or path in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SweepCurve {
     Line {
         start: Point3,
         end: Point3,
     },
-    /// An arc or full circle about `center`, in the plane with `normal`.
     Arc {
         center: Point3,
         radius: f64,
@@ -65,11 +51,8 @@ pub(crate) enum SweepCurve {
     },
 }
 
-/// Largest norm of the sum of the two unit tangents that meet at a joint:
-/// the sine of the corner angle for a tangent-continuous pair.
 const EPS_PATH_TANGENT: f64 = 1.0e-6;
 
-/// The model-space geometry of the sketch curve a path edge runs along.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PathCurve {
     Line { start: Point3, end: Point3 },
@@ -133,10 +116,6 @@ impl ProfileIndex<'_> {
         Some((link, wire))
     }
 
-    /// The edge count of the keyed wire `ordinal` selects when its edges are
-    /// numbered: every edge carries a name of the link's naming type, and the
-    /// names are the integers 1 to the edge count. The check reads the wire
-    /// alone; the caller states that the selection is a face loop.
     pub(in crate::feature) fn numbered_edge_count(
         &self,
         token: &str,
@@ -160,8 +139,6 @@ impl ProfileIndex<'_> {
             .then_some(count)
     }
 
-    /// Model-space sample points of every edge in the wire `ordinal` selects
-    /// whose associative name matches `associative_id`.
     pub(in crate::feature) fn wire_curve_points(
         &self,
         token: &str,
@@ -216,8 +193,6 @@ impl ProfileIndex<'_> {
         ))
     }
 
-    /// The unique non-construction curve of `sketch` whose full extent
-    /// `edge` covers, as the piece of that curve.
     fn whole_piece<'p>(
         &'p self,
         frame: &SketchFrame,
@@ -234,10 +209,6 @@ impl ProfileIndex<'_> {
         matches.next().is_none().then_some(piece)
     }
 
-    /// The whole sketch curves that the named edges of the wire `ordinal`
-    /// run along, in wire order, when they form one open path of `sketch`.
-    /// An unnamed edge between two named edges selects no sketch curve. The
-    /// first and last edges are named.
     pub(in crate::feature) fn named_open_path(
         &self,
         token: &str,
@@ -301,7 +272,8 @@ impl ProfileIndex<'_> {
                 (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
             })
             .collect::<Option<Vec<_>>>()?;
-        let endpoints = path_endpoints(&wire.edges)?;
+        let run = open_run(&wire.edges)?;
+        let endpoints = [run.first()?[0], run.last()?[1]];
         let mut reference = PathRead::Native(native);
         let mut resolved = false;
         let mut spans = Vec::new();
@@ -360,7 +332,7 @@ impl ProfileIndex<'_> {
         }
         let oriented = oriented_frames;
         if !resolved {
-            if let Some(edges) = straight_wire_edges(&wire.edges, &names, endpoints[0]) {
+            if let Some(edges) = straight_wire_edges(&wire.edges, &names, &run) {
                 if let PathRead::Native(native) = &reference {
                     let native = native.clone();
                     reference = PathRead::Wire { native, edges };
@@ -368,25 +340,20 @@ impl ProfileIndex<'_> {
             }
         }
         let tangent = !oriented.is_empty() && tangent_continuous(&wire.edges, &oriented);
-        let mut path_spans = Vec::new();
-        let mut at = endpoints[0];
-        if !oriented.is_empty() {
-            for ((edge, name), curve) in wire.edges.iter().zip(&names).zip(&oriented) {
-                let (from, to) = if near3(at, edge.start) {
-                    (edge.start, edge.end)
-                } else {
-                    (edge.end, edge.start)
-                };
-                path_spans.push(PathSpan {
-                    name: *name,
-                    curve: *curve,
-                    from,
-                    to,
-                    middle: edge.middle,
-                });
-                at = to;
-            }
-        }
+        let path_spans = wire
+            .edges
+            .iter()
+            .zip(&names)
+            .zip(&run)
+            .zip(&oriented)
+            .map(|(((edge, name), &[from, to]), curve)| PathSpan {
+                name: *name,
+                curve: *curve,
+                from,
+                to,
+                middle: edge.middle,
+            })
+            .collect();
         Some(SelectedPath {
             reference,
             names,
@@ -397,11 +364,6 @@ impl ProfileIndex<'_> {
         })
     }
 
-    /// The sketch curves that the named edges of the closed wire `ordinal`
-    /// run along, in wire order, with each edge's associative name and
-    /// model-space geometry, and the sketch plane. Edges of one name lie on one
-    /// sketch curve, and each sketch curve has one name. The edges form one
-    /// closed chain.
     pub(in crate::feature) fn section_curves(
         &self,
         token: &str,
@@ -440,9 +402,6 @@ impl ProfileIndex<'_> {
             if entity.sketch != sketch.id || entity.construction {
                 return None;
             }
-            // An edge can be a part of its sketch curve: the curve is split
-            // where other curves cross it. The edges of one name lie on one
-            // sketch curve, and the curve generates the same surface.
             match owners.iter().find(|(seen, _)| seen == name) {
                 Some((_, owner)) => {
                     if *owner != &entity.id {
@@ -464,8 +423,6 @@ impl ProfileIndex<'_> {
         })
     }
 
-    /// The distinct non-construction curves of `sketch` that the named edges
-    /// of every wire of `links` run along in full, in wire order.
     pub(in crate::feature) fn named_wire_curves(
         &self,
         token: &str,
@@ -545,7 +502,6 @@ impl ProfileIndex<'_> {
     }
 }
 
-/// The model-space curve of `edge` on the sketch curve of `piece`.
 fn sweep_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> SweepCurve {
     match piece.curve {
         LoopCurve::Line { .. } => SweepCurve::Line {
@@ -555,39 +511,21 @@ fn sweep_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Sw
         LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
             SweepCurve::Arc {
                 center: frame.point(center),
-                radius,
+                radius: radius.get(),
                 normal: frame.normal,
             }
         }
     }
 }
 
-/// Whether the edges, in any direction each, form one closed chain in order.
-fn closed_chain(edges: &[ProfileEdge]) -> bool {
-    let Some(first) = edges.first() else {
-        return false;
-    };
-    [false, true].into_iter().any(|reversed| {
-        let (start, mut at) = if reversed {
-            (first.end, first.start)
-        } else {
-            (first.start, first.end)
-        };
-        edges[1..].iter().all(|edge| {
-            if near3(at, edge.start) {
-                at = edge.end;
-                true
-            } else if near3(at, edge.end) {
-                at = edge.start;
-                true
-            } else {
-                false
-            }
-        }) && near3(at, start)
-    })
+fn wire_ends(edges: &[ProfileEdge]) -> Vec<[Point3; 2]> {
+    edges.iter().map(|edge| [edge.start, edge.end]).collect()
 }
 
-/// The unit tangent of `edge` at its end `at`, pointing into the edge.
+fn closed_chain(edges: &[ProfileEdge]) -> bool {
+    runs(&wire_ends(edges), near3).any(|run| closes(&run, near3))
+}
+
 fn inward_tangent(edge: &ProfileEdge, curve: &SweepCurve, at: Point3) -> Option<Vector3> {
     let direction = match *curve {
         SweepCurve::Line { .. } => {
@@ -611,7 +549,6 @@ fn inward_tangent(edge: &ProfileEdge, curve: &SweepCurve, at: Point3) -> Option<
     direction.unit()
 }
 
-/// Whether every joint of the open chain `edges` is tangent-continuous.
 fn tangent_continuous(edges: &[ProfileEdge], curves: &[SweepCurve]) -> bool {
     edges
         .windows(2)
@@ -638,7 +575,6 @@ fn tangent_continuous(edges: &[ProfileEdge], curves: &[SweepCurve]) -> bool {
         })
 }
 
-/// The model-space curve that `piece`, a whole sketch curve, lies on.
 fn path_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> PathCurve {
     match piece.curve {
         LoopCurve::Line { .. } => PathCurve::Line {
@@ -648,74 +584,46 @@ fn path_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Pat
         LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
             PathCurve::Arc {
                 center: frame.point(center),
-                radius,
+                radius: radius.get(),
             }
         }
     }
 }
 
-fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
-    let first = edges.first()?;
-    for reversed in [false, true] {
-        let start = if reversed { first.end } else { first.start };
-        let mut at = if reversed { first.start } else { first.end };
-        let connected = edges[1..].iter().all(|edge| {
-            if near3(at, edge.start) {
-                at = edge.end;
-                true
-            } else if near3(at, edge.end) {
-                at = edge.start;
-                true
-            } else {
-                false
-            }
-        });
-        if connected && !near3(start, at) {
-            return Some([start, at]);
-        }
-    }
-    None
+fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
+    runs(&wire_ends(edges), near3).find(|run| !closes(run, near3))
 }
 
-/// The edges of an open path wire from `first`, when every edge is one
-/// straight line: its stored interior point is the midpoint of its two ends.
-/// Each edge runs from its end nearer the previous edge.
 fn straight_wire_edges(
     edges: &[ProfileEdge],
     names: &[i64],
-    first: Point3,
+    run: &[[Point3; 2]],
 ) -> Option<Vec<WireEdge>> {
-    let mut at = first;
-    let mut out = Vec::with_capacity(edges.len());
-    for (edge, name) in edges.iter().zip(names) {
-        let middle = edge.middle?;
-        let chord = Point3::new(
-            f64::midpoint(edge.start.x, edge.end.x),
-            f64::midpoint(edge.start.y, edge.end.y),
-            f64::midpoint(edge.start.z, edge.end.z),
-        );
-        if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
-            return None;
-        }
-        let (from, to) = if near3(at, edge.start) {
-            (edge.start, edge.end)
-        } else if near3(at, edge.end) {
-            (edge.end, edge.start)
-        } else {
-            return None;
-        };
-        out.push(WireEdge {
-            name: *name,
-            geometry: EdgeGeometry {
-                start: FinitePoint3::new(from)?,
-                end: FinitePoint3::new(to)?,
-                interior: FinitePoint3::new(middle)?,
-                tangent: UnitVector3::normalized(to.vector_from(from))?,
-            },
-        });
-        at = to;
-    }
-    Some(out)
+    edges
+        .iter()
+        .zip(names)
+        .zip(run)
+        .map(|((edge, name), &[from, to])| {
+            let middle = edge.middle?;
+            let chord = Point3::new(
+                f64::midpoint(edge.start.x, edge.end.x),
+                f64::midpoint(edge.start.y, edge.end.y),
+                f64::midpoint(edge.start.z, edge.end.z),
+            );
+            if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
+                return None;
+            }
+            Some(WireEdge {
+                name: *name,
+                geometry: EdgeGeometry {
+                    start: FinitePoint3::new(from)?,
+                    end: FinitePoint3::new(to)?,
+                    interior: FinitePoint3::new(middle)?,
+                    tangent: UnitVector3::normalized(to.vector_from(from))?,
+                },
+            })
+        })
+        .collect()
 }
 
 fn near3(left: Point3, right: Point3) -> bool {

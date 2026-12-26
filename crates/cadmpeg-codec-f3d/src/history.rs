@@ -10,26 +10,27 @@
     allow(clippy::cloned_ref_to_slice_refs, clippy::default_trait_access)
 )]
 
-#[cfg(test)]
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::framing::{
-    delta_state_from_header, delta_state_record_id, HistoryFraming,
-};
-use crate::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
-    AsmHistoryRecord,
-};
 use cadmpeg_asm::history::{
-    frame_state_records, read_delta_state, snapshot_revision_ids, BulletinBoardItem,
-    DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange, EntityVersionWalker,
-    StateChain, StateRecords,
+    frame_state_records, read_delta_state, snapshot_revision_ids, symbolic_binding_census,
+    ArchiveKey, BulletinBoardItem, DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange,
+    ExecutionAuthority, StateChain, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+#[cfg(test)]
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
+use cadmpeg_f3d_native::history_records::{
+    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
+    AsmHistoryRecord,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
+pub(crate) use crate::archive_pool;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod datum_inputs;
@@ -44,13 +45,16 @@ pub(crate) mod fragment_fallback;
 pub(crate) mod hem_gap_forms;
 mod historical_index;
 pub(crate) mod input_states;
+pub(crate) mod limit_face;
 pub(crate) mod owners;
 mod profile_face_groups;
+pub(crate) mod profile_own_faces;
 mod rows;
 pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
 pub(crate) mod scope_identities;
 pub(crate) mod sketch_derivations;
+pub(crate) mod start_face;
 pub(crate) mod stored_states;
 pub(crate) mod swept_selections;
 pub(crate) mod topology_rows;
@@ -64,42 +68,48 @@ pub(crate) mod body_history_tail;
 mod body_index;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
+pub(crate) mod brep_source;
 mod cache;
 pub(crate) mod chamfer_blends;
 pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;
+pub(crate) mod datum_faces;
 mod delete_face;
 mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
 pub(crate) mod edge_recipe_scope;
 mod edge_samples;
+pub(crate) mod extrude_face_offset;
 pub(crate) mod extrude_faces;
-pub(crate) mod extrude_start_offset;
 pub(crate) mod extrude_target;
 mod face_envelopes;
 mod face_recipe;
 mod face_samples;
 mod face_support;
 mod fallback_face;
+mod feature_states;
 pub(crate) mod fillet_blends;
+pub(crate) mod former_start;
 pub(crate) mod fragment_edge;
+mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
 mod loop_index;
-mod output_blob;
+mod mirror_result;
 mod output_chain;
 mod own_edge;
 mod recipe_index;
-mod reference_edge;
+pub(crate) mod reference_edge;
 mod reference_face;
 pub(crate) mod revolve_profile;
 pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
+pub(crate) mod silhouette_cut;
 pub(crate) mod stored_bodies;
-pub(crate) mod surface_rows;
+pub(crate) mod tied_members;
 mod topology_cache;
 mod treatment_index;
 pub(crate) mod trim_pieces;
@@ -109,13 +119,10 @@ const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const MIRROR_PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
-/// Millimetres between two planes that are one mirror plane.
 const MIRROR_PLANE_DISTANCE: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
-/// Relative tolerance for matching independently decoded millimetre point carriers.
 const WORK_POINT_POSITION_TOLERANCE: f64 = 1.0e-9;
 
 pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
@@ -227,6 +234,7 @@ pub(crate) fn decode_with_budget(
     decode_with_budget_from(ctx, bytes, stream, width, 0, budget)
 }
 
+#[cfg(test)]
 pub(crate) fn decode_with_budget_from(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -235,32 +243,63 @@ pub(crate) fn decode_with_budget_from(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
-    decode_framed(ctx, bytes, stream, width, history_boundary, budget).map_err(|error| {
-        HistoryFailure {
-            start: HistoryFraming::scan(bytes, history_boundary)
-                .partition_start()
-                .unwrap_or(0),
-            error,
-        }
+    let pool = archive_pool::active_pool();
+    let (pool, scope) = match pool {
+        Some((pool, scope)) => (pool, scope),
+        None => (
+            std::sync::Arc::new(archive_pool::HistoryArchivePool::new()),
+            String::new(),
+        ),
+    };
+    decode_with_budget_from_pool(
+        ctx,
+        bytes,
+        (&scope, stream),
+        width,
+        history_boundary,
+        &pool,
+        budget,
+    )
+    .map(|opt| opt.map(|(history, _)| history))
+}
+
+pub(crate) fn decode_with_budget_from_pool(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    (scope, stream): (&str, &str),
+    width: RefWidth,
+    history_boundary: usize,
+    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    budget: &mut BindingBudget<'_>,
+) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, HistoryFailure> {
+    decode_framed_in_pool(
+        ctx,
+        bytes,
+        (scope, stream),
+        width,
+        history_boundary,
+        pool,
+        budget,
+    )
+    .map_err(|error| HistoryFailure {
+        start: HistoryFraming::scan(bytes, history_boundary)
+            .partition_start()
+            .unwrap_or(0),
+        error,
     })
 }
 
-/// Where the ASM history partition of the BREP stream `bytes` starts: at
-/// the history preamble, or at the first `delta_state` record of a stream
-/// without one. `None` when the stream stores neither.
 pub(crate) fn partition_start(bytes: &[u8]) -> Option<usize> {
     HistoryFraming::scan(bytes, 0).partition_start()
 }
 
-/// An ASM history whose states do not read.
 #[derive(Debug)]
 pub(crate) struct HistoryFailure {
-    /// Where the history partition starts in its stream, as
-    /// [`partition_start`] finds it.
     pub(crate) start: usize,
     pub(crate) error: cadmpeg_core::CodecError,
 }
 
+#[cfg(test)]
 fn decode_framed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -269,6 +308,133 @@ fn decode_framed(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
+    let pool = std::sync::Arc::new(archive_pool::HistoryArchivePool::new());
+    decode_framed_in_pool(
+        ctx,
+        bytes,
+        ("", stream),
+        width,
+        history_boundary,
+        &pool,
+        budget,
+    )
+    .map(|opt| opt.map(|(history, _)| history))
+}
+
+fn decode_framed_in_pool(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    (scope, stream): (&str, &str),
+    width: RefWidth,
+    history_boundary: usize,
+    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    budget: &mut BindingBudget<'_>,
+) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, cadmpeg_core::CodecError> {
+    let identity = archive_pool::ArchiveIdentity {
+        raw: archive_pool::RawBufferKey::new(scope, stream),
+        width,
+        history_boundary,
+    };
+    if let archive_pool::PooledArchiveOutcome::Built(pooled) =
+        pool.get_or_build(ctx, &identity, bytes, ExecutionAuthority::GlobalCoordinator)?
+    {
+        let archive = pooled.archive();
+        if archive.state_count() > 0 && !archive.unbound_parse_trace().is_refused() {
+            let views: Vec<DeltaStateView<'static>> = (0..archive.state_count())
+                .filter_map(|ordinal| {
+                    let header = archive.state_header(ordinal)?;
+                    Some(DeltaStateView {
+                        state_id: header.state_id,
+                        node_index: header.node_index,
+                        previous_ref: header.previous_ref(),
+                        next_ref: header.next_ref(),
+                        changes: archive.state_changes(ordinal).to_vec(),
+                        records: Vec::new(),
+                    })
+                })
+                .collect();
+            let archived_ids: Vec<i64> = archive.archived_ids().collect();
+            // Check retained allowance read-only BEFORE accepting the pooled
+            // framing trace so `Skipped` streams jump cleanly to
+            // `compact::read_states_compact` with exact baseline charges and a
+            // single `Event::AllowanceUse`.
+            if !binding_would_skip(
+                &views,
+                Some(archive.active_count()),
+                &archived_ids,
+                *budget.retained,
+                budget.pool,
+            ) && ctx.accept_trace(archive.unbound_parse_trace())
+            {
+                let framing = HistoryFraming::scan(bytes, history_boundary);
+                let history_id = framing.history_id(stream);
+                let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
+                    .filter_map(|ordinal| {
+                        let header = *archive.state_header(ordinal)?;
+                        Some(delta_state_from_header(
+                            header,
+                            delta_state_record_id(header.offset, stream),
+                            &history_id,
+                            Vec::new(),
+                            Vec::new(),
+                        ))
+                    })
+                    .collect();
+                let skipped = reserve_history_binding(
+                    ctx,
+                    &views,
+                    Some(archive.active_count()),
+                    &archived_ids,
+                    budget.retained,
+                    budget.pool,
+                ) == HistoryBindingAdmission::Skipped;
+                if skipped {
+                    let history = AsmHistory::new(
+                        history_id,
+                        u64_from_index(framing.history_offset()),
+                        framing.preamble(bytes, width),
+                        true,
+                        headers,
+                    );
+                    return Ok(Some((history, None)));
+                }
+                let lease = pooled.lease()?;
+                let state_views = lease.state_views();
+                let mut edges = Vec::new();
+                for state in &state_views {
+                    for (row_index, row) in state.records.iter().enumerate() {
+                        let rev = row
+                            .revision_id
+                            .filter(|_| row.name == "edge")
+                            .and_then(|id| u64::try_from(id).ok())
+                            .unwrap_or(0);
+                        edges.push((u64_from_index(row_index), rev));
+                    }
+                }
+                binding::bind_with_archive(
+                    ctx,
+                    &mut headers,
+                    &views,
+                    &lease,
+                    (pooled.ledger(), ExecutionAuthority::GlobalCoordinator),
+                    (budget.work, budget.workers),
+                )?;
+                let tail = cadmpeg_f3d_native::history_records::tail::compact_lease(&lease);
+                let mut history = AsmHistory::new(
+                    history_id,
+                    u64_from_index(framing.history_offset()),
+                    framing.preamble(bytes, width),
+                    false,
+                    headers,
+                );
+                history.changes = views;
+                history.snapshot_edges = edges;
+                history.set_tail_records(tail);
+                return Ok(Some((history, Some(pooled.key()))));
+            }
+        }
+    }
+
     let framing = HistoryFraming::scan(bytes, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
@@ -317,11 +483,9 @@ fn decode_framed(
     if let Some(archive) = cached {
         history.cache_record_archive(archive);
     }
-    Ok(Some(history))
+    Ok(Some((history, None)))
 }
 
-/// The `delta_state` records of one ASM history with their bulletin boards
-/// and record tables, restored from the source image.
 fn read_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -334,8 +498,8 @@ fn read_states(
     let mut states = Vec::new();
     for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
         let state_record_id = delta_state_record_id(offset, stream);
-        // The boards and records of the state share the text of its id.
-        let parent = crate::history_records::SharedText::from(state_record_id.as_str());
+        let parent =
+            cadmpeg_f3d_native::history_records::SharedText::from(state_record_id.as_str());
         let mut bulletin_boards = Vec::new();
         let Some((header, body_end)) = state_at(bytes, offset, stream, width, |item| {
             push_board_item(&mut bulletin_boards, item, row_stream, offset, &parent);
@@ -367,9 +531,6 @@ fn read_states(
     Ok(states)
 }
 
-/// The states of one ASM history and its record archive, read without
-/// binding historical topology; `None` where the history body is malformed
-/// or its record archive is incomplete.
 fn decode_unbound(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -380,7 +541,7 @@ fn decode_unbound(
 ) -> Result<
     Option<(
         Vec<DeltaStateView<'static>>,
-        crate::history_records::CachedRecordArchive,
+        cadmpeg_f3d_native::history_records::CachedRecordArchive,
     )>,
     CodecError,
 > {
@@ -395,20 +556,6 @@ fn decode_unbound(
         .map(|archive| (read.views, archive)))
 }
 
-pub(crate) fn map_headers<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let schedule = cadmpeg_core::parallelism::Schedule::default();
-    let results = schedule.ordered(
-        items.len(),
-        |i| read(&items[i]),
-        || Some(()),
-        |(), i| read(&items[i]),
-    );
-    results.serial.into_iter().chain(results.parallel).collect()
-}
-
-/// The states of the ASM history of the BREP stream `bytes` with their
-/// bulletin boards and history records, read without binding historical
-/// topology; `None` where the stream holds no history.
 fn decode_state_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -420,17 +567,13 @@ fn decode_state_children(
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 
-/// The archive name of the BREP stream that holds the ASM history `history_id`.
 pub(crate) fn history_stream(history_id: &str) -> Option<String> {
     let (stream, _) = history_id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)?
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)?
         .rsplit_once(":asm-history#")?;
-    crate::ids::decode_identity_key_component(stream)
+    cadmpeg_f3d_native::ids::decode_identity_key_component(stream)
 }
 
-/// Fill the bulletin boards and history records of each history of
-/// `histories` that keeps its state headers alone, from its BREP stream in
-/// `scan`. A history whose stream does not hold its states stays as it is.
 pub(crate) fn restore_state_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
@@ -473,9 +616,6 @@ pub(crate) fn restore_state_children(
     Ok(())
 }
 
-/// The `delta_state` record at `offset` of the BREP stream `stream`: its
-/// header, the offset after its bulletin boards, and the boards through
-/// `visit`. `None` where the record states no state.
 fn state_at(
     bytes: &[u8],
     offset: usize,
@@ -525,7 +665,6 @@ pub(crate) fn entity_change(kind: AsmEntityChangeKind) -> EntityChange {
     }
 }
 
-/// Borrowed view of `states` for the shared history walks.
 #[cfg(test)]
 fn delta_state_views(states: &[AsmDeltaState]) -> Vec<cadmpeg_asm::history::DeltaStateView<'_>> {
     states
@@ -567,18 +706,11 @@ pub(crate) fn insert_only_active_record_count(states: &[AsmDeltaState]) -> Optio
     cadmpeg_asm::history::insert_only_active_record_count(&delta_state_views(states))
 }
 
-/// Estimated native `asm_delta_states` text bytes per changed record slot.
-/// History streams with 206 to 385,790 changed slots retain 96.96 to 161.14
-/// complete-scope bytes per slot. Rounded up to the next ten bytes.
 pub(crate) const HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT: u64 = 170;
 
-/// Whether one history stream's estimated retained bytes fit the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryBindingAdmission {
-    /// The estimate fits; it is reserved and the history is bound.
     Admitted,
-    /// The estimate exceeds the remaining allowance; the history keeps its state
-    /// headers only.
     Skipped,
 }
 
@@ -607,10 +739,39 @@ pub(crate) fn admit_history_binding(
     ))
 }
 
-/// Validate the chain, then reserve its estimated retained bytes before decoding
-/// record tables. A skipped history leaves the allowance unchanged and keeps no
-/// bulletin boards, history records or transitions. A chain that does not
-/// validate is admitted and stays unbound.
+/// Read-only pre-check matching [`reserve_history_binding`] without mutating
+/// `ctx`, `remaining_retained_bytes`, or `pool`.
+fn binding_would_skip(
+    states: &[DeltaStateView<'_>],
+    active_count: Option<usize>,
+    archived_ids: &[i64],
+    remaining_retained_bytes: u64,
+    pool: Option<&std::sync::atomic::AtomicU64>,
+) -> bool {
+    let Some(active_count) = active_count.and_then(|c| i64::try_from(c).ok()) else {
+        return false;
+    };
+    let census = symbolic_binding_census(states, active_count, archived_ids);
+    if !census.complete {
+        return false;
+    }
+    let Some(estimate) = census
+        .changed_slots
+        .and_then(|count| count.checked_mul(HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT))
+    else {
+        return true;
+    };
+    if remaining_retained_bytes < estimate {
+        return true;
+    }
+    if let Some(pool) = pool {
+        if pool.load(std::sync::atomic::Ordering::Relaxed) < estimate {
+            return true;
+        }
+    }
+    false
+}
+
 fn reserve_history_binding(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
@@ -625,21 +786,12 @@ fn reserve_history_binding(
     let Ok(active_count) = i64::try_from(active_count) else {
         return HistoryBindingAdmission::Admitted;
     };
-    let mut changed_slots = Some(0_u64);
-    let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
-    while let Some(ordinal) = walker.next_step() {
-        let state = &states[ordinal];
-        if state.next_ref.is_none() {
-            changed_slots = changed_slots
-                .and_then(|total| total.checked_add(u64_from_index(walker.versions().len())));
-        }
-        changed_slots =
-            changed_slots.and_then(|total| total.checked_add(u64_from_index(state.changes.len())));
-    }
-    if !walker.complete() {
+    let census = symbolic_binding_census(states, active_count, archived_ids);
+    if !census.complete {
         return HistoryBindingAdmission::Admitted;
     }
-    let Some(remaining) = changed_slots
+    let Some(remaining) = census
+        .changed_slots
         .and_then(|count| count.checked_mul(HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT))
         .and_then(|estimate| {
             ctx.observe_retained_allowance(*remaining_retained_bytes, estimate);
@@ -680,24 +832,6 @@ pub(crate) fn walk_entity_versions(
 }
 
 #[cfg(test)]
-pub(crate) fn decode_record_archive(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &[AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-) -> Result<Option<HistoricalRecordArchive>, cadmpeg_core::CodecError> {
-    let views = delta_state_views(states);
-    let Some(frames) = cadmpeg_asm::history::decode_record_archive(ctx, &views, bytes, width)?
-    else {
-        return Ok(None);
-    };
-    Ok(
-        cadmpeg_asm::history::historical_record_archive(&views, frames)
-            .map(|rows| rows.into_iter().collect()),
-    )
-}
-
-#[cfg(test)]
 fn historical_record_archive(
     states: &[AsmDeltaState],
     active_records: &[cadmpeg_asm::sab::Record],
@@ -713,10 +847,9 @@ fn historical_record_archive(
     .map(|rows| rows.into_iter().collect())
 }
 
-/// Release derived topologies after projection and retain only late-selection rows.
 pub(crate) fn discard_projection_caches(histories: &mut [AsmHistory]) {
     for history in histories {
-        history.topology_scope = crate::history_records::AsmTopologyScope::Retained;
+        history.topology_scope = cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained;
         for state in history.states_mut() {
             if let Some(transition) = &mut state.transition {
                 transition.rows.retain_projection_rows();
@@ -731,18 +864,15 @@ pub(crate) fn projection_was_finalized(histories: &[AsmHistory]) -> bool {
 }
 
 fn released_projection_rows(history: &AsmHistory) -> bool {
-    history.topology_scope == crate::history_records::AsmTopologyScope::Retained
+    history.topology_scope == cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
         && !history.states().is_empty()
 }
 
-/// The prefixes of the documents whose histories have all released their
-/// projection rows. The records of a merged archive hold several documents,
-/// and a document without a B-rep keeps its rows.
 fn finalized_documents(histories: &[AsmHistory]) -> BTreeSet<String> {
     let mut documents = BTreeMap::new();
     for history in histories {
         *documents
-            .entry(crate::ids::document_prefix(&history.id))
+            .entry(cadmpeg_f3d_native::ids::document_prefix(&history.id))
             .or_insert(true) &= released_projection_rows(history);
     }
     documents
@@ -768,14 +898,12 @@ fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {
     }
 }
 
-/// Add `item` of the bulletin boards of the state `state_id`, whose record is
-/// at `state_offset`, to `boards`.
 fn push_board_item(
     boards: &mut Vec<AsmBulletinBoard>,
     item: BulletinBoardItem,
     stream: Option<&str>,
     state_offset: usize,
-    state_id: &crate::history_records::SharedText,
+    state_id: &cadmpeg_f3d_native::history_records::SharedText,
 ) {
     match item {
         BulletinBoardItem::Board {
@@ -784,7 +912,7 @@ fn push_board_item(
             number,
         } => {
             let id = row_id(stream, |stream| {
-                crate::ids::native_scoped_id(
+                cadmpeg_f3d_native::ids::native_scoped_id(
                     stream,
                     "asm-bulletin-board",
                     format_args!("{state_offset:010}:{:06}", boards.len()),
@@ -808,7 +936,7 @@ fn push_board_item(
                 return;
             };
             let id = row_id(stream, |stream| {
-                crate::ids::native_scoped_id(
+                cadmpeg_f3d_native::ids::native_scoped_id(
                     stream,
                     "asm-entity-change",
                     format_args!("{state_offset:010}:{ordinal:06}:{:06}", board.changes.len()),
@@ -830,7 +958,10 @@ fn decode_history_records(
     bytes: &[u8],
     state_end: usize,
     next_delta: Option<usize>,
-    (stream, state_id): (Option<&str>, &crate::history_records::SharedText),
+    (stream, state_id): (
+        Option<&str>,
+        &cadmpeg_f3d_native::history_records::SharedText,
+    ),
     width: RefWidth,
 ) -> Result<Vec<AsmHistoryRecord>, cadmpeg_core::CodecError> {
     match frame_state_records(ctx, bytes, state_end, next_delta, width)? {
@@ -856,7 +987,7 @@ fn decode_history_records(
                 let raw_bytes = source.to_vec();
 
                 let id = row_id(stream, |stream| {
-                    crate::ids::native_scoped_id(
+                    cadmpeg_f3d_native::ids::native_scoped_id(
                         stream,
                         "asm-history-record",
                         format_args!("{:010}", record.offset),
@@ -871,7 +1002,7 @@ fn decode_history_records(
                     parent,
                     revision_id: None,
                     byte_offset: u64_from_index(record_offset),
-                    framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+                    framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                         index: u64_from_index(record_index),
                         name,
                         entity_references,
@@ -889,7 +1020,7 @@ fn decode_history_records(
             let raw_bytes = bytes[start..limit].to_vec();
             let mut decoded = Vec::new();
             let id = row_id(stream, |stream| {
-                crate::ids::native_scoped_id(
+                cadmpeg_f3d_native::ids::native_scoped_id(
                     stream,
                     "asm-history-record",
                     format_args!("{start:010}"),
@@ -901,7 +1032,9 @@ fn decode_history_records(
                 parent,
                 revision_id: None,
                 byte_offset: u64_from_index(start),
-                framing: crate::history_records::AsmHistoryRecordFraming::Opaque { error },
+                framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Opaque {
+                    error,
+                },
                 raw_bytes: raw_bytes.into(),
             });
             Ok(decoded)
@@ -912,8 +1045,8 @@ fn decode_history_records(
 fn row_id(
     stream: Option<&str>,
     mint: impl FnOnce(&str) -> String,
-) -> crate::history_records::SharedText {
-    static EMPTY: std::sync::LazyLock<crate::history_records::SharedText> =
+) -> cadmpeg_f3d_native::history_records::SharedText {
+    static EMPTY: std::sync::LazyLock<cadmpeg_f3d_native::history_records::SharedText> =
         std::sync::LazyLock::new(Default::default);
     stream.map_or_else(|| EMPTY.clone(), |stream| mint(stream).into())
 }

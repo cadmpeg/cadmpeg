@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketches (`docs/formats/solidedge.md` §5): the profile a feature consumes,
 //! stated as one planar design sketch on the stored frame with its lines,
-//! circles, arcs, elliptical arcs and hole positions. Constraints and
-//! dimensions are not read.
+//! circles, arcs, elliptical arcs and hole positions, plus keypoints,
+//! geometric constraints and dimensions (§5.5).
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -19,7 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
+    SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -28,15 +29,15 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
-use crate::extents::profile_selection;
+use crate::extents::MM_PER_M;
 use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
-    helix_options, hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
-    sweep_list_entry, sweep_list_header, sweep_profile_lists,
+    helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
+    profile_extended, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
@@ -44,21 +45,26 @@ use crate::psm::{Cluster, Object, TypeTable};
 
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
+pub(crate) mod member_chain;
 mod pattern_profile;
+mod profile_sets;
+mod relations;
+pub(crate) use relations::constraint_id;
 
-/// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a sketch profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// The class of the profile of a pattern (§5.3).
 const PATTERN_PROFILE_CLASS: &str = "CLSID_JPatternProfile";
-/// The class of the member list of a profile.
 const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
-/// The member classes that are curves, and the class that joins curves.
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
+const ELLIP_ARC_CLASS: &str = "CLSID_JEllipArc2d";
+const POINT_2D_CLASS: &str = "CLSID_JPoint2d";
+/// Curve role words stored at the trailing `u32` of lines, circles and arcs (§5.2).
+const CURVE_FLAG_CONSTRUCTION: u32 = 0x8000_0016;
+const CURVE_FLAG_CENTERLINE: u32 = 0x8000_0018;
 /// Direction of an arc that runs clockwise from its start angle.
 const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
@@ -71,11 +77,8 @@ pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 /// Bytes from the end of a function name to the profile identifier of the
 /// functions that consume a profile of a sketch (§5.3).
 pub(crate) const PROFILE_AFTER_NAME: usize = extent_slots::PROFILE;
-/// The same offset for a hole, a flange and a fast pattern.
 pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = hole_slots::PROFILE;
 
-/// The profile identifiers of a swept protrusion: the trace curves, which are
-/// the path and then its guide curves, and the section profiles.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SweepProfiles {
     pub(crate) traces: Vec<u32>,
@@ -83,8 +86,6 @@ pub(crate) struct SweepProfiles {
     pub(crate) end: usize,
 }
 
-/// The entries of the list whose header starts at `at`, and the offset after
-/// the list. `None` where the stored block is too short to hold the list.
 fn sweep_list(bytes: &[u8], at: usize) -> Option<(Vec<u32>, usize)> {
     let count = usize::try_from(View::u32_le_at(
         bytes,
@@ -123,9 +124,17 @@ pub(crate) fn sweep_profiles(object: &Object<'_>, end: usize) -> Option<SweepPro
 
 /// The function of a swept protrusion, whose profiles are two lists (§5.3).
 pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
+/// The function of a swept cutout, whose profiles follow the same layout (§5.3).
+pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
-/// The function of a lofted protrusion.
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
+pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
+pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
+pub(crate) const HELIX_CUTOUT_FUNCTION: &str = "JMHelixCutoutFunction";
+/// The functions of sheet-metal base tabs, tabs, and insert bends (§15.2).
+pub(crate) const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
+pub(crate) const TAB_FUNCTION: &str = "JMTabFunction";
+pub(crate) const INSERT_BEND_FUNCTION: &str = "JMInsertBendFunction";
 /// Bytes between the section profile identifiers of a lofted protrusion
 /// (§5.3). The first section is at [`PROFILE_AFTER_NAME`].
 pub(crate) const LOFT_SECTION_STRIDE: usize = sweep_list_entry::LEN;
@@ -134,34 +143,25 @@ pub(crate) const LOFT_SECTION_STRIDE: usize = sweep_list_entry::LEN;
 /// `LOFT_GUIDE_COUNT_BASE + LOFT_SECTION_STRIDE * n` bytes after the name for
 /// `n` sections (§5.3).
 pub(crate) const LOFT_GUIDE_COUNT_BASE: usize = loft_slots::GUIDE_COUNT;
-/// Bytes from the guide count to the first guide profile identifier.
 const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUNT;
 
-/// Millimetres per metre.
-const MM_PER_M: f64 = 1000.0;
-/// A stored frame axis has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
-/// The stored axes of a frame have a dot product within this bound.
 const EPS_AXIS_ORTHO: f64 = 1e-6;
-/// Bytes of one `f64`.
 const REAL: usize = 8;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
-/// A member identifier that is read as an empty entry (§5.1).
-const ASSUMED_EMPTY_MEMBER: u32 = 0xFFFF_FFFD;
-/// Bytes of one member identifier.
+/// A member identifier that marks construction geometry in the first member
+/// table (§5.1).
+const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 const WORD: usize = 4;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
 const SPLINE_KNOT_COUNT: usize = 1;
 
-/// The offsets after a function name at which the profile identifiers of
-/// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
-        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" | "JMBaseTabFunction" => {
-            &[PROFILE_AFTER_NAME]
-        }
-        "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
+        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => &[PROFILE_AFTER_NAME],
+        HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION => &[helix_options::PROFILE],
+        INSERT_BEND_FUNCTION => &[PROFILE_AFTER_NAME_SHORT],
         "JMHoleFunction"
         | "JMFlangeFunction"
         | "JMBaseContourFlangeFunction"
@@ -170,8 +170,71 @@ fn profile_offsets(function: &str) -> &'static [usize] {
     }
 }
 
-/// The profile identifiers of a protrusion or cutout, in stored order, up to
-/// the first entry that does not name a profile object.
+/// The profile identifiers of a sheet-metal base tab or tab, and the offset
+/// after the function name of the first scalar slot following the profile(s)
+/// (§15.2).
+pub(crate) struct TabProfiles {
+    pub(crate) profiles: Vec<u32>,
+    pub(crate) first_slot: usize,
+}
+
+pub(crate) fn tab_profiles(
+    object: &Object<'_>,
+    end: usize,
+    legacy: bool,
+) -> Result<TabProfiles, String> {
+    let header = end
+        .checked_add(sweep_profile_lists::FIRST_HEADER)
+        .ok_or_else(|| "the tab profile offset overflows".to_owned())?;
+    let w0 = View::u32_le_at(object.bytes, header);
+    let w1 = header
+        .checked_add(4)
+        .and_then(|at| View::u32_le_at(object.bytes, at));
+    let w2 = header
+        .checked_add(8)
+        .and_then(|at| View::u32_le_at(object.bytes, at));
+    if w0 == Some(sweep_list_header::OPENING_VALUE) && w2 == Some(sweep_list_header::CLOSING_VALUE)
+    {
+        if w1 == Some(0) {
+            return Err("the tab profile list is empty".to_owned());
+        }
+        if w1.is_some_and(|count| count > 0) {
+            let (profiles, next) = sweep_list(object.bytes, header).ok_or_else(|| {
+                "the tab profile list does not fit in the feature block".to_owned()
+            })?;
+            let first_slot = next
+                .checked_add(8)
+                .and_then(|at| at.checked_sub(end))
+                .ok_or_else(|| "the tab slot offset overflows".to_owned())?;
+            return Ok(TabProfiles {
+                profiles,
+                first_slot,
+            });
+        }
+    }
+    if w0 == Some(crate::extents::TAG_ONE) && w1 == Some(crate::extents::MARK_REF) {
+        let profile = w2.ok_or_else(|| "the tab profile slot does not read".to_owned())?;
+        return Ok(TabProfiles {
+            profiles: vec![profile],
+            first_slot: 96,
+        });
+    }
+    let after = if legacy {
+        PROFILE_AFTER_NAME_SHORT
+    } else {
+        PROFILE_AFTER_NAME
+    };
+    let profile = end
+        .checked_add(after)
+        .and_then(|at| View::u32_le_at(object.bytes, at))
+        .ok_or_else(|| "the profile slot does not read".to_owned())?;
+    let first_slot = if legacy { 96 } else { 100 };
+    Ok(TabProfiles {
+        profiles: vec![profile],
+        first_slot,
+    })
+}
+
 fn profile_run(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -213,42 +276,175 @@ pub(crate) fn sketch_id(profile: u32) -> SketchId {
     )
 }
 
-/// The sketch of profile object `profile`, which the feature `owner` or a
-/// standalone sketch feature owns. The error names `what` as the profile that is not a stated sketch.
+pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
+    let profile = id.as_str().rsplit_once('#')?.1.parse::<u32>().ok()?;
+    (sketch_id(profile) == *id).then_some(profile)
+}
+
+/// Native options recording the owning `CLSID_JProfileSet` and its merged
+/// member profiles when a sketch groups more than one profile (§5.1).
+const PROFILE_SET_OBJECT_KEY: &str = "profile-set-object";
+const PROFILE_SET_PROFILES_KEY: &str = "profile-set-profiles";
+
+fn profile_set_profiles(sketch: &Sketch) -> Option<Vec<u32>> {
+    let key = CodecName::new(
+        &cadmpeg_ir::codec_id!("solidedge"),
+        PROFILE_SET_PROFILES_KEY,
+    )?;
+    let NativeOption::List(items) = sketch.native_options.get(&key)? else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            NativeOption::Integer(Dimension::Literal(value)) => u32::try_from(*value).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn sketch_profile_ids(sketch: &Sketch) -> Vec<u32> {
+    profile_set_profiles(sketch)
+        .unwrap_or_else(|| sketch_profile_id(&sketch.id).into_iter().collect())
+}
+
+pub(crate) fn sketch_of_profile(ir: &CadIr, profile: u32) -> Option<&Sketch> {
+    let direct = sketch_id(profile);
+    ir.design.sketches.iter().find(|sketch| {
+        sketch.id == direct
+            || profile_set_profiles(sketch).is_some_and(|profiles| profiles.contains(&profile))
+    })
+}
+
 pub(crate) fn stated_sketch(
     ir: &CadIr,
     owner: &FeatureId,
     profile: u32,
     what: &str,
 ) -> Result<SketchId, String> {
-    let id = sketch_id(profile);
-    let standalone = |sketch: &Sketch| {
-        ir.design.features.iter().any(|feature| {
-            feature.id == sketch.owner
-                && feature.definition.operation == FeatureOperation::Sketch(id.clone())
-        })
+    let Some(sketch) = sketch_of_profile(ir, profile) else {
+        return Err(format!("the {what} profile is not a stated sketch"));
     };
-    if ir
-        .design
-        .sketches
-        .iter()
-        .any(|sketch| sketch.id == id && (&sketch.owner == owner || standalone(sketch)))
-    {
-        Ok(id)
+    let standalone = ir.design.features.iter().any(|feature| {
+        feature.id == sketch.owner
+            && feature.definition.operation == FeatureOperation::Sketch(sketch.id.clone())
+    });
+    let in_profile_set =
+        profile_set_profiles(sketch).is_some_and(|profiles| profiles.contains(&profile));
+    if &sketch.owner == owner || standalone || in_profile_set {
+        Ok(sketch.id.clone())
     } else {
         Err(format!("the {what} profile is not a stated sketch"))
     }
 }
 
-/// A curve that a stated sketch lists.
-struct ListedCurve {
-    /// The profile object of the sketch.
+fn profile_entity_ids(
+    ir: &CadIr,
+    sketch: &SketchId,
     profile: u32,
-    /// The member identifier of the curve.
+    members: impl Iterator<Item = u32>,
+    points_only: bool,
+) -> Vec<SketchEntityId> {
+    let keys = members
+        .flat_map(|member| [false, true].map(|per_profile| entity_id(profile, member, per_profile)))
+        .collect::<BTreeSet<_>>();
+    let found = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch && keys.contains(&entity.id))
+        .filter(|entity| {
+            if points_only {
+                matches!(
+                    entity.definition.solved_curve(),
+                    Some(PlanarCurve::Point(_))
+                )
+            } else {
+                entity.construction != Some(true)
+            }
+        })
+        .map(|entity| entity.id.clone())
+        .collect::<Vec<_>>();
+    found
+}
+
+pub(crate) fn profiles_selection(
+    ir: &CadIr,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    owner: &FeatureId,
+    profiles: &[u32],
+    points_only: bool,
+    what: &str,
+) -> Result<cadmpeg_ir::design::selection::OrderedSelection, String> {
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let mut order = Vec::<SketchId>::new();
+    let mut grouped = BTreeMap::<SketchId, Vec<u32>>::new();
+    for &profile in profiles {
+        let sketch = stated_sketch(ir, owner, profile, what)?;
+        let entry = grouped.entry(sketch.clone()).or_insert_with(|| {
+            order.push(sketch);
+            Vec::new()
+        });
+        if !entry.contains(&profile) {
+            entry.push(profile);
+        }
+    }
+    let mut targets = Vec::new();
+    let mut seen_targets = BTreeSet::new();
+    for sketch in order {
+        let chosen = &grouped[&sketch];
+        let Some(record) = ir.design.sketches.iter().find(|row| row.id == sketch) else {
+            return Err(format!("the {what} profile is not a stated sketch"));
+        };
+        let all_profiles = profile_set_profiles(record);
+        let covers_all = match all_profiles {
+            None => true,
+            Some(members) => members.iter().all(|&other| {
+                if chosen.contains(&other) {
+                    return true;
+                }
+                let Some(ids) = profile_members(cluster, types, other) else {
+                    return true;
+                };
+                profile_entity_ids(ir, &sketch, other, ids.into_iter(), points_only).is_empty()
+            }),
+        };
+        if covers_all {
+            let target = PickTarget::Sketch(sketch);
+            if seen_targets.insert(target.clone()) {
+                targets.push(target);
+            }
+        } else {
+            for &profile in chosen {
+                let ids = profile_members(cluster, types, profile)
+                    .ok_or_else(|| format!("the {what} profile member list does not read"))?;
+                for entity in profile_entity_ids(ir, &sketch, profile, ids.into_iter(), points_only)
+                {
+                    let target = PickTarget::SketchEntity(entity);
+                    if seen_targets.insert(target.clone()) {
+                        targets.push(target);
+                    }
+                }
+            }
+        }
+    }
+    crate::extents::input_selection(
+        targets.into_iter(),
+        &format!("the {what} selection is invalid"),
+    )
+}
+
+struct ListedCurve {
+    sketch: SketchId,
+    profile: u32,
     member: u32,
     /// Whether the profile is a pattern profile (§5.4).
     pattern: bool,
     curve: PlanarCurve,
+    construction: Option<bool>,
+    centerline: Option<bool>,
 }
 
 /// The identity of the curve `member` in the sketch of `profile`. A curve of a
@@ -263,9 +459,7 @@ fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
     }
 }
 
-/// The entities of `curves`, and the number of curve objects that several
-/// sketches list, pattern profiles aside.
-fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usize) {
+fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTreeSet<u32>) {
     let mut seen = BTreeSet::new();
     let shared: BTreeSet<u32> = curves
         .iter()
@@ -280,57 +474,58 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usiz
                 listed.member,
                 listed.pattern || shared.contains(&listed.member),
             ),
-            sketch: sketch_id(listed.profile),
+            sketch: listed.sketch,
             definition: EntityDefinition::Free(listed.curve),
             roles: Vec::new(),
-            construction: None,
-            centerline: None,
+            construction: listed.construction,
+            centerline: listed.centerline,
             native: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
             native_ref: None,
         })
         .collect();
-    (entities, shared.len())
+    (entities, shared)
 }
 
-/// The curves of `members` that the sketch of `profile` states, in the order
-/// of their identities, which is the order of the document.
 pub(crate) fn written_members(
     ir: &CadIr,
     profile: u32,
     members: impl Iterator<Item = u32>,
 ) -> Vec<u32> {
-    let keys = members
-        .flat_map(|member| {
+    let Some(sketch) = sketch_of_profile(ir, profile) else {
+        return Vec::new();
+    };
+    let pairs = members.map(|member| (profile, member)).collect::<Vec<_>>();
+    written_in_sketch(ir, &sketch.id, &pairs)
+}
+
+pub(crate) fn written_in_sketch(ir: &CadIr, sketch: &SketchId, pairs: &[(u32, u32)]) -> Vec<u32> {
+    let keys = pairs
+        .iter()
+        .flat_map(|&(profile, member)| {
             [false, true].map(|per_profile| (entity_id(profile, member, per_profile), member))
         })
         .collect::<BTreeMap<_, _>>();
-    let sketch = sketch_id(profile);
     let written = ir
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == sketch)
+        .filter(|entity| &entity.sketch == sketch)
         .filter_map(|entity| keys.get_key_value(&entity.id))
         .collect::<BTreeMap<_, _>>();
     written.into_values().copied().collect()
 }
 
-/// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     let [x, y, z] = View::f64s_le_at(bytes, at)?;
     Some(Vector3::new(x, y, z))
 }
 
-/// The frame a profile object states.
 fn frame(bytes: &[u8]) -> Option<FrameValue> {
     frame_at(bytes, profile::ORIGIN)
 }
 
-/// The frame whose origin, normal and x axis start at `at`, in millimetres.
-/// `None` where a value is not finite, an axis is not a unit vector, or the
-/// axes are not orthogonal.
 fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
     let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
@@ -339,18 +534,18 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
     }
-    FrameValue::from_normal_and_u_axis(
+    let normal = UnitVector3::normalized(normal)?;
+    FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
             origin.y * MM_PER_M,
             origin.z * MM_PER_M,
         ))?,
-        FiniteVector3::new(normal)?,
-        FiniteVector3::new(x_axis)?,
+        normal,
+        normal.perpendicular_direction(x_axis)?,
     )
 }
 
-/// A profile point in millimetres.
 fn point(bytes: &[u8], at: usize) -> Option<FinitePoint2> {
     FinitePoint2::new(Point2 {
         u: View::f64_le_at(bytes, at)? * MM_PER_M,
@@ -374,6 +569,13 @@ fn circle(bytes: &[u8]) -> Option<PlanarCurve> {
 
 fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
+}
+
+fn point_2d(bytes: &[u8]) -> Option<PlanarCurve> {
+    if bytes.len() != point_2d::LEN {
+        return None;
+    }
+    Some(PlanarCurve::Point(point(bytes, point_2d::X)?))
 }
 
 /// The two angles of a counterclockwise range, with the start below the end. A
@@ -409,48 +611,61 @@ fn arc_direction(bytes: &[u8]) -> Option<u8> {
     bytes.get(arc_2d::DIRECTION).copied()
 }
 
-/// An elliptical arc (§5.2). The model ellipse has its major axis first, so a
-/// ratio above one turns the stored axis and the angles by a quarter turn.
+/// An elliptical arc (§5.2). The ratio is the second radius over the first.
 fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let axis = point(bytes, elliptical_arc_2d::AXIS_X)?.get();
     let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
     let along = axis.u.hypot(axis.v);
-    let first = PositiveLength::new(along)?;
-    let second = PositiveLength::new(along * ratio)?;
-    let direction = UnitVector2::new([axis.u / along, axis.v / along])?;
-    let (major, radii, turn) = if ratio > 1.0 {
-        (direction.quarter_turn(), [second, first], FRAC_PI_2)
-    } else {
-        (direction, [first, second], 0.0)
+    let stored = EllipseAxes {
+        angle: 0.0,
+        radii: [along, along * ratio],
+        range: Some([
+            View::f64_le_at(bytes, elliptical_arc_2d::START_ANGLE)?,
+            View::f64_le_at(bytes, elliptical_arc_2d::END_ANGLE)?,
+        ]),
     };
-    let angle = |at: usize| Angle::new(View::f64_le_at(bytes, at)? - turn);
-    let mut range = [
-        angle(elliptical_arc_2d::START_ANGLE)?,
-        angle(elliptical_arc_2d::END_ANGLE)?,
-    ];
+    let axes = stored.major_first();
+    let [start, end] = axes.range?;
+    let mut range = [Angle::new(start)?, Angle::new(end)?];
     if *bytes.get(elliptical_arc_2d::DIRECTION)? == CLOCKWISE {
         range.reverse();
     }
     Some(PlanarCurve::Ellipse {
         center: point(bytes, elliptical_arc_2d::CENTER_X)?,
-        major,
-        radii,
+        major: stored.major_direction(UnitVector2::new([axis.u / along, axis.v / along])?),
+        radii: [
+            PositiveLength::new(axes.radii[0])?,
+            PositiveLength::new(axes.radii[1])?,
+        ],
         range: Some(increasing(range)?),
     })
 }
 
-/// The direction byte of the arc or elliptical arc `id`.
 fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
     let object = cluster.object(id)?;
     match types.class_name(object.form, object.flags)? {
         ARC_CLASS => arc_direction(object.bytes),
-        ELLIPTICAL_ARC_CLASS => object.bytes.get(elliptical_arc_2d::DIRECTION).copied(),
+        ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => {
+            object.bytes.get(elliptical_arc_2d::DIRECTION).copied()
+        }
         _ => None,
     }
 }
 
-/// Whether an arc stores a direction that is neither clockwise nor
-/// counterclockwise.
+/// The trailing role word of a line, circle or arc when stored (§5.2).
+fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
+    let object = cluster.object(id)?;
+    let (expected_len, offset) = match types.class_name(object.form, object.flags)? {
+        LINE_CLASS => (line_2d::LEN, line_2d::FLAGS),
+        CIRCLE_CLASS => (circle_2d::LEN, circle_2d::FLAGS),
+        ARC_CLASS => (arc_2d::LEN, arc_2d::FLAGS),
+        _ => return None,
+    };
+    (object.bytes.len() == expected_len)
+        .then(|| View::u32_le_at(object.bytes, offset))
+        .flatten()
+}
+
 fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
     curve_direction(cluster, types, id)
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
@@ -478,6 +693,8 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
     let values_at = multiplicities_at + WORD * knot_count;
     let mut knots = Vec::new();
     let mut order = 0;
+    let mut max_knots = 0;
+    let mut total_knots = 0_usize;
     let mut previous = None;
     for index in 0..knot_count {
         let multiplicity =
@@ -487,6 +704,11 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         }
         if index == 0 {
             order = multiplicity;
+            max_knots = pole_count.checked_add(order)?;
+        }
+        total_knots = total_knots.checked_add(multiplicity)?;
+        if total_knots > max_knots {
+            return None;
         }
         let value = View::f64_le_at(bytes, values_at + REAL * index)?;
         if previous.is_some_and(|previous| value <= previous) {
@@ -495,7 +717,7 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         previous = Some(value);
         knots.extend(std::iter::repeat_n(value, multiplicity));
     }
-    if knots.len() != pole_count.checked_add(order)? {
+    if total_knots != max_knots {
         return None;
     }
     let degree = u32::try_from(order.checked_sub(1)?).ok()?;
@@ -504,16 +726,10 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         .map(PlanarCurve::Nurbs)
 }
 
-/// What a member of a profile states.
 enum Member {
-    /// A curve.
     Curve(PlanarCurve),
-    /// A keypoint, which states no coordinate.
     Keypoint,
-    /// A constraint, a dimension or another item that is not read.
     Other,
-    /// A curve member whose values do not read, or a member the cluster does
-    /// not hold.
     Unread,
 }
 
@@ -528,7 +744,8 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         LINE_CLASS => line(object.bytes),
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
-        ELLIPTICAL_ARC_CLASS => elliptical_arc(object.bytes),
+        ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => elliptical_arc(object.bytes),
+        POINT_2D_CLASS => point_2d(object.bytes),
         HOLE_2D_CLASS => hole_position(object.bytes),
         SPLINE_CLASS => spline(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
@@ -537,36 +754,36 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
     read.map_or(Member::Unread, Member::Curve)
 }
 
-/// A profile read from the cluster.
 struct Profile {
     frame: FrameValue,
-    /// The curves with the identifier of their member.
     curves: Vec<(u32, PlanarCurve)>,
-    /// Members that are keypoints, constraints, dimensions or other items.
-    unstated: usize,
-    /// Members that name a curve whose values do not read.
+    relations: Vec<u32>,
+    extra_unread: Vec<u32>,
     unread: usize,
-    /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
-    assumed_empty: usize,
-    /// Entries that name a deleted object.
     deleted: usize,
-    /// The stated curves that only the second member table names.
+    source_curves: BTreeSet<u32>,
+    /// Members that are curves marked as construction geometry (§5.1, §5.2).
+    construction: BTreeSet<u32>,
+    /// Members that are curves marked as centerlines (§5.1, §5.2).
+    centerline: BTreeSet<u32>,
+    /// Lines paired with a sentinel first-table entry without a role word.
     current: BTreeSet<u32>,
+    first_table_assumed: bool,
     polynomial_assumed: usize,
     elliptical_assumed: usize,
-    /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
-    /// For a pattern profile, the profiles that list a member of it.
     pattern_sources: Option<Vec<u32>>,
+    /// Whether the profile header states a non-empty standalone sketch (§5.1).
+    standalone_stated: bool,
 }
 
 fn profile_list<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
     object: &Object<'a>,
-) -> Result<(Object<'a>, bool), String> {
+) -> Result<(Object<'a>, bool, Option<u32>), String> {
     let find = |id| {
         cluster
             .object(id)
@@ -575,33 +792,60 @@ fn profile_list<'a>(
     let current = View::u32_le_at(object.bytes, profile::PROFILE_2D)
         .ok_or_else(|| "the profile object is too short".to_owned())?;
     if let Some(list) = find(current) {
-        return Ok((list, false));
+        return Ok((list, false, None));
     }
-    if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS)
-        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
+    if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS) {
+        const LEGACY_PROFILE_2D: [u8; 18] = [
+            b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0, b'd', 0,
+        ];
+        let has_plane_markers = View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
             == Some(profile_extended::PLANE_MARKER_A_VALUE)
-        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
-            == Some(profile_extended::PLANE_MARKER_B_VALUE)
-    {
-        if let Some(list) =
-            View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
-        {
-            return Ok((list, true));
+            && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
+                == Some(profile_extended::PLANE_MARKER_B_VALUE);
+        let is_legacy_named = View::u32_le_at(object.bytes, profile_extended::LEGACY_NAME_BYTES)
+            == Some(profile_extended::LEGACY_NAME_BYTES_VALUE)
+            && object.bytes.get(
+                profile_extended::LEGACY_NAME
+                    ..profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len(),
+            ) == Some(&LEGACY_PROFILE_2D[..]);
+        if has_plane_markers || is_legacy_named {
+            if let Some(list) =
+                View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
+            {
+                let plane_reference = has_plane_markers
+                    .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
+                    .flatten();
+                return Ok((list, true, plane_reference));
+            }
         }
     }
     Err("its member list is not a profile-2d object".to_owned())
 }
 
-/// Read profile `id`. The error is the reason it does not read.
-fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Profile, String> {
+fn read_profile(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+    pattern_source_index: &mut Option<BTreeMap<u32, Vec<u32>>>,
+) -> Result<Profile, String> {
     let object = cluster
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
+    let (frame, tables, extended_members, plane_reference, pattern_sources) = if let Some(ids) =
+        inline
+    {
         let frame = pattern_profile::frame(&object, ids.len())?;
-        let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources), BTreeMap::new())
+        let index = pattern_source_index
+            .get_or_insert_with(|| pattern_profile::build_source_index(cluster, types));
+        let sources = pattern_profile::source_profiles(index, &ids);
+        let tables = current_members::MemberTables {
+            members: ids,
+            first: Vec::new(),
+            extra_relations: Vec::new(),
+            fallback: false,
+        };
+        (frame, tables, false, None, Some(sources))
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -609,43 +853,43 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             None => return Err("the object has no class".to_owned()),
         }
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
-        let (list, extended) = profile_list(cluster, types, &object)?;
-        let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        let replacements = current_members::replacements(cluster, types, &list, &ids);
-        (frame, ids, extended, None, replacements)
+        let (list, extended, plane_reference) = profile_list(cluster, types, &object)?;
+        let first = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
+        let tables = current_members::read_tables(&list, first);
+        (frame, tables, extended, plane_reference, None)
     };
+    let standalone_stated = pattern_sources.is_none()
+        && object.bytes.get(profile::KIND).copied() == Some(profile::KIND_VALUE)
+        && object.bytes.get(profile::KIND_MARKER).copied() == Some(profile::KIND_MARKER_VALUE)
+        && View::u16_le_at(object.bytes, profile::CURVE_COUNT).is_some_and(|count| count > 0);
     let mut profile = Profile {
         frame,
         curves: Vec::new(),
-        unstated: 0,
+        relations: Vec::new(),
+        extra_unread: Vec::new(),
         unread: 0,
-        assumed_empty: 0,
         deleted: 0,
+        source_curves: BTreeSet::new(),
+        construction: BTreeSet::new(),
+        centerline: BTreeSet::new(),
         current: BTreeSet::new(),
+        first_table_assumed: tables.fallback,
         polynomial_assumed: 0,
         elliptical_assumed: 0,
         direction_assumed: 0,
         extended_members,
-        plane_reference: extended_members
-            .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
-            .flatten(),
+        plane_reference,
         pattern_sources,
+        standalone_stated,
     };
     let mut seen = BTreeSet::new();
-    let mut null_entries = Vec::new();
-    for (index, stored) in ids.into_iter().enumerate() {
-        let replacement = replacements.get(&index).copied();
-        if stored == NO_MEMBER {
-            null_entries.extend(replacement);
-            continue;
-        }
-        let member_id = replacement.unwrap_or(stored);
-        if member_id == ASSUMED_EMPTY_MEMBER {
-            profile.assumed_empty += 1;
+    let mut sentinel_lines = Vec::new();
+    for (index, member_id) in tables.members.into_iter().enumerate() {
+        let first_entry = tables.first.get(index).copied();
+        if member_id == NO_MEMBER || (tables.fallback && current_members::is_sentinel(member_id)) {
             continue;
         }
         if !seen.insert(member_id) {
-            // A member listed twice states its curve once.
             profile.unread += 1;
             continue;
         }
@@ -664,48 +908,111 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if direction_assumed(cluster, types, member_id) {
                     profile.direction_assumed += 1;
                 }
-                if replacement.is_some() {
-                    profile.current.insert(member_id);
+                if let Some(source) = first_entry.filter(|&source| {
+                    source != member_id
+                        && !matches!(
+                            source,
+                            NO_MEMBER
+                                | CONSTRUCTION_SENTINEL
+                                | current_members::REFERENCE_LINE_MEMBER
+                        )
+                }) {
+                    profile.source_curves.insert(source);
+                }
+                match curve_flags(cluster, types, member_id) {
+                    Some(CURVE_FLAG_CONSTRUCTION) => {
+                        profile.construction.insert(member_id);
+                        if matches!(curve, PlanarCurve::Line { .. })
+                            && first_entry == Some(NO_MEMBER)
+                        {
+                            profile.centerline.insert(member_id);
+                        }
+                    }
+                    Some(CURVE_FLAG_CENTERLINE) => {
+                        profile.construction.insert(member_id);
+                        profile.centerline.insert(member_id);
+                    }
+                    _ if first_entry == Some(CONSTRUCTION_SENTINEL) => {
+                        profile.construction.insert(member_id);
+                    }
+                    _ if matches!(curve, PlanarCurve::Line { .. })
+                        && matches!(
+                            first_entry,
+                            Some(current_members::REFERENCE_LINE_MEMBER | NO_MEMBER)
+                        ) =>
+                    {
+                        if first_entry == Some(NO_MEMBER) {
+                            profile.centerline.insert(member_id);
+                        }
+                        sentinel_lines.push((member_id, curve.clone()));
+                    }
+                    _ => {}
                 }
                 profile.curves.push((member_id, curve));
             }
-            Member::Keypoint | Member::Other => profile.unstated += 1,
+            Member::Keypoint | Member::Other => profile.relations.push(member_id),
             Member::Unread => profile.unread += 1,
         }
     }
-    for member_id in null_entries {
-        if !seen.insert(member_id) {
+    if !sentinel_lines.is_empty() {
+        let pending: BTreeSet<u32> = sentinel_lines.iter().map(|(id, _)| *id).collect();
+        let boundary: Vec<(u32, PlanarCurve)> = profile
+            .curves
+            .iter()
+            .filter(|(id, _)| !profile.construction.contains(id) && !pending.contains(id))
+            .cloned()
+            .collect();
+        for (member_id, curve) in sentinel_lines {
+            profile.current.insert(member_id);
+            if !current_members::joins_free_ends(&boundary, &curve) {
+                profile.construction.insert(member_id);
+            }
+        }
+    }
+    for member_id in tables.extra_relations {
+        if member_id == NO_MEMBER || member_id == CONSTRUCTION_SENTINEL || !seen.insert(member_id) {
             continue;
         }
-        // A null entry can name the axis line, which bounds the region only
-        // where it closes the profile.
+        if cluster.is_freed(member_id) {
+            profile.deleted += 1;
+            continue;
+        }
         match member(cluster, types, member_id) {
-            Member::Curve(curve @ PlanarCurve::Line { .. })
-                if current_members::joins_free_ends(&profile.curves, &curve) =>
-            {
-                profile.current.insert(member_id);
-                profile.curves.push((member_id, curve));
-            }
-            _ => profile.unstated += 1,
+            Member::Keypoint | Member::Other => profile.relations.push(member_id),
+            Member::Curve(_) | Member::Unread => profile.extra_unread.push(member_id),
         }
     }
     Ok(profile)
 }
 
-pub(crate) fn clockwise_member(cluster: &Cluster<'_>, types: &TypeTable, key: u32) -> bool {
+fn clockwise_member(cluster: &Cluster<'_>, types: &TypeTable, key: u32) -> bool {
     curve_direction(cluster, types, key) == Some(CLOCKWISE)
+}
+
+pub(crate) struct ProfileSideCurves {
+    pub(crate) curves: Vec<(u32, PlanarCurve)>,
+    pub(crate) unread: bool,
+    pub(crate) clockwise: BTreeSet<u32>,
 }
 
 pub(crate) fn profile_side_curves(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     id: u32,
-) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
-    let mut profile = read_profile(cluster, types, id)?;
+) -> Result<ProfileSideCurves, String> {
+    let mut pattern_source_index = None;
+    let mut profile = read_profile(cluster, types, id, &mut pattern_source_index)?;
+    profile
+        .curves
+        .retain(|(key, _)| !profile.construction.contains(key));
+    let mut clockwise = BTreeSet::new();
     for (key, curve) in &mut profile.curves {
-        if !clockwise_member(cluster, types, *key) {
+        if !matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+            || !clockwise_member(cluster, types, *key)
+        {
             continue;
         }
+        clockwise.insert(*key);
         match curve {
             PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
             PlanarCurve::Ellipse {
@@ -714,25 +1021,58 @@ pub(crate) fn profile_side_curves(
             _ => {}
         }
     }
-    Ok((profile.curves, profile.unread > 0))
+    Ok(ProfileSideCurves {
+        curves: profile.curves,
+        unread: profile.unread > 0,
+        clockwise,
+    })
 }
 
-/// The member identifiers of a profile-2d object.
-fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
-    let bytes = list.bytes;
-    let count = usize::try_from(View::u32_le_at(bytes, profile_2d::MEMBER_COUNT)?).ok()?;
-    if count > bytes.len().checked_sub(profile_2d::FIRST_MEMBER)? / WORD {
-        return None;
+pub(crate) fn profile_is_closed_complete(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> bool {
+    let mut pattern_source_index = None;
+    let Ok(profile) = read_profile(cluster, types, id, &mut pattern_source_index) else {
+        return false;
+    };
+    if profile.unread > 0 {
+        return false;
     }
-    let mut ids = Vec::new();
+    let mut has_curve = false;
+    for (key, curve) in &profile.curves {
+        if profile.construction.contains(key) {
+            continue;
+        }
+        if !matches!(curve, PlanarCurve::Point(_)) {
+            has_curve = true;
+        }
+        if current_members::curve_ends(curve).is_err() {
+            return false;
+        }
+    }
+    has_curve
+}
+
+pub(super) fn read_u32_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, usize)> {
+    let raw_count = View::u32_le_at(bytes, count_at)?;
+    let first = count_at.checked_add(WORD)?;
+    let remaining = bytes.len().checked_sub(first)?;
+    let count = bounded_len(u64::from(raw_count), WORD, remaining)?;
+    let mut ids = Vec::with_capacity(count);
     for index in 0..count {
-        let at = profile_2d::FIRST_MEMBER.checked_add(index.checked_mul(WORD)?)?;
+        let at = first.checked_add(index.checked_mul(WORD)?)?;
         ids.push(View::u32_le_at(bytes, at)?);
     }
-    Some(ids)
+    let end = first.checked_add(count.checked_mul(WORD)?)?;
+    Some((ids, end))
 }
 
-/// The object of profile `id`, which is a profile or a pattern profile.
+fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
+    read_u32_list(list.bytes, profile_2d::MEMBER_COUNT).map(|(ids, _)| ids)
+}
+
 fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Option<Object<'a>> {
     let object = cluster.object(id)?;
     matches!(
@@ -742,8 +1082,6 @@ fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Opti
     .then_some(object)
 }
 
-/// The member identifiers of profile `id`, in stored order. `None` where the
-/// profile or its member list does not read.
 pub(crate) fn profile_members(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -753,11 +1091,18 @@ pub(crate) fn profile_members(
     if let Some(ids) = pattern_profile::members(types, &object) {
         return Some(ids);
     }
-    let (list, _) = profile_list(cluster, types, &object).ok()?;
-    member_ids(&list)
+    let (list, _, _) = profile_list(cluster, types, &object).ok()?;
+    let first = member_ids(&list)?;
+    let mut tables = current_members::read_tables(&list, first);
+    if tables.fallback {
+        tables
+            .members
+            .retain(|&member| !current_members::is_sentinel(member));
+    }
+    tables.members.extend(tables.extra_relations);
+    Some(tables.members)
 }
 
-/// The frame of profile `id`, which is a profile or a pattern profile.
 pub(crate) fn profile_frame(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -787,14 +1132,19 @@ pub(crate) fn loft_section_words(
             .and_then(|after| end.checked_add(after))
             .and_then(|at| View::u32_le_at(object.bytes, at))
     };
-    let names_profile = |id: u32| pattern_profile::names_profile(cluster, types, id);
+    let is_section = |id: u32| {
+        pattern_profile::names_profile(cluster, types, id)
+            || cluster
+                .object(id)
+                .is_some_and(|obj| types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS))
+    };
     let Some(first) = word_at(0) else {
         return vec![Err(())];
     };
     let mut words = vec![Ok(first)];
-    if names_profile(first) {
+    if is_section(first) {
         let mut index = 1;
-        while let Some(id) = word_at(index).filter(|id| names_profile(*id)) {
+        while let Some(id) = word_at(index).filter(|id| is_section(*id)) {
             words.push(Ok(id));
             index += 1;
         }
@@ -802,9 +1152,6 @@ pub(crate) fn loft_section_words(
     words
 }
 
-/// The profile identifiers a feature object stores, in offset order. An
-/// error stands for a stored block that is too short to hold one. Empty where
-/// the object's function stores no profile.
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -821,14 +1168,23 @@ fn profile_words(
         if !run.is_empty() {
             return run.into_iter().map(Ok).collect();
         }
+        let header = end.checked_add(sweep_profile_lists::FIRST_HEADER);
+        if header.and_then(|at| View::u32_le_at(object.bytes, at))
+            == Some(sweep_list_header::OPENING_VALUE)
+            && header
+                .and_then(|at| at.checked_add(4))
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                == Some(0)
+        {
+            return vec![Err(())];
+        }
         return vec![end
             .checked_add(PROFILE_AFTER_NAME)
             .and_then(|at| View::u32_le_at(object.bytes, at))
             .ok_or(())];
     }
-    if function == SWEEP_FUNCTION {
+    if matches!(function.as_str(), SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION) {
         return match sweep_profiles(object, end) {
-            // A trace can be a curve of the model in place of a profile.
             Some(lists) => lists
                 .traces
                 .into_iter()
@@ -843,20 +1199,31 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
-    if function == LOFT_FUNCTION {
-        let mut words = loft_section_words(cluster, types, object, end);
-        let sections = words.iter().filter(|word| word.is_ok()).count();
-        if sections >= 2 {
-            words.extend(loft_guides::loft_guides(cluster, types, object, end, sections).words);
+    if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
+        let raw_sections = loft_section_words(cluster, types, object, end);
+        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+        let mut words: Vec<Result<u32, ()>> = raw_sections
+            .into_iter()
+            .filter(|word| match word {
+                Ok(id) => cluster
+                    .object(*id)
+                    .is_none_or(|obj| types.class_name(obj.form, obj.flags) != Some(PROXY_CLASS)),
+                Err(()) => true,
+            })
+            .collect();
+        if section_count >= 2 {
+            words
+                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
         }
         return words;
     }
-    let offsets = if function == "JMBaseTabFunction" && types.has_legacy_feature_storage() {
-        &[PROFILE_AFTER_NAME_SHORT][..]
-    } else {
-        profile_offsets(&function)
-    };
-    offsets
+    if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
+        return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
+            Ok(tab) => tab.profiles.into_iter().map(Ok).collect(),
+            Err(_) => vec![Err(())],
+        };
+    }
+    profile_offsets(&function)
         .iter()
         .map(|after| {
             end.checked_add(*after)
@@ -866,9 +1233,458 @@ fn profile_words(
         .collect()
 }
 
-/// State the profile of each listed feature as a design sketch owned by that
-/// feature. A profile that does not read adds `sketch.unread`; constraints
-/// and dimensions add one `sketch.relations-unread` note naming their count.
+#[derive(Clone, Copy)]
+struct Claim {
+    feature_object: u32,
+    direct: bool,
+    order: usize,
+}
+
+struct ProfileGroup {
+    set_id: Option<u32>,
+    members: Vec<u32>,
+    claims: BTreeMap<u32, Claim>,
+}
+
+struct PendingSketch {
+    sketch: SketchId,
+    owner_object: u32,
+    primary_profile: u32,
+    frame: FrameValue,
+    pattern: bool,
+    curve_members: Vec<(u32, u32)>,
+    cw_arcs: BTreeSet<u32>,
+    members: Vec<(u32, u32)>,
+    extra_unread: Vec<u32>,
+}
+
+struct SharedSketchOwner {
+    before_owner: FeatureId,
+    set_fid: FeatureId,
+    sketch: SketchId,
+    unstated: bool,
+}
+
+struct EmitState<'a> {
+    feature_indices: &'a BTreeMap<FeatureId, usize>,
+    ir: &'a mut CadIr,
+    losses: &'a mut Vec<LossNote>,
+    sketches: Vec<Sketch>,
+    curves: Vec<ListedCurve>,
+    source_curves: BTreeSet<u32>,
+    contexts: Vec<PendingSketch>,
+    shared_owners: Vec<SharedSketchOwner>,
+}
+
+fn emit_sketch_group(
+    ctx: &DecodeContext<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    state: &mut EmitState<'_>,
+    set_id: Option<u32>,
+    group_profiles: Vec<(u32, Profile)>,
+    claims: &BTreeMap<u32, Claim>,
+) -> Result<(), CodecError> {
+    let primary_idx = group_profiles
+        .iter()
+        .position(|(pid, _)| claims.get(pid).is_some_and(|claim| claim.direct))
+        .or_else(|| {
+            group_profiles
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, (pid, _))| claims.get(pid).map(|claim| (claim.order, idx)))
+                .min_by_key(|&(order, _)| order)
+                .map(|(_, idx)| idx)
+        })
+        .unwrap_or(0);
+    let (primary_profile, primary_data) = &group_profiles[primary_idx];
+    let primary_profile = *primary_profile;
+    let claim_owner_object = claims
+        .get(&primary_profile)
+        .map(|claim| claim.feature_object)
+        .or_else(|| {
+            claims
+                .values()
+                .min_by_key(|claim| claim.order)
+                .map(|claim| claim.feature_object)
+        })
+        .unwrap_or(primary_profile);
+    let has_direct = group_profiles
+        .iter()
+        .any(|(pid, _)| claims.get(pid).is_some_and(|claim| claim.direct));
+    let distinct_claimers: BTreeSet<u32> = group_profiles
+        .iter()
+        .filter_map(|(pid, _)| claims.get(pid).map(|claim| claim.feature_object))
+        .collect();
+    let has_unclaimed_nonempty = group_profiles.iter().any(|(pid, prof)| {
+        !claims.contains_key(pid)
+            && prof
+                .curves
+                .iter()
+                .any(|(curve_id, _)| !prof.construction.contains(curve_id))
+    });
+    let needs_shared_owner = group_profiles.len() >= 2
+        && !has_direct
+        && (distinct_claimers.len() > 1 || has_unclaimed_nonempty);
+    let shared_set_id = set_id.filter(|&id| {
+        if !needs_shared_owner {
+            return false;
+        }
+        if state.feature_indices.contains_key(&feature_id(id)) {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                    "profile set object {id:#x} shares an identifier with an existing feature; \
+                     sketch ownership falls back to feature object {claim_owner_object:#x}"
+                )));
+            return false;
+        }
+        true
+    });
+    let owner_object = shared_set_id.unwrap_or(claim_owner_object);
+    let gid = sketch_id(primary_profile);
+    let shared_unstated =
+        shared_set_id.is_some() && group_profiles.iter().any(|(_, prof)| prof.unread > 0);
+    if let Some(id) = shared_set_id {
+        ctx.charge_entities(1, "project Solid Edge shared profile-set sketch feature")?;
+        state.shared_owners.push(SharedSketchOwner {
+            before_owner: feature_id(claim_owner_object),
+            set_fid: feature_id(id),
+            sketch: gid.clone(),
+            unstated: shared_unstated,
+        });
+    }
+    let frame = primary_data.frame.clone();
+    let is_pattern = primary_data.pattern_sources.is_some();
+
+    let mut native_options = BTreeMap::new();
+    let codec = cadmpeg_ir::codec_id!("solidedge");
+    if group_profiles.len() >= 2 {
+        if let Some(set_id) = set_id {
+            if let Some(key) = CodecName::new(&codec, PROFILE_SET_OBJECT_KEY) {
+                native_options.insert(
+                    key,
+                    NativeOption::Integer(Dimension::Literal(i64::from(set_id))),
+                );
+            }
+        }
+        if let Some(key) = CodecName::new(&codec, PROFILE_SET_PROFILES_KEY) {
+            native_options.insert(
+                key,
+                NativeOption::List(
+                    group_profiles
+                        .iter()
+                        .map(|(pid, _)| NativeOption::Integer(Dimension::Literal(i64::from(*pid))))
+                        .collect(),
+                ),
+            );
+        }
+    }
+
+    let mut cw_arcs = BTreeSet::new();
+    let mut curve_members = Vec::new();
+    let mut relations = Vec::new();
+    let mut extra_unread = Vec::new();
+    let mut seen_curves = BTreeSet::new();
+    let mut seen_relations = BTreeSet::new();
+    let mut seen_extra = BTreeSet::new();
+
+    for (index, (profile_id, profile)) in group_profiles.into_iter().enumerate() {
+        let claim = claims.get(&profile_id);
+        let feature_obj = claim.map_or(owner_object, |c| c.feature_object);
+        let direct = claim.is_some_and(|c| c.direct);
+        if profile.extended_members {
+            let parent = profile
+                .plane_reference
+                .map_or_else(|| "absent".to_owned(), |id| format!("{id:#x}"));
+            state.losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(format!(
+                "feature object {feature_obj:#x}: profile object {profile_id:#x} uses extended profile fields; source plane reference {parent} is retained as native metadata; placement uses the stored frame without a plane dependency"
+            )));
+        }
+        if let Some(sources) = &profile.pattern_sources {
+            state.losses.push(SolidEdgeLossCode::SketchPatternProfileAssumed.note(format!(
+                "feature object {feature_obj:#x}: pattern profile object {profile_id:#x} is read as its \
+                 inline curves on its own stored frame"
+            )));
+            let shared = sources
+                .iter()
+                .map(|id| format!("{id:#x}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !shared.is_empty() {
+                state
+                    .losses
+                    .push(
+                        SolidEdgeLossCode::SketchPatternLinkNotTransferred.note(format!(
+                        "feature object {feature_obj:#x}: the curves of pattern profile object \
+                         {profile_id:#x} are the curves of profile object {shared}; the sketch \
+                         states a copy, and an edit of that profile does not change it"
+                    )),
+                    );
+            }
+        }
+        if direct {
+            if !profile.standalone_stated {
+                state
+                    .losses
+                    .push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
+                        "a navigator profile whose header does not state a non-empty standalone \
+                     sketch (kind 0, marker 1, non-zero curve count) is read as a standalone \
+                     sketch on its stored frame",
+                    ));
+            }
+            if let Some(feature) = state
+                .feature_indices
+                .get(&feature_id(feature_obj))
+                .and_then(|&i| state.ir.design.features.get_mut(i))
+            {
+                feature.definition.operation = FeatureOperation::Sketch(gid.clone());
+            }
+        }
+        if profile.unread > 0 {
+            if let Some(feature) = state
+                .feature_indices
+                .get(&feature_id(feature_obj))
+                .and_then(|&i| state.ir.design.features.get_mut(i))
+            {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                    "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
+                 are not stated",
+                    profile.unread
+                )));
+        }
+        if profile.polynomial_assumed > 0 {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchPolynomialAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} spline member(s) read as polynomial; \
+                 no weight field is known",
+                    profile.polynomial_assumed
+                )));
+        }
+        if profile.elliptical_assumed > 0 {
+            state.losses.push(SolidEdgeLossCode::SketchEllipticalArcAssumed.note(format!(
+                "profile object {profile_id:#x} has {} elliptical arc member(s); their start angles \
+                 are read with the rule of their end angles",
+                profile.elliptical_assumed
+            )));
+        }
+        if profile.deleted > 0 {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchDeletedMemberAssumed.note(format!(
+                "profile object {profile_id:#x} has {} member entries whose objects are in the \
+                 free list of the space map; they are read as deleted members",
+                profile.deleted
+            )));
+        }
+        if profile.first_table_assumed {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has no readable second member table; its \
+                     first member table is assumed to be the current member list"
+                )));
+        }
+        if !profile.current.is_empty() {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} line member(s) paired with a sentinel \
+                 first-table entry and no construction flag; construction or boundary role \
+                 is inferred from endpoint connectivity",
+                    profile.current.len()
+                )));
+        }
+        if profile.direction_assumed > 0 {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchArcDirectionAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
+                 they are read counterclockwise",
+                    profile.direction_assumed
+                )));
+        }
+        let suffix = if index == 0 {
+            String::new()
+        } else {
+            format!("-{}", index + 1)
+        };
+        if let Some(plane) = profile.plane_reference {
+            if let Some(key) = CodecName::new(&codec, &format!("profile-plane-object{suffix}")) {
+                native_options.insert(
+                    key,
+                    NativeOption::Integer(Dimension::Literal(i64::from(plane))),
+                );
+            }
+        }
+        if let Some([source]) = profile.pattern_sources.as_deref() {
+            if let Some(key) =
+                CodecName::new(&codec, &format!("pattern-source-profile-object{suffix}"))
+            {
+                native_options.insert(
+                    key,
+                    NativeOption::Integer(Dimension::Literal(i64::from(*source))),
+                );
+            }
+        }
+        for (member_id, curve) in profile.curves {
+            if !seen_curves.insert(member_id) {
+                continue;
+            }
+            ctx.charge_entities(1, "project Solid Edge sketch entity")?;
+            if matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+                && clockwise_member(cluster, types, member_id)
+            {
+                cw_arcs.insert(member_id);
+            }
+            curve_members.push((profile_id, member_id));
+            state.curves.push(ListedCurve {
+                sketch: gid.clone(),
+                profile: profile_id,
+                member: member_id,
+                pattern: profile.pattern_sources.is_some(),
+                curve,
+                construction: profile.construction.contains(&member_id).then_some(true),
+                centerline: profile.centerline.contains(&member_id).then_some(true),
+            });
+        }
+        if profile.pattern_sources.is_none() {
+            state.source_curves.extend(profile.source_curves);
+        }
+        for member_id in profile.relations {
+            if seen_relations.insert(member_id) {
+                relations.push((profile_id, member_id));
+            }
+        }
+        for member_id in profile.extra_unread {
+            if seen_extra.insert(member_id) {
+                extra_unread.push(member_id);
+            }
+        }
+    }
+
+    ctx.charge_entities(1, "project Solid Edge sketch")?;
+    state.sketches.push(Sketch {
+        loops: Vec::new(),
+        id: gid.clone(),
+        owner: feature_id(owner_object),
+        name: None,
+        plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+            resolved: Some(frame.clone()),
+            ..Construction::default()
+        })),
+        origin: None,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options,
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    });
+    state.contexts.push(PendingSketch {
+        sketch: gid,
+        owner_object,
+        primary_profile,
+        frame,
+        pattern: is_pattern,
+        curve_members,
+        cw_arcs,
+        members: relations,
+        extra_unread,
+    });
+    Ok(())
+}
+
+fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketchOwner>) {
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+    use cadmpeg_ir::design::refs::Member;
+
+    for owner in shared_owners {
+        let SharedSketchOwner {
+            before_owner,
+            set_fid,
+            sketch: gid,
+            unstated,
+        } = owner;
+        if ir
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.id == set_fid)
+        {
+            continue;
+        }
+        let feature = Feature {
+            id: set_fid.clone(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Sketch(gid),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: unstated.then_some(cadmpeg_ir::topology::Unstated::Members),
+            native_ref: None,
+        };
+        if let Some(at) = ir
+            .design
+            .features
+            .iter()
+            .position(|existing| existing.id == before_owner)
+        {
+            ir.design.features.insert(at, feature);
+        } else {
+            ir.design.features.push(feature);
+        }
+        for container in &mut ir.design.containers {
+            if let Container::Ordered {
+                members,
+                folders,
+                rollback,
+                ..
+            } = container
+            {
+                if let Some(at) = members
+                    .iter()
+                    .position(|member| matches!(member, Member::Feature(id) if id == &before_owner))
+                {
+                    if matches!(
+                        rollback,
+                        Some(cadmpeg_ir::design::container::Rollback::Before(
+                            Member::Feature(id)
+                        )) if id == &before_owner
+                    ) {
+                        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+                            Member::Feature(set_fid.clone()),
+                        ));
+                    }
+                    for folder in folders {
+                        folder.insert_member(at);
+                    }
+                    members.insert(at, Member::Feature(set_fid));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// State the profile of each listed feature as a design sketch, grouping
+/// `CLSID_JProfile` members of the same `CLSID_JProfileSet` into one sketch
+/// when their stored frames agree (§5.1). A profile that does not read adds
+/// `sketch.unread`; unread constraints and dimensions add
+/// `sketch.relations-unread` notes keyed by class and reason.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -877,17 +1693,28 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeSet::new();
-    let mut sketches = Vec::new();
-    let mut curves = Vec::new();
-    let mut unstated = 0_usize;
+    let mut groups = Vec::<ProfileGroup>::new();
+    let mut group_of_set = BTreeMap::<u32, usize>::new();
+    let mut claim_order = 0_usize;
+    let mut state = EmitState {
+        feature_indices: &feature_indices,
+        ir,
+        losses,
+        sketches: Vec::new(),
+        curves: Vec::new(),
+        source_curves: BTreeSet::new(),
+        contexts: Vec::new(),
+        shared_owners: Vec::new(),
+    };
+    for &(set_id, reason) in &profile_sets.skipped {
+        state.losses.push(
+            SolidEdgeLossCode::SketchUnread
+                .note(format!("profile set object {set_id:#x}: {reason}")),
+        );
+    }
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
     let loose: BTreeSet<u32> = listed
@@ -926,262 +1753,271 @@ pub(crate) fn project(
         };
         for stored in words {
             let Ok(profile_id) = stored else {
-                losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                    "feature object {:#x} stores no profile identifier; no sketch is stated",
-                    entry.object
-                )));
+                state
+                    .losses
+                    .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                        "feature object {:#x} stores no profile identifier; no sketch is stated",
+                        entry.object
+                    )));
                 continue;
             };
             if !direct && loose.contains(&profile_id) {
                 continue;
             }
             if !claimed.insert(profile_id) {
-                losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
+                state.losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} is named by more than one feature; the sketch is \
                      stated once"
                 )));
                 continue;
             }
-            let profile = match read_profile(cluster, types, profile_id) {
-                Ok(profile) => profile,
-                Err(reason) => {
-                    if direct {
-                        if let Some(feature) = feature_indices
-                            .get(&feature_id(entry.object))
-                            .and_then(|&i| ir.design.features.get_mut(i))
-                        {
-                            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                        }
-                    }
-                    losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                        "profile object {profile_id:#x} of feature object {:#x} does not read: \
-                         {reason}; no sketch is stated",
-                        entry.object
-                    )));
-                    continue;
-                }
+            let claim = Claim {
+                feature_object: entry.object,
+                direct,
+                order: claim_order,
             };
-            if profile.extended_members {
-                let parent = profile
-                    .plane_reference
-                    .map_or_else(|| "absent".to_owned(), |id| format!("{id:#x}"));
-                losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(format!(
-                    "feature object {:#x}: profile object {profile_id:#x} uses extended profile fields; source plane reference {parent} is retained as native metadata; placement uses the stored frame without a plane dependency",
-                    entry.object
-                )));
-            }
-            if let Some(sources) = &profile.pattern_sources {
-                losses.push(SolidEdgeLossCode::SketchPatternProfileAssumed.note(format!(
-                    "feature object {:#x}: pattern profile object {profile_id:#x} is read as its \
-                     inline curves on its own stored frame",
-                    entry.object
-                )));
-                let shared = sources
-                    .iter()
-                    .map(|id| format!("{id:#x}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if !shared.is_empty() {
-                    losses.push(
-                        SolidEdgeLossCode::SketchPatternLinkNotTransferred.note(format!(
-                            "feature object {:#x}: the curves of pattern profile object \
-                         {profile_id:#x} are the curves of profile object {shared}; the sketch \
-                         states a copy, and an edit of that profile does not change it",
-                            entry.object
-                        )),
-                    );
+            claim_order += 1;
+            if let Some(set) = profile_sets.get(profile_id) {
+                if let Some(&index) = group_of_set.get(&set.id) {
+                    groups[index].claims.insert(profile_id, claim);
+                } else {
+                    let index = groups.len();
+                    group_of_set.insert(set.id, index);
+                    groups.push(ProfileGroup {
+                        set_id: Some(set.id),
+                        members: set.profiles.clone(),
+                        claims: BTreeMap::from([(profile_id, claim)]),
+                    });
                 }
-            }
-            if direct {
-                losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
-                    "a navigator profile is read as a standalone sketch on its stored frame",
-                ));
-                if let Some(feature) = feature_indices
-                    .get(&feature_id(entry.object))
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.definition.operation = FeatureOperation::Sketch(sketch_id(profile_id));
-                }
-            }
-            if profile.unread > 0 {
-                if let Some(feature) = feature_indices
-                    .get(&feature_id(entry.object))
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                    "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
-                     are not stated",
-                    profile.unread
-                )));
-            }
-            if profile.polynomial_assumed > 0 {
-                losses.push(SolidEdgeLossCode::SketchPolynomialAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} spline member(s) read as polynomial; \
-                     no weight field is known",
-                    profile.polynomial_assumed
-                )));
-            }
-            if profile.elliptical_assumed > 0 {
-                losses.push(SolidEdgeLossCode::SketchEllipticalArcAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} elliptical arc member(s); their start angles \
-                     are read with the rule of their end angles",
-                    profile.elliptical_assumed
-                )));
-            }
-            if profile.deleted > 0 {
-                losses.push(SolidEdgeLossCode::SketchDeletedMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries whose objects are in the \
-                     free list of the space map; they are read as deleted members",
-                    profile.deleted
-                )));
-            }
-            if !profile.current.is_empty() {
-                losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries that name no profile \
-                     item; the curves at the same entries of the second member table are read as \
-                     the members",
-                    profile.current.len()
-                )));
-            }
-            if profile.direction_assumed > 0 {
-                losses.push(SolidEdgeLossCode::SketchArcDirectionAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
-                     they are read counterclockwise",
-                    profile.direction_assumed
-                )));
-            }
-            if profile.assumed_empty > 0 {
-                losses.push(SolidEdgeLossCode::SketchEmptyMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries with identifier \
-                     {ASSUMED_EMPTY_MEMBER:#x}; they are read as empty",
-                    profile.assumed_empty
-                )));
-            }
-            unstated = unstated
-                .checked_add(profile.unstated)
-                .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
-            ctx.charge_entities(1, "project Solid Edge sketch")?;
-            let mut native_options = BTreeMap::new();
-            if let Some(plane) = profile.plane_reference {
-                if let Some(key) =
-                    CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "profile-plane-object")
-                {
-                    native_options.insert(
-                        key,
-                        NativeOption::Integer(Dimension::Literal(i64::from(plane))),
-                    );
-                }
-            }
-            if let Some([source]) = profile.pattern_sources.as_deref() {
-                if let Some(key) = CodecName::new(
-                    &cadmpeg_ir::codec_id!("solidedge"),
-                    "pattern-source-profile-object",
-                ) {
-                    native_options.insert(
-                        key,
-                        NativeOption::Integer(Dimension::Literal(i64::from(*source))),
-                    );
-                }
-            }
-            sketches.push(Sketch {
-                loops: Vec::new(),
-                id: sketch_id(profile_id),
-                owner: feature_id(entry.object),
-                name: None,
-                plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-                    resolved: Some(profile.frame),
-                    ..Construction::default()
-                })),
-                origin: None,
-                solve: SketchSolve {
-                    state: None,
-                    status: EvaluationStatus::Current,
-                },
-                native_options,
-                source_settings: BTreeMap::new(),
-                native_ref: None,
-            });
-            for (member_id, curve) in profile.curves {
-                ctx.charge_entities(1, "project Solid Edge sketch entity")?;
-                curves.push(ListedCurve {
-                    profile: profile_id,
-                    member: member_id,
-                    pattern: profile.pattern_sources.is_some(),
-                    curve,
+            } else {
+                groups.push(ProfileGroup {
+                    set_id: None,
+                    members: vec![profile_id],
+                    claims: BTreeMap::from([(profile_id, claim)]),
                 });
             }
         }
     }
-    if unstated > 0 {
-        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{unstated} profile member(s) are keypoints, constraints, dimensions or other items that are \
-             not read; the sketches state their curves only"
-        )));
+    let mut pattern_source_index = None;
+    for group in groups {
+        let mut readable = Vec::new();
+        for &profile_id in &group.members {
+            let claim = group.claims.get(&profile_id);
+            match read_profile(cluster, types, profile_id, &mut pattern_source_index) {
+                Ok(profile) => readable.push((profile_id, profile)),
+                Err(reason) => {
+                    if claim.is_some_and(|c| c.direct) {
+                        if let Some(feature) = state
+                            .feature_indices
+                            .get(&feature_id(claim.map_or(profile_id, |c| c.feature_object)))
+                            .and_then(|&i| state.ir.design.features.get_mut(i))
+                        {
+                            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        }
+                    }
+                    let owner = claim
+                        .map(|c| c.feature_object)
+                        .or(group.set_id)
+                        .unwrap_or(profile_id);
+                    state.losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
+                        "profile object {profile_id:#x} of feature object {owner:#x} does not read: \
+                         {reason}; no sketch is stated"
+                    )));
+                }
+            }
+        }
+        if readable.is_empty() {
+            continue;
+        }
+        let frames: Vec<_> = readable.iter().map(|(_, profile)| &profile.frame).collect();
+        let merge = readable.len() >= 2 && profile_sets::all_frames_equal(&frames);
+        if merge {
+            emit_sketch_group(
+                ctx,
+                cluster,
+                types,
+                &mut state,
+                group.set_id,
+                readable,
+                &group.claims,
+            )?;
+        } else {
+            if readable.len() >= 2 {
+                let set_label = group
+                    .set_id
+                    .map_or_else(|| "unknown".to_owned(), |id| format!("{id:#x}"));
+                state
+                    .losses
+                    .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                        "profile set object {set_label} has {} readable profiles with differing \
+                         frames; each profile stays a separate sketch",
+                        readable.len()
+                    )));
+            }
+            for item in readable {
+                let mut single_claims = BTreeMap::new();
+                if let Some(&claim) = group.claims.get(&item.0) {
+                    single_claims.insert(item.0, claim);
+                } else if let Some(first) = group.claims.values().min_by_key(|c| c.order) {
+                    single_claims.insert(
+                        item.0,
+                        Claim {
+                            feature_object: first.feature_object,
+                            direct: false,
+                            order: first.order,
+                        },
+                    );
+                }
+                emit_sketch_group(
+                    ctx,
+                    cluster,
+                    types,
+                    &mut state,
+                    None,
+                    vec![item],
+                    &single_claims,
+                )?;
+            }
+        }
     }
+    let EmitState {
+        mut sketches,
+        curves,
+        source_curves,
+        contexts,
+        shared_owners,
+        ..
+    } = state;
+    insert_shared_sketch_features(ir, shared_owners);
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    let (mut entities, shared) = sketch_entities(curves);
-    if shared > 0 {
+    let stated_members: BTreeSet<u32> = contexts
+        .iter()
+        .filter(|pending| !pending.pattern)
+        .flat_map(|pending| pending.curve_members.iter().map(|&(_, member)| member))
+        .collect();
+    let (mut entities, shared_members) = sketch_entities(curves);
+    let mut linked_sources = shared_members.clone();
+    linked_sources.extend(
+        source_curves
+            .into_iter()
+            .filter(|id| stated_members.contains(id)),
+    );
+    if !linked_sources.is_empty() {
         losses.push(
             SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
-                "{shared} curve object(s) are members of several stated sketches; each sketch \
-                 states a copy, and an edit of one sketch does not change the others"
+                "{} source curve object(s) are referenced by another profile member list \
+                 (shared directly or paired in the first member table with a copied, split or \
+                 patterned curve in the second table); each sketch states its own curve, and the \
+                 link is not transferred",
+                linked_sources.len()
             )),
         );
     }
+    let entity_lookup: BTreeMap<SketchEntityId, PlanarCurve> = entities
+        .iter()
+        .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
+        .collect();
+    let relation_contexts: Vec<relations::SketchContext> = contexts
+        .into_iter()
+        .map(|pending| {
+            let curves = pending
+                .curve_members
+                .into_iter()
+                .filter_map(|(source_profile, member_id)| {
+                    let id = entity_id(
+                        source_profile,
+                        member_id,
+                        pending.pattern || shared_members.contains(&member_id),
+                    );
+                    let curve = entity_lookup.get(&id)?.clone();
+                    Some((member_id, (id, curve)))
+                })
+                .collect();
+            relations::SketchContext {
+                profile: pending.primary_profile,
+                owner_object: pending.owner_object,
+                sketch: pending.sketch,
+                frame: pending.frame,
+                curves,
+                cw_arcs: pending.cw_arcs,
+                members: pending.members,
+                extra_unread: pending.extra_unread,
+            }
+        })
+        .collect();
+    let listed_index = crate::features::ListedIndex::from_listed(listed);
+    let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    for ((class, reason), count) in projected.unread {
+        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+            "{count} profile member(s) of class {class} are not read: {reason}"
+        )));
+    }
+    for ((class, reason), count) in projected.disagrees {
+        losses.push(SolidEdgeLossCode::SketchRelationDisagrees.note(format!(
+            "{count} profile member(s) of class {class} disagree with the saved sketch geometry: \
+             {reason}"
+        )));
+    }
+    entities.extend(projected.entities);
     entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
+    ir.design.sketch_constraints.extend(projected.constraints);
     Ok(())
 }
 
-/// Name the sketches of each feature that no reader typed. A design sketch
-/// is owned by a feature that holds or names it, so a feature that stays
-/// `Unresolved` or `Native` states its sketches as whole-sketch selections in
-/// the native options `profile`, `profile_2`, and so on. An `Unresolved`
-/// feature keeps its family; a `Native` feature states its function as the
-/// native kind. A standalone sketch that the feature's profile slot names
-/// counts as its sketch. A feature that already names its sketch is left.
 pub(crate) fn name_untyped_profiles(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
     ir: &mut CadIr,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let mut sketches_by_owner = BTreeMap::<FeatureId, Vec<SketchId>>::new();
+    for sketch in &ir.design.sketches {
+        let entry = sketches_by_owner.entry(sketch.owner.clone()).or_default();
+        if !entry.contains(&sketch.id) {
+            entry.push(sketch.id.clone());
+        }
+    }
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
         };
         let id = feature_id(entry.object);
-        let mut sketches: Vec<SketchId> = cluster
+        let mut word_profiles = Vec::new();
+        for profile in cluster
             .object(entry.object)
             .filter(|object| types.class_name(object.form, object.flags) == Some(PART_CLASS))
             .map(|object| profile_words(cluster, types, &object))
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|word| stated_sketch(ir, &id, word.ok()?, "feature").ok())
-            .collect();
-        for sketch in ir
-            .design
-            .sketches
-            .iter()
-            .filter(|sketch| sketch.owner == id)
+            .flatten()
         {
-            if !sketches.contains(&sketch.id) {
-                sketches.push(sketch.id.clone());
+            if stated_sketch(ir, &id, profile, "feature").is_ok() {
+                word_profiles.push(profile);
             }
         }
-        if sketches.is_empty() {
-            continue;
+        let mut selection = if word_profiles.is_empty() {
+            None
+        } else {
+            profiles_selection(ir, cluster, types, &id, &word_profiles, false, "feature").ok()
+        };
+        if selection.is_none() {
+            if let Some(sketches) = sketches_by_owner.get(&id) {
+                selection = crate::extents::input_selection(
+                    sketches
+                        .iter()
+                        .cloned()
+                        .map(cadmpeg_ir::design::selection::PickTarget::Sketch),
+                    "the feature profile selection is invalid",
+                )
+                .ok();
+            }
         }
+        let Some(selection) = selection else {
+            continue;
+        };
         let Some(feature) = feature_indices
             .get(&id)
             .and_then(|&i| ir.design.features.get_mut(i))
@@ -1189,18 +2025,7 @@ pub(crate) fn name_untyped_profiles(
             continue;
         };
         let mut profiles = NativeOptions::new();
-        for (index, sketch) in sketches.iter().enumerate() {
-            let name = if index == 0 {
-                "profile".to_owned()
-            } else {
-                format!("profile_{}", index + 1)
-            };
-            let (Some(key), Ok(selection)) = (
-                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), &name),
-                profile_selection(sketch),
-            ) else {
-                continue;
-            };
+        if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "profile") {
             profiles.insert(key, NativeOption::OrderedSelection(selection));
         }
         match &mut feature.definition.operation {

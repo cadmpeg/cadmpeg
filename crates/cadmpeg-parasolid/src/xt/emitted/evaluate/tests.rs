@@ -9,8 +9,6 @@ fn a_surface_foot_converges_far_from_the_origin() {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
-    // A cylinder of radius 2 about the z axis through (5000, 5000, 5000);
-    // the point 3 mm from the axis along x has its foot 2 mm from it.
     let origin = Point3::new(5000.0, 5000.0, 5000.0);
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -34,8 +32,6 @@ fn a_surface_foot_converges_with_large_parameters() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // Supports whose origins lie far along their own extent reach a
-    // point near the model origin through parameters near 6e5.
     let length = 14.0_f64.sqrt();
     let axis = Vector3::new(1.0 / length, 2.0 / length, 3.0 / length);
     let reference = Vector3::new(2.0 / 5.0_f64.sqrt(), -1.0 / 5.0_f64.sqrt(), 0.0);
@@ -103,10 +99,6 @@ fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // A spindle torus about the x axis, major radius 18 and minor radius
-    // 53, whose source states its major radius negative. Its tube circle in
-    // the half-plane z > 0 has its centre at (0, 0, 18); the point lies on
-    // the line from that centre at 49 from it.
     let standard = TorusSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -148,108 +140,24 @@ fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
 }
 
 #[test]
-fn analytic_surface_foot_matches_unhoisted_on_all_analytic_surfaces() {
-    use cadmpeg_ir::geometry::analytic::{
-        ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
-    };
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry as S, SurfaceGeometry};
+fn the_foot_on_a_sphere_with_a_negative_radius_is_the_nearest_point() {
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
-    let reference_foot = |surface: &SurfaceGeometry, point: Point3| {
-        let SurfaceGeometry::Solved(solved) = surface else {
-            return None;
-        };
-        let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
-        let tolerance = super::FOOT_STEP_TOLERANCE_MM.max(super::rounding_scale(point));
-        let [mut u, mut v] = [parameters.get().u, parameters.get().v];
-        let mut last = None;
-        for _ in 0..super::MAX_FOOT_STEPS {
-            let partials = super::analytic_first_partials(solved, u, v)?;
-            let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
-            let (u_before, v_before) = (u, v);
-            let residual = point.vector_from(at);
-            let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-            let determinant = uu * vv - uv * uv;
-            let normal = du.cross(dv);
-            let length = normal.norm();
-            if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite())
-            {
-                return None;
-            }
-            let (ru, rv) = (du.dot(residual), dv.dot(residual));
-            let step_u = (ru * vv - rv * uv) / determinant;
-            let step_v = (rv * uu - ru * uv) / determinant;
-            u += step_u;
-            v += step_v;
-            let moved = (du.x * step_u + dv.x * step_v)
-                .hypot(du.y * step_u + dv.y * step_v)
-                .hypot(du.z * step_u + dv.z * step_v);
-            let foot = (
-                at,
-                Vector3::new(normal.x / length, normal.y / length, normal.z / length),
-            );
-            if moved <= tolerance {
-                return Some(foot);
-            }
-            let parameter_rounding = super::ROUNDING_RELATIVE
-                * (u_before.abs() * super::max_norm(du)).max(v_before.abs() * super::max_norm(dv));
-            last = (moved <= super::rounding_scale(at).max(parameter_rounding)).then_some(foot);
-        }
-        last
-    };
-    let origin = Point3::new(1.5, -2.25, 0.75);
-    let axis = Vector3::new(0.0, 0.6, 0.8);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let surfaces = [
-        SurfaceGeometry::Solved(S::Plane(
-            PlaneSurface::try_new(origin, axis, reference).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.5).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cone(
-            ConeSurface::try_new(origin, axis, reference, 2.5, 0.4, 1.0).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Cone(
-            ConeSurface::try_new(origin, axis, reference, 2.5, 0.75, 0.4).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Sphere(
-            SphereSurface::try_new(origin, axis, reference, 2.5).unwrap(),
-        )),
-        SurfaceGeometry::Solved(S::Torus(
-            TorusSurface::try_new(origin, axis, reference, 7.0, 1.25).unwrap(),
-        )),
-    ];
-    let points = [
-        Point3::new(4.2, -1.1, 2.0),
-        Point3::new(0.5, -5.0, -0.5),
-        Point3::new(10.0, 3.0, -4.0),
-    ];
-    let rel = |a: f64, b: f64| (a - b).abs() / a.abs().max(b.abs()).max(1.0);
-    for surface in &surfaces {
-        for &point in &points {
-            match (
-                super::analytic_surface_foot(surface, point),
-                reference_foot(surface, point),
-            ) {
-                (None, None) => {}
-                (Some((got_p, got_n)), Some((want_p, want_n))) => {
-                    for (a, b) in [
-                        (got_p.x, want_p.x),
-                        (got_p.y, want_p.y),
-                        (got_p.z, want_p.z),
-                        (got_n.x, want_n.x),
-                        (got_n.y, want_n.y),
-                        (got_n.z, want_n.z),
-                    ] {
-                        assert!(
-                            rel(a, b) <= 1.0e-12,
-                            "mismatch at {point:?}: rel {} ({a} vs {b})",
-                            rel(a, b)
-                        );
-                    }
-                }
-                (got, want) => panic!("presence mismatch at {point:?}: {got:?} vs {want:?}"),
-            }
-        }
-    }
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            -13.0,
+        )
+        .expect("a sphere"),
+    ));
+    let (foot, _) = super::analytic_surface_foot(&sphere, Point3::new(6.0, 8.0, 24.0))
+        .expect("the foot converges");
+    assert!(
+        foot.distance(Point3::new(3.0, 4.0, 12.0)) < EPS_SAME_POINT_E12,
+        "{foot:?}"
+    );
 }

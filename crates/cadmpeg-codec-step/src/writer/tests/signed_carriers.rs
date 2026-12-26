@@ -18,11 +18,8 @@ use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
 const EPS_PCURVE_VERTEX: f64 = 1.0e-9;
 const ANGLES: [f64; 2] = [0.3, 1.5];
 
-/// A line pcurve `origin + t * direction` on the carrier's signed chart.
 type Line = ([f64; 2], [f64; 2]);
 
-/// A line pcurve on each of the four edges of the swept face of profile piece
-/// `arc`: `swept` on its two circles and `meridian` on its side-plane arcs.
 fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Line; 2]) -> CadIr {
     let uses = [
         (format!("swept-{arc}"), swept[0]),
@@ -60,8 +57,6 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
     ir
 }
 
-/// Each written pcurve lifts through the written surface to its edge's vertices
-/// at both ends of the edge's range.
 fn assert_pcurves_reach_their_vertices(source: &CadIr) {
     let decoded = decode_source(export(source).into_bytes()).into_parts().0;
     let geometry = &decoded.geometry;
@@ -112,9 +107,6 @@ fn assert_pcurves_reach_their_vertices(source: &CadIr) {
     assert_eq!(checked, 4, "the arc face's four coedges keep their pcurves");
 }
 
-/// On a torus of major radius 6 and minor radius -2 about `z = 4`, the signed
-/// chart reaches `(6, 2)` in the meridian plane at latitude `π/2` and `(4, 4)`
-/// at latitude 0, and latitude falls along the arc's parameter.
 #[test]
 fn pcurves_on_a_negative_minor_torus_take_the_written_latitude() {
     let ir = revolved_wedge(
@@ -146,9 +138,6 @@ fn pcurves_on_a_negative_minor_torus_take_the_written_latitude() {
     assert_pcurves_reach_their_vertices(&with_pcurves);
 }
 
-/// On a sphere of radius -13 about `z = 15`, the signed chart reaches the point
-/// at angle `a` off the outward radial direction of the side plane at `w` at
-/// `(w + π, -a)`, and `a` falls along the arc's parameter.
 #[test]
 fn pcurves_on_a_negative_radius_sphere_take_the_written_chart() {
     let end_z = 15.0 - 168.0_f64.sqrt();

@@ -2,6 +2,8 @@
 //! Configuration-switch tests.
 
 use super::*;
+use crate::design::refs::RecordRef;
+use crate::products::{Occurrence, ProductDefinition, Storage};
 
 #[test]
 fn switching_at_an_unstated_rollback_uses_the_end_when_no_exact_state_is_held() {
@@ -49,7 +51,6 @@ fn switching_at_an_unstated_rollback_preserves_both_states() {
         .design
         .evaluations
         .retain(|evaluation| evaluation.id != id("evaluation", 6));
-    // Keep the end evaluation before the exact one to check lookup precedence.
     document.design.evaluations.push(evaluation(
         7,
         Evaluated::State(at.clone()),
@@ -582,4 +583,113 @@ fn setting_a_configuration_when_none_is_active_installs_its_state() {
         document.design.scopes[0].current[0].bodies,
         vec![id::<BodyId>("body", 2)]
     );
+}
+
+fn configured_with_a_child_that_owns_the_body() -> (CadIr, ProductDefinitionId) {
+    let mut document = configured();
+    let child: ProductDefinitionId = id("product-definition", 2);
+    let occurrence: OccurrenceId = id("occurrence", 1);
+    document.model.product_definitions[0]
+        .occurrences
+        .push(occurrence.clone());
+    document
+        .model
+        .product_definitions
+        .push(ProductDefinition::new(child.clone(), Storage::Embedded));
+    document
+        .model
+        .occurrences
+        .push(Occurrence::new(occurrence, child.clone(), None));
+    let mut stored = with_bodies(&[1]);
+    stored.delta.owners = BTreeMap::from([(id("body", 1), Some(child.clone()))]);
+    document
+        .design
+        .evaluations
+        .iter_mut()
+        .find(|evaluation| evaluation.id == id("evaluation", 5))
+        .unwrap()
+        .content = Some(stored);
+    (document, child)
+}
+
+fn switched(document: &mut CadIr, key: u32) {
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(key))
+        .unwrap();
+}
+
+#[test]
+fn a_switch_and_back_lists_a_body_at_its_first_owner() {
+    let (mut document, _) = configured_with_a_child_that_owns_the_body();
+    let listed = |document: &CadIr| {
+        document
+            .model
+            .product_definitions
+            .iter()
+            .map(|definition| definition.bodies.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = listed(&document);
+    assert_eq!(first, [vec![id::<BodyId>("body", 1)], Vec::new()]);
+    for (key, expected) in [
+        (2, vec![Vec::new(), vec![id::<BodyId>("body", 1)]]),
+        (1, first),
+    ] {
+        switched(&mut document, key);
+        assert_eq!(listed(&document), expected, "configuration {key}");
+    }
+}
+
+#[test]
+fn a_switch_that_moves_a_body_keeps_the_owner_that_each_stored_state_gives_it() {
+    let (mut document, child) = configured_with_a_child_that_owns_the_body();
+    let without_the_body = document
+        .design
+        .evaluations
+        .iter_mut()
+        .find(|evaluation| evaluation.id == id("evaluation", 6))
+        .unwrap();
+    let delta = &mut without_the_body.content.as_mut().unwrap().delta;
+    delta.removed.push(RecordRef::Body(id("body", 1)));
+    delta.names = BTreeMap::from([(EntityRef::Body(id("body", 1)), None)]);
+    document.design.evaluations.push(evaluation(
+        8,
+        Evaluated::State(after(2)),
+        Some(configuration(2)),
+        Some(with_bodies(&[1])),
+    ));
+    let owner = |document: &CadIr, key: u32, at: u32| {
+        let evaluation = document
+            .design
+            .evaluations
+            .iter()
+            .find(|evaluation| {
+                evaluation.configuration == Some(configuration(key))
+                    && evaluation.of == Evaluated::State(after(at))
+            })
+            .unwrap();
+        document
+            .resolved_evaluation_state(
+                &evaluation.id,
+                &cadmpeg_core::decode::ResourceLimits::desktop(),
+            )
+            .unwrap()
+            .owners()
+            .get(&id::<BodyId>("body", 1))
+            .cloned()
+    };
+
+    switched(&mut document, 2);
+
+    assert_eq!(owner(&document, 1, 3), Some(definition()));
+    assert_eq!(owner(&document, 1, 2), None);
+    assert_eq!(owner(&document, 2, 2), Some(definition()));
+
+    switched(&mut document, 1);
+
+    assert_eq!(owner(&document, 2, 3), Some(child));
+    assert_eq!(owner(&document, 1, 2), None);
+    assert_eq!(owner(&document, 2, 2), Some(definition()));
 }

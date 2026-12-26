@@ -10,12 +10,14 @@
 //! measures in side lists, [`NeutralWire`]. Reading parses the text, prints
 //! the tree, and refuses text that does not print back to itself.
 
+mod canonical;
 mod parse;
 mod print;
 mod tree;
 
 #[cfg(feature = "schema")]
 use std::borrow::Cow;
+use std::ops::Range;
 
 use cadmpeg_core::read_session::{self, Repair};
 use cadmpeg_core::text::NonBlankString;
@@ -24,8 +26,9 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use self::canonical::CanonicalText;
 pub use self::parse::parse;
-pub use self::print::{format_number, format_unit, print};
+pub use self::print::{format_number, format_unit, print, shortest_decimal};
 use super::construction::FrameAxis;
 use super::dimension::ParameterRef;
 use super::selection::OrderedSelection;
@@ -95,6 +98,65 @@ impl<R> Expression<R> {
             Self::Source { .. } => WriterExpression::Opaque,
         }
     }
+
+    /// The references of the expression: those of its text in reading order,
+    /// then the unplaced ones.
+    #[must_use]
+    pub fn references(&self) -> Vec<&R> {
+        match self {
+            Self::Neutral(tree) => tree.0.references(),
+            Self::Source {
+                dialect: _,
+                tokens,
+                unplaced,
+            } => tokens
+                .iter()
+                .filter_map(ExpressionToken::reference)
+                .chain(unplaced)
+                .collect(),
+        }
+    }
+}
+
+impl<R> Expression<R> {
+    /// The source expression of whose text the decoder read nothing (§3.3).
+    #[must_use]
+    pub const fn unread(dialect: ExpressionDialect) -> Self {
+        Self::Source {
+            dialect,
+            tokens: Vec::new(),
+            unplaced: Vec::new(),
+        }
+    }
+}
+
+impl<R: PartialEq> Expression<R> {
+    /// The source text `text`, for text that the tree cannot state. `placed`
+    /// holds references with their byte ranges, in the order of the text, and
+    /// `others` the references whose place the decoder does not read.
+    ///
+    /// Each reference is stated once, and one that
+    /// [`ExpressionToken::split`] cannot place is unplaced.
+    pub fn source(
+        dialect: ExpressionDialect,
+        text: &str,
+        placed: impl IntoIterator<Item = (Range<usize>, R)>,
+        others: impl IntoIterator<Item = R>,
+    ) -> Self {
+        let (tokens, unread) = ExpressionToken::split(text, placed);
+        let mut unplaced = Vec::new();
+        for reference in unread.into_iter().chain(others) {
+            let mut stated = tokens.iter().filter_map(ExpressionToken::reference);
+            if !stated.any(|known| *known == reference) && !unplaced.contains(&reference) {
+                unplaced.push(reference);
+            }
+        }
+        Self::Source {
+            dialect,
+            tokens,
+            unplaced,
+        }
+    }
 }
 
 /// A neutral expression tree. It serializes as canonical text with its
@@ -134,6 +196,48 @@ impl<R> ExpressionToken<R> {
             Self::Text(_) => None,
             Self::Reference(reference) => Some(reference),
         }
+    }
+
+    /// The tokens of the source text `text`, and the references that they do
+    /// not hold. `placed` holds references with their byte ranges, in the
+    /// order of the text.
+    ///
+    /// A reference whose range is not in the text after the range before it
+    /// has no token. Text of references alone is one `Text` token, because
+    /// source tokens hold a `Text` token (part 10).
+    pub fn split(
+        text: &str,
+        placed: impl IntoIterator<Item = (Range<usize>, R)>,
+    ) -> (Vec<Self>, Vec<R>) {
+        let mut tokens = Vec::new();
+        let mut unread = Vec::new();
+        let mut at = 0;
+        for (range, reference) in placed {
+            let before = text
+                .get(at..range.start)
+                .filter(|_| range.start < range.end && text.is_char_boundary(range.end));
+            let Some(before) = before else {
+                unread.push(reference);
+                continue;
+            };
+            if !before.is_empty() {
+                tokens.push(Self::Text(before.to_owned()));
+            }
+            tokens.push(Self::Reference(reference));
+            at = range.end;
+        }
+        if at < text.len() {
+            tokens.push(Self::Text(text[at..].to_owned()));
+        }
+        if at > 0 && tokens.iter().all(|token| token.reference().is_some()) {
+            let bare = std::mem::replace(&mut tokens, vec![Self::Text(text.to_owned())]);
+            let bare = bare.into_iter().filter_map(|token| match token {
+                Self::Text(_) => None,
+                Self::Reference(reference) => Some(reference),
+            });
+            unread = bare.chain(unread).collect();
+        }
+        (tokens, unread)
     }
 }
 
@@ -181,9 +285,6 @@ pub enum ExpressionDialect {
 }
 
 impl ExpressionDialect {
-    /// The expression language of the sources the codec `codec` reads: the
-    /// language of their process records where `process`, and of their
-    /// design otherwise. `None` where `codec` is blank.
     pub(crate) fn of_codec(codec: &str, process: bool) -> Option<Self> {
         Some(match (codec, process) {
             ("catia", _) => Self::Catia,
@@ -295,6 +396,50 @@ pub enum Node<R> {
 }
 
 impl<R> Node<R> {
+    /// The literal `value` in `unit`: a `Number`, negated where `value` is
+    /// below zero. `None` where `value` is not finite.
+    #[must_use]
+    pub fn literal(value: f64, unit: Unit) -> Option<Self> {
+        let number = Self::Number {
+            value: NonNegativeReal::new(value.abs())?,
+            unit,
+        };
+        Some(if value < 0.0 {
+            Self::Unary {
+                op: UnaryOp::Negate,
+                operand: Box::new(number),
+            }
+        } else {
+            number
+        })
+    }
+
+    /// The literal in `unit` of a value that a source stores with no text
+    /// (§5.12): `canonical` is the stored value in the canonical unit of the
+    /// quantity of `unit`.
+    #[must_use]
+    pub fn stored(canonical: f64, unit: Unit) -> Option<Self> {
+        let (factor, _) = unit.canonical()?;
+        let number = shortest_decimal(canonical / factor, canonical, |number| number * factor);
+        Self::literal(number, unit)
+    }
+
+    /// The value and the unit of a node that [`Node::literal`] makes.
+    #[must_use]
+    pub fn as_literal(&self) -> Option<(f64, &Unit)> {
+        match self {
+            Self::Number { value, unit } => Some((value.get(), unit)),
+            Self::Unary {
+                op: UnaryOp::Negate,
+                operand,
+            } => match operand.as_ref() {
+                Self::Number { value, unit } => Some((-value.get(), unit)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `left op right` as one `Sum`: `right` joins the run of `left` where
     /// `left` is a `Sum`.
     #[must_use]
@@ -698,7 +843,6 @@ impl<R: Serialize + PartialEq + Clone> Serialize for Neutral<R> {
 impl<R: PartialEq + Clone> TryFrom<NeutralWire<R>> for Neutral<R> {
     type Error = ExprError;
 
-    /// Reads a wire payload; see [`read`].
     fn try_from(wire: NeutralWire<R>) -> Result<Self, Self::Error> {
         read(&wire).map(Self)
     }
@@ -720,6 +864,108 @@ cadmpeg_core::named_optional_field!(deserialize_cached, FiniteReal, "cached");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design::units::UnitSymbol;
+
+    fn source(
+        placed: Vec<(Range<usize>, u32)>,
+        others: Vec<u32>,
+    ) -> (Vec<ExpressionToken<u32>>, Vec<u32>) {
+        let source = Expression::source(ExpressionDialect::Nx, "a + bé", placed, others);
+        let Expression::Source {
+            tokens, unplaced, ..
+        } = source
+        else {
+            panic!("a source expression");
+        };
+        (tokens, unplaced)
+    }
+
+    #[test]
+    fn source_text_places_each_reference_of_its_ranges() {
+        let text = |text: &str| ExpressionToken::Text(text.to_owned());
+        let reference = ExpressionToken::Reference;
+        assert_eq!(
+            source(vec![(0..1, 1), (4..5, 2)], vec![1, 3, 3]),
+            (
+                vec![reference(1), text(" + "), reference(2), text("é")],
+                vec![3]
+            )
+        );
+        assert_eq!(source(Vec::new(), vec![4]), (vec![text("a + bé")], vec![4]));
+    }
+
+    #[test]
+    fn a_reference_with_no_range_in_the_source_text_is_unplaced() {
+        let text = |text: &str| ExpressionToken::Text(text.to_owned());
+        let reference = ExpressionToken::Reference;
+        assert_eq!(
+            source(
+                vec![(4..5, 1), (0..1, 2), (5..6, 3), (7..9, 4), (7..7, 5)],
+                vec![2]
+            ),
+            (
+                vec![text("a + "), reference(1), text("é")],
+                vec![2, 3, 4, 5]
+            )
+        );
+    }
+
+    #[test]
+    fn source_text_that_is_one_reference_holds_its_text() {
+        let whole = || ExpressionToken::Text("a + bé".to_owned());
+        assert_eq!(
+            source(vec![(0..7, 1)], vec![2]),
+            (vec![whole()], vec![1, 2])
+        );
+        assert_eq!(
+            source(vec![(0..4, 1), (4..7, 2)], Vec::new()),
+            (vec![whole()], vec![1, 2])
+        );
+        let empty = Expression::source(ExpressionDialect::Nx, "", Vec::new(), [1]);
+        assert_eq!(
+            empty,
+            Expression::Source {
+                dialect: ExpressionDialect::Nx,
+                tokens: Vec::new(),
+                unplaced: vec![1],
+            }
+        );
+    }
+
+    #[test]
+    fn a_literal_holds_its_sign_outside_its_number() {
+        let minus = Node::<u32>::literal(-2.5, UnitSymbol::Mm.into()).unwrap();
+        assert!(matches!(
+            &minus,
+            Node::Unary {
+                op: UnaryOp::Negate,
+                ..
+            }
+        ));
+        assert_eq!(minus.as_literal(), Some((-2.5, &UnitSymbol::Mm.into())));
+        let zero = Node::<u32>::literal(-0.0, Unit::default()).unwrap();
+        assert!(matches!(&zero, Node::Number { value, .. } if value.get().is_sign_positive()));
+        assert_eq!(Node::<u32>::literal(f64::NAN, Unit::default()), None);
+        assert_eq!(Node::Reference(1).as_literal(), None);
+    }
+
+    #[test]
+    fn a_stored_value_reads_as_its_shortest_decimal() {
+        let stored = |value, unit| {
+            let literal = Node::<u32>::stored(value, unit).unwrap();
+            literal.as_literal().unwrap().0
+        };
+        assert_eq!(stored(0.1 + 0.2, Unit::default()), 0.3);
+        assert_eq!(stored(0.3 * 25.4, UnitSymbol::In.into()), 0.3);
+        assert_eq!(
+            stored(-12.5_f64.to_radians(), UnitSymbol::Deg.into()),
+            -12.5
+        );
+        assert_eq!(stored(0.0, UnitSymbol::M.into()), 0.0);
+        assert_eq!(stored(1.0 / 3.0, Unit::default()), 0.333_333_333_333_333);
+        assert_eq!(stored(5.0e-324, Unit::default()), 5.0e-324);
+        assert_eq!(stored(f64::MAX, Unit::default()), f64::MAX);
+    }
 
     #[test]
     fn design_writer_sees_only_its_own_source_tokens() {

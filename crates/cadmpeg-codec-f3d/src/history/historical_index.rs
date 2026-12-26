@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical bounds and the historical body index.
 
-use super::topology_cache::FaceBoundaries;
-use super::topology_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
-/// The keyed rows that decide the solidity and extent of one state's bodies.
 pub(super) struct HistoricalBodyIndex<'a> {
     pub(super) body_regions: KeyedRows<'a, AsmHistoricalRelation>,
     pub(super) region_shells: KeyedRows<'a, AsmHistoricalRelation>,
@@ -36,8 +35,16 @@ impl<'a> HistoricalBodyIndex<'a> {
             .copied()
     }
 
-    /// The edges of a solid `body`, or `None` when the body has no shell or
-    /// has a shell that is not closed.
+    pub(super) fn is_faceless(&self, body: i64) -> bool {
+        let mut shells = self.shells(body).peekable();
+        shells.peek().is_some()
+            && shells.all(|shell| {
+                self.shell_faces
+                    .members(shell)
+                    .is_none_or(<[i64]>::is_empty)
+            })
+    }
+
     pub(super) fn solid_edges(&self, body: i64) -> Option<Vec<i64>> {
         let mut solid_edges = Vec::new();
         let mut has_shell = false;

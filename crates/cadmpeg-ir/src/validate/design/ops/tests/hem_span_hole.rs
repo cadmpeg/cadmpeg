@@ -66,6 +66,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
             side: Some(NormalSide::Along),
             rule: Some(rule_id.clone()),
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     })));
@@ -79,6 +80,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
                 position: Some(BendPosition::AtEdge),
                 rule: Some(rule_id),
             }),
+            allowance: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }));
@@ -146,7 +148,6 @@ fn hem_flat_and_open_preserve_length_basis_and_flat_or_open_uncertainty() {
                 other => panic!("unexpected decoded form: {other:?}"),
             }
 
-            // Change thickness and gap and verify the basis stays attached to the dimension.
             ir.design.sheet_metal_rules[0].thickness = Some(Dimension::Literal(positive(2.5)));
             if let FeatureOperation::SheetMetal(sheet) =
                 &mut ir.design.features[1].definition.operation
@@ -332,7 +333,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "stating both limit and amount or measure",
+        "design.span-symmetric-states-both-limit-and-amount",
     );
     assert_finding(
         &cut_design(
@@ -343,7 +344,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "stating both limit and amount or measure",
+        "design.span-symmetric-states-both-limit-and-amount",
     );
     assert_finding(
         &cut_design(
@@ -354,7 +355,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "AtOrigin or Amount limit",
+        "design.span-symmetric-limit-invalid",
     );
 }
 
@@ -427,7 +428,7 @@ fn hole_retains_points_and_placed_and_reports_disagreement() {
     }
     assert_finding(
         &disagreeing_decoded,
-        "selected locations disagree with placed constructions",
+        "design.holepositions-points-and-placed-disagree",
     );
 
     let sketch_matching =
@@ -437,10 +438,13 @@ fn hole_retains_points_and_placed_and_reports_disagreement() {
         hole_with_points_and_placed(vec![[30.0, 40.0, 5.0], [10.0, 22.0, 5.0]], true);
     assert_finding(
         &sketch_disagreeing,
-        "selected locations disagree with placed constructions",
+        "design.holepositions-points-and-placed-disagree",
     );
 
     let empty_placed = hole_with_points_and_placed(Vec::new(), false);
-    assert_finding(&empty_placed, "HolePositions::Placed holds no construction");
+    assert_finding(
+        &empty_placed,
+        "design.holepositions-placed-holds-no-construction",
+    );
     let _ = id::<FeatureId>("feature", "unused");
 }

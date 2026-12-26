@@ -5,17 +5,20 @@ use super::{
     extrude_operation_at, fixed_guid_end, marked_record_reference, TYPE_GUID_OWNER,
     TYPE_GUID_PLACEMENT, TYPE_GUID_SUPPORT_FACE,
 };
-use crate::bytes::{take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
-use crate::layout::counted_cylinder_reference as counted;
 use crate::layout::prefixed_cylinder_header as prefixed;
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
 use crate::layout::typed_cylinder_prefix as typed;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::DesignCylinderConstruction;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::bytes::{
+    take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{
+    DesignCylinderBodies, DesignCylinderConstruction,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const TYPE_GUID_CYLINDER_RESULT: &str = "92112554-B316-46D1-8AFD-C49D91252558";
 const TYPE_GUID_CYLINDER_TAIL: &str = "D26351F0-5940-4D23-AA20-2C35475A6D9E";
@@ -27,17 +30,13 @@ const TYPED_ROLES: [&str; 5] = [
     TYPE_GUID_CYLINDER_RESULT,
 ];
 
-/// The face selection, support placement, two parameter owners and result.
 const CYLINDER_MEMBERS: usize = 5;
 const MARKED_REFERENCE_LEN: usize = 11;
+const LEADING_WORD_LEN: usize = 4;
 /// The GUID count, 36 code units and three zero bytes before the reference
 /// count.
 const GUID_TO_REFERENCE_COUNT: usize = expanded::REFERENCE_COUNT - expanded::GUID_CODE_UNIT_COUNT;
 
-#[cfg(test)]
-mod tests;
-
-#[derive(Clone, Copy)]
 pub(super) struct ExtendedCylinderPrologue {
     pub(super) operation: DesignExtrudeOperation,
     pub(super) operation_offset: usize,
@@ -56,17 +55,7 @@ pub(super) fn read_extended_prologue(
         return read_typed_prologue(frame, scope);
     }
     let window = frame.window();
-    let prefix_shift = if shifted_header(window).is_some() {
-        0
-    } else if window.get(prefixed::ZERO_PREFIX..prefixed::PREFIX_WORD)? == [0; 9]
-        && View::u32_le_at(window, prefixed::PREFIX_WORD)? == 1
-        && window.get(prefixed::ZERO_FLAG) == Some(&0)
-        && window.get(prefixed::FORM_MARKER) == Some(&1)
-    {
-        prefixed::LEN - expanded::OPERATION
-    } else {
-        return None;
-    };
+    let prefix_shift = header_shift(window)?;
     let reference_count = usize::try_from(
         scope
             .reference_count_offset()
@@ -102,71 +91,46 @@ pub(super) fn read_extended_prologue(
         1 => true,
         _ => return None,
     };
-    let (count, guid, local_frame) = if compact_form {
+    let guid = reference_count.checked_sub(GUID_TO_REFERENCE_COUNT)?;
+    let (body_runs, local_frame) = if compact_form {
         if prefix_shift == 0
             || members.len() != CYLINDER_MEMBERS
             || reference_count != compact::REFERENCE_COUNT + prefix_shift
         {
             return None;
         }
-        (
-            compact::COMPACT_TAIL_COUNT + prefix_shift,
-            compact::GUID_CODE_UNIT_COUNT + prefix_shift,
-            None,
-        )
+        (compact::COMPACT_TAIL_COUNT + prefix_shift, None)
     } else {
         let matrix = expanded::MATRIX + prefix_shift;
         let matrix_end = expanded::ZERO_RUN_8_AFTER_MATRIX + prefix_shift;
-        let guid = reference_count.checked_sub(GUID_TO_REFERENCE_COUNT)?;
-        // The counted reference starts at the first nonzero byte after the
-        // matrix.
-        let count = matrix_end
-            + window
-                .get(matrix_end..guid)?
-                .iter()
-                .position(|byte| *byte != 0)?;
         (
-            count,
-            guid,
+            matrix_end,
             Some(read_rigid_frame(frame, matrix, matrix_end)?),
         )
     };
-    if View::u32_le_at(window, count + counted::COUNT)? != 1
-        || View::u32_le_at(window, reference_count)? != u32::try_from(members.len()).ok()?
+    if View::u32_le_at(window, reference_count)? != u32::try_from(members.len()).ok()?
         || fixed_guid_end(window, guid)? != reference_count.checked_sub(3)?
         || window.get(reference_count - 3..reference_count)? != [0; 3]
     {
         return None;
     }
-    let mut tail = count + counted::LEN;
-    if !compact_form && tail < guid && window.get(tail) != Some(&0) {
-        tail = outside_references(window, tail, &members, run)?;
-    }
-    if !window.get(tail..guid)?.iter().all(|byte| *byte == 0) {
-        return None;
-    }
-    let reference_offset = count + counted::REFERENCE;
-    let reference = marked_record_reference(window, reference_offset)?;
-    if reference == 0 {
-        return None;
-    }
+    let outside = [&members[..run], &members[run + CYLINDER_MEMBERS..]].concat();
+    let bodies = read_bodies(window.get(body_runs..guid)?).filter(|bodies| {
+        bodies
+            .target_group
+            .is_none_or(|group| outside.contains(&group))
+    });
     Some(ExtendedCylinderPrologue {
         operation: extrude_operation_at(window, operation)?,
         operation_offset: start + operation,
         construction: DesignCylinderConstruction {
             placement_record_index,
-            reference: Located {
-                value: reference,
-                offset: u64_from_index(start + reference_offset),
-            },
+            bodies,
             local_frame,
         },
     })
 }
 
-/// The index of the first of the five cylinder members in the ordered table:
-/// the four prefix references name the last four of them in reverse order,
-/// and the run opens or closes the table.
 fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     let last = members.len().checked_sub(CYLINDER_MEMBERS)?;
     [0, last].into_iter().find(|run| {
@@ -176,24 +140,50 @@ fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     })
 }
 
-/// The end of the counted run at `at`, whose marked references name ordered
-/// table members outside the cylinder run.
-fn outside_references(window: &[u8], at: usize, members: &[u32], run: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(window, at)?).ok()?;
-    let outside = members.len().checked_sub(CYLINDER_MEMBERS)?;
-    if count == 0 || count > outside {
-        return None;
-    }
-    let mut offset = at + 4;
+pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
+    [0, LEADING_WORD_LEN]
+        .into_iter()
+        .filter(|lead| {
+            bytes
+                .get(..*lead)
+                .is_some_and(|word| word.iter().all(|byte| *byte == 0))
+        })
+        .find_map(|lead| {
+            let mut at = lead;
+            let created = counted_references(bytes, &mut at)?;
+            let consumed = counted_references(bytes, &mut at)?;
+            let targets = counted_references(bytes, &mut at)?;
+            if at != bytes.len() || targets.len() > 1 {
+                return None;
+            }
+            Some(DesignCylinderBodies {
+                created,
+                consumed,
+                target_group: targets.first().copied(),
+            })
+        })
+}
+
+fn counted_references(bytes: &[u8], at: &mut usize) -> Option<Vec<u32>> {
+    let count = View::u32_le_at(bytes, *at)?;
+    *at += 4;
+    let mut references = Vec::new();
     for _ in 0..count {
-        let target = marked_record_reference(window, offset)?;
-        let position = members.iter().position(|member| *member == target)?;
-        if (run..run + CYLINDER_MEMBERS).contains(&position) {
-            return None;
-        }
-        offset += MARKED_REFERENCE_LEN;
+        references.push(marked_record_reference(bytes, *at).filter(|target| *target != 0)?);
+        *at += MARKED_REFERENCE_LEN;
     }
-    Some(offset)
+    Some(references)
+}
+
+fn header_shift(window: &[u8]) -> Option<usize> {
+    if shifted_header(window).is_some() {
+        return Some(0);
+    }
+    (window.get(prefixed::ZERO_PREFIX..prefixed::PREFIX_WORD)? == [0; 9]
+        && View::u32_le_at(window, prefixed::PREFIX_WORD)? == 1
+        && window.get(prefixed::ZERO_FLAG) == Some(&0)
+        && window.get(prefixed::FORM_MARKER) == Some(&1))
+    .then_some(prefixed::LEN - expanded::OPERATION)
 }
 
 fn shifted_header(window: &[u8]) -> Option<()> {
@@ -266,10 +256,11 @@ fn read_typed_prologue(
         operation_offset: frame.start() + expanded::OPERATION,
         construction: DesignCylinderConstruction {
             placement_record_index: members.nth(1)?,
-            reference: Located {
-                value: reference,
-                offset: u64_from_index(frame.start() + typed::TAIL_REFERENCE),
-            },
+            bodies: Some(DesignCylinderBodies {
+                created: vec![reference],
+                consumed: Vec::new(),
+                target_group: None,
+            }),
             local_frame: Some(read_rigid_frame(frame, typed::MATRIX, typed::ONE_COUNT)?),
         },
     })

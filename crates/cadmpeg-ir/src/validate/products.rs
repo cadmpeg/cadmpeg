@@ -248,8 +248,6 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// No definition is the prototype of an occurrence that it owns, directly or
-/// through other definitions.
 fn check_placement(ir: &CadIr, findings: &mut Vec<Finding>) {
     let prototypes = BorrowedIdentities::build(|add| {
         for occurrence in &ir.model.occurrences {
@@ -285,13 +283,12 @@ mod tests {
     use crate::document::CadIr;
     use crate::report::Severity;
 
-    /// The severity and entity of each finding whose message holds `fragment`.
-    pub(super) fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
+    pub(super) fn found(ir: &CadIr, rule: &str) -> Vec<(Severity, Option<String>)> {
         crate::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains(fragment))
+            .filter(|finding| finding.rule.as_str() == rule)
             .map(|finding| (finding.severity, finding.entity))
             .collect()
     }

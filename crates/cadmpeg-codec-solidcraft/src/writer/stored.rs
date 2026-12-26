@@ -2,15 +2,18 @@
 //! A stored base feature writes a STEP import of the bodies it held before
 //! later features changed them.
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 
-use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
@@ -41,7 +44,10 @@ pub(super) struct StoredRequest<'a> {
     pub step_exporter: Option<crate::StepExporter>,
 }
 
-pub(super) fn import(request: &StoredRequest<'_>) -> Result<StoredImport, CodecError> {
+pub(super) fn import(
+    ctx: &DecodeContext<'_>,
+    request: &StoredRequest<'_>,
+) -> Result<StoredImport, CodecError> {
     if !request.tessellations.is_empty() {
         return Err(refuse("stored feature has tessellations"));
     }
@@ -67,7 +73,7 @@ pub(super) fn import(request: &StoredRequest<'_>) -> Result<StoredImport, CodecE
         request.bodies,
         request.has_later_features,
     )?;
-    let subset = selected_bodies(&topology, request.bodies)?;
+    let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names: Vec<String> = request
         .bodies
         .iter()
@@ -106,13 +112,15 @@ fn source_topology(
     has_later_features: bool,
 ) -> Result<Topology, CodecError> {
     let position = Position::After(Member::Feature(feature_id.clone()));
-    if let Some(state) = super::lower::admit_state(
-        ir,
-        scope,
-        configuration,
-        &position,
-        &ResourceLimits::default(),
-    ) {
+    if let Some((_, state)) = ir
+        .usable_state_at(
+            scope,
+            configuration,
+            [&position],
+            &ResourceLimits::default(),
+        )
+        .map_err(CodecError::ResourceLimit)?
+    {
         if state.poses().is_empty() && state.instance_bodies().is_empty() {
             return Ok(state.records().clone());
         }
@@ -125,12 +133,16 @@ fn source_topology(
     });
     if let Some(scope_record) = scope_record {
         if !scope_record.current.is_empty() {
-            let matches_current = scope_record.current.iter().any(|current| {
-                current.at == position
-                    && current.status == EvaluationStatus::Current
-                    && current.poses.is_empty()
-                    && bodies.iter().all(|id| current.bodies.contains(id))
-            });
+            let matches_current = ir
+                .current_results_at(scope_record, std::slice::from_ref(&position))
+                .any(|result| match result {
+                    CurrentResult::Stated(current) => {
+                        current.status == EvaluationStatus::Current
+                            && current.poses.is_empty()
+                            && bodies.iter().all(|id| current.bodies.contains(id))
+                    }
+                    CurrentResult::RollbackUnstated(_) => false,
+                });
             if matches_current {
                 return Ok(ir.geometry.clone());
             }
@@ -148,18 +160,22 @@ pub(super) fn selected_bodies_for_test(
     topology: &Topology,
     ids: &[BodyId],
 ) -> Result<Topology, CodecError> {
-    selected_bodies(topology, ids)
+    crate::test_support::with_context(|ctx| selected_bodies(ctx, topology, ids))
 }
 
-fn selected_bodies(topology: &Topology, ids: &[BodyId]) -> Result<Topology, CodecError> {
-    let mut seen = BTreeSet::new();
-    for id in ids {
-        if !seen.insert(id) {
+fn selected_bodies(
+    ctx: &DecodeContext<'_>,
+    topology: &Topology,
+    ids: &[BodyId],
+) -> Result<Topology, CodecError> {
+    let mut order = HashMap::new();
+    for (position, id) in ids.iter().enumerate() {
+        if order.insert(id, position).is_some() {
             return Err(refuse("stored feature repeats a body"));
         }
     }
-    let mut bodies = Vec::new();
-    let mut regions = Vec::new();
+    let index = BodyIndex::new(topology);
+    let mut reached = ReachedIds::default();
     for id in ids {
         let body = topology
             .bodies
@@ -171,236 +187,21 @@ fn selected_bodies(topology: &Topology, ids: &[BodyId]) -> Result<Topology, Code
                 "stored body {id} is not a solid or a sheet"
             )));
         }
-        let matched: Vec<_> = topology
-            .regions
-            .iter()
-            .filter(|region| &region.body == id)
-            .cloned()
-            .collect();
-        if matched.len() != 1 {
+        if topology.stated_body_regions(id).count() != 1 {
             return Err(refuse(format!(
                 "stored body {id} must own exactly one region"
             )));
         }
-        bodies.push(body.clone());
-        regions.extend(matched);
+        index.walk(UsedRecord::Body(id), |record| {
+            reached.insert(record.as_str())
+        });
     }
-    let mut subset = topology.clone();
-    subset.bodies = bodies;
-    subset.regions = regions;
-    retain_owned_entities(&mut subset)?;
+    reach_named_carriers(ctx, topology, &mut reached)?;
+    let mut subset = topology.subset(|id| reached.contains(id));
+    let place = |body: &BodyId| order.get(body).copied();
+    subset.bodies.sort_by_key(|body| place(&body.id));
+    subset.regions.sort_by_key(|region| place(&region.body));
     Ok(subset)
-}
-
-fn collect_strings<'a>(value: &'a Value, into: &mut Vec<&'a str>) {
-    match value {
-        Value::String(text) => into.push(text),
-        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, into)),
-        Value::Object(fields) => fields.values().for_each(|item| collect_strings(item, into)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
-    }
-}
-
-/// Drops carriers the selected bodies do not use. STEP treats an owned
-/// carrier that no written face uses as a geometry loss.
-fn retain_owned_entities(topology: &mut Topology) -> Result<(), CodecError> {
-    let shells: BTreeSet<_> = topology
-        .regions
-        .iter()
-        .flat_map(|region| region.stated_shells().cloned())
-        .collect();
-    topology.shells.retain(|shell| shells.contains(&shell.id));
-    topology.faces.retain(|face| shells.contains(&face.shell));
-    let loops: BTreeSet<_> = topology
-        .faces
-        .iter()
-        .flat_map(|face| face.loops.stated().cloned())
-        .collect();
-    topology.loops.retain(|loop_| loops.contains(&loop_.id));
-    let coedges: BTreeSet<_> = topology
-        .loops
-        .iter()
-        .flat_map(|loop_| loop_.coedges().iter().cloned())
-        .collect();
-    topology
-        .coedges
-        .retain(|coedge| coedges.contains(&coedge.id));
-    let mut edges: BTreeSet<_> = topology
-        .coedges
-        .iter()
-        .map(|coedge| coedge.edge.clone())
-        .collect();
-    for shell in &topology.shells {
-        edges.extend(shell.wire_edges().cloned());
-    }
-    topology.edges.retain(|edge| edges.contains(&edge.id));
-    let mut vertices: BTreeSet<_> = topology
-        .edges
-        .iter()
-        .flat_map(|edge| edge.vertices().cloned())
-        .collect();
-    for shell in &topology.shells {
-        vertices.extend(shell.free_vertices().cloned());
-    }
-    for loop_ in &topology.loops {
-        vertices.extend(loop_.vertices().cloned());
-    }
-    topology
-        .vertices
-        .retain(|vertex| vertices.contains(&vertex.id));
-    let points: BTreeSet<_> = topology
-        .vertices
-        .iter()
-        .map(|vertex| vertex.point.clone())
-        .collect();
-    topology.points.retain(|point| points.contains(&point.id));
-    let mut surfaces: BTreeSet<_> = topology
-        .faces
-        .iter()
-        .map(|face| face.surface.clone())
-        .collect();
-    let mut curves: BTreeSet<_> = topology
-        .edges
-        .iter()
-        .filter_map(|edge| edge.curve().cloned())
-        .chain(
-            topology
-                .coedges
-                .iter()
-                .filter_map(|coedge| coedge.use_curve.as_ref().map(|use_| use_.curve.clone())),
-        )
-        .collect();
-    let mut pcurves: BTreeSet<_> = topology
-        .coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.clone()))
-        .chain(
-            topology
-                .loops
-                .iter()
-                .flat_map(|loop_| loop_.vertex_pcurves().map(|use_| use_.pcurve.clone())),
-        )
-        .collect();
-    let mut procedural_surfaces = BTreeSet::new();
-    let mut procedural_curves = BTreeSet::new();
-    let all_surfaces: std::collections::BTreeMap<&str, cadmpeg_ir::ids::SurfaceId> = topology
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.id.clone()))
-        .collect();
-    let all_curves: std::collections::BTreeMap<&str, cadmpeg_ir::ids::CurveId> = topology
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.id.clone()))
-        .collect();
-    let all_pcurves: std::collections::BTreeMap<&str, cadmpeg_ir::ids::PcurveId> = topology
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve.id.clone()))
-        .collect();
-    let mut visited_surfaces = BTreeSet::new();
-    let mut visited_curves = BTreeSet::new();
-    let mut visited_proc_surfaces = BTreeSet::new();
-    let mut visited_proc_curves = BTreeSet::new();
-    let mut grew = true;
-    while grew {
-        grew = false;
-        for surface in &topology.procedural_surfaces {
-            if topology
-                .procedural_surface_owner(&surface.id)
-                .is_some_and(|owner| surfaces.contains(owner))
-                && procedural_surfaces.insert(surface.id.clone())
-            {
-                grew = true;
-            }
-        }
-        for curve in &topology.procedural_curves {
-            if topology
-                .procedural_curve_owner(&curve.id)
-                .is_some_and(|owner| curves.contains(owner))
-                && procedural_curves.insert(curve.id.clone())
-            {
-                grew = true;
-            }
-        }
-        let mut pending = Vec::new();
-        for surface in &topology.surfaces {
-            if surfaces.contains(&surface.id) && visited_surfaces.insert(surface.id.clone()) {
-                pending.push(
-                    cadmpeg_core::serde_erase::to_json_value(surface)
-                        .map_err(CodecError::malformed)?,
-                );
-            }
-        }
-        for curve in &topology.curves {
-            if curves.contains(&curve.id) && visited_curves.insert(curve.id.clone()) {
-                pending.push(
-                    cadmpeg_core::serde_erase::to_json_value(curve)
-                        .map_err(CodecError::malformed)?,
-                );
-            }
-        }
-        for surface in &topology.procedural_surfaces {
-            if procedural_surfaces.contains(&surface.id)
-                && visited_proc_surfaces.insert(surface.id.clone())
-            {
-                pending.push(
-                    cadmpeg_core::serde_erase::to_json_value(surface)
-                        .map_err(CodecError::malformed)?,
-                );
-            }
-        }
-        for curve in &topology.procedural_curves {
-            if procedural_curves.contains(&curve.id) && visited_proc_curves.insert(curve.id.clone())
-            {
-                pending.push(
-                    cadmpeg_core::serde_erase::to_json_value(curve)
-                        .map_err(CodecError::malformed)?,
-                );
-            }
-        }
-        for value in pending {
-            let mut found = Vec::new();
-            collect_strings(&value, &mut found);
-            for text in found {
-                if let Some(id) = all_surfaces.get(text) {
-                    if surfaces.insert(id.clone()) {
-                        grew = true;
-                    }
-                }
-                if let Some(id) = all_curves.get(text) {
-                    if curves.insert(id.clone()) {
-                        grew = true;
-                    }
-                }
-                if let Some(id) = all_pcurves.get(text) {
-                    if pcurves.insert(id.clone()) {
-                        grew = true;
-                    }
-                }
-            }
-        }
-    }
-    topology
-        .surfaces
-        .retain(|surface| surfaces.contains(&surface.id));
-    topology.curves.retain(|curve| curves.contains(&curve.id));
-    topology
-        .pcurves
-        .retain(|pcurve| pcurves.contains(&pcurve.id));
-    let subds: BTreeSet<_> = topology
-        .shells
-        .iter()
-        .flat_map(|shell| shell.subds().cloned())
-        .collect();
-    topology.subds.retain(|subd| subds.contains(&subd.id));
-    topology
-        .procedural_surfaces
-        .retain(|surface| procedural_surfaces.contains(&surface.id));
-    topology
-        .procedural_curves
-        .retain(|curve| procedural_curves.contains(&curve.id));
-    Ok(())
 }
 
 fn refuse(message: impl Into<String>) -> CodecError {

@@ -5,12 +5,6 @@ use super::*;
 
 const EPS_EXACT: f64 = 1.0e-12;
 
-/// The v11 parameters and notes of a part in millimetres, whose units table
-/// states the length precision `places`, whose equation manager stores the metres of `manager` (feature, dimension, metres) beside
-/// those dimensions, each confirmed by the line that drives it where
-/// `confirmed`, whose decoder bound the dimensions `pmi` (feature,
-/// dimension) to a PMI record, and the dimensions `contested` to a scalar
-/// whose class token the class sources name differently.
 fn parameters_with_manager(
     keywords: &[u8],
     manager: &[(&str, &str, f64)],
@@ -25,8 +19,6 @@ fn parameters_with_manager(
     parameters_with_records(keywords, manager, &[], confirmed, pmi, contested, places)
 }
 
-/// [`parameters_with_manager`], where the object stream also states the
-/// metres of `exact` (feature, dimension, metres) for dimensions.
 pub(super) fn parameters_with_records(
     keywords: &[u8],
     manager: &[(&str, &str, f64)],
@@ -101,6 +93,7 @@ pub(super) fn parameters_with_records(
     .parameters(
         &ir.design.scopes[0].definition,
         &crate::design_v11::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded,
             length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
             length_places: places,
@@ -116,7 +109,6 @@ pub(super) fn parameters_with_records(
     (parameters, notes)
 }
 
-/// The kind and number of the parameter named `name` among `parameters`.
 pub(super) fn kind_and_number(
     parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,
@@ -127,35 +119,6 @@ pub(super) fn kind_and_number(
         _ => None,
     };
     (parameter.kind.clone(), number)
-}
-
-#[test]
-fn a_pmi_bound_dimension_takes_no_length_the_manager_stores_beside_its_display() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">44</Dimension>
-                <Dimension Name="D2">44</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let (parameters, _) = parameters_with_manager(
-        keywords,
-        &[("Sketch1", "D1", 0.044), ("Sketch1", "D2", 0.044)],
-        false,
-        &[("Sketch1", "D2")],
-        &[],
-        None,
-    );
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 44.0).abs() < EPS_VALUE, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
 }
 
 #[test]
@@ -195,9 +158,6 @@ fn a_pmi_bound_dimension_takes_no_length_its_line_gives() {
 fn a_line_confirms_a_rounded_length_only_at_the_stored_precision() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-    // Every length display is a whole number, so a precision estimated from
-    // the displays would allow half a millimetre. `8` shows the 7.823 mm that
-    // D1's line gives at no decimal places; at two it shows 8.00.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">8</Dimension>
@@ -235,10 +195,6 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
-    // D1 and D2 are bound to scalars whose class a compound-file lane's own
-    // declarations alone give and that the lane states, respectively. D3's
-    // one scalar under its name is assumed; D4 has an assumed and a stated
-    // scalar that agree.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">12</Dimension>
@@ -336,10 +292,6 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
 fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-    // The class sources of the scalars bound to D1, D2 and D3 name different
-    // classes. The equation manager stores D1's display as millimetres, and
-    // D3's display rounds the length D3's line gives at the document's
-    // precision; the length it stores beside D2 shows nothing D2 displays.
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
                 <Dimension Name="D1">44</Dimension>

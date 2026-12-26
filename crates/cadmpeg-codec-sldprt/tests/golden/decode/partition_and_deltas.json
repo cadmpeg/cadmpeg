@@ -463,7 +463,7 @@
       },
       "provenance": {
         "sldprt:appearance:entity53#900": {
-          "offset": 26,
+          "offset": 67,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_53_color"
         },
@@ -478,12 +478,12 @@
           "tag": "compact_surface"
         },
         "sldprt:file:block#283": {
-          "offset": 283,
+          "offset": 0,
           "stream": "Contents/Config-0-Deltas",
           "tag": "parasolid"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },

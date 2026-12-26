@@ -36,7 +36,6 @@ fn body_pick(ir: &CadIr) -> Value {
     })
 }
 
-/// The fixture with its body named by the timeline.
 fn named() -> CadIr {
     let mut ir = document();
     ir.design.names = NameTable::from(BTreeMap::from([(
@@ -52,7 +51,7 @@ fn named() -> CadIr {
 fn overlap(ir: &CadIr) -> bool {
     design_findings(ir).iter().any(|finding| {
         finding.severity == Severity::Error
-            && finding.message.contains("no two entries select one body")
+            && finding.rule.as_str() == "design.materials-both-select-body-no-two"
     })
 }
 
@@ -89,10 +88,11 @@ fn a_material_target_picks_bodies() {
         .into_iter()
         .filter(|finding| {
             finding.severity == Severity::Error
-                && (finding
-                    .message
-                    .contains("picks something other than a body")
-                    || finding.message.contains("which is no body"))
+                && matches!(
+                    finding.rule.as_str(),
+                    "design.material-target-picks-something-other-body"
+                        | "design.material-target-resolves-no-body"
+                )
         })
         .collect();
     assert_eq!(errors.len(), 1, "{errors:#?}");
@@ -101,12 +101,12 @@ fn a_material_target_picks_bodies() {
     let mut pick = body_pick(&ir);
     pick["resolved"] = json!([{"kind": "face", "value": ir.geometry.faces[0].id.as_str()}]);
     ir.design.configurations[1].materials = vec![material(&pick)];
-    assert_finding(&ir, "which is no body");
+    assert_finding(&ir, "design.material-target-resolves-no-body");
 
     let mut ir = named();
     let datum = json!({"target": {"kind": "principal", "value": {"entity": "xy_plane"}}});
     ir.design.configurations[1].materials = vec![material(&datum)];
-    assert_finding(&ir, "picks something other than a body");
+    assert_finding(&ir, "design.material-target-picks-something-other-body");
 }
 
 #[test]
@@ -117,5 +117,5 @@ fn a_material_target_picks_in_a_definition_the_scope_spans() {
         "context": {"kind": "definition", "value": {"definition": "test:design:definition#elsewhere"}}
     });
     ir.design.configurations[1].materials = vec![material(&pick)];
-    assert_finding(&ir, "which is no definition the scope spans");
+    assert_finding(&ir, "design.material-target-picks-no-definition-scope");
 }

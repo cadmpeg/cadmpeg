@@ -7,16 +7,17 @@
 //! that result and replays the resource operations it recorded; a solve
 //! whose recorded operations the decode would refuse runs again. The decoded
 //! output, losses and resource charges do not change.
+//!
+//! The parameters of a stored chart are the exception. A reused result takes no
+//! geometry work, so a decode near that limit can state more charts.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{
-    Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
-};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 #[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
@@ -35,8 +36,13 @@ use cadmpeg_ir::units::OrthonormalFrame3;
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::carrier::intersection::SupportUv;
 use crate::xt::carrier::nurbs::Parsed as ParsedNurbs;
-use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
-use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
+use crate::xt::emitted::blend_fit::{
+    self, BlendFit, FacePoints, FitFailure, KeyAliases, Side, SolvedSpines,
+};
+use crate::xt::emitted::blend_patches::SpineExtent;
+use crate::xt::emitted::blend_surface::{
+    self, BlendCache, BlendInputs, ProjectedSpine, SolvedBlend, StretchFit,
+};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::RefinedChart;
 use crate::xt::emitted::project::nurbs::inverse::{
@@ -44,9 +50,8 @@ use crate::xt::emitted::project::nurbs::inverse::{
 };
 use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
+use crate::xt::flight::{lock, Claim, Flights, Landing};
 
-/// The range of an edge on a chart, whether it reverses, and its larger
-/// vertex distance from the chart.
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
@@ -62,6 +67,8 @@ const PARSED_NURBS_CACHE_BYTES: u64 = 1024 * 1024;
 const PARSED_NURBS_CACHE_ENTRIES: usize = 512;
 const SUPPORT_UV_MEMO_BYTES: u64 = 1024 * 1024;
 const SUPPORT_UV_MEMO_ENTRIES: usize = 2048;
+const POINT_CHART_MEMO_BYTES: u64 = 8 * 1024 * 1024;
+const POINT_CHART_MEMO_ENTRIES: usize = 8192;
 #[cfg(test)]
 const KEY_WORDS: usize = 32 * 1024;
 
@@ -78,6 +85,14 @@ pub struct ReplaySolves {
     state: Option<StateVersion>,
 }
 
+/// The native parameters of a chart that stores points alone, where its
+/// supports give them.
+pub(crate) type PointChartSolve = Option<Arc<[f64]>>;
+
+/// The ends of the edge that uses a pcurve: its two points, and the interval of
+/// the pcurve between them where the use or the edge states one.
+pub(crate) type EdgeSpan = ([Point3; 2], Option<[f64; 2]>);
+
 type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
 type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
 
@@ -88,14 +103,7 @@ struct SharedSolves {
     sections: RwLock<Memo<Option<Arc<SolvedBlend>>, CompactInputKey>>,
     rolling: RwLock<Memo<Result<BlendFit, FitFailure>, CompactInputKey>>,
     charts: RwLock<Memo<Option<Arc<RefinedChart>>, CompactInputKey>>,
-    /// The budget of the blend and chart fits. The other solves have their
-    /// own budget, so the edges that a state solves before its blend faces
-    /// cannot take the entries of the fits.
     fits: Budget,
-    /// The caches fitted over one stretch of spine. A state whose blend face
-    /// changed its boundary misses its section fit and can still span the
-    /// stretch an earlier state fitted. These entries hold the surfaces of
-    /// the section fits again, so they have their own budget.
     stretches: RwLock<Memo<Option<Arc<BlendCache>>, CompactInputKey>>,
     stretch_fits: Budget,
     faces: RwLock<Memo<Arc<FaceFit>, CompactInputKey>>,
@@ -123,6 +131,8 @@ struct SharedSolves {
     parsed_nurbs_budget: Budget,
     intersection_support_uvs: RwLock<Memo<(SupportUv, usize), CompactInputKey>>,
     intersection_support_uv_budget: Budget,
+    point_charts: RwLock<Memo<PointChartSolve, CompactInputKey>>,
+    point_chart_budget: Budget,
     waiting_flights: Arc<AtomicUsize>,
     fin_dispatch_shift: AtomicUsize,
     compact_state: AtomicU64,
@@ -174,6 +184,8 @@ impl Default for SharedSolves {
                 SUPPORT_UV_MEMO_BYTES,
                 SUPPORT_UV_MEMO_ENTRIES,
             ),
+            point_charts: RwLock::default(),
+            point_chart_budget: Budget::with_caps(POINT_CHART_MEMO_BYTES, POINT_CHART_MEMO_ENTRIES),
             waiting_flights: Arc::default(),
             fin_dispatch_shift: AtomicUsize::default(),
             compact_state: AtomicU64::default(),
@@ -184,8 +196,6 @@ impl Default for SharedSolves {
     }
 }
 
-/// The cache of one blend surface and what it states about each face on the
-/// surface, by the position of the face among them.
 type FaceFit = (
     Option<BlendCache>,
     Vec<(usize, super::project::site::BlendCacheIssue)>,
@@ -267,7 +277,6 @@ pub(crate) struct StateVersion {
     step: usize,
 }
 
-/// Wrapper distinguishing a cached `Option` hit from a cache miss.
 #[repr(transparent)]
 pub(crate) struct MemoHit<T>(pub(crate) T);
 
@@ -352,21 +361,11 @@ impl StateVersion {
     }
 }
 
-/// The entries and accounted bytes that a group of memos holds.
-///
-/// States decode on several threads at once, so the memos and their budget
-/// are shared. A solve runs outside every lock; a hit gives the stored result
-/// and trace, and the caller replays the trace against its own decode.
 struct Budget {
     max_bytes: u64,
     max_entries: usize,
-    /// The ordinal of the latest state started. A full budget evicts the
-    /// entries of the state that used them least recently.
     state: AtomicU64,
-    /// The lowest ordinal among currently active state decodes. Retired states
-    /// have ordinals below this and are evicted before active siblings.
     min_active: AtomicU64,
-    /// The accounted entries, held while an insertion makes room.
     held: Mutex<Held>,
 }
 
@@ -392,8 +391,6 @@ impl Budget {
 struct Held {
     bytes: u64,
     entries: usize,
-    /// The state whose own entries fill the budget. Until the next state it
-    /// has no entry to evict.
     exhausted: Option<u64>,
 }
 
@@ -454,50 +451,6 @@ impl CompactInputKey {
         write_blend_inputs(&mut key, inputs)?;
         Some(key)
     }
-
-    pub(crate) fn clear(&mut self) {
-        KeySink::clear(self);
-    }
-
-    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        KeySink::add(self, words)
-    }
-
-    pub(crate) fn numbers(&mut self, values: &[f64]) -> Option<()> {
-        KeySink::numbers(self, values)
-    }
-
-    pub(crate) fn points(&mut self, points: &[Point3]) -> Option<()> {
-        KeySink::points(self, points)
-    }
-
-    pub(crate) fn pcurve(&mut self, pcurve: &PcurveGeometry) -> Option<()> {
-        KeySink::pcurve(self, pcurve)
-    }
-
-    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
-        KeySink::curve(self, curve)
-    }
-
-    pub(crate) fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
-        KeySink::solved_curve(self, curve)
-    }
-
-    pub(crate) fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
-        KeySink::nurbs_curve(self, curve)
-    }
-
-    pub(crate) fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
-        KeySink::nurbs_surface(self, surface)
-    }
-
-    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
-        KeySink::surface_geometry(self, surface)
-    }
-
-    pub(crate) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
-        KeySink::surface(self, surface)
-    }
 }
 
 impl MemoKey for CompactInputKey {
@@ -508,105 +461,31 @@ impl MemoKey for CompactInputKey {
 
 struct Memo<T, K = CompactInputKey> {
     entries: HashMap<K, Entry<T>, FastBuildHasher>,
-    /// The solves a thread runs now. Another thread that needs one of them
-    /// waits for its result instead of running it again.
-    running: HashMap<K, Arc<Flight<T>>, FastBuildHasher>,
+    running: Flights<K, Shared<T>>,
 }
 
 impl<T, K> Default for Memo<T, K> {
     fn default() -> Self {
         Self {
             entries: HashMap::default(),
-            running: HashMap::default(),
+            running: Flights::default(),
         }
     }
 }
 
-/// A solve's result and the decode operations it recorded.
 type Shared<T> = (T, Arc<DecodeTrace>);
-
-/// Where a running solve is.
-enum Outcome<T> {
-    Running,
-    Solved(Shared<T>),
-    /// The solve ended with no result to share: a refusal, or a panic.
-    Unshared,
-}
-
-/// A solve one thread runs and others wait for.
-struct Flight<T> {
-    outcome: Mutex<Outcome<T>>,
-    done: Condvar,
-    /// The thread that runs the solve. A solve that needs its own key runs
-    /// it again instead of waiting for itself.
-    runner: ThreadId,
-}
-
-impl<T: Clone> Flight<T> {
-    fn new() -> Self {
-        Self {
-            outcome: Mutex::new(Outcome::Running),
-            done: Condvar::new(),
-            runner: std::thread::current().id(),
-        }
-    }
-
-    fn wait(&self) -> Option<Shared<T>> {
-        let mut outcome = lock(&self.outcome);
-        loop {
-            match &*outcome {
-                Outcome::Running => {}
-                Outcome::Solved(shared) => return Some(shared.clone()),
-                Outcome::Unshared => return None,
-            }
-            outcome = self
-                .done
-                .wait(outcome)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-/// Ends a running solve, on every return and unwind of the thread that runs
-/// it.
-struct Landing<'m, T, K: MemoKey = CompactInputKey> {
-    memo: &'m RwLock<Memo<T, K>>,
-    key: K,
-    flight: Arc<Flight<T>>,
-    outcome: Option<Shared<T>>,
-}
-
-impl<T, K: MemoKey> Drop for Landing<'_, T, K> {
-    fn drop(&mut self) {
-        write_lock(self.memo).running.remove(&self.key);
-        *lock(&self.flight.outcome) = self
-            .outcome
-            .take()
-            .map_or(Outcome::Unshared, Outcome::Solved);
-        self.flight.done.notify_all();
-    }
-}
 
 struct Entry<T> {
     result: T,
     trace: Arc<DecodeTrace>,
-    /// The bytes the budget accounts for the entry.
     bytes: u64,
-    /// The last state that used the entry.
     used: AtomicU64,
 }
 
-/// The value behind `mutex`, also after a thread panicked while it held it.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The shared value behind `rw`, also after a thread panicked while it held it.
 fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     rw.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The exclusive value behind `rw`, also after a thread panicked while it held it.
 fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     rw.write().unwrap_or_else(PoisonError::into_inner)
 }
@@ -725,8 +604,6 @@ struct SupportDevKey {
     surface: SupportStamp,
 }
 
-/// A chart, one of its support surfaces, and one support pcurve of that
-/// surface.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct SideDepartureKey {
     chart: SupportStamp,
@@ -872,11 +749,6 @@ impl ReplaySolves {
         FitWorkers(self.blend_workers(requested))
     }
 
-    #[cfg(test)]
-    pub(super) fn fit_workers_within(&self, requested: usize, limit: usize) -> FitWorkers<'_> {
-        FitWorkers(self.blend_workers_within(requested, limit))
-    }
-
     /// Reserve `requested` active state-decode threads against the shared worker budget.
     #[must_use]
     pub fn reserve_state_workers(&self, requested: usize) -> StateWorkers<'_> {
@@ -910,15 +782,17 @@ impl ReplaySolves {
     /// Stamp solved curve geometry for compact cross-state memos.
     #[must_use]
     pub fn support_curve_stamp(&self, curve: &CurveGeometry) -> Option<SupportStamp> {
-        let hash = hash_curve_geometry(curve)?;
-        Some(SupportStamp { hash })
+        let mut mix = HashMix::new();
+        mix.solved_curve(curve.solved()?)?;
+        Some(mix.stamp())
     }
 
     /// Stamp solved surface geometry for compact cross-state memos.
     #[must_use]
     pub fn support_surface_stamp(&self, surface: &SurfaceGeometry) -> Option<SupportStamp> {
-        let hash = hash_surface_geometry(surface)?;
-        Some(SupportStamp { hash })
+        let mut mix = HashMix::new();
+        mix.surface(surface.solved()?)?;
+        Some(mix.stamp())
     }
 
     /// Memoize a pure `support_deviation` check across unchanged states; refusals are never cached.
@@ -949,20 +823,16 @@ impl ReplaySolves {
         pcurve_range: Option<[f64; 2]>,
     ) -> Option<SupportStamp> {
         let mut mix = HashMix::new();
-        mix_pcurve(&mut mix, pcurve)?;
-        mix.write_f64(solved[0]);
-        mix.write_f64(solved[1]);
+        mix.pcurve(pcurve)?;
+        mix.numbers(&solved)?;
         match pcurve_range {
-            Some([low, high]) => {
-                mix.write_u64(1);
-                mix.write_f64(low);
-                mix.write_f64(high);
+            Some(range) => {
+                mix.add([1].into_iter())?;
+                mix.numbers(&range)?;
             }
-            None => mix.write_u64(0),
+            None => mix.add([0].into_iter())?,
         }
-        Some(SupportStamp {
-            hash: mix.finish_u64_pair(),
-        })
+        Some(mix.stamp())
     }
 
     /// Memoize a pure side-pcurve departure measurement across unchanged
@@ -989,8 +859,6 @@ impl ReplaySolves {
         self.compact_measurement(&self.shared.side_departures, key, run)
     }
 
-    /// The measurement that `memo` holds for `key`; else what `run` states,
-    /// kept for later states.
     fn compact_measurement<K: Eq + std::hash::Hash>(
         &self,
         memo: &RwLock<CompactMemo<K, (u64, bool)>>,
@@ -1028,8 +896,7 @@ impl ReplaySolves {
     pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
         read_lock(&self.shared.fin_endpoints)
             .running
-            .get(key)
-            .is_some_and(|flight| flight.runner != std::thread::current().id())
+            .runs_elsewhere(key)
     }
 
     pub(crate) fn fin_endpoint(
@@ -1165,12 +1032,6 @@ impl ReplaySolves {
         )
     }
 
-    /// Read rail orders in input order, sharing worker capacity with blend fits.
-    /// A refused fork and the remaining items run on the caller.
-    ///
-    /// # Errors
-    ///
-    /// Propagates the refusal of `read`.
     pub(crate) fn rail_starts<I: Sync>(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1178,32 +1039,30 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        // Forks draw from one pool. A later rail can otherwise spend the
-        // last entity before an earlier cached rail replays its charge.
-        // Limit speculation only; unstarted items still run in input order.
         let speculative = usize::try_from(ctx.policy().limits.max_entities)
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
         let permit = solves.map(|shared| shared.blend_workers(leased));
         let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
         let shared_projections = solves.map(|site| &site.shared.projections);
-        let mut starts = if fork_workers > 1 {
-            ctx.fork_prefix(fork_workers, &items[..speculative], |ctx, item| {
-                Projections::scoped(shared_projections, || read(ctx, item)).ok()
-            })
-        } else {
-            Vec::new()
+        let read = |ctx: &DecodeContext<'_>, item: &I| {
+            Projections::scoped(shared_projections, || read(ctx, item))
         };
-        drop(permit);
-        if starts.len() == items.len() {
-            return Ok(starts);
-        }
-        Projections::scoped(shared_projections, || {
-            for item in items.iter().skip(starts.len()) {
-                starts.push(read(ctx, item)?);
+        let (speculated, rest) = items.split_at(speculative);
+        let schedule = if speculated.len() >= 8 {
+            Schedule::at_once(fork_workers)
+        } else {
+            Schedule {
+                workers: fork_workers,
+                ..Schedule::default()
             }
-            Ok(starts)
-        })
+        };
+        let mut starts = ctx.try_map_ordered_with(schedule, speculated, read)?;
+        drop(permit);
+        for item in rest {
+            starts.push(read(ctx, item)?);
+        }
+        Ok(starts)
     }
 
     /// Start the next state. The entries the earlier states used stay until
@@ -1266,8 +1125,6 @@ impl ReplaySolves {
         });
     }
 
-    /// Each budget that follows the replay states: those of the version
-    /// baseline, then the shared ones.
     fn for_each_state_budget(&self, visit: impl Fn(&Budget)) {
         if let Some(version) = self.version() {
             visit(&version.baseline.rail_budget);
@@ -1283,6 +1140,7 @@ impl ReplaySolves {
             &self.shared.compact_edges,
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
+            &self.shared.point_chart_budget,
         ] {
             visit(budget);
         }
@@ -1347,12 +1205,6 @@ impl ReplaySolves {
             .solve(ctx, &group, memo, key, run, |_| Some(0))
     }
 
-    /// The parameter of `point` on `curve`, reused where `solves` holds the
-    /// same inversion.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn curve_parameter(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1396,12 +1248,6 @@ impl ReplaySolves {
         self.compact_edge(ctx, &self.shared.surface_residuals, key, run)
     }
 
-    /// The cache [`blend_surface::solve`] gives for `inputs`, reused from an
-    /// earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1430,7 +1276,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
-        stretch: blend_surface::SpineExtent,
+        stretch: SpineExtent,
         fit: &dyn Fn() -> StretchFit,
     ) -> Result<Option<Arc<BlendCache>>, CodecError> {
         let Some(solves) = solves else {
@@ -1438,7 +1284,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(inputs.spine)?;
+            key.curve(inputs.spine.curve)?;
             for support in inputs.supports {
                 key.surface(support)?;
             }
@@ -1456,23 +1302,17 @@ impl ReplaySolves {
         )
     }
 
-    /// The cache [`blend_fit::fit`] gives for a rolling ball between `sides`,
-    /// reused from an earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_rolling(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         spine: &CurveGeometry,
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
-        vertices: &[Point3],
+        points: FacePoints<'_>,
         solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines);
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
@@ -1482,20 +1322,19 @@ impl ReplaySolves {
                 side.write_key(&mut key, &mut aliases)?;
             }
             key.numbers(&[signed_radius])?;
-            key.points(vertices)?;
+            key.points(points.vertices)?;
+            key.points(points.boundary)?;
             Some(key)
         })();
         solves.fit(
             ctx,
             &solves.shared.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }
 
-    /// Reuse a blend-face fit across Current and Saved States on a pure
-    /// geometry key (without `face.id`). Callers restamp `issue.face` on hit.
     pub(crate) fn face_shared(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1542,9 +1381,6 @@ impl ReplaySolves {
         write_lock(&self.shared.offset_fits).insert(key, value, state, min_active);
     }
 
-    /// Reuse a refined chart (or `None` when stored chord accuracy already holds)
-    /// across equal keys on the site's shared chart memo for both Current and
-    /// Saved States.
     pub(crate) fn chart_arc_shared(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1563,12 +1399,12 @@ impl ReplaySolves {
     pub(crate) fn pcurve_on_cache(
         &self,
         ctx: &DecodeContext<'_>,
-        (chart, geometry, cache, allowed, ends): (
+        (chart, geometry, cache, allowed, span): (
             &CurveGeometry,
             &PcurveGeometry,
             &NurbsSurface,
             f64,
-            Option<[Point3; 2]>,
+            Option<EdgeSpan>,
         ),
         run: impl FnOnce() -> Result<Option<PcurveGeometry>, CodecError>,
     ) -> Result<Option<Arc<PcurveGeometry>>, CodecError> {
@@ -1578,10 +1414,11 @@ impl ReplaySolves {
             key.pcurve(geometry)?;
             key.nurbs_surface(cache)?;
             key.numbers(&[allowed])?;
-            match ends {
-                Some(ends) => {
-                    key.add([1].into_iter())?;
+            match span {
+                Some((ends, interval)) => {
+                    key.add([1, u64::from(interval.is_some())].into_iter())?;
                     key.points(&ends)?;
+                    key.numbers(&interval.unwrap_or_default())?;
                 }
                 None => key.add([0].into_iter())?,
             }
@@ -1715,18 +1552,91 @@ impl ReplaySolves {
         }
     }
 
-    /// Whether every point lies within `allowed` of `cache`, as
-    /// [`blend_surface::covers`] answers, reused from an earlier state where
-    /// `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
+    pub(crate) fn lookup_point_chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+    ) -> Option<PointChartSolve> {
+        let state = self.shared.point_chart_budget.state.load(Ordering::Relaxed);
+        let hit = read_lock(&self.shared.point_charts)
+            .entries
+            .get(key)
+            .map(|entry| {
+                entry.used.store(state, Ordering::Relaxed);
+                (entry.result.clone(), Arc::clone(&entry.trace))
+            });
+        hit.and_then(|(result, trace)| ctx.accept_trace(&trace).then_some(result))
+    }
+
+    pub(crate) fn store_point_chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        mut key: CompactInputKey,
+        result: PointChartSolve,
+        trace: DecodeTrace,
+    ) {
+        if ctx.resource_refusal().is_some() {
+            return;
+        }
+        let state = self.shared.point_chart_budget.state.load(Ordering::Relaxed);
+        let trace = Arc::new(trace);
+        key.shrink_storage();
+        let Some(heap_bytes) = result.as_ref().map_or(Some(0), |parameters| {
+            u64_from_index(parameters.len()).checked_mul(8)
+        }) else {
+            return;
+        };
+        let Some(bytes) = key
+            .key_bytes()
+            .checked_add(trace.retained_bytes_estimate())
+            .and_then(|sum| sum.checked_add(heap_bytes))
+        else {
+            return;
+        };
+        let mut held = lock(&self.shared.point_chart_budget.held);
+        if self
+            .shared
+            .point_chart_budget
+            .make_room(&mut held, &[&self.shared.point_charts], bytes)
+        {
+            let mut memo = write_lock(&self.shared.point_charts);
+            if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
+                memo.entries.insert(
+                    key,
+                    Entry {
+                        result,
+                        trace,
+                        bytes,
+                        used: AtomicU64::new(state),
+                    },
+                );
+                held.bytes += bytes;
+                held.entries += 1;
+            }
+        }
+    }
+
+    pub(crate) fn point_chart<E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<PointChartSolve, E>,
+    ) -> Result<PointChartSolve, E> {
+        let memo = &self.shared.point_charts;
+        self.shared
+            .point_chart_budget
+            .solve(ctx, &[memo], memo, key, run, |parameters| {
+                parameters.as_ref().map_or(Some(0), |parameters| {
+                    u64_from_index(parameters.len()).checked_mul(8)
+                })
+            })
+    }
+
     pub(crate) fn covers(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         points: &[Point3],
         allowed: f64,
     ) -> Result<Option<bool>, CodecError> {
@@ -1736,7 +1646,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.numbers(&[cache.fit_tolerance, allowed])?;
             key.points(points)?;
@@ -1745,18 +1655,11 @@ impl ReplaySolves {
         solves.edge(ctx, &solves.shared.covers, key, run, |_| Some(0))
     }
 
-    /// The largest distance of a vertex from `cache`, or `None` when one does
-    /// not project onto `spine`, as [`blend_surface::vertex_miss`] answers,
-    /// reused from an earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn vertex_miss(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         vertices: &[Point3],
     ) -> Result<Option<f64>, CodecError> {
         let run = || blend_surface::vertex_miss(ctx, cache, spine, vertices);
@@ -1765,7 +1668,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.points(vertices)?;
             Some(key)
@@ -1773,16 +1676,15 @@ impl ReplaySolves {
         solves.edge(ctx, &solves.shared.vertex_misses, key, run, |_| Some(0))
     }
 
-    /// The pcurve of an edge on a NURBS face, or the carrier error that
-    /// stops it.
     pub(crate) fn edge_pcurve(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         surface: &NurbsSurface,
         curve: &NurbsCurve,
         range: [f64; 2],
+        measured: bool,
     ) -> Result<Result<NurbsPcurveResolution, NurbsError>, CodecError> {
-        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range) {
+        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range, measured) {
             Ok(resolution) => Ok(Ok(resolution)),
             Err(NurbsPcurveFailure::Carrier(error)) => Ok(Err(error)),
             Err(NurbsPcurveFailure::Resource(error)) => Err(error),
@@ -1795,6 +1697,7 @@ impl ReplaySolves {
             key.nurbs_surface(surface)?;
             key.nurbs_curve(curve)?;
             key.numbers(&range)?;
+            key.add([u64::from(measured)].into_iter())?;
             Some(key)
         })();
         solves.edge(
@@ -1812,13 +1715,6 @@ impl ReplaySolves {
         )
     }
 
-    /// The cubic B-curve [`fit::fit_curve`] fits to `pcurve` on `support`
-    /// over `range`, split at `breaks`, reused from an earlier state where
-    /// `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_surface_curve(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1855,13 +1751,6 @@ impl ReplaySolves {
             curve_bytes(curve.as_ref())
         })
     }
-}
-
-/// What a memo holds for a key when a solve looks it up.
-enum Found<T> {
-    Stored(T, Arc<DecodeTrace>),
-    Running(Arc<Flight<T>>),
-    Missing(Arc<Flight<T>>),
 }
 
 impl Budget {
@@ -1913,31 +1802,20 @@ impl Budget {
             }
             return run();
         }
-        let found = {
+        let claim = {
             let mut memo = write_lock(memo);
             if let Some(entry) = memo.entries.get(&key) {
                 entry.used.store(state, Ordering::Relaxed);
-                Found::Stored(entry.result.clone(), Arc::clone(&entry.trace))
-            } else if let Some(flight) = memo
-                .running
-                .get(&key)
-                .filter(|flight| flight.runner != std::thread::current().id())
-            {
-                Found::Running(Arc::clone(flight))
+                Err((entry.result.clone(), Arc::clone(&entry.trace)))
             } else {
-                let flight = Arc::new(Flight::new());
-                memo.running.insert(key.clone(), Arc::clone(&flight));
-                Found::Missing(flight)
+                Ok(memo.running.claim(key.clone()))
             }
         };
-        let flight = match found {
-            Found::Stored(result, trace) => {
-                if ctx.accept_trace(&trace) {
-                    return Ok(result);
-                }
-                return run();
-            }
-            Found::Running(flight) => {
+        let accept = |(result, trace): Shared<T>| ctx.accept_trace(&trace).then_some(result);
+        let flight = match claim {
+            Err(stored) => return accept(stored).map_or_else(run, Ok),
+            Ok(Claim::Direct) => return run(),
+            Ok(Claim::Wait(flight)) => {
                 struct WaitGuard<'a>(&'a AtomicUsize);
                 impl Drop for WaitGuard<'_> {
                     fn drop(&mut self) {
@@ -1948,26 +1826,19 @@ impl Budget {
                     w.fetch_add(1, Ordering::Relaxed);
                     WaitGuard(w)
                 });
-                let res = flight.wait();
+                let shared = flight.wait();
                 drop(wait_guard);
-                return match res {
-                    Some((result, trace)) if ctx.accept_trace(&trace) => Ok(result),
-                    _ => run(),
-                };
+                return shared.and_then(accept).map_or_else(run, Ok);
             }
-            Found::Missing(flight) => flight,
+            Ok(Claim::Run(flight)) => flight,
         };
-        let mut landing = Landing {
-            memo,
-            key: key.clone(),
-            flight,
-            outcome: None,
-        };
+        let release = key.clone();
+        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
         if ctx.resource_refusal().is_none() {
             let trace = Arc::new(trace);
-            landing.outcome = Some((result.clone(), Arc::clone(&trace)));
+            landing.share((result.clone(), Arc::clone(&trace)));
             key.shrink_storage();
             let bytes = (|| {
                 key.key_bytes()
@@ -1997,9 +1868,6 @@ impl Budget {
         Ok(result)
     }
 
-    /// Whether an entry of `bytes` fits once the budget evicts the entries
-    /// that earlier states used, preferring retired states below `min_active`
-    /// before active sibling states.
     fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
         if bytes > self.max_bytes {
             return false;
@@ -2034,9 +1902,6 @@ impl Budget {
     }
 }
 
-/// Bytes one NURBS surface keeps for `rows` × `columns` poles and `knots`
-/// knot values, or `None` past `u64`. Rational poles are the larger form, so
-/// the count bounds either form.
 fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> Option<u64> {
     type Pole = WeightedPole3<FinitePoint3>;
     let poles = rows
@@ -2063,8 +1928,6 @@ fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
     nurbs_surface_bytes(surface.u_count(), surface.v_count(), knots)
 }
 
-/// The heap a NURBS pcurve holds: its knots and, at most, as many
-/// homogeneous poles.
 fn pcurve_bytes(geometry: &PcurveGeometry) -> Option<u64> {
     match geometry {
         PcurveGeometry::Nurbs { nurbs } => std::mem::size_of_val(nurbs.knots().as_slice())
@@ -2087,13 +1950,65 @@ fn curve_bytes(curve: Option<&NurbsCurve>) -> Option<u64> {
 }
 
 fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
-    curve_bytes(chart.map(|chart| &chart.curve))
+    let left_points = chart.map_or(0, |chart| chart.left_points.len());
+    curve_bytes(chart.map(|chart| &chart.curve))?
+        .checked_add(u64_from_index(left_points).checked_mul(16)?)
 }
 
 pub(crate) trait KeySink {
     fn clear(&mut self);
     fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()>;
     fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()>;
+
+    /// Every field of `surface`, for a sink that holds or mixes each word.
+    fn nurbs_surface_words(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.add(
+            [
+                u64::from(surface.u_degree()),
+                u64::from(surface.v_degree()),
+                u64::from(surface.u_periodic()),
+                u64::from(surface.v_periodic()),
+                u64::from(surface.normal_reversed()),
+            ]
+            .into_iter(),
+        )?;
+        self.optional(
+            surface
+                .cache_fit_tolerance()
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        )?;
+        self.list(surface.u_knots().as_slice())?;
+        self.list(surface.v_knots().as_slice())?;
+        match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                self.add([0, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.get()))?;
+                    }
+                }
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                self.add([1, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
+                        self.numbers(&[pole.weight.get()])?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn optional(&mut self, value: Option<f64>) -> Option<()> {
+        match value {
+            Some(value) => self.add([1, value.to_bits()].into_iter()),
+            None => self.add([0].into_iter()),
+        }
+    }
 
     fn text(&mut self, value: &str) -> Option<()> {
         let bytes = value.as_bytes();
@@ -2278,7 +2193,7 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
         vertices,
         tolerance,
     } = *inputs;
-    key.curve(spine)?;
+    key.curve(spine.curve)?;
     key.surface(first)?;
     key.surface(second)?;
     key.numbers(&[radius, tolerance])?;
@@ -2288,14 +2203,16 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
 }
 
 type SurfaceDigestMap = HashMap<usize, (u64, [u64; 4]), FastBuildHasher>;
+type SurfaceDigests = (usize, usize, SurfaceDigestMap);
 
 thread_local! {
-    static SURFACE_DIGEST_CACHE: RefCell<Option<(usize, usize, SurfaceDigestMap)>> =
+    static SURFACE_DIGEST_CACHE: RefCell<Option<SurfaceDigests>> =
         const { RefCell::new(None) };
 }
 
 pub(crate) struct SurfaceDigestScope {
     active: bool,
+    outer: Option<SurfaceDigests>,
 }
 
 impl SurfaceDigestScope {
@@ -2312,60 +2229,27 @@ impl SurfaceDigestScope {
                 false
             }
         });
-        Self { active }
+        Self {
+            active,
+            outer: None,
+        }
+    }
+
+    pub(crate) fn for_surface(surface: &NurbsSurface) -> Self {
+        let range = std::slice::from_ref(surface).as_ptr_range();
+        let digests = (range.start.addr(), range.end.addr(), HashMap::default());
+        Self {
+            active: true,
+            outer: SURFACE_DIGEST_CACHE.replace(Some(digests)),
+        }
     }
 }
 
 impl Drop for SurfaceDigestScope {
     fn drop(&mut self) {
         if self.active {
-            SURFACE_DIGEST_CACHE.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
+            SURFACE_DIGEST_CACHE.set(self.outer.take());
         }
-    }
-}
-
-impl CompactInputKey {
-    fn nurbs_surface_raw(&mut self, surface: &NurbsSurface) -> Option<()> {
-        self.add(
-            [
-                u64::from(surface.u_degree()),
-                u64::from(surface.v_degree()),
-                u64::from(surface.u_periodic()),
-                u64::from(surface.v_periodic()),
-                u64::from(surface.normal_reversed()),
-            ]
-            .into_iter(),
-        )?;
-        match surface.cache_fit_tolerance() {
-            Some(tol) => self.add([1, tol.get().to_bits()].into_iter())?,
-            None => self.add([0].into_iter())?,
-        }
-        self.list(surface.u_knots().as_slice())?;
-        self.list(surface.v_knots().as_slice())?;
-        match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => {
-                self.add([0, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for pole in row {
-                        self.numbers(&<[f64; 3]>::from(pole.get()))?;
-                    }
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                self.add([1, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for pole in row {
-                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
-                        self.numbers(&[pole.weight.get()])?;
-                    }
-                }
-            }
-        }
-        Some(())
     }
 }
 
@@ -2396,7 +2280,7 @@ impl KeySink for CompactInputKey {
             hit
         } else {
             let mut sub = CompactInputKey::default();
-            sub.nurbs_surface_raw(surface)?;
+            sub.nurbs_surface_words(surface)?;
             let pair = (sub.words, sub.digest);
             SURFACE_DIGEST_CACHE.with(|cell| {
                 let mut borrow = cell.borrow_mut();
@@ -2412,7 +2296,6 @@ impl KeySink for CompactInputKey {
     }
 }
 
-/// Exact solve inputs, including the sign of zero on every floating lane.
 #[cfg(test)]
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InputKey(Vec<u64>);
@@ -2447,18 +2330,6 @@ impl InputKey {
     pub(crate) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
-
-    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        KeySink::add(self, words)
-    }
-
-    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
-        KeySink::curve(self, curve)
-    }
-
-    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
-        KeySink::surface_geometry(self, surface)
-    }
 }
 
 struct HashMix {
@@ -2485,41 +2356,10 @@ impl HashMix {
         self.alt = mixed.wrapping_mul(Self::ALT_MULT);
     }
 
-    #[inline]
-    fn write_f64(&mut self, value: f64) {
-        self.write_u64(value.to_bits());
-    }
-
-    #[inline]
-    fn write_opt_f64(&mut self, value: Option<f64>) {
-        match value {
-            Some(v) => {
-                self.write_u64(1);
-                self.write_f64(v);
-            }
-            None => self.write_u64(0),
+    fn stamp(self) -> SupportStamp {
+        SupportStamp {
+            hash: self.finish_u64_pair(),
         }
-    }
-
-    #[inline]
-    fn write_xyz(&mut self, xyz: [f64; 3]) {
-        self.write_f64(xyz[0]);
-        self.write_f64(xyz[1]);
-        self.write_f64(xyz[2]);
-    }
-
-    #[inline]
-    fn write_point3(&mut self, point: Point3) {
-        self.write_f64(point.x);
-        self.write_f64(point.y);
-        self.write_f64(point.z);
-    }
-
-    #[inline]
-    fn write_frame(&mut self, origin: Point3, frame: &OrthonormalFrame3) {
-        self.write_point3(origin);
-        self.write_xyz(<[f64; 3]>::from(*frame.axis().as_raw()));
-        self.write_xyz(<[f64; 3]>::from(*frame.reference().as_raw()));
     }
 
     fn finish_u64_pair(self) -> [u64; 2] {
@@ -2533,192 +2373,22 @@ impl HashMix {
     }
 }
 
-fn mix_nurbs_curve(mix: &mut HashMix, curve: &NurbsCurve) {
-    mix.write_u64(u64::from(curve.degree()));
-    mix.write_u64(u64::from(curve.periodic()));
-    let knots = curve.knots().as_slice();
-    mix.write_u64(u64_from_index(knots.len()));
-    for &k in knots {
-        mix.write_f64(k);
+impl KeySink for HashMix {
+    fn clear(&mut self) {
+        *self = Self::new();
     }
-    match curve.pole_rows() {
-        NurbsPoles3::Polynomial { points } => {
-            mix.write_u64(0);
-            mix.write_u64(u64_from_index(points.len()));
-            for point in points {
-                mix.write_point3(point.get());
-            }
-        }
-        NurbsPoles3::Rational { points } => {
-            mix.write_u64(1);
-            mix.write_u64(u64_from_index(points.len()));
-            for pole in points {
-                mix.write_point3(pole.point.get());
-                mix.write_f64(pole.weight.get());
-            }
-        }
-    }
-}
 
-fn mix_solved_curve(mix: &mut HashMix, curve: &SolvedCurveGeometry) -> Option<()> {
-    match curve {
-        SolvedCurveGeometry::Nurbs(curve) => {
-            mix.write_u64(0);
-            mix_nurbs_curve(mix, curve);
+    #[inline]
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        for word in words {
+            self.write_u64(word);
         }
-        SolvedCurveGeometry::Line(line) => {
-            mix.write_u64(1);
-            mix.write_point3(line.origin().get());
-            mix.write_xyz(<[f64; 3]>::from(*line.direction().as_raw()));
-        }
-        SolvedCurveGeometry::Circle(circle) => {
-            mix.write_u64(2);
-            mix.write_frame(circle.center().get(), circle.frame());
-            mix.write_f64(circle.radius().get());
-        }
-        SolvedCurveGeometry::Ellipse(ellipse) => {
-            mix.write_u64(3);
-            mix.write_frame(ellipse.center().get(), ellipse.frame());
-            mix.write_f64(ellipse.major_radius().get());
-            mix.write_f64(ellipse.minor_radius().get());
-        }
-        _ => return None,
+        Some(())
     }
-    Some(())
-}
 
-fn hash_curve_geometry(curve: &CurveGeometry) -> Option<[u64; 2]> {
-    let solved = curve.solved()?;
-    let mut mix = HashMix::new();
-    mix_solved_curve(&mut mix, solved)?;
-    Some(mix.finish_u64_pair())
-}
-
-fn mix_nurbs_surface(mix: &mut HashMix, surface: &NurbsSurface) {
-    mix.write_u64(u64::from(surface.u_degree()));
-    mix.write_u64(u64::from(surface.v_degree()));
-    mix.write_u64(u64::from(surface.u_periodic()));
-    mix.write_u64(u64::from(surface.v_periodic()));
-    mix.write_u64(u64::from(surface.normal_reversed()));
-    mix.write_opt_f64(
-        surface
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-    );
-    for knots in [surface.u_knots(), surface.v_knots()] {
-        mix.write_u64(u64_from_index(knots.len()));
-        for &k in knots.as_slice() {
-            mix.write_f64(k);
-        }
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.nurbs_surface_words(surface)
     }
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            mix.write_u64(0);
-            mix.write_u64(u64_from_index(rows.len()));
-            for row in rows {
-                mix.write_u64(u64_from_index(row.len()));
-                for pole in row {
-                    mix.write_point3(pole.get());
-                }
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            mix.write_u64(1);
-            mix.write_u64(u64_from_index(rows.len()));
-            for row in rows {
-                mix.write_u64(u64_from_index(row.len()));
-                for pole in row {
-                    mix.write_point3(pole.point.get());
-                    mix.write_f64(pole.weight.get());
-                }
-            }
-        }
-    }
-}
-
-fn mix_solved_surface(mix: &mut HashMix, surface: &SolvedSurfaceGeometry) -> Option<()> {
-    match surface {
-        SolvedSurfaceGeometry::Nurbs(surface) => {
-            mix.write_u64(0);
-            mix_nurbs_surface(mix, surface);
-        }
-        SolvedSurfaceGeometry::Plane(plane) => {
-            mix.write_u64(1);
-            mix.write_frame(plane.origin().get(), plane.frame());
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            mix.write_u64(2);
-            mix.write_frame(cylinder.origin().get(), cylinder.frame());
-            mix.write_f64(cylinder.radius().get());
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            mix.write_u64(3);
-            mix.write_frame(cone.origin().get(), cone.frame());
-            mix.write_f64(cone.radius().get());
-            mix.write_f64(cone.ratio().get());
-            mix.write_f64(cone.half_angle().get());
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            mix.write_u64(4);
-            mix.write_frame(sphere.center().get(), sphere.frame());
-            mix.write_f64(sphere.radius().get());
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            mix.write_u64(5);
-            mix.write_frame(torus.center().get(), torus.frame());
-            mix.write_f64(torus.major_radius().get());
-            mix.write_f64(torus.minor_radius().get());
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-fn hash_surface_geometry(surface: &SurfaceGeometry) -> Option<[u64; 2]> {
-    let solved = surface.solved()?;
-    let mut mix = HashMix::new();
-    mix_solved_surface(&mut mix, solved)?;
-    Some(mix.finish_u64_pair())
-}
-
-fn mix_pcurve(mix: &mut HashMix, pcurve: &PcurveGeometry) -> Option<()> {
-    match pcurve {
-        PcurveGeometry::Line(line) => {
-            mix.write_u64(0);
-            mix.write_f64(line.origin().get().u);
-            mix.write_f64(line.origin().get().v);
-            mix.write_f64(line.direction().as_raw().u);
-            mix.write_f64(line.direction().as_raw().v);
-        }
-        PcurveGeometry::Nurbs { nurbs } => {
-            mix.write_u64(1);
-            mix.write_u64(u64::from(nurbs.degree()));
-            mix.write_u64(u64::from(nurbs.periodic()));
-            let knots = nurbs.knots().as_slice();
-            mix.write_u64(u64_from_index(knots.len()));
-            for &k in knots {
-                mix.write_f64(k);
-            }
-            let points = nurbs.control_points();
-            mix.write_u64(u64_from_index(points.len()));
-            for p in points {
-                mix.write_f64(p.get().u);
-                mix.write_f64(p.get().v);
-            }
-            match nurbs.weights() {
-                Some(weights) => {
-                    mix.write_u64(1);
-                    mix.write_u64(u64_from_index(weights.len()));
-                    for w in weights {
-                        mix.write_f64(w.get());
-                    }
-                }
-                None => mix.write_u64(0),
-            }
-        }
-        _ => return None,
-    }
-    Some(())
 }
 
 impl SupportEndpointKey {
@@ -2731,34 +2401,31 @@ impl SupportEndpointKey {
     ) -> Option<Self> {
         let curve = solves.support_curve_stamp(&owner.geometry)?;
         let mut mix = HashMix::new();
-        mix.write_f64(index.ir().tolerances.linear.get());
-        mix.write_opt_f64(cache_fit_tolerance);
-        let construction = context.parameter_range().endpoints();
-        mix.write_f64(construction[0]);
-        mix.write_f64(construction[1]);
+        mix.numbers(&[index.ir().tolerances.linear.get()])?;
+        mix.optional(cache_fit_tolerance)?;
+        mix.numbers(&context.parameter_range().endpoints())?;
         match index.curve_use_hull(owner.id.as_str()) {
-            Some([low, high]) => {
-                mix.write_u64(1);
-                mix.write_f64(low);
-                mix.write_f64(high);
+            Some(hull) => {
+                mix.add([1].into_iter())?;
+                mix.numbers(&hull)?;
             }
-            None => mix.write_u64(0),
+            None => mix.add([0].into_iter())?,
         }
         let mut surfaces = [None, None];
         for (slot, side) in context.sides().iter().enumerate() {
             let (Some(surface_id), Some(pcurve)) = (&side.surface, &side.pcurve) else {
-                mix.write_u64(0);
+                mix.add([0].into_iter())?;
                 continue;
             };
             let Some(surface) =
                 index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
-                mix.write_u64(1);
+                mix.add([1].into_iter())?;
                 continue;
             };
             let surface_stamp = solves.support_surface_stamp(&surface.geometry)?;
             surfaces[slot] = Some(surface_stamp);
-            mix.write_u64(2);
+            mix.add([2].into_iter())?;
             let surface_fit = index
                 .procedural_surface_for_surface(
                     surface_id.as_str(),
@@ -2772,17 +2439,15 @@ impl SupportEndpointKey {
                     })
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-            mix.write_opt_f64(surface_fit);
+            mix.optional(surface_fit)?;
             match side.pcurve_parameter_range() {
                 Some(range) => {
-                    let [a, b] = range.endpoints();
-                    mix.write_u64(1);
-                    mix.write_f64(a);
-                    mix.write_f64(b);
+                    mix.add([1].into_iter())?;
+                    mix.numbers(&range.endpoints())?;
                 }
-                None => mix.write_u64(0),
+                None => mix.add([0].into_iter())?,
             }
-            mix_pcurve(&mut mix, &pcurve.geometry)?;
+            mix.pcurve(&pcurve.geometry)?;
         }
         Some(Self {
             curve,

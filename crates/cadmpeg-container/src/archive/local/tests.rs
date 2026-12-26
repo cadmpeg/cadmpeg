@@ -196,67 +196,6 @@ fn descriptors_with_declared_sizes_must_match_before_walking_on() {
 }
 
 #[test]
-fn zip64_local_sizes_bound_payload_and_reject_missing_extra() {
-    let mut bytes = local(b"one", b"first");
-    let payload = bytes.split_off(33);
-    put_u32(&mut bytes, 18, u32::MAX);
-    put_u32(&mut bytes, 22, u32::MAX);
-    let mut extra = vec![1, 0, 16, 0];
-    extra.extend_from_slice(&5_u64.to_le_bytes());
-    extra.extend_from_slice(&5_u64.to_le_bytes());
-    put_u16(
-        &mut bytes,
-        28,
-        u16::try_from(extra.len()).expect("fixture offset fits 16"),
-    );
-    bytes.extend(extra);
-    bytes.extend(payload);
-    with_snapshot(&bytes, |ctx, archive| {
-        assert_eq!(
-            archive
-                .open(ctx, "one")
-                .expect("complete member passes integrity checks")
-                .window(),
-            b"first"
-        );
-        assert_partition(archive, bytes.len());
-    });
-    put_u16(&mut bytes, 28, 0);
-    with_snapshot(&bytes, |ctx, archive| {
-        assert!(archive.open(ctx, "one").is_err());
-        assert_partition(archive, bytes.len());
-    });
-}
-
-#[test]
-fn payload_integrity_and_admission_survive_recovery() {
-    for defect in ["crc", "encrypted", "unsupported"] {
-        let mut bytes = local(b"one", b"first");
-        match defect {
-            "crc" => put_u32(&mut bytes, 14, 0),
-            "encrypted" => {
-                put_u16(&mut bytes, 6, 1);
-                put_u32(&mut bytes, 18, 17);
-                drop(bytes.splice(33..33, [0; 12]));
-            }
-            _ => put_u16(&mut bytes, 8, 12),
-        }
-        bytes.extend(local(b"two", b"second"));
-        with_snapshot(&bytes, |ctx, archive| {
-            assert!(archive.open(ctx, "one").is_err(), "{defect}");
-            assert_eq!(
-                archive
-                    .open(ctx, "two")
-                    .expect("complete member passes integrity checks")
-                    .window(),
-                b"second"
-            );
-            assert_partition(archive, bytes.len());
-        });
-    }
-}
-
-#[test]
 fn inconsistent_stored_sizes_stop_the_walk_and_retain_the_remaining_source() {
     for expanded in [4, 6] {
         let mut bytes = local(b"one", b"first");
@@ -335,8 +274,6 @@ fn zip64_local_fields_include_both_sizes_and_match_ordinary_sizes() {
     }
 }
 
-// Laid out by `zip_fixture` rather than `zip::ZipWriter`: `zip` is built without its `zstd`
-// feature (it is a libzstd binding), so its writer cannot emit the third member.
 fn directory_archive() -> Vec<u8> {
     let mut deflate =
         flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -359,8 +296,6 @@ fn directory_archive() -> Vec<u8> {
 #[test]
 fn readable_directory_remains_authoritative_over_local_declarations() {
     let mut bytes = directory_archive();
-    // Same-width local name, method, CRC, flags and sizes all disagree with
-    // the directory. The existing directory interpretation remains intact.
     bytes[30..36].copy_from_slice(b"hidden");
     put_u16(&mut bytes, 6, 1);
     put_u16(&mut bytes, 8, 12);

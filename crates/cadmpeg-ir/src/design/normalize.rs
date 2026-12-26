@@ -46,14 +46,6 @@ use crate::design::walk::{VisitMut, WalkMut};
 use crate::document::CadIr;
 use crate::schema::ArenaRecord;
 
-/// Puts every one-spelling rule the normalizer covers into its canonical
-/// form under the caller's ceilings, and returns the ids of the records it
-/// gave up part way, in walk order.
-///
-/// # Errors
-///
-/// A refusal that stops the session (a `ResourceLimit` of `scope:
-/// Session`); every other refusal gives up one record.
 pub(crate) fn normalize(ir: &mut CadIr, policy: &DecodePolicy) -> Result<Vec<String>, CodecError> {
     if ir.design.is_empty() && ir.process.is_empty() {
         return Ok(Vec::new());
@@ -114,17 +106,13 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
     Ok(given_up)
 }
 
-/// The walk over arena records, each one a part.
 struct Records<'f, 'c> {
     ctx: &'c DecodeContext<'c>,
     spellings: Spellings<'f>,
-    /// The records given up part way.
     given_up: Vec<String>,
 }
 
 impl Records<'_, '_> {
-    /// Walks each record of an arena as a part, and notes each record whose
-    /// walk a part refusal stopped.
     fn arena<T: WalkMut + ArenaRecord>(&mut self, records: &mut [T]) -> Result<(), CodecError> {
         for record in records {
             let spellings = &mut self.spellings;
@@ -137,7 +125,6 @@ impl Records<'_, '_> {
     }
 }
 
-/// Puts each selection and construction it is given into its one spelling.
 struct Spellings<'f> {
     facts: &'f dyn ConstructionFacts,
 }

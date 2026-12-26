@@ -18,7 +18,6 @@ fn selector(r: &mut Reader<'_>) -> Option<u8> {
     NonZeroU8::new(r.byte()?).map(NonZeroU8::get)
 }
 
-/// Return selectors only after the entire record grammar admits.
 pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     let mut r = Reader { bytes, at: 0 };
     let owner = selector(&mut r)?;
@@ -64,23 +63,14 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     }
     r.fixed(b"\0\0\x0b\0\xf0\x01\x02\x01")?;
     r.feature()?;
-    r.fixed(b"\x01\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\x02\x01")?;
+    r.fixed(b"\x01\0\0\0\0\0\0")?;
+    r.inherited_prefix([2, 1])?;
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x02")?;
     r.take(9)?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, label, face, orient, options, recipe, endpoint])
+    r.record_end()?;
+    Some([owner, label, face, orient, options, recipe, endpoint])
 }
 
 #[cfg(test)]

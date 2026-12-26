@@ -8,6 +8,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature};
@@ -38,7 +39,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     );
     let (ir, read) = super::super::state_zero::read_fixture_for(ir);
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let hole = SketchEntityId::mint("sldprt:model:sketch-entity#test:hole").unwrap();
+    let hole = mint::<SketchEntityId>("sldprt:model:sketch-entity#test:hole");
     let mut two_circles = read.clone();
     let second = two_circles
         .sketch_entities
@@ -49,7 +50,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     two_circles
         .sketch_entities
         .push(crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint("sldprt:model:sketch-entity#test:second").unwrap(),
+            mint::<SketchEntityId>("sldprt:model:sketch-entity#test:second"),
             second.sketch.clone(),
             second.geometry.clone(),
         ));
@@ -99,7 +100,6 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     };
 }
 
-/// The law of a helix of `dimensions`, and the names of its native options.
 fn law(
     dimensions: &[(&str, &str)],
     check: impl FnOnce(&HelixLaw, Vec<&str>, &dyn Fn(&str) -> ParameterId),
@@ -142,4 +142,96 @@ fn a_height_that_the_pitch_and_the_turns_state_is_kept_as_an_option() {
     let sizes = |height| [("D3", height), ("D4", "2mm"), ("D5", "10")];
     law(&sizes("20mm"), |_, kept, _| assert_eq!(kept, ["sldprt:D3"]));
     law(&sizes("21mm"), |_, kept, _| assert!(kept.is_empty()));
+}
+
+/// A bare number without a stored value has no kind of its own. As the turns of a
+/// helix it is a number without a unit.
+#[test]
+fn the_turns_of_a_helix_take_the_number_that_their_dimension_shows() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    let sizes = [("D4", "2mm"), ("D5", "8.25"), ("D7", "90°")];
+    law(&sizes, |law, _, id| {
+        let expected = HelixLaw::PitchTurns {
+            pitch: Some(Dimension::Parameter(id("D4"))),
+            turns: Some(Dimension::Parameter(id("D5"))),
+        };
+        assert_eq!(*law, expected);
+    });
+    let keywords = br#"<Keywords Name="Part"><Feature Name="Coil" id="9"><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">8.25</Dimension><Dimension Name="D7">90&#176;</Dimension></Feature></Keywords>"#;
+    let ir = part_with_history(keywords, &[("moHelix_c", "Coil", 9)]);
+    let mut parameters = ir.design.parameters.iter();
+    let turns = parameters.find(|parameter| {
+        parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| name.as_str() == "D5")
+    });
+    let value = turns.expect("the turns").value.as_ref();
+    assert!(matches!(value, Some(ParameterValue::Number(turns)) if turns.get() == 8.25));
+}
+
+/// A helix without a fitted curve advances and turns as its words state, about
+/// the axis of its circle. Its start angle turns from the x axis of the sketch.
+#[test]
+fn the_words_of_a_helix_give_its_frame_where_no_curve_fits() {
+    use crate::carchive::reader::HelixWords;
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::options::Hand;
+    use cadmpeg_ir::math::Vector3;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Block">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension>
+            <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
+        </Sketch>
+        <Feature Name="Coil" id="9" Profile="8"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+    </Keywords>"#,
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moHelix_c", "Coil", 9),
+            ("moExtrusion_c", "Boss", 7),
+        ],
+    );
+    let (ir, read) = super::super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    for (along_normal, clockwise, hand) in [
+        (true, true, Hand::Left),
+        (true, false, Hand::Right),
+        (false, true, Hand::Right),
+        (false, false, Hand::Left),
+    ] {
+        let words = HelixWords {
+            feature: 9,
+            along_normal,
+            clockwise,
+            pitch_m: 0.002,
+        };
+        let mut exact = ExactProfiles::default();
+        exact.insert_helices(&lane.id, vec![words]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let feature = timeline_feature(&timeline, "Coil");
+        let Operation::Curve(curve) = &feature.definition.operation else {
+            panic!("curve")
+        };
+        let CurveDefinition::Helix(helix) = &curve.definition else {
+            panic!("helix")
+        };
+        assert_eq!(helix.hand, Some(Dimension::Literal(hand)));
+        let frame = helix.placement.resolved.as_ref().unwrap();
+        // The normal of the sketch is y, and its y axis is -z.
+        let sense = if along_normal { 1.0 } else { -1.0 };
+        assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, sense, 0.0));
+        assert!((Vector3::from(frame.y_axis).z + 1.0).abs() < 1.0e-12);
+        let assumed = SldprtLossCode::DesignHelixFrameAssumed.kind();
+        assert!(typed.operations.iter().any(|note| note.code == assumed));
+        let mut notes = typed.operations.iter();
+        assert!(!notes.any(|note| note.message.contains("the frame of a helix")));
+    }
 }

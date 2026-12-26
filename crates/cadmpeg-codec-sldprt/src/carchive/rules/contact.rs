@@ -5,7 +5,6 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::axis::axistail;
 use super::feature::{f64s, isver, objat, ptrs, u32s, M12345};
 
-/// The most faces of a delete-face data.
 const DELETE_FACES: u16 = 4096;
 
 /// `moDelFaceData_c`: a u32, a little-endian u16 count and that many faces,
@@ -48,26 +47,18 @@ pub(crate) fn delfacedata(r: &mut Reader<'_>) -> Res<V> {
 
 /// The words that open the tail of a delete-face data's face list: u32 `1`, u16 `0` and u32 `1`.
 const DELETE_FACE_TAIL_HEAD: [u8; 10] = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0];
-/// The most bytes between that head and the edge count.
 const DELETE_FACE_TAIL_WORDS: usize = 16;
-/// The most edge components after a delete-face data.
 const DELETE_FACE_EDGES: u16 = 256;
 
 /// The zero bytes after a face selection's version with two i32 `-12345`.
 const FACE_SELECTION_GAP: usize = 8;
 /// The zero bytes after a face selection's version with three i32 `-12345`.
 const FACE_SELECTION_LONG_GAP: usize = 12;
-/// How far a face selection's handle block can reach to its -12345 run, besides the identifiers
-/// that its first u32 counts.
 const FACE_SELECTION_BLOCK_REACH: usize = 64;
-/// The most zero bytes around the identifier after that block's version.
 const FACE_SELECTION_BLOCK_ZEROS: usize = 16;
-/// The largest u32 that opens a face selection's handle block with no box.
 const FACE_SELECTION_WORDS_MAX: u32 = 8;
-/// The zero bytes before a face selection's identifier.
 const FACE_SELECTION_LEAD: usize = 10;
 
-/// How far the -12345 run of a face selection's tail can stand from the reader's position.
 const FACE_SELECTION_RUN_REACH: usize = 40;
 
 /// Whether a face selection's tail of the long form stands at the reader's position: ten zero
@@ -170,19 +161,15 @@ pub(crate) fn face_selection_tail(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The zero bytes before and after the version that can open a contact's face selection.
 const CONTACT_VERSION_LEAD: usize = 10;
-/// The zero bytes after that version.
 const CONTACT_VERSION_GAP: usize = 8;
 /// The most zero bytes before a contact's f64 `1`.
 const CONTACT_SCALE_LEAD: usize = 32;
-/// How far a direction contact's values run before the next object.
 const CONTACT_DIRECTION_REACH: usize = 128;
 /// The most u32 words after a contact's f64 `1`.
 const CONTACT_WORDS: usize = 4;
 /// The largest magnitude of the tolerance that can stand before a contact's f64 `1`.
 const CONTACT_TOLERANCE_MAX: f64 = 1e-3;
-/// The bytes of that tolerance and its u32 flag.
 const CONTACT_TOLERANCE_LEN: usize = 12;
 
 /// `moContactData_c`: a face reference, an optional version (ten zero bytes, the version and eight
@@ -201,7 +188,6 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     }
     if face.obj_class() == Some("moDirectionSpec_c") {
         if let Some(end) = (r.p..r.p + CONTACT_DIRECTION_REACH).find(|&q| objat(r, q)) {
-            // A direction contact: values up to the next object.
             let values = r.slice(r.p, end - r.p).to_vec();
             r.p = end;
             return Ok(V::map([
@@ -256,7 +242,6 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most curves of a curve contact list.
 const CURVE_CONTACTS: u16 = 4096;
 
 /// `moCurveContact_c`: a little-endian u16 count and that many
@@ -269,7 +254,6 @@ pub(crate) fn curvecontact(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(ptrs(r, usize::from(n))?))
 }
 
-/// The most zero bytes before a curve contact line's axis tail.
 const CURVE_CONTACT_AXIS_LEAD: usize = 128;
 /// The most zero bytes before the f64 `1` that can open a curve contact's tail.
 const CURVE_CONTACT_SCALE_LEAD: usize = 8;
@@ -279,13 +263,15 @@ const CURVE_CONTACT_ZEROS: usize = 8;
 
 /// How far the f64 `1` of a curve contact's value block stands from its start.
 const CURVE_CONTACT_BLOCK_SCALE_REACH: usize = 40;
-/// How far a curve contact's value block reaches.
 const CURVE_CONTACT_BLOCK_REACH: usize = 128;
+
+/// The zero bytes between a curve contact's closing u32 and the f64 `1` of the values after it.
+const CURVE_CONTACT_ZEROS_BEFORE_SCALE: usize = 14;
 
 /// Where a curve contact's value block ends: values with f64 `1` in their first
 /// [`CURVE_CONTACT_BLOCK_SCALE_REACH`] bytes and no eight `ff` bytes up to the byte after that
-/// f64, up to the next object.
-fn curve_contact_block_end(r: &Reader<'_>) -> Option<usize> {
+/// f64, up to the next object. The position of that f64, then the end.
+fn curve_contact_block(r: &Reader<'_>) -> Option<(usize, usize)> {
     let scale = r.find(
         &1.0_f64.to_le_bytes(),
         r.p,
@@ -294,12 +280,14 @@ fn curve_contact_block_end(r: &Reader<'_>) -> Option<usize> {
     if r.ffs(scale + 9, 8) || (r.p..scale + 9).any(|o| r.ffs(o, 8)) {
         return None;
     }
-    (scale + 8..r.p + CURVE_CONTACT_BLOCK_REACH).find(|&q| objat(r, q))
+    let end = (scale + 8..r.p + CURVE_CONTACT_BLOCK_REACH).find(|&q| objat(r, q))?;
+    Some((scale, end))
 }
 
 /// `moCurveContactData_c`: the curve reference, a byte, two i32 `-1`, eight
 /// zero bytes and a u32.
 pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let curve = r.ptr(None)?;
     let mut axis = V::None;
     if curve.obj_class() == Some("moLineRef_w") {
@@ -321,10 +309,20 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         scale = V::from(r.f64()?);
     }
     if matches!(scale, V::None) {
-        if let Some(end) = curve_contact_block_end(r) {
+        if let Some((scale, end)) = curve_contact_block(r) {
             // Values with f64 `1` up to the next object in place of the flag and its tail.
-            let block = r.slice(r.p, end - r.p).to_vec();
+            let body = r.p;
+            let block = r.slice(body, end - body).to_vec();
             r.p = end;
+            // The contact's closing u32 and 14 zero bytes stand before the f64 `1`.
+            let zeros = scale.checked_sub(CURVE_CONTACT_ZEROS_BEFORE_SCALE);
+            let zeros = zeros.filter(|&at| r.zeros(at, CURVE_CONTACT_ZEROS_BEFORE_SCALE));
+            let word = zeros.and_then(|at| at.checked_sub(size_of::<u32>()));
+            let word = match word.filter(|&at| at >= body) {
+                Some(at) => Some(r.pu32(at)?),
+                None => None,
+            };
+            r.note_curve_contact(start, word);
             return Ok(V::map([
                 ("curve", V::from(curve)),
                 ("axis", axis),
@@ -344,6 +342,7 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         // A u32 and no i32 `-1` pair before the next object, after an optional zero byte.
         r.skip(gap);
         let word = r.u32()?;
+        r.note_curve_contact(start, Some(word));
         return Ok(V::map([
             ("curve", V::from(curve)),
             ("axis", axis),
@@ -355,6 +354,7 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0xff; 8], "curve contact -1")?;
     r.expect_zeros(CURVE_CONTACT_ZEROS, "curve contact zero bytes")?;
     let word = r.u32()?;
+    r.note_curve_contact(start, Some(word));
     Ok(V::map([
         ("curve", V::from(curve)),
         ("axis", axis),
@@ -363,6 +363,3 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         ("word", V::from(word)),
     ]))
 }
-
-#[cfg(test)]
-mod tests;

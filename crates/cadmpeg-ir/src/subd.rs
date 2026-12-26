@@ -1250,7 +1250,6 @@ pub struct SubdEdgeUse {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_source_object,
     SourceObjectAssociation,
