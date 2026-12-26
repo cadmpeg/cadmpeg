@@ -2112,8 +2112,13 @@ let mut groups=matching_groups();
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
-            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
-            {
+            let withdrawn = withdrawals.faces.get(&operand.id);
+            if let Some(face) = resolve_draft_face_by_surface_transition(
+                operand,
+                topology,
+                &result,
+                withdrawn.map_or(&[], Vec::as_slice),
+            ) {
                 operand.resolved_face_slots = vec![face];
             }
         }

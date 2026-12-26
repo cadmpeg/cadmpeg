@@ -114,14 +114,14 @@ fn face_transition_requires_one_changed_surface_geometry() {
     };
 
     assert_eq!(
-        resolve_draft_face_by_surface_transition(&operand, &preceding, &result),
+        resolve_draft_face_by_surface_transition(&operand, &preceding, &result, &[]),
         Some(10)
     );
 
     let mut ambiguous = result.clone();
     ambiguous.surface_planes[1] = plane(201, Vector3::new(0.0, 0.1, 0.995));
     assert_eq!(
-        resolve_draft_face_by_surface_transition(&operand, &preceding, &ambiguous),
+        resolve_draft_face_by_surface_transition(&operand, &preceding, &ambiguous, &[]),
         None
     );
 
@@ -129,7 +129,12 @@ fn face_transition_requires_one_changed_surface_geometry() {
     exact.candidate_faces = vec![face(10), face(11)];
     exact.recipe_references = vec![reference(vec![face(10)], Vec::new())];
     assert_eq!(
-        resolve_draft_face_by_surface_transition(&exact, &preceding, &preceding),
+        resolve_draft_face_by_surface_transition(&exact, &preceding, &preceding, &[]),
         Some(10)
+    );
+    // The names of the recipe contradict the candidate face.
+    assert_eq!(
+        resolve_draft_face_by_surface_transition(&exact, &preceding, &preceding, &[10]),
+        None
     );
 }
