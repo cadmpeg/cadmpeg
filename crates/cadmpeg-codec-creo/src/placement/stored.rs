@@ -196,23 +196,33 @@ pub(crate) fn reconcile(
     hidden: &[PlaneLocalSystem],
     losses: &mut Vec<LossNote>,
 ) {
-    for definition in definitions {
+    let outcomes = definitions
+        .iter()
+        .map(|definition| candidate(definition, definitions, sources, hidden))
+        .collect::<Vec<_>>();
+    for (index, (definition, outcome)) in definitions.iter().zip(&outcomes).enumerate() {
         let Some(section) = definition.section_3d.as_ref() else {
             continue;
         };
         let owner = definition.identity.owner_feature_id();
-        let ambiguous = owner.is_some()
+        let contradicted = owner.is_some()
             && definitions
                 .iter()
-                .filter(|other| {
-                    other.identity.owner_feature_id() == owner && other.section_3d.is_some()
+                .zip(&outcomes)
+                .enumerate()
+                .filter(|(other, (claim, _))| {
+                    *other != index
+                        && claim.identity.owner_feature_id() == owner
+                        && claim.section_3d.is_some()
                 })
-                .count()
-                > 1;
-        let outcome = if ambiguous {
-            Err("multiple section records claim the same feature")
+                .any(|(_, (_, other))| match (outcome, other) {
+                    (Ok(Some(frame)), Ok(Some(other))) => !agrees(frame, other),
+                    _ => true,
+                });
+        let outcome = if contradicted {
+            Err("multiple section records claim the same feature without one agreed frame")
         } else {
-            candidate(definition, definitions, sources, hidden)
+            outcome.clone()
         };
         match outcome {
             Ok(None) => {

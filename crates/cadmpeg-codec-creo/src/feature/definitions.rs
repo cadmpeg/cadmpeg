@@ -6211,6 +6211,9 @@ fn definitions_in_ranges(
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {
                     section_location_values(&body, &cache)
+                } else if kind == FeatureParameterFrameKind::LocalSystem {
+                    compact_section_location_frame(&body, &cache)
+                        .or_else(|| scalar::decode_feature_local_system_slots(&body, &cache))
                 } else {
                     scalar::decode_feature_local_system_slots(&body, &cache)
                 };

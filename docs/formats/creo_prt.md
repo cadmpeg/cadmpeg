@@ -5003,8 +5003,10 @@ record of an enclosing feature and a section with a different datum-table owner.
 unique table owner for that section and charges the same code. The enclosing
 placement record alone does not identify the section owner.
 A shared datum does not select an owner. Generated faces can refuse an owner;
-they do not select between section definitions. Two sections that still claim
-one feature remain unplaced and charge `section.frame-unresolved`.
+they do not select between section definitions. Sections that still claim one
+feature are placed only when each states a complete frame and all these frames
+agree, as in a repeated record of one section. Otherwise they remain unplaced
+and charge `section.frame-unresolved`.
 
 Datum-table discovery uses physical rows independently of model-feature admission.
 An `AllFeatur` row

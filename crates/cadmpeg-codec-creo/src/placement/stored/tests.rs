@@ -295,16 +295,30 @@ fn unrelated_feature_array_transforms_do_not_veto_a_section_location() {
         Some([10.0, 0.0, 0.0])
     );
     assert!(losses.is_empty());
-    let mut duplicate = sketch.clone();
-    duplicate.section_3d.as_mut().expect("section").offset = 200;
+    let mut repeated = sketch.clone();
+    repeated.section_3d.as_mut().expect("section").offset = 200;
+    transforms.clear();
     reconcile(
         &mut transforms,
-        &[sketch, duplicate],
+        &[sketch.clone(), repeated.clone()],
+        &EMPTY,
+        &[],
+        &mut losses,
+    );
+    assert_eq!(transforms.len(), 2);
+    assert!(losses.is_empty());
+    let mut contradiction = section(IDENTITY);
+    contradiction.identity = sketch.identity.clone();
+    contradiction.section_3d.as_mut().expect("section").offset = 200;
+    reconcile(
+        &mut transforms,
+        &[sketch, contradiction],
         &EMPTY,
         &[],
         &mut losses,
     );
     assert!(transforms.is_empty());
+    assert_eq!(losses.len(), 2);
     assert!(losses
         .iter()
         .all(|loss| loss.code == CreoLossCode::SectionFrameUnresolved.kind()));
