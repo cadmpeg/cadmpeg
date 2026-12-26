@@ -102,6 +102,9 @@ pub(crate) enum StepLossCode {
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
     BodyNonRigidTransform,
+    /// A scale or a reflection was written as a transformation operator, which
+    /// some readers do not apply.
+    PlacementOperator,
     HiddenBodyVisibilityUnsupported,
     HiddenAppearanceVisibilityUnsupported,
     HiddenPresentationLayerVisibilityUnsupported,
@@ -363,6 +366,7 @@ impl StepLossCode {
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
             Self::BodyNonRigidTransform => "body.non-rigid-transform",
+            Self::PlacementOperator => "placement.transformation-operator",
             Self::HiddenBodyVisibilityUnsupported => "body.hidden-visibility-unsupported",
             Self::HiddenAppearanceVisibilityUnsupported => {
                 "presentation.hidden-appearance-visibility-unsupported"
@@ -591,7 +595,8 @@ impl StepLossCode {
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
             | Self::GeometryConstructionCarrierNotWritten
-            | Self::OccurrencePlacementInferred => Severity::Info,
+            | Self::OccurrencePlacementInferred
+            | Self::PlacementOperator => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -769,9 +774,9 @@ impl StepLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
-                LossTaxonomy::BodyTransformNotApplied
-            }
+            Self::OccurrencePlacementNotRigid
+            | Self::BodyNonRigidTransform
+            | Self::PlacementOperator => LossTaxonomy::BodyTransformNotApplied,
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
             | Self::TessellationRowInvalid
@@ -954,6 +959,7 @@ mod tests {
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
                 "body.non-rigid-transform",
+                "placement.transformation-operator",
                 "body.hidden-visibility-unsupported",
                 "presentation.hidden-appearance-visibility-unsupported",
                 "presentation.hidden-layer-visibility-unsupported",

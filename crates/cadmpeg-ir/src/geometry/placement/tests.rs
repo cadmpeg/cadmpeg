@@ -3,7 +3,7 @@
 
 use super::{composed, placed_curve, placed_pcurve, placed_plane, placed_surface};
 use crate::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface, TorusSurface};
-use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+use crate::geometry::pcurve::{CirclePcurve, EllipsePcurve, LinePcurve, PcurveGeometry};
 use crate::geometry::{PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2};
@@ -84,6 +84,50 @@ fn an_affine_map_places_a_line_pcurve() {
     };
     assert_eq!(placed.origin().get(), Point2::new(3.0, 0.0));
     assert_eq!(*placed.direction().as_raw(), Point2::new(0.0, 3.0));
+}
+
+#[test]
+fn a_similarity_that_keeps_the_sense_of_a_turn_scales_a_conic_pcurve() {
+    let ellipse = PcurveGeometry::Ellipse(
+        EllipsePcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            3.0,
+            2.0,
+        )
+        .expect("an ellipse pcurve"),
+    );
+    let turned = Transform2::affine([[0.0, -10.0, 5.0], [10.0, 0.0, -1.0]]).expect("affine");
+    let Some(PcurveGeometry::Ellipse(placed)) = placed_pcurve(turned, &ellipse) else {
+        panic!("a similarity places an ellipse pcurve");
+    };
+    assert_eq!(placed.center().get(), Point2::new(-15.0, 9.0));
+    assert_eq!(placed.x_axis().get(), Point2::new(0.0, 1.0));
+    assert_eq!(placed.y_axis().get(), Point2::new(-1.0, 0.0));
+    assert_eq!(placed.major_radius().get(), 30.0);
+    assert_eq!(placed.minor_radius().get(), 20.0);
+}
+
+#[test]
+fn a_reflection_and_a_stretch_do_not_place_a_conic_pcurve() {
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            1.0,
+        )
+        .expect("a circle pcurve"),
+    );
+    for rows in [
+        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        [[1.0, 0.5, 0.0], [0.0, 1.0, 0.0]],
+    ] {
+        let map = Transform2::affine(rows).expect("affine");
+        assert!(placed_pcurve(map, &circle).is_none(), "{rows:?}");
+    }
 }
 
 #[test]

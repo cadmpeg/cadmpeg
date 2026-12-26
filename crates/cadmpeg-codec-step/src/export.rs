@@ -2950,7 +2950,17 @@ impl<'a> Builder<'a> {
                 OccurrencePlacement::Proper { from, to } => self
                     .emitter
                     .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}")),
-                OccurrencePlacement::Reflected { operator } => operator,
+                OccurrencePlacement::Reflected { operator } => {
+                    self.loss(
+                        StepLossCode::PlacementOperator,
+                        format!(
+                            "occurrence '{}' states its scale or reflection as a transformation \
+                             operator, which some readers do not apply",
+                            occurrence.id
+                        ),
+                    );
+                    operator
+                }
             };
             let relationship = self.emitter.emit_raw(
                 "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
