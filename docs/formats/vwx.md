@@ -146,8 +146,8 @@ Payload offsets below are measured from the start of the record payload (`header
   - Format versions `195` and `199`: `u32` LE `count` at `+0x08`, followed by `count + 1` entries in split arrays (`count + 1` 12-byte structs `(u32 LE ref_num, u32 LE reserved0, u32 LE reserved1)` at `+0x0c`, then `count + 1` `(u32 LE byte_len, UTF-16LE[byte_len])` strings).
   - Format versions `200` through `232`: `u32` LE `count` at `+0x08`, followed from `+0x0c` by `count` interleaved entries `(u32 LE ref_num, u32 LE byte_len, UTF-16LE[byte_len])`.
 - **Classes (type `94`):** fixed payload sizes by version:
-  - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `u8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
-  - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u16`, `+0x10` fill `i32`).
+  - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
+  - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u8`, `+0x10` fill `i32`).
   - Format versions `195` through `232`: 108-byte payload (same attribute offsets as `176` through `186`, plus `+0x66` `u8` visibility: `0` visible, `2` greyed, `0xff` invisible).
   - Class names resolve by `ref_num` in the name list.
 - **Layers (type `31`):** payload offsets depend on format version:

@@ -1124,7 +1124,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
             let pen = View::i32_le_at(p, 0x0a)?;
-            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let line_weight = u16::from(p[0x0e]);
             let fill = View::i32_le_at(p, 0x10)?;
             let visibility = match p[0x66] {
                 0 => Visibility::Visible,
@@ -1150,7 +1150,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let flags_50 = p[0];
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
-            let pen = i32::from(p[0x0a]);
+            let pen = i32::from(i8::from_le_bytes([p[0x0a]]));
             let line_weight = u16::from(p[0x0b]);
             let fill = i32::from(p[0x0c]);
             let visibility = if format_version == 146 {
@@ -1182,7 +1182,7 @@ fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
             let fill_palette_idx = View::u16_le_at(p, 0x04)?;
             let pen_palette_idx = View::u16_le_at(p, 0x06)?;
             let pen = View::i32_le_at(p, 0x0a)?;
-            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let line_weight = u16::from(p[0x0e]);
             let fill = View::i32_le_at(p, 0x10)?;
             Some(ClassEntry {
                 record_index: rec.index(),
@@ -1554,5 +1554,51 @@ mod tests {
         assert_eq!(&tdmd.key, b"DCDN");
         assert_eq!(tdmd.field(7).unwrap().u32_at(0), Some(42));
         assert!(tdmd.field(99).is_none());
+    }
+
+    #[test]
+    fn parses_class_signed_pen_and_single_byte_line_weight() {
+        let mut legacy_payload = vec![0_u8; 68];
+        legacy_payload[0x0a] = 0xfc;
+        legacy_payload[0x0b] = 7;
+        let legacy_rec = build_record(
+            RecordHeaderLayout::V146,
+            kind::CLASS,
+            2,
+            0,
+            0x1000,
+            [0; 16],
+            &legacy_payload,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&legacy_rec, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(64);
+        let tree = RecordTree::parse(&ctx, view, RecordHeaderLayout::V146, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, 162, &work).unwrap();
+        assert_eq!(tables.classes[0].pen, -4);
+        assert_eq!(tables.classes[0].line_weight, 7);
+        ctx.finish_session().unwrap();
+
+        let mut modern_payload = vec![0_u8; 108];
+        modern_payload[0x0a..0x0e].copy_from_slice(&2_i32.to_le_bytes());
+        modern_payload[0x0e] = 2;
+        modern_payload[0x0f] = 0xcf;
+        let modern_rec = build_record(
+            RecordHeaderLayout::V200,
+            kind::CLASS,
+            2,
+            0,
+            0x1000,
+            [0; 16],
+            &modern_payload,
+        );
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&modern_rec, &arena, &DecodePolicy::default()).unwrap();
+        let tree = RecordTree::parse(&ctx, view, RecordHeaderLayout::V200, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, 210, &work).unwrap();
+        assert_eq!(tables.classes[0].pen, 2);
+        assert_eq!(tables.classes[0].line_weight, 2);
+        ctx.finish_session().unwrap();
     }
 }
