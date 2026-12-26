@@ -505,12 +505,8 @@ impl DecodeContext<'_> {
     }
 }
 
-/// Partition `items` into contiguous index ranges (waves), each holding at
-/// least one item and otherwise at most `max_items` items and at most
-/// `max_weight` summed weight.
-///
-/// An item whose own weight exceeds `max_weight` forms a single-item wave;
-/// `max_items == 0` is clamped to `1`.
+/// Partition `items` into contiguous ranges, each holding at least one item
+/// and otherwise at most `max_items` items and `max_weight` summed weight.
 pub fn wave_ranges<'a, I>(
     items: &'a [I],
     max_items: usize,
@@ -520,20 +516,16 @@ pub fn wave_ranges<'a, I>(
     let max_items = max_items.max(1);
     let mut start = 0;
     std::iter::from_fn(move || {
-        if start >= items.len() {
-            return None;
-        }
+        let mut weight = weigh(items.get(start)?);
         let mut end = start + 1;
-        let mut weight = weigh(&items[start]);
         while end < items.len() && end - start < max_items {
-            let Some(sum) = weight.checked_add(weigh(&items[end])) else {
-                break;
-            };
-            if sum > max_weight {
-                break;
+            match weight.checked_add(weigh(&items[end])) {
+                Some(sum) if sum <= max_weight => {
+                    weight = sum;
+                    end += 1;
+                }
+                _ => break,
             }
-            weight = sum;
-            end += 1;
         }
         let range = start..end;
         start = end;

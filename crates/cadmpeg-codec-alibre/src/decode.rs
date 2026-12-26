@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, SettledLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
@@ -462,38 +462,31 @@ fn from_kernel(
     })
 }
 
-fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
+fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
     let code = match loss {
-        SettledLoss::VertexToleranceUnresolved => AlibreLossCode::VertexToleranceUnresolved,
-        SettledLoss::EdgeToleranceUnresolved => AlibreLossCode::EdgeToleranceUnresolved,
-        SettledLoss::ShellUnprojected => AlibreLossCode::TopologyShellUnprojected,
-        SettledLoss::RecordNameUnresolved => AlibreLossCode::SourceRecordNameUnresolved,
-        SettledLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
-        SettledLoss::FacesWithoutSurface { .. } => AlibreLossCode::TopologyFacesNotEmitted,
-        SettledLoss::SurfaceUndecoded { .. }
-        | SettledLoss::SurfaceDelegatedToMesh { .. }
-        | SettledLoss::SurfaceCacheUntyped { .. } => {
-            AlibreLossCode::GeometryProceduralSurfaceUntyped
-        }
-        SettledLoss::SurfaceFieldsUnprojected { .. } => {
+        AsmLoss::VertexToleranceUnresolved => AlibreLossCode::VertexToleranceUnresolved,
+        AsmLoss::EdgeToleranceUnresolved => AlibreLossCode::EdgeToleranceUnresolved,
+        AsmLoss::ShellUnprojected => AlibreLossCode::TopologyShellUnprojected,
+        AsmLoss::RecordNameUnresolved => AlibreLossCode::SourceRecordNameUnresolved,
+        AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
+        AsmLoss::FacesWithoutSurface { .. } => AlibreLossCode::TopologyFacesNotEmitted,
+        AsmLoss::SurfaceUndecoded { .. }
+        | AsmLoss::SurfaceDelegatedToMesh { .. }
+        | AsmLoss::SurfaceCacheUntyped { .. } => AlibreLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } | AsmLoss::BlendSupportPartial { .. } => {
             AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
-        SettledLoss::CurveUndecoded { .. } => AlibreLossCode::GeometryProceduralCurveUndecoded,
-        SettledLoss::CurveApproximated(_) => AlibreLossCode::GeometryProceduralCurveApproximated,
-        SettledLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
-        SettledLoss::UseCurveIntervalInvalid { .. } => {
-            AlibreLossCode::GeometryUseCurveIntervalInvalid
+        AsmLoss::CurveUndecoded { .. } => AlibreLossCode::GeometryProceduralCurveUndecoded,
+        AsmLoss::CurveApproximated(_) => AlibreLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
+        AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        SettledLoss::BlendSupportPartial { .. } => AlibreLossCode::GeometryBlendSupportPartial,
-        SettledLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
-        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
-            AlibreLossCode::GeometryTolerantCoedgeExtensionUnsettled
-        }
-        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
-            AlibreLossCode::GeometryTolerantCoedgeExtensionTailUnread
-        }
-        SettledLoss::RecordsUnread { .. } => AlibreLossCode::KernelRecordsUnread,
-        SettledLoss::UnmappedSupportChart { .. } => AlibreLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::RecordsUnread { .. } => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::UnmappedSupportChart { .. } => AlibreLossCode::GeometrySupportChartUnresolved,
     };
     code.note(loss.to_string())
 }

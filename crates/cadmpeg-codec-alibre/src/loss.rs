@@ -20,14 +20,11 @@ pub(crate) enum AlibreLossCode {
     GeometryFramedWithoutCarriers,
     GeometryProceduralSurfaceUntyped,
     GeometryProceduralSurfaceFieldsUnprojected,
-    GeometryBlendSupportPartial,
     GeometryProceduralCurveUndecoded,
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
     GeometryHelixAxisAssumed,
-    GeometryTolerantCoedgeExtensionUnsettled,
-    GeometryTolerantCoedgeExtensionTailUnread,
     GeometrySupportChartUnresolved,
     HeaderMetadataUnresolved,
     HeaderScaleUnverified,
@@ -41,7 +38,6 @@ pub(crate) enum AlibreLossCode {
     SourceRecordExtensionsUnprojected,
     SourceDialectUnverified,
     SourceStreamsUndecoded,
-    KernelRecordsUnread,
     HistoryOperationUnmapped,
     HistoryConstraintUnmapped,
     HistoryHoleShapeAssumed,
@@ -103,18 +99,11 @@ impl AlibreLossCode {
             Self::GeometryProceduralSurfaceFieldsUnprojected => {
                 "geometry.procedural-surface-fields-unprojected"
             }
-            Self::GeometryBlendSupportPartial => "geometry.blend-support-partial",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
-            Self::GeometryTolerantCoedgeExtensionUnsettled => {
-                "geometry.tolerant-coedge-extension-unsettled"
-            }
-            Self::GeometryTolerantCoedgeExtensionTailUnread => {
-                "geometry.tolerant-coedge-extension-tail-unread"
-            }
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::HeaderMetadataUnresolved => "header.metadata-unresolved",
             Self::HeaderScaleUnverified => "header.scale-unverified",
@@ -128,7 +117,6 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
-            Self::KernelRecordsUnread => "source.kernel-records-unread",
             Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
             Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
@@ -189,14 +177,11 @@ impl AlibreLossCode {
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
-            | Self::GeometryBlendSupportPartial
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
-            | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread
             | Self::GeometrySupportChartUnresolved
             | Self::HeaderMetadataUnresolved
             | Self::HeaderToleranceUnresolved
@@ -208,7 +193,6 @@ impl AlibreLossCode {
             | Self::SourceRecordExtensionsUnprojected
             | Self::SourceDialectUnverified
             | Self::SourceStreamsUndecoded
-            | Self::KernelRecordsUnread
             | Self::HistoryOperationUnmapped
             | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
@@ -276,19 +260,16 @@ impl AlibreLossCode {
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
             }
-            Self::GeometryBlendSupportPartial
-            | Self::GeometryProceduralCurveUndecoded
-            | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
-            Self::GeometryHelixAxisAssumed
-            | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
+            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
                 LossTaxonomy::TopologyNotTransferred
             }
             Self::ContainerNoncanonical
             | Self::HeaderMetadataUnresolved
             | Self::SourceRecordNameUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::KernelRecordsUnread => LossTaxonomy::RecordNotTyped,
             Self::SourceRecordExtensionsUnprojected | Self::SourceStreamsUndecoded => {
                 LossTaxonomy::MetadataNotTransferred
             }
@@ -367,14 +348,11 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.procedural-surface-fields-unprojected",
-                "geometry.blend-support-partial",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
-                "geometry.tolerant-coedge-extension-unsettled",
-                "geometry.tolerant-coedge-extension-tail-unread",
                 "geometry.support-chart-unresolved",
                 "header.metadata-unresolved",
                 "header.scale-unverified",
@@ -388,7 +366,6 @@ mod tests {
                 "source.record-extensions-unprojected",
                 "source.kernel-dialect-unverified",
                 "source.streams-undecoded",
-                "source.kernel-records-unread",
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
                 "history.hole-shape-assumed",

@@ -13,7 +13,7 @@ use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use super::{parse_directory, parse_directory_region, Extent, InnerDir, DIR_MAGIC, OUTER_MAGIC};
 use crate::layout::catalog_entry0_discriminator as catalog_entry0;
 use crate::layout::inner_header as header;
-use crate::wire::records::LogicalExtents;
+use crate::wire::records::{image_ranges, stream_bytes, LogicalExtents};
 
 const EMBEDDED_ENTRY0: u32 = 94;
 const HEADER_FILL: [u8; 8] = [0xff; 8];
@@ -56,7 +56,8 @@ fn catalogued_store(data: &[u8], outer: &InnerDir) -> Option<InnerDir> {
 }
 
 fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -> Option<InnerDir> {
-    let head = extents.stream_bytes(data, 0..header::LEN + HEADER_FILL.len())?;
+    let ranges = || extents.ranges.iter().cloned();
+    let head = stream_bytes(data, ranges(), 0..header::LEN + HEADER_FILL.len())?;
     let (words, fill) = head.split_at(header::LEN);
     if !words.starts_with(OUTER_MAGIC) || fill != HEADER_FILL {
         return None;
@@ -67,14 +68,14 @@ fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -
     if !budget.charge_by(head.len()) || !budget.charge_by(end - start) {
         return None;
     }
-    let header_offset = extents.ranges().first()?.start;
+    let header_offset = extents.ranges.first()?.start;
     if extents.contiguous_range().is_some() {
         let catalog = header_offset.checked_add(start)?;
         return (entry0(data.get(catalog..)?) != Some(EMBEDDED_ENTRY0))
             .then(|| parse_directory_region(data, header_offset, catalog, end - start))
             .flatten();
     }
-    let catalog = extents.stream_bytes(data, start..end)?;
+    let catalog = stream_bytes(data, ranges(), start..end)?;
     if entry0(&catalog) == Some(EMBEDDED_ENTRY0) {
         return None;
     }
@@ -85,7 +86,7 @@ fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -
         for extent in &stream.extents {
             let start = index_from_u32(extent.phys_off);
             let end = start.checked_add(index_from_u32(extent.phys_len))?;
-            for piece in extents.image_ranges(start..end) {
+            for piece in image_ranges(ranges(), start..end) {
                 placed.push(Extent {
                     phys_off: u32::try_from(piece.start).ok()?,
                     phys_len: u32::try_from(piece.len()).ok()?,

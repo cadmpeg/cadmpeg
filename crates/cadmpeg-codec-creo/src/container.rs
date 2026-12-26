@@ -307,12 +307,13 @@ impl SectionExpansionLoss {
         cause: Cause,
         reason: &str,
     ) -> Self {
+        let message = format!(
+            "section `{name}` at offset {payload_offset}, {stored_len} stored bytes: \
+             {reason}; expansion omitted; source bytes retained"
+        );
         Self {
             section_offset,
-            message: format!(
-                "section `{name}` at offset {payload_offset}, {stored_len} stored bytes: \
-                 {reason}; expansion omitted; source bytes retained"
-            ),
+            message,
             cause,
         }
     }
@@ -941,9 +942,6 @@ pub(crate) fn expand_lzw_section(
     payload: &[u8],
     expected_length: Option<usize>,
 ) -> Result<Result<Vec<u8>, (Cause, String)>, CodecError> {
-    if let Some(limit) = ctx.resource_refusal() {
-        return Err(limit.into());
-    }
     if let Some(expected) = expected_length {
         if expected > crate::compress::MAX_EXPANDED_SECTION {
             return Ok(Err((
@@ -951,19 +949,19 @@ pub(crate) fn expand_lzw_section(
                 "declared expansion exceeds the 256 MiB section ceiling".into(),
             )));
         }
-        let per_expand_allowance = ctx.per_expand_allowance();
-        if cadmpeg_core::decode::u64_from_index(expected) > per_expand_allowance {
+        let allowance = ctx.per_expand_allowance();
+        if cadmpeg_core::decode::u64_from_index(expected) > allowance {
             return Ok(Err((
                 Cause::Undecoded,
                 format!(
                     "declared expansion of {expected} bytes exceeds the \
-                     {per_expand_allowance}-byte per-expansion allowance"
+                     {allowance}-byte per-expansion allowance"
                 ),
             )));
         }
     }
     match ctx.run_part(|| {
-        crate::compress::decode_capped(
+        crate::compress::decode(
             ctx,
             payload,
             expected_length,

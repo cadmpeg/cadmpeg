@@ -22,24 +22,36 @@ fn a_native_support_pcurve_without_a_surface_is_named_by_its_side() {
 
 #[test]
 fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
-    use super::{settle_losses, AsmLoss, RetainedKind, SettledLoss};
+    use super::{settle_losses, AsmLoss};
+    use cadmpeg_ir::ids::UnknownId;
     use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
+    use cadmpeg_ir::unknown::UnknownRecord;
 
     let ir = cadmpeg_test_support::intersection::unbound_support(false, true);
-    let asm_losses = [
-        AsmLoss::RecordRetained(RetainedKind::Carrier),
-        AsmLoss::RecordRetained(RetainedKind::Vertex),
-        AsmLoss::BlendSupportPartial { blends: 2 },
-        AsmLoss::RecordsUnread { records: 3 },
-    ];
+    let mut brep = crate::brep::AsmBrep::default();
+    brep.unknowns.push(UnknownRecord::raw(
+        UnknownId::try_from("test:brep:carrier#0").unwrap(),
+        0,
+        Vec::new(),
+        Vec::new(),
+    ));
+    brep.unknowns.push(UnknownRecord::raw(
+        UnknownId::try_from("test:brep:tvertex#1").unwrap(),
+        0,
+        Vec::new(),
+        Vec::new(),
+    ));
+    brep.stats.partial_procedural_supports = 2;
+    brep.stats.other_record_kinds.insert("mesh_data".into(), 3);
+
     let ns = cadmpeg_ir::loss_namespace!("test");
     let kind = |code: &'static str| LossKind::namespaced(ns, code, LossTaxonomy::DecodeDiagnostic);
-    let notes = settle_losses(asm_losses, &ir.geometry.procedural_curves, |loss| {
+    let notes = settle_losses(brep.losses(), &ir.geometry.procedural_curves, |loss| {
         let tag = match loss {
-            SettledLoss::VertexToleranceUnresolved => "vertex",
-            SettledLoss::BlendSupportPartial { .. } => "blend",
-            SettledLoss::RecordsUnread { .. } => "unread",
-            SettledLoss::UnmappedSupportChart { .. } => "support",
+            AsmLoss::VertexToleranceUnresolved => "vertex",
+            AsmLoss::BlendSupportPartial { .. } => "blend",
+            AsmLoss::RecordsUnread { .. } => "unread",
+            AsmLoss::UnmappedSupportChart { .. } => "support",
             _ => "other",
         };
         LossNote::new(kind(tag), loss.to_string())
@@ -47,7 +59,7 @@ fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
     let codes: Vec<String> = notes.iter().map(|note| note.code.to_string()).collect();
     assert_eq!(
         codes,
-        vec!["test/vertex", "test/blend", "test/unread", "test/support",]
+        vec!["test/vertex", "test/blend", "test/unread", "test/support"]
     );
     assert!(notes[3]
         .message

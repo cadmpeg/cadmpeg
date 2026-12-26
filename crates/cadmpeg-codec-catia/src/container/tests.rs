@@ -98,7 +98,7 @@ fn fragmented_logical_record_streams_refuse_retained_limit_before_copy() {
     assert_eq!(extents.logical(9), Some(4));
 
     let refused = crate::test_support::with_retained_limit(5, |ctx| {
-        extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+        extents.read_budgeted(ctx, data, "catia_logical_stream_bytes", true)
     });
     assert!(
         matches!(refused, Err(cadmpeg_core::CodecError::ResourceLimit(limit))
@@ -106,7 +106,7 @@ fn fragmented_logical_record_streams_refuse_retained_limit_before_copy() {
     );
 
     let admitted = crate::test_support::with_retained_limit(6, |ctx| {
-        extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+        extents.read_budgeted(ctx, data, "catia_logical_stream_bytes", true)
     })
     .expect("fits exact retained budget");
     assert_eq!(admitted.as_ref(), b"12389a");
@@ -131,7 +131,7 @@ fn fragmented_logical_record_streams_refuse_retained_limit_before_copy() {
         .logical_extents(0, data.len())
         .expect("adjacent extents");
     let borrowed = crate::test_support::with_retained_limit(0, |ctx| {
-        adjacent_extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+        adjacent_extents.read_budgeted(ctx, data, "catia_logical_stream_bytes", true)
     })
     .expect("contiguous multi-extent stream borrows without retaining");
     assert!(matches!(borrowed, Cow::Borrowed(b"123456")));

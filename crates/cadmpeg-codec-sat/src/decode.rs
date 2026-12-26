@@ -2,7 +2,7 @@
 //! Text and binary decode paths for bare ASM streams.
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, RetainedKind, SettledLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
@@ -514,34 +514,32 @@ fn build_result(
     })
 }
 
-fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
+fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
     let code = match loss {
-        SettledLoss::VertexToleranceUnresolved => SatLossCode::VertexToleranceUnresolved,
-        SettledLoss::EdgeToleranceUnresolved => SatLossCode::EdgeToleranceUnresolved,
-        SettledLoss::ShellUnprojected => SatLossCode::TopologyShellUnprojected,
-        SettledLoss::RecordNameUnresolved => SatLossCode::SourceRecordNameUnresolved,
-        SettledLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
-        SettledLoss::FacesWithoutSurface { .. } => SatLossCode::TopologyFacesNotEmitted,
-        SettledLoss::SurfaceUndecoded { .. }
-        | SettledLoss::SurfaceDelegatedToMesh { .. }
-        | SettledLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
-        SettledLoss::SurfaceFieldsUnprojected { .. } => {
+        AsmLoss::VertexToleranceUnresolved => SatLossCode::VertexToleranceUnresolved,
+        AsmLoss::EdgeToleranceUnresolved => SatLossCode::EdgeToleranceUnresolved,
+        AsmLoss::RecordNameUnresolved => SatLossCode::SourceRecordNameUnresolved,
+        AsmLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
+        AsmLoss::ShellUnprojected | AsmLoss::FacesWithoutSurface { .. } => {
+            SatLossCode::TopologyFacesNotEmitted
+        }
+        AsmLoss::SurfaceUndecoded { .. }
+        | AsmLoss::SurfaceDelegatedToMesh { .. }
+        | AsmLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } | AsmLoss::BlendSupportPartial { .. } => {
             SatLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
-        SettledLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
-        SettledLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
-        SettledLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
-        SettledLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
-        SettledLoss::BlendSupportPartial { .. } => SatLossCode::GeometryBlendSupportPartial,
-        SettledLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
-        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
-            SatLossCode::GeometryTolerantCoedgeExtensionUnsettled
+        AsmLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
+        AsmLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
+        AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            SatLossCode::SourceRecordExtensionsUnprojected
         }
-        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
-            SatLossCode::GeometryTolerantCoedgeExtensionTailUnread
-        }
-        SettledLoss::RecordsUnread { .. } => SatLossCode::FramingRecordsUnread,
-        SettledLoss::UnmappedSupportChart { .. } => SatLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::RecordsUnread { .. } => SatLossCode::FramingRecordsUnread,
+        AsmLoss::UnmappedSupportChart { .. } => SatLossCode::GeometrySupportChartUnresolved,
     };
     code.note(loss.to_string())
 }

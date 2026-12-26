@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{settle_losses, KindCounts, SettledLoss};
+use cadmpeg_asm::brep::loss::{settle_losses, AsmLoss, KindCounts};
 use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -6532,26 +6532,26 @@ fn source_attributes_and_tolerances(
     Ok((attributes, tolerances))
 }
 
-fn kernel_loss(loss: SettledLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
+fn kernel_loss(loss: AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
     let (code, message) = match loss {
-        SettledLoss::VertexToleranceUnresolved
-        | SettledLoss::EdgeToleranceUnresolved
-        | SettledLoss::ShellUnprojected
-        | SettledLoss::RecordNameUnresolved
-        | SettledLoss::SurfaceCacheUntyped { .. }
-        | SettledLoss::SurfaceFieldsUnprojected { .. }
-        | SettledLoss::UseCurveIntervalInvalid { .. }
-        | SettledLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | SettledLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | SettledLoss::RecordsUnread { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
-        SettledLoss::FaceBoundaryUnstated(_) => (
+        AsmLoss::VertexToleranceUnresolved
+        | AsmLoss::EdgeToleranceUnresolved
+        | AsmLoss::ShellUnprojected
+        | AsmLoss::RecordNameUnresolved
+        | AsmLoss::SurfaceCacheUntyped { .. }
+        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::UseCurveIntervalInvalid { .. }
+        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | AsmLoss::RecordsUnread { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
         ),
-        SettledLoss::FacesWithoutSurface { .. } => {
+        AsmLoss::FacesWithoutSurface { .. } => {
             (F3dLossCode::TopologyFacesNotEmitted, format!("{loss}."))
         }
-        SettledLoss::SurfaceUndecoded { faces } => (
+        AsmLoss::SurfaceUndecoded { faces } => (
             F3dLossCode::SurfaceShapeNotDecoded,
             format!(
                 "{} face(s) rest on spline/procedural surfaces whose shape was not decoded into a \
@@ -6563,16 +6563,16 @@ fn kernel_loss(loss: SettledLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
                 KindCounts(faces)
             ),
         ),
-        SettledLoss::SurfaceDelegatedToMesh { .. } => {
+        AsmLoss::SurfaceDelegatedToMesh { .. } => {
             (F3dLossCode::MeshSurfaceSentinel, format!("{loss}."))
         }
-        SettledLoss::CurveUndecoded { .. } => {
+        AsmLoss::CurveUndecoded { .. } => {
             (F3dLossCode::ProceduralCurveUndecoded, format!("{loss}."))
         }
-        SettledLoss::CurveApproximated(_) => {
+        AsmLoss::CurveApproximated(_) => {
             (F3dLossCode::ProceduralCurveApproximated, format!("{loss}."))
         }
-        SettledLoss::PcurveUndecoded { coedges } => (
+        AsmLoss::PcurveUndecoded { coedges } => (
             F3dLossCode::PcurveUndecoded,
             format!(
                 "{} coedge(s) carry an explicit UV pcurve reference with no decodable 2D \
@@ -6582,16 +6582,16 @@ fn kernel_loss(loss: SettledLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
                 KindCounts(coedges)
             ),
         ),
-        SettledLoss::BlendSupportPartial { .. } => {
+        AsmLoss::BlendSupportPartial { .. } => {
             (F3dLossCode::BlendSupportPartial, format!("{loss}."))
         }
-        SettledLoss::HelixAxisAssumed { curves } => (
+        AsmLoss::HelixAxisAssumed { curves } => (
             F3dLossCode::HelixAxisAssumed,
             format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        SettledLoss::UnmappedSupportChart { .. } => (
+        AsmLoss::UnmappedSupportChart { .. } => (
             F3dLossCode::ProceduralSupportChartUnresolved,
             loss.to_string(),
         ),

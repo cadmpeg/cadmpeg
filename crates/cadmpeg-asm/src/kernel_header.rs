@@ -209,24 +209,19 @@ impl KernelHeader {
         refused
     }
 
-    /// Applies the header tolerances to `tolerances` (converting linear
-    /// centimetres to millimetres) and returns all unreadable product metadata
-    /// fields and invalid tolerance values.
+    /// Applies the header tolerances to `tolerances` and returns all unreadable
+    /// product metadata fields and invalid tolerance values.
     pub fn apply_to(&self, tolerances: &mut Tolerances) -> HeaderDiagnostics {
-        let invalid_tolerances = self.state_tolerances(tolerances);
-        let unreadable_fields = self.unreadable_product_fields().collect();
         HeaderDiagnostics {
-            unreadable_fields,
-            invalid_tolerances,
+            unreadable_fields: self.unreadable_product_fields().collect(),
+            invalid_tolerances: self.state_tolerances(tolerances),
         }
     }
 
-    /// Validates the header's product metadata and tolerances without mutating
-    /// an IR tolerance record, for inspection and report passes.
+    /// Read-only metadata and tolerance diagnostics for inspection passes.
     #[must_use]
     pub fn diagnostics(&self) -> HeaderDiagnostics {
-        let mut tolerances = Tolerances::default();
-        self.apply_to(&mut tolerances)
+        self.apply_to(&mut Tolerances::default())
     }
 
     /// Major component of the encoded ACIS save-format version.

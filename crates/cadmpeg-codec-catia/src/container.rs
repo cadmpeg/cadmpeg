@@ -902,14 +902,14 @@ fn select_e5_records(
             continue;
         }
         if !extents
-            .ranges()
+            .ranges
             .iter()
             .any(|extent| extent.start < range.end && range.start < extent.end)
         {
             continue;
         }
         let bytes = extents
-            .read_all_allocated(ctx, data, "catia_e5_stream_bytes")?
+            .read_budgeted(ctx, data, "catia_e5_stream_bytes", false)?
             .into_owned();
         let count = coherent_e5_record_count(&bytes);
         let best_count = best.as_ref().map_or(0, |(count, _)| *count);
@@ -920,7 +920,7 @@ fn select_e5_records(
         best = Some((
             count,
             E5RecordStream {
-                extents: extents.into_ranges(),
+                extents: extents.ranges,
                 content: E5Content::Assembled(bytes),
             },
         ));
@@ -951,7 +951,7 @@ fn early_geometry_streams<'a>(
         })
         .filter(move |extents| {
             let mut head = Vec::with_capacity(early_form::HEAD);
-            for extent in extents.ranges() {
+            for extent in &extents.ranges {
                 let Some(bytes) = data.get(extent.clone()) else {
                     return false;
                 };
@@ -961,7 +961,7 @@ fn early_geometry_streams<'a>(
                     break;
                 }
             }
-            early_form::has_header(&head, extents.len()) && seen.insert(extents.ranges().to_vec())
+            early_form::has_header(&head, extents.len()) && seen.insert(extents.ranges.clone())
         })
 }
 
@@ -973,7 +973,7 @@ fn early_e5_records(
 ) -> Result<Option<E5RecordStream>, CodecError> {
     let mut best: Option<(Vec<Range<usize>>, EarlyRecords)> = None;
     for extents in early_geometry_streams(data, outer) {
-        let bytes = extents.read_all_retained(ctx, data, "catia_e5_stream_bytes")?;
+        let bytes = extents.read_budgeted(ctx, data, "catia_e5_stream_bytes", true)?;
         let Some(records) = early_form::read(&bytes) else {
             continue;
         };
@@ -981,7 +981,7 @@ fn early_e5_records(
             .as_ref()
             .is_none_or(|(_, longest)| records.bytes.len() > longest.bytes.len())
         {
-            best = Some((extents.into_ranges(), records));
+            best = Some((extents.ranges, records));
         }
     }
     let Some((extents, records)) = best else {
@@ -1152,7 +1152,7 @@ pub(crate) fn logical_record_streams<'scan>(
         let stream = if let Some(bytes) = shared {
             Cow::Borrowed(bytes)
         } else if let Some(extents) = descriptor.logical_extents(directory.inner, scan.data.len()) {
-            extents.read_all_retained(ctx, &scan.data, "catia_logical_stream_bytes")?
+            extents.read_budgeted(ctx, &scan.data, "catia_logical_stream_bytes", true)?
         } else {
             continue;
         };
@@ -1171,11 +1171,9 @@ pub(crate) fn logical_record_streams<'scan>(
 
 impl Descriptor {
     pub(crate) fn logical_extents(&self, inner: usize, file_len: usize) -> Option<LogicalExtents> {
-        let mut ranges = Vec::with_capacity(self.extents.len());
-        for extent in &self.extents {
-            ranges.push(extent.range(inner)?);
-        }
-        LogicalExtents::within(ranges, file_len)
+        let ranges: Option<Vec<_>> = self.extents.iter().map(|e| e.range(inner)).collect();
+        LogicalExtents::from_ranges(ranges?)
+            .filter(|e| e.len() <= file_len && e.ranges.iter().all(|r| r.end <= file_len))
     }
 }
 
@@ -1194,7 +1192,7 @@ impl FragmentedStream {
                 continue;
             };
             let holds = extents
-                .ranges()
+                .ranges
                 .iter()
                 .any(|extent| offsets.iter().any(|offset| extent.contains(offset)));
             if holds && extents.contiguous_range().is_none() {
@@ -2142,7 +2140,18 @@ fn brep_stream(
         return Ok((None, Some(MainDataStream::Standalone(out))));
     };
     if let Some(extents) = surf.logical_extents(dir.inner, data.len()) {
-        extents.append_retained(ctx, &mut out, data, "catia_brep_surface_bytes")?;
+        ctx.retain_bytes(u64_from_index(extents.len()), "catia_brep_surface_bytes")?;
+        let start = out.len();
+        out.try_reserve(extents.len()).map_err(|_| {
+            CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit::allocation_failed(
+                cadmpeg_core::decode::ResourceDimension::RetainedBytes,
+                ctx.policy().limits.max_retained_bytes,
+                u64_from_index(extents.len()),
+                "catia_brep_surface_bytes",
+            ))
+        })?;
+        out.resize(start + extents.len(), 0);
+        extents.copy_into(&mut out[start..], data);
     }
     Ok((Some(out), Some(MainDataStream::BrepPrefix(main_length))))
 }
@@ -2163,9 +2172,10 @@ fn main_data_stream(
         ctx.retain_bytes(0, "catia_logical_stream_bytes")?;
         return Ok(Some(Vec::new()));
     };
-    extents
-        .read_owned_retained(ctx, data, "catia_logical_stream_bytes")
-        .map(Some)
+    ctx.retain_bytes(u64_from_index(extents.len()), "catia_logical_stream_bytes")?;
+    let mut out = ctx.alloc_filled(extents.len(), 0, "catia_logical_stream_bytes")?;
+    extents.copy_into(&mut out, data);
+    Ok(Some(out))
 }
 
 fn unique_largest_descriptor<'a>(

@@ -25,18 +25,14 @@ pub(crate) enum SatLossCode {
     GeometryFramedWithoutCarriers,
     GeometryProceduralSurfaceUntyped,
     GeometryProceduralSurfaceFieldsUnprojected,
-    GeometryBlendSupportPartial,
     GeometryUseCurveIntervalInvalid,
     GeometryProceduralCurveUndecoded,
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryHelixAxisAssumed,
-    GeometryTolerantCoedgeExtensionUnsettled,
-    GeometryTolerantCoedgeExtensionTailUnread,
     GeometrySupportChartUnresolved,
     VertexToleranceUnresolved,
     EdgeToleranceUnresolved,
-    TopologyShellUnprojected,
     TopologyFaceBoundaryUnstated,
     TopologyFacesNotEmitted,
     TopologyWireOwnerUnprojected,
@@ -62,22 +58,14 @@ impl SatLossCode {
             Self::GeometryProceduralSurfaceFieldsUnprojected => {
                 "geometry.procedural-surface-fields-unprojected"
             }
-            Self::GeometryBlendSupportPartial => "geometry.blend-support-partial",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
-            Self::GeometryTolerantCoedgeExtensionUnsettled => {
-                "geometry.tolerant-coedge-extension-unsettled"
-            }
-            Self::GeometryTolerantCoedgeExtensionTailUnread => {
-                "geometry.tolerant-coedge-extension-tail-unread"
-            }
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
-            Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyWireOwnerUnprojected => "topology.wire-owner-unprojected",
@@ -101,18 +89,14 @@ impl SatLossCode {
             Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
-            | Self::GeometryBlendSupportPartial
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
             | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
-            | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
-            | Self::TopologyShellUnprojected
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyWireOwnerUnprojected
             | Self::SourceRecordNameUnresolved
@@ -143,16 +127,14 @@ impl SatLossCode {
             | Self::HeaderLengthUnitUnresolved
             | Self::FramingRecordsUnread
             | Self::SourceStreamLayoutUnprojected => LossTaxonomy::GeometryNotTransferred,
-            Self::GeometryBlendSupportPartial
-            | Self::GeometryProceduralCurveUndecoded
-            | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
-            Self::GeometryHelixAxisAssumed
-            | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
+            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::TopologyShellUnprojected
-            | Self::TopologyFaceBoundaryUnstated
-            | Self::TopologyFacesNotEmitted => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::SourceRecordExtensionsUnprojected => LossTaxonomy::GeometryNotTransferred,
             Self::SourceConcatenatedStreamsRecovered
             | Self::HeaderMetadataNoncanonical
@@ -246,18 +228,14 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.procedural-surface-fields-unprojected",
-                "geometry.blend-support-partial",
                 "geometry.use-curve-interval-invalid",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
-                "geometry.tolerant-coedge-extension-unsettled",
-                "geometry.tolerant-coedge-extension-tail-unread",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
-                "topology.shell-unprojected",
                 "topology.face-boundary-unstated",
                 "topology.faces-not-emitted",
                 "topology.wire-owner-unprojected",

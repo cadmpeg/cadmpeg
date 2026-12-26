@@ -37,10 +37,6 @@ pub(crate) enum InventorLossCode {
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
     GeometrySupportChartUnresolved,
-    VertexToleranceUnresolved,
-    EdgeToleranceUnresolved,
-    TopologyShellUnprojected,
-    SourceRecordNameUnresolved,
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
     GeometryHelixAxisAssumed,
@@ -379,10 +375,6 @@ impl InventorLossCode {
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
-            Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
-            Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
-            Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -758,8 +750,6 @@ impl InventorLossCode {
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometrySupportChartUnresolved
-            | Self::VertexToleranceUnresolved
-            | Self::EdgeToleranceUnresolved
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
@@ -768,8 +758,7 @@ impl InventorLossCode {
             | Self::GeometryBlendSupportPartial
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
-            Self::TopologyShellUnprojected
-            | Self::TopologyFaceBoundaryUnstated
+            Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
@@ -792,7 +781,6 @@ impl InventorLossCode {
                 LossTaxonomy::RecordNotTyped
             }
             Self::KernelHeaderMetadataUnresolved
-            | Self::SourceRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
@@ -1082,10 +1070,6 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.support-chart-unresolved",
-                "vertex.tolerance-unresolved",
-                "edge.tolerance-unresolved",
-                "topology.shell-unprojected",
-                "source.record-name-unresolved",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",

@@ -18,16 +18,7 @@ pub(crate) enum DecodeOutcome {
     OverCeiling,
 }
 
-#[cfg(test)]
 pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
-    expected_length: Option<usize>,
-) -> Result<DecodeOutcome, CodecError> {
-    decode_capped(ctx, data, expected_length, MAX_EXPANDED_SECTION)
-}
-
-pub(crate) fn decode_capped(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     expected_length: Option<usize>,
@@ -271,14 +262,14 @@ impl<'a> CodeReader<'a> {
 mod tests {
     use crate::test_support::nine_bit_codes;
 
-    use super::{DecodeOutcome, CLEAR};
+    use super::{DecodeOutcome, CLEAR, MAX_EXPANDED_SECTION};
 
     fn decode(data: &[u8], expected_length: usize) -> Option<Vec<u8>> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
             .expect("test stream is admitted");
-        match super::decode(&ctx, data, Some(expected_length)) {
+        match super::decode(&ctx, data, Some(expected_length), MAX_EXPANDED_SECTION) {
             Ok(DecodeOutcome::Expanded(value)) => Some(value),
             Ok(DecodeOutcome::InvalidFraming | DecodeOutcome::OverCeiling)
             | Err(cadmpeg_core::CodecError::Malformed(_)) => None,
@@ -298,10 +289,11 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &policy)
             .expect("small compressed input is admitted");
         assert_eq!(
-            super::decode(&ctx, &stream, Some(3)).expect("first section is admitted"),
+            super::decode(&ctx, &stream, Some(3), MAX_EXPANDED_SECTION)
+                .expect("first section is admitted"),
             DecodeOutcome::Expanded(b"ABC".to_vec())
         );
-        let error = super::decode(&ctx, &stream, Some(3))
+        let error = super::decode(&ctx, &stream, Some(3), MAX_EXPANDED_SECTION)
             .expect_err("second section exceeds the remaining two bytes");
         assert!(matches!(
             error,
@@ -316,11 +308,11 @@ mod tests {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         crate::decode::with_service_context(|ctx| {
             assert_eq!(
-                super::decode(ctx, &stream, None).expect("bounded expansion"),
+                super::decode(ctx, &stream, None, MAX_EXPANDED_SECTION).expect("bounded expansion"),
                 DecodeOutcome::Expanded(b"ABC".to_vec())
             );
             assert_eq!(
-                super::decode_capped(ctx, &stream, None, 2).expect("ceiling stop"),
+                super::decode(ctx, &stream, None, 2).expect("ceiling stop"),
                 DecodeOutcome::OverCeiling
             );
         });

@@ -10,7 +10,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, SettledLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -4011,51 +4011,49 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: SettledLoss<'_>) -> LossNote {
+fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
     let code = match loss {
-        SettledLoss::VertexToleranceUnresolved => InventorLossCode::VertexToleranceUnresolved,
-        SettledLoss::EdgeToleranceUnresolved => InventorLossCode::EdgeToleranceUnresolved,
-        SettledLoss::ShellUnprojected => InventorLossCode::TopologyShellUnprojected,
-        SettledLoss::RecordNameUnresolved => InventorLossCode::SourceRecordNameUnresolved,
-        SettledLoss::FaceBoundaryUnstated(_) => {
+        AsmLoss::FaceBoundaryUnstated(_) => {
             return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
         }
-        SettledLoss::SurfaceUndecoded { faces } => {
+        AsmLoss::SurfaceUndecoded { faces } => {
             return InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
                 "{} face(s) use procedural surfaces without a decoded carrier.",
                 faces.values().sum::<usize>()
             ))
         }
-        SettledLoss::HelixAxisAssumed { curves } => {
+        AsmLoss::HelixAxisAssumed { curves } => {
             return InventorLossCode::GeometryHelixAxisAssumed.note(format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ))
         }
-        SettledLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
-        SettledLoss::SurfaceDelegatedToMesh { .. } => {
+        AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
+        AsmLoss::SurfaceDelegatedToMesh { .. } => {
             InventorLossCode::GeometryProceduralSurfaceNotTransferred
         }
-        SettledLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
-        SettledLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
-        SettledLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
-        SettledLoss::UseCurveIntervalInvalid { .. } => {
+        AsmLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
+        AsmLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => {
             InventorLossCode::GeometryUseCurveIntervalInvalid
         }
-        SettledLoss::TolerantCoedgeExtensionUnsettled { .. } => {
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled
         }
-        SettledLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+        AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        SettledLoss::SurfaceCacheUntyped { .. } => {
-            InventorLossCode::GeometryProceduralSurfaceUntyped
-        }
-        SettledLoss::SurfaceFieldsUnprojected { .. } => {
+        AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
-        SettledLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        SettledLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
-        SettledLoss::UnmappedSupportChart { .. } => {
+        AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
+        AsmLoss::VertexToleranceUnresolved
+        | AsmLoss::EdgeToleranceUnresolved
+        | AsmLoss::ShellUnprojected
+        | AsmLoss::RecordNameUnresolved
+        | AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::UnmappedSupportChart { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }
     };
