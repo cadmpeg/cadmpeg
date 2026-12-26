@@ -631,87 +631,89 @@ impl<'a> F3zSession<'a> {
         design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
-            let arena = DecodeArena::new();
-            ctx.with_arena(&arena, |local| {
-                let native_compact = if self.full_native || id == self.model_root {
-                    crate::decode::NativeCompact::Off
-                } else {
-                    crate::decode::NativeCompact::ArchiveMember
-                };
-                let mut decoded = crate::decode::decode_archive_member(
-                    local,
-                    self.token,
-                    scan,
-                    &self.archive.layers,
-                    design,
-                    native_compact,
-                )?;
-                crate::cam::project::scope(
-                    local,
-                    self.token,
-                    &mut decoded.ir,
-                    id,
-                    &mut decoded.body.losses,
-                )?;
-                let mut identity_changed = false;
-                for definition in &mut decoded.ir.model.product_definitions {
-                    use cadmpeg_ir::products::Storage;
-                    let (document, identity) = match &mut definition.storage {
-                        Storage::File {
-                            document,
-                            source: None,
-                        } => (document, self.identities.get(id)),
-                        Storage::External(document) => {
-                            let identity = document
-                                .path
-                                .as_ref()
-                                .and_then(|path| self.identities.get(path.as_str()));
-                            (document, identity)
-                        }
-                        Storage::File { .. } | Storage::Embedded => continue,
+            crate::history::archive_pool::with_active_pool(&self.archive.history_pool, id, || {
+                let arena = DecodeArena::new();
+                ctx.with_arena(&arena, |local| {
+                    let native_compact = if self.full_native || id == self.model_root {
+                        crate::decode::NativeCompact::Off
+                    } else {
+                        crate::decode::NativeCompact::ArchiveMember
                     };
-                    if let Some(identity) = identity {
-                        identity_changed |= (document.document_id.is_none()
-                            && identity.document_id.is_some())
-                            || (document.version.is_none() && identity.version.is_some());
-                        document.document_id = document
-                            .document_id
-                            .take()
-                            .or_else(|| identity.document_id.clone());
-                        document.version =
-                            document.version.take().or_else(|| identity.version.clone());
-                    }
-                }
-                if id == self.model_root {
-                    crate::scene::collect(
+                    let mut decoded = crate::decode::decode_archive_member(
                         local,
                         self.token,
                         scan,
+                        &self.archive.layers,
+                        design,
+                        native_compact,
+                    )?;
+                    crate::cam::project::scope(
+                        local,
+                        self.token,
                         &mut decoded.ir,
+                        id,
                         &mut decoded.body.losses,
                     )?;
-                }
-                if identity_changed || id == self.model_root {
-                    decoded.ir.finalize();
-                }
-                let poses = MemberPoses {
-                    operations: std::mem::take(&mut decoded.operation_poses),
-                    superseded: std::mem::take(&mut decoded.superseded_poses),
-                    insertion_frames: std::mem::take(&mut decoded.insertion_frames),
-                };
-                let sources = std::mem::take(&mut decoded.scene_sources);
-                let joints = std::mem::take(&mut decoded.joints);
-                let walk = RootWalk {
-                    skipped_history: local.depth() == DecodeDepth::Design
-                        && !local.wants(cadmpeg_core::decode::Product::StoredStates)
-                        && crate::decode::source_has_history_records(scan),
-                    body_states: std::mem::take(&mut decoded.records.body_states),
-                    scope_histories: std::mem::take(&mut decoded.scope_histories),
-                    history_owners: std::mem::take(&mut decoded.history_owners),
-                    body_slots: std::mem::take(&mut decoded.records.body_slots),
-                    body_tails: decoded.tail_nodes.take().unwrap_or_default(),
-                };
-                Ok((decoded.into_decoded(), poses, sources, joints, walk))
+                    let mut identity_changed = false;
+                    for definition in &mut decoded.ir.model.product_definitions {
+                        use cadmpeg_ir::products::Storage;
+                        let (document, identity) = match &mut definition.storage {
+                            Storage::File {
+                                document,
+                                source: None,
+                            } => (document, self.identities.get(id)),
+                            Storage::External(document) => {
+                                let identity = document
+                                    .path
+                                    .as_ref()
+                                    .and_then(|path| self.identities.get(path.as_str()));
+                                (document, identity)
+                            }
+                            Storage::File { .. } | Storage::Embedded => continue,
+                        };
+                        if let Some(identity) = identity {
+                            identity_changed |= (document.document_id.is_none()
+                                && identity.document_id.is_some())
+                                || (document.version.is_none() && identity.version.is_some());
+                            document.document_id = document
+                                .document_id
+                                .take()
+                                .or_else(|| identity.document_id.clone());
+                            document.version =
+                                document.version.take().or_else(|| identity.version.clone());
+                        }
+                    }
+                    if id == self.model_root {
+                        crate::scene::collect(
+                            local,
+                            self.token,
+                            scan,
+                            &mut decoded.ir,
+                            &mut decoded.body.losses,
+                        )?;
+                    }
+                    if identity_changed || id == self.model_root {
+                        decoded.ir.finalize();
+                    }
+                    let poses = MemberPoses {
+                        operations: std::mem::take(&mut decoded.operation_poses),
+                        superseded: std::mem::take(&mut decoded.superseded_poses),
+                        insertion_frames: std::mem::take(&mut decoded.insertion_frames),
+                    };
+                    let sources = std::mem::take(&mut decoded.scene_sources);
+                    let joints = std::mem::take(&mut decoded.joints);
+                    let walk = RootWalk {
+                        skipped_history: local.depth() == DecodeDepth::Design
+                            && !local.wants(cadmpeg_core::decode::Product::StoredStates)
+                            && crate::decode::source_has_history_records(scan),
+                        body_states: std::mem::take(&mut decoded.records.body_states),
+                        scope_histories: std::mem::take(&mut decoded.scope_histories),
+                        history_owners: std::mem::take(&mut decoded.history_owners),
+                        body_slots: std::mem::take(&mut decoded.records.body_slots),
+                        body_tails: decoded.tail_nodes.take().unwrap_or_default(),
+                    };
+                    Ok((decoded.into_decoded(), poses, sources, joints, walk))
+                })
             })
         })
     }

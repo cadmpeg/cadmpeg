@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The face in another occurrence that ends a side of an Extrude.
+//! The face in another occurrence that starts an Extrude or ends a side of it.
 
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
@@ -44,13 +44,13 @@ impl DesignOccurrencePlace {
     }
 }
 
-/// The face of a body in another occurrence that a termination group selects, of
-/// another component or of the same one, or that a member of a profile group
-/// selects in another component.
+/// The face of a body in another occurrence that a start or termination group
+/// selects, of another component or of the same one, or that a member of a profile
+/// group selects in another component.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignExtrudeLimitFace {
-    /// The termination or profile group.
+    /// The start, termination or profile group.
     pub group_record_index: u32,
     /// The member of the group.
     pub record_index: u32,
@@ -65,8 +65,8 @@ pub struct DesignExtrudeLimitFace {
     pub state_id: i64,
     /// The face in that state, in the frame of its component.
     pub face: DesignInputEntity,
-    /// Whether the face is selected by the names of its recipe, and no end cap
-    /// of the Extrude confirms it alone.
+    /// Whether the face is selected by the names of its recipe, and no cap of
+    /// the Extrude confirms it alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_own_name: bool,
 }

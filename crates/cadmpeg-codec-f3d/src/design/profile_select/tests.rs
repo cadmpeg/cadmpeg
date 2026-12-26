@@ -49,7 +49,7 @@ mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
 pub(super) mod resolution_rules;
-mod selection_fixtures;
+pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
 mod unnamed_split;

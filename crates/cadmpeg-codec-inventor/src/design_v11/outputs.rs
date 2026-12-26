@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The bodies that extrusions of the part operation new body generate, stated
+//! The bodies that new-body extrusions and boundary patches generate, stated
 //! as names of the current geometry ([spec §13](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#13-feature-records)).
 
 use std::collections::{BTreeMap, HashMap};
@@ -58,10 +58,16 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
         else {
             continue;
         };
-        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
-            continue;
+        let creates_body = match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => {
+                matches!(extrude.output.boolean, Some(Boolean::NewBody))
+            }
+            FeatureOperation::Patch(patch) => {
+                matches!(patch.output.boolean, Some(Boolean::NewBody))
+            }
+            _ => false,
         };
-        if !matches!(extrude.output.boolean, Some(Boolean::NewBody)) {
+        if !creates_body {
             continue;
         }
         let placed = members

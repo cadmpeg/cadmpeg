@@ -9,13 +9,27 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
-
+use self::tail_slots::{TailBodies, TailSlot};
+use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
+use super::exactness::{self, Mark, MarkOwner};
+use super::read::{selects_together, Read};
+use super::records::Records;
+use super::unresolved_reason;
+use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::history::brep_source::{entity_brep_source, historical_brep_source};
+use crate::loss::F3dLossCode;
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
+    DesignUnresolvedMember, DesignUnresolvedMemberReason,
+};
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -53,24 +67,8 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::Exactness;
-
-use self::tail_slots::{TailBodies, TailSlot};
-use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
-use super::exactness::{self, Mark, MarkOwner};
-use super::read::{selects_together, Read};
-use super::records::Records;
-use super::unresolved_reason;
-use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::history::brep_source::{entity_brep_source, historical_brep_source};
-use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_core::decode::unique_index;
-use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
-use cadmpeg_f3d_native::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
-    DesignUnresolvedMember, DesignUnresolvedMemberReason,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 mod body_identity;
 mod consumed_slots;
@@ -1393,7 +1391,7 @@ struct OperandSlots<'a> {
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     disputed_bodies: HashSet<OperandKey<'a>>,
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
-    component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
+    component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     partly_named_faces: HashSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -1462,7 +1460,7 @@ impl<'a> OperandSlots<'a> {
                     .map(move |limit| {
                         (
                             (stream, scope.record_index, limit.record_index),
-                            (limit.brep_source.as_str(), limit.face.slot),
+                            (limit.brep_source.as_str(), &limit.face),
                         )
                     })
             })
@@ -3554,6 +3552,27 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
+        if let Some(&(source, face)) = limit {
+            let face = self.states.match_slot(
+                stored,
+                self.prefix,
+                Some(source),
+                EntityKind::Face,
+                face.slot,
+            )?;
+            return (entity_brep_source(face.id()) == Some(source))
+                .then(|| (vec![face], Exactness::Inferred));
+        }
         if slot_resolution.is_none() {
             if let Some(&Some((source, slot))) =
                 tail_key.and_then(|key| self.slots.component_bodies.get(&key))
@@ -3567,24 +3586,6 @@ impl FeatureWalker<'_, '_> {
                 )?;
                 return (entity_brep_source(body.id()) == Some(source))
                     .then(|| (vec![body], Exactness::Derived));
-            }
-            let limit = u32::try_from(value)
-                .ok()
-                .filter(|_| !asm_slot_direct && pick.witness.is_some())
-                .and_then(|record| {
-                    let key = (self.stream, self.scope_record_index, record);
-                    self.slots.component_faces.get(&key)
-                });
-            if let Some(&(source, slot)) = limit {
-                let face = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    Some(source),
-                    EntityKind::Face,
-                    slot,
-                )?;
-                return (entity_brep_source(face.id()) == Some(source))
-                    .then(|| (vec![face], Exactness::Inferred));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
