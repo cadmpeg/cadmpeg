@@ -22,12 +22,12 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::counted_rows;
 use crate::extents::{has_slot_header, named, slot, vec3_at, MM_PER_M};
-use crate::features::{construction_function, feature_id, feature_indices, Kind, Listed};
+use crate::features::{apply, construction_function, feature_id, feature_indices, Kind, Listed};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -313,27 +313,21 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        match function.as_str() {
+        let Some(&index) = feature_indices.get(&id) else {
+            continue;
+        };
+        let (what, read) = match function.as_str() {
             SKETCH_3D_FUNCTION => {
-                match read_sketch_3d(ctx, cluster, types, &object, end, entry.object)? {
-                    Ok(ReadSketch3d {
-                        sketch,
-                        entities,
-                        unread,
-                    }) => {
-                        let sketch_id = sketch.id.clone();
+                let read = read_sketch_3d(ctx, cluster, types, &object, end, entry.object)?;
+                let read = read.map(
+                    |ReadSketch3d {
+                         sketch,
+                         entities,
+                         unread,
+                     }| {
+                        let operation = FeatureOperation::SpatialSketch(sketch.id.clone());
                         ir.design.spatial_sketches.push(sketch);
                         ir.design.spatial_sketch_entities.extend(entities);
-                        if let Some(feature) = feature_indices
-                            .get(&id)
-                            .and_then(|&i| ir.design.features.get_mut(i))
-                        {
-                            feature.definition.operation =
-                                FeatureOperation::SpatialSketch(sketch_id);
-                            if unread > 0 {
-                                feature.unstated = Some(Unstated::Members);
-                            }
-                        }
                         let detail = if unread > 0 {
                             format!("{unread} other member(s) such as point collections and constraints are unstated and could affect downstream geometry")
                         } else {
@@ -343,51 +337,34 @@ pub(crate) fn project(
                             "feature object {:#x}: the 3D sketch states its line members only; {detail}",
                             entry.object
                         )));
-                    }
-                    Err(reason) => {
-                        if let Some(feature) = feature_indices
-                            .get(&id)
-                            .and_then(|&i| ir.design.features.get_mut(i))
-                        {
-                            feature.unstated = Some(Unstated::Members);
-                        }
-                        losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                            "the 3D sketch of feature object {:#x} does not read: {reason}; the feature stays unresolved",
-                            entry.object
-                        )));
-                    }
-                }
+                        (operation, unread > 0)
+                    },
+                );
+                ("3D sketch", read)
             }
             CURVE_BY_TABLE_FUNCTION => {
-                match read_curve_by_table(ctx, cluster, types, &object, end)? {
-                    Ok(operation) => {
-                        if let Some(feature) = feature_indices
-                            .get(&id)
-                            .and_then(|&i| ir.design.features.get_mut(i))
-                        {
-                            feature.definition.operation = operation;
-                        }
-                        losses.push(SolidEdgeLossCode::FeatureCurveByTableAssumed.note(format!(
-                            "feature object {:#x}: the curve by table states a spline through the stored point table; parameterization, end conditions, closure tolerance and coordinate-system transform are not read and could differ",
-                            entry.object
-                        )));
-                    }
-                    Err(reason) => {
-                        if let Some(feature) = feature_indices
-                            .get(&id)
-                            .and_then(|&i| ir.design.features.get_mut(i))
-                        {
-                            feature.unstated = Some(Unstated::Members);
-                        }
-                        losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                            "the curve by table of feature object {:#x} does not read: {reason}; the feature stays unresolved",
-                            entry.object
-                        )));
-                    }
-                }
+                let read = read_curve_by_table(ctx, cluster, types, &object, end)?;
+                let read = read.map(|operation| {
+                    losses.push(SolidEdgeLossCode::FeatureCurveByTableAssumed.note(format!(
+                        "feature object {:#x}: the curve by table states a spline through the stored point table; parameterization, end conditions, closure tolerance and coordinate-system transform are not read and could differ",
+                        entry.object
+                    )));
+                    (operation, false)
+                });
+                ("curve by table", read)
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let projected = read.map_err(|reason| {
+            (
+                SolidEdgeLossCode::FeatureExtentUnread,
+                format!(
+                    "the {what} of feature object {:#x} does not read: {reason}; the feature stays unresolved",
+                    entry.object
+                ),
+            )
+        });
+        apply(&mut ir.design.features[index], projected, losses);
     }
     Ok(())
 }

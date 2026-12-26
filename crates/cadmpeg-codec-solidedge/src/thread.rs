@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use crate::extents::{
-    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
+    double_object, positive_length, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, TAG_LIST,
     TAG_ONE,
 };
 use crate::features::{project_part_functions, Listed};
@@ -336,8 +336,8 @@ fn read_thread(
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
         double_object(cluster, types, depth_id)
-            .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
-            .map(|len| ThreadLength::Blind(Dimension::Literal(len)))
+            .and_then(|metres| positive_length(metres, "depth").ok())
+            .map(ThreadLength::Blind)
     } else {
         None
     };
@@ -603,27 +603,9 @@ mod tests {
             kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::document_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
@@ -752,27 +734,9 @@ mod tests {
             kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::document_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {

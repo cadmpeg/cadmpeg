@@ -18,13 +18,14 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::millimetres;
 use super::option_key;
-use super::positive;
-use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{is, positive_depth, FeatureSlots, KIND_FINITE};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{
+    finite_depth, is, nonnegative_length, positive_depth, positive_length, FeatureSlots,
+};
 use crate::features::{project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -110,19 +111,17 @@ pub(crate) fn project(
             }
             let slots = FeatureSlots::new(cluster, types, object, end);
             match slots.scalar(contour_slots::RADIUS, "radius", Double) {
-                Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
-                    Some(radius) => {
-                        radius_value = NonNegativeLength::new(radius.get());
-                        if let Some(key) = option_key("inside_bend_radius") {
+                Ok(metres) => match nonnegative_length(metres, "bend radius") {
+                    Ok(radius) => {
+                        radius_value = Some(radius);
+                        if let (Some(key), Some(radius)) =
+                            (option_key("inside_bend_radius"), millimetres(metres))
+                        {
                             native_options
                                 .insert(key, NativeOption::Length(Dimension::Literal(radius)));
                         }
                     }
-                    None => unread(
-                        losses,
-                        entry,
-                        &format!("the bend radius {metres} is not positive"),
-                    ),
+                    Err(reason) => unread(losses, entry, &reason),
                 },
                 Err(reason) => unread(losses, entry, &reason),
             }
@@ -173,16 +172,7 @@ pub(crate) fn project(
                     Err(reason) => unread(losses, entry, &reason),
                 }
             }
-            let extent = slots
-                .scalar(contour_slots::KIND, "extent kind", Double)
-                .and_then(|kind| {
-                    if !is(kind, KIND_FINITE) {
-                        return Err(format!("the extent kind {kind} is not 13"));
-                    }
-                    let metres = slots.scalar(contour_slots::WIDTH, "extent", Measure)?;
-                    positive_depth(metres, "extent")
-                });
-            match extent {
+            match finite_depth(&slots, contour_slots::KIND, contour_slots::WIDTH) {
                 Ok(length) => {
                     if let Some(key) = option_key("extent_distance") {
                         native_options.insert(key, NativeOption::Length(length.clone()));
@@ -197,14 +187,14 @@ pub(crate) fn project(
             let thickness = match slots
                 .scalar(contour_slots::THICKNESS, "thickness", Double)
                 .and_then(|metres| {
-                    positive(metres)
-                        .zip(millimetres(metres))
-                        .ok_or_else(|| format!("the thickness {metres} is not positive"))
+                    Ok((
+                        positive_length(metres, "thickness")?,
+                        positive_depth(metres, "thickness")?,
+                    ))
                 }) {
                 Ok((thickness, length)) => {
                     if let Some(key) = option_key("thickness") {
-                        native_options
-                            .insert(key, NativeOption::Length(Dimension::Literal(length)));
+                        native_options.insert(key, NativeOption::Length(length));
                     }
                     Some(thickness)
                 }
@@ -298,7 +288,7 @@ pub(crate) fn project(
                             },
                         ),
                         bend: BendSpec {
-                            radius: Some(Dimension::Literal(radius)),
+                            radius: Some(radius),
                             radius_side: Some(RadiusSide::Inside),
                             relief: None,
                         },

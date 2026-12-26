@@ -23,15 +23,15 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    axis_at, axis_length_at, is, named, output, profile_of_selection, real_at, slot, FeatureSlots,
-    Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, is, named, output, positive_length, profile_of_selection, real_at,
+    slot, FeatureSlots, Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -92,12 +92,6 @@ const HAND_RIGHT: f64 = 2.0;
 
 const EPS_LAW: f64 = 1e-6;
 const EPS_OFF_AXIS: f64 = 1e-9;
-
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
-}
 
 fn centre(profile: &Profile) -> Option<Vector3> {
     let samples = profile.samples();

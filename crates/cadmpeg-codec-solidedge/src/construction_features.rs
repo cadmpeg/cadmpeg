@@ -2,11 +2,8 @@
 //! Construction surface operations.
 
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{
-    extrusion, finite_span, is, named, slot, FeatureSlots, KIND_FINITE, MM_PER_M, SIDE_AGAINST,
-    SIDE_ALONG, SIDE_BOTH,
-};
-use crate::features::{construction_function, feature_id, Kind, Listed};
+use crate::extents::{extrusion, finite_depth, named, profile_side, slot, FeatureSlots, MM_PER_M};
+use crate::features::{apply, construction_function, feature_id, Kind, Listed};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
     construction_offset_slots,
@@ -20,15 +17,15 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
 pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
@@ -94,19 +91,18 @@ fn read_extrude(
     ir: &CadIr,
 ) -> Result<FeatureOperation, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let double = |after, what| slots.scalar(after, what, Double);
-    let kind = double(construction_extrude_slots::KIND, "extent kind")?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} of a surface is not 13"));
-    }
-    let side = double(construction_extrude_slots::SIDE, "side")?;
-    let against = is(side, SIDE_AGAINST);
-    let both = is(side, SIDE_BOTH);
-    if !against && !both && !is(side, SIDE_ALONG) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
-    let depth = construction_extrude_slots::DEPTH;
-    let span = finite_span(cluster, types, object, end, depth, both)?;
+    let depth = finite_depth(
+        &slots,
+        construction_extrude_slots::KIND,
+        construction_extrude_slots::DEPTH,
+    )?;
+    let side = slots.scalar(construction_extrude_slots::SIDE, "side", Double)?;
+    let (against, both) = profile_side(side)?;
+    let span = if both {
+        Span::symmetric(depth, SymmetricMeasure::Total)
+    } else {
+        Span::one_side(Limit::Amount(depth))
+    };
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
     let selection = profiles_selection(
         ir,
@@ -234,16 +230,14 @@ fn project_construction(
     else {
         return;
     };
-    match read {
-        Ok(operation) => {
-            feature.definition.operation = operation;
-            losses.push(assumed.note(format!("feature object {:#x}: {assumption}", entry.object)));
-        }
-        Err(reason) => {
-            feature.unstated = Some(Unstated::Members);
-            losses.push(unread.note(format!("feature object {:#x}: {reason}", entry.object)));
-        }
+    let object = entry.object;
+    if read.is_ok() {
+        losses.push(assumed.note(format!("feature object {object:#x}: {assumption}")));
     }
+    let projected = read
+        .map(|operation| (operation, false))
+        .map_err(|reason| (unread, format!("feature object {object:#x}: {reason}")));
+    apply(feature, projected, losses);
 }
 
 pub(crate) fn project(

@@ -135,13 +135,26 @@ fn loft(
     let mut guides = Vec::new();
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
-        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let selection = profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")?;
-        guides.push(Guide {
-            path: selection,
-            tangency: None,
-            influence: None,
-        });
+        let path = word
+            .map_err(|()| "the guide list does not read to its end".to_owned())
+            .and_then(|profile| {
+                profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")
+            });
+        match path {
+            Ok(path) => guides.push(Guide {
+                path,
+                tangency: None,
+                influence: None,
+            }),
+            Err(reason) => {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft states its sections and its \
+                     other guides",
+                    object.id
+                )));
+            }
+        }
     }
     if stored.assumed {
         losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(

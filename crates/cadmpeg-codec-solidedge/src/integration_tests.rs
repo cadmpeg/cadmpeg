@@ -490,6 +490,10 @@ fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_s
     put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
     let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::ContainerNoncanonical
+    ));
     let given_up: Vec<_> = result
         .report()
         .losses

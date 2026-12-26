@@ -653,11 +653,30 @@ fn occurrence_grounding_states_are_transferred() {
         let scopes = &result.ir().design.scopes;
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].occurrences[&occurrence.id].grounded, expected);
+        let unstated = expected.is_none().then_some(Unstated::Members);
+        assert_eq!(scopes[0].unstated, unstated);
         assert_eq!(
             count(&result, "assembly.grounding-unread"),
             usize::from(expected.is_none())
         );
     }
+}
+
+#[test]
+fn an_occurrence_that_does_not_read_marks_the_root_and_its_scope() {
+    let specs = [
+        OccurrenceSpec::at_identity(20, SITE),
+        OccurrenceSpec::at_identity(21, 999),
+    ];
+    let result = decode(assembly_document(&[20, 21], &specs, &[site()]));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    let ir = result.ir();
+    assert_eq!(occurrences(&result).len(), 1);
+    let root = ir.model.product_definitions.iter();
+    let root = root.filter(|definition| !definition.occurrences.is_empty());
+    let marks: Vec<_> = root.map(|definition| definition.unstated).collect();
+    assert_eq!(marks, [Some(Unstated::Members)]);
+    assert_eq!(ir.design.scopes[0].unstated, Some(Unstated::Members));
 }
 
 #[test]

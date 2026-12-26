@@ -190,7 +190,6 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceUnsupported,
     SurfaceSpunUnsupported,
     SurfaceBlendSubtypeAssumed,
-    SurfaceSpunDirectionAssumed,
     SurfaceSpunLimitsAssumed,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
@@ -207,7 +206,8 @@ pub(crate) enum SolidEdgeLossCode {
     MaterialDensityDisagrees,
     MaterialPropertyUnread,
     MaterialPropertyUntyped,
-    BodyKindAssumed,
+    EdgePcurveUnattached,
+    IntersectionChartCountAssumed,
     IntersectionChartReduced,
     IntersectionSupportDropped,
     EdgeCarrierSampled,
@@ -243,6 +243,7 @@ pub(crate) enum SolidEdgeLossCode {
     DisplayPackedTrailerExtra,
     DisplayBodyStyleAssumed,
     DisplayFaceStyleAssumed,
+    DisplayStyleFieldUnread,
     DisplayMeshVertexColorUnread,
     DisplayMeshFaceUnbound,
     DisplayMeshSizeOverstated,
@@ -859,10 +860,6 @@ impl SolidEdgeLossCode {
                 "surface.blend-subtype-assumed",
                 LossTaxonomy::CarrierAxisInferred,
             ),
-            Self::SurfaceSpunDirectionAssumed => (
-                "surface.spun-direction-assumed",
-                LossTaxonomy::CarrierAxisInferred,
-            ),
             Self::SurfaceSpunLimitsAssumed => (
                 "surface.spun-limits-assumed",
                 LossTaxonomy::CarrierAxisInferred,
@@ -970,7 +967,14 @@ impl SolidEdgeLossCode {
                 "curve.intersection-chart-reduced",
                 LossTaxonomy::MetadataNotTransferred,
             ),
-            Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
+            Self::IntersectionChartCountAssumed => (
+                "curve.intersection-chart-count-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::EdgePcurveUnattached => (
+                "edge.pcurve-unattached",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (
@@ -1024,6 +1028,10 @@ impl SolidEdgeLossCode {
             Self::DisplayBodyStyleAssumed => {
                 ("display.body-style-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::DisplayStyleFieldUnread => (
+                "display.style-field-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::DisplayFaceStyleAssumed => {
                 ("display.face-style-assumed", LossTaxonomy::DecodeDiagnostic)
             }

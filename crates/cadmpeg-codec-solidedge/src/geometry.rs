@@ -10,6 +10,7 @@ use cadmpeg_parasolid::geometry::nurbs::{self, BCurve, Knots, SurfaceFields};
 use cadmpeg_parasolid::geometry::{self, Analytic};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::project::fin_trim_use_range;
 
 pub(crate) type Nodes<'a> = BTreeMap<u32, Node<'a>>;
 
@@ -62,19 +63,9 @@ fn referenced<'a>(nodes: &Nodes<'a>, node: Node<'_>, field: &str) -> Option<Node
     nodes.get(&node.pointer(field)?).copied()
 }
 
-pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
-    let mut current = node;
-    let mut seen = std::collections::BTreeSet::new();
-    while current.kind() == kind::TRIMMED_CURVE && seen.insert(current.index()) {
-        match referenced(nodes, current, "basis_curve") {
-            Some(basis) => current = basis,
-            None => break,
-        }
-    }
-    current
-}
-
-pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
+/// The node that ends the chain of trims from `node`, and whether `node` runs
+/// against it.
+fn trim_carrier<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> (Node<'a>, bool) {
     let mut current = node;
     let mut reversed = false;
     let mut seen = std::collections::BTreeSet::new();
@@ -88,7 +79,22 @@ pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
         };
         current = basis;
     }
-    reversed
+    (current, reversed)
+}
+
+pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
+    trim_carrier(nodes, node).0
+}
+
+pub(crate) fn runs_against_carrier<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> bool {
+    trim_carrier(nodes, node).1
+}
+
+/// The two limits that a `TRIMMED_CURVE` states, in stored order.
+pub(crate) fn trim_limits(node: Node<'_>) -> Option<[f64; 2]> {
+    let limits = (node.kind() == kind::TRIMMED_CURVE)
+        .then(|| node.real("parm_1").zip(node.real("parm_2")))??;
+    fin_trim_use_range(limits.into())
 }
 
 pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> {

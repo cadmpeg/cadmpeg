@@ -143,26 +143,8 @@ mod tests {
     }
 
     fn base_ir(object: u32, kind: &str) -> CadIr {
-        let mut ir = CadIr::empty();
-        ir.design.features.push(Feature {
-            id: feature_id(object),
-            name: None,
-            suppressed: Some(Dimension::Literal(false)),
-            definition: FeatureDefinition {
-                operation: FeatureOperation::native(
-                    CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), kind).unwrap(),
-                ),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
-        ir
+        let kind = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), kind).unwrap();
+        crate::test_support::document_of([(object, FeatureOperation::native(kind))])
     }
 
     fn body_function(ir: &CadIr) -> Option<&str> {

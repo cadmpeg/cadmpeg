@@ -210,13 +210,14 @@ impl Embedded<'_, '_> {
         else {
             return Ok(());
         };
+        let placed: BTreeSet<&OccurrenceId> = root.occurrences.iter().collect();
         let mut shown: BTreeMap<&OccurrenceId, Vec<BodyId>> = BTreeMap::new();
         let mut transforms = BTreeMap::new();
         for (identifier, body) in keys {
             let Some(link) = self.links.get(identifier) else {
                 continue;
             };
-            if root.occurrences.contains(&link.occurrence) {
+            if placed.contains(&link.occurrence) {
                 shown
                     .entry(&link.occurrence)
                     .or_default()

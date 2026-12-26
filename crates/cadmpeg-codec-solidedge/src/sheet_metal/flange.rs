@@ -21,14 +21,16 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
 
 use super::{
-    code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
+    code_of, millimetres, option_key, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
     METHOD_NEUTRAL_FACTOR,
 };
 use crate::extents::ScalarSlot::{self, Double, JDim};
-use crate::extents::{is, named, named_of_class, slot, FeatureSlots, MM_PER_M};
+use crate::extents::{
+    is, named, named_of_class, nonnegative_length, positive_length, slot, FeatureSlots, MM_PER_M,
+};
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
@@ -106,22 +108,6 @@ fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
         })
         .filter_map(|object| View::u32_le_at(object.bytes, standard_relation::OWN_OBJECT))
         .collect()
-}
-
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
-}
-
-fn bend_radius(metres: f64) -> Result<Dimension<NonNegativeLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)))
-        .ok_or_else(|| format!("the bend radius {metres} is not positive"))
-}
-
-fn setback(metres: f64, what: &str) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is negative"))
 }
 
 fn turn(entered: f64) -> Result<Dimension<Angle>, String> {
@@ -241,7 +227,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         }
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, _) = named(self.cluster, self.types, id, "edge")?;
-        if crate::proxy::selects_several_edges(&proxy) {
+        if !crate::proxy::selects_one_edge(&proxy) {
             return Err("offset width is not defined across multiple flange edges".to_owned());
         }
         edge_line(proxy.bytes)
@@ -320,7 +306,7 @@ fn relief(
             );
             return None;
         }
-        positive(metres)
+        positive_length(metres, what).ok()
     };
     let width = length(flange_slots::RELIEF_WIDTH, "relief width", "relief_width");
     let depth = length(
@@ -560,7 +546,7 @@ fn flange(
             object,
             slots
                 .scalar(flange_slots::RADIUS, "bend radius", Double)
-                .and_then(bend_radius),
+                .and_then(|metres| nonnegative_length(metres, "bend radius")),
         )
     };
     let mut overrides = Vec::new();
@@ -642,14 +628,14 @@ fn flange(
                 object,
                 slots
                     .scalar(flange_slots::PARTIAL_WIDTH, "start setback", JDim)
-                    .and_then(|metres| setback(metres, "start setback")),
+                    .and_then(|metres| nonnegative_length(metres, "start setback")),
             );
             let second = take(
                 losses,
                 object,
                 slots
                     .scalar(flange_slots::WIDTH, "end setback", JDim)
-                    .and_then(|metres| setback(metres, "end setback")),
+                    .and_then(|metres| nonnegative_length(metres, "end setback")),
             );
             first
                 .zip(second)

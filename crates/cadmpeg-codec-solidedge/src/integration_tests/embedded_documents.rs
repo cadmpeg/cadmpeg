@@ -193,3 +193,31 @@ fn a_part_without_a_primary_partition_names_what_it_stores() {
     assert!(loss.message.contains("PARASOLID/SKETCH.P_B"));
     assert!(loss.message.contains("0 body entry(ies)"));
 }
+
+#[test]
+fn the_other_partitions_of_an_embedded_document_are_reported() {
+    let mut files = test_support::assembly_with_embedded_files(
+        &occurrence(),
+        EMBEDDED_SITE,
+        &copy(),
+        Some(copied_body()),
+    );
+    let others = ["PARASOLID/FLAT0.P_B", "PARASOLID/CNSTRCT0.P_B"];
+    files.extend(others.map(|path| (format!("JSite{EMBEDDED_SITE}/{path}"), copied_body())));
+    let result = decode(test_support::document_of(&files));
+    let code = SolidEdgeLossCode::PartitionOtherUnread.note("").code;
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert!(others.iter().all(|path| loss.message.contains(path)));
+    assert!(!charged(
+        &result,
+        SolidEdgeLossCode::ContainerStreamsUndecoded
+    ));
+}

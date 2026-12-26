@@ -5,7 +5,11 @@ use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
@@ -857,6 +861,20 @@ pub(crate) struct Slots {
     pub(crate) side: Slot,
     pub(crate) third: Slot,
     pub(crate) angle: Slot,
+}
+
+/// A document with these features in the active state and nothing else.
+pub(crate) fn document_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.design.features.extend(
+        features
+            .into_iter()
+            .map(|(object, operation)| DesignFeature {
+                suppressed: Some(Dimension::Literal(false)),
+                ..bare_feature(crate::features::feature_id(object), operation)
+            }),
+    );
+    ir
 }
 
 const SLOT_OBJECT: u32 = 400;
@@ -1766,6 +1784,21 @@ pub(crate) fn body_record(
         }
         bytes.extend(1_u32.to_le_bytes());
     }
+    bytes
+}
+
+/// A record of a live section: a name in place of the creator.
+pub(crate) fn live_section_record(body: u32, style: u32, name: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0_u8, 0x80, 2, 0x84];
+    bytes.extend(0x24_u32.to_le_bytes());
+    bytes.extend(body.to_le_bytes());
+    bytes.extend(style.to_le_bytes());
+    bytes.push(2);
+    bytes.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
+    bytes.extend(name);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(10_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
     bytes
 }
 

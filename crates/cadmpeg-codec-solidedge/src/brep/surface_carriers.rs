@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface carriers and their dependency boundary.
 
-use super::{curve_id, ptr, resolved_surface, surface_id, Emitted, MM_PER_METRE};
+use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
+use crate::extents::MM_PER_M;
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -276,7 +277,7 @@ fn construction_surface_inner(
                 return Ok(false);
             };
             let offsets = [first, second];
-            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_METRE) else {
+            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_M) else {
                 return Ok(false);
             };
             let Ok(payload) = BlendSurfacePayload::try_new(
@@ -330,8 +331,7 @@ fn construction_surface_inner(
                     node.char("sense") == Some(b'-'),
                 ),
             };
-            let Some(distance) =
-                cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_METRE * factor)
+            let Some(distance) = cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_M * factor)
             else {
                 return Ok(false);
             };
@@ -450,15 +450,10 @@ pub(super) fn spun_surface(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
         });
-    } else {
-        losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
-            "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
+    } else if !states_full_revolution(node) {
+        losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
+            "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
         ));
-        if !states_full_revolution(node) {
-            losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
-                "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
-            ));
-        }
     }
     Ok(())
 }

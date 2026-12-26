@@ -170,7 +170,7 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
             assert!(ir.geometry.curves.is_empty());
             continue;
         }
-        assert_eq!(losses.len(), 1);
+        assert!(losses.is_empty(), "{losses:?}");
 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();

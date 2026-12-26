@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
-use crate::assembly::{site_document, SITE_CLASSES};
+use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::extents::DIMENSION_CLASS;
+use crate::extents::MM_PER_M;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
     sheet_long_name_prefix as long_name, sheet_name_header as name, sheet_name_locator as locator,
@@ -193,7 +194,7 @@ fn model_references<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
     let mut models = BTreeMap::new();
-    let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
+    let mut documents = SiteDocuments::of(ir);
     for (view, occurrences) in view_sources(cluster, types, "CLSID_JModelOccurrence") {
         let mut occurrences = occurrences.into_iter();
         let (Some(occurrence), None) = (occurrences.next(), occurrences.next()) else {
@@ -207,14 +208,7 @@ fn model_references<'a>(
         else {
             continue;
         };
-        if let Some(definition) = definitions.get(&site.id) {
-            models.insert(view, definition.clone());
-            continue;
-        }
-        let document = site_document(ctx, snapshot, site.id, losses)?;
-        let model = (document.id.clone(), document.unstated.is_none());
-        ir.model.product_definitions.push(document);
-        definitions.insert(site.id, model.clone());
+        let model = documents.definition(ctx, snapshot, site.id, ir, losses)?;
         models.insert(view, model);
     }
     Ok(models)
@@ -551,7 +545,7 @@ fn views(
             view.scale = View::f64_le_at(body, scale).and_then(PositiveReal::new);
             position = View::f64_le_at(body, x)
                 .zip(View::f64_le_at(body, y))
-                .and_then(|(x, y)| FiniteVector::new([x * 1000.0, y * 1000.0]));
+                .and_then(|(x, y)| FiniteVector::new([x * MM_PER_M, y * MM_PER_M]));
             if view.scale.is_none() {
                 losses.push(Loss::DrawingViewScaleUnread.note("view scale is invalid"));
             }
@@ -609,6 +603,7 @@ use crate::layout::{
     drawing_member_entry as member_entry, drawing_view_members as view_members,
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::{dimension::Dimension, options::NativeOption};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
@@ -863,10 +858,10 @@ impl Attachments {
 fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     let selector = View::u16_le_at(body, dh::KIND)?;
     let (kind, _, quantity, factor) = match selector {
-        257 => (PmiDimensionKind::Linear, 0, PmiQuantity::Length, 1000.0),
-        258 => (PmiDimensionKind::Radius, 4, PmiQuantity::Length, 1000.0),
+        257 => (PmiDimensionKind::Linear, 0, PmiQuantity::Length, MM_PER_M),
+        258 => (PmiDimensionKind::Radius, 4, PmiQuantity::Length, MM_PER_M),
         259 => (PmiDimensionKind::Angular, 0, PmiQuantity::Angle, 1.0),
-        261 => (PmiDimensionKind::Diameter, 0, PmiQuantity::Length, 1000.0),
+        261 => (PmiDimensionKind::Diameter, 0, PmiQuantity::Length, MM_PER_M),
         _ => return None,
     };
     let shift = dimension_shift(body)?;
@@ -1109,10 +1104,10 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
     let size = (|| {
         Some(SheetSize {
             width: PositiveLength::new(
-                View::f64_le_at(bytes, d.checked_add(dim::WIDTH)?)? * 1000.0,
+                View::f64_le_at(bytes, d.checked_add(dim::WIDTH)?)? * MM_PER_M,
             )?,
             height: PositiveLength::new(
-                View::f64_le_at(bytes, d.checked_add(dim::HEIGHT)?)? * 1000.0,
+                View::f64_le_at(bytes, d.checked_add(dim::HEIGHT)?)? * MM_PER_M,
             )?,
         })
     })();
@@ -1358,17 +1353,23 @@ const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
 
 fn conic(raw: &[u8], range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
     let read = |at| View::f64_le_at(raw, at);
-    let center = [read(cl::X)? * 1000.0, read(cl::Y)? * 1000.0];
-    let radius = PositiveLength::new(read(cc::RADIUS)? * 1000.0)?;
+    let center = [read(cl::X)? * MM_PER_M, read(cl::Y)? * MM_PER_M];
+    let radius = read(cc::RADIUS)? * MM_PER_M;
     let (sin, cos) = read(cp::ROTATION)?.portable_sin_cos();
     let ratio = read(cp::RATIO)?;
-    if !(0.0 < ratio && ratio <= 1.0) {
-        return None;
-    }
+    let stored = EllipseAxes {
+        angle: 0.0,
+        radii: [radius, radius * ratio],
+        range,
+    };
+    let EllipseAxes { radii, range, .. } = stored.major_first();
     DrawingCurveGeometry::conic_piece(
         FiniteVector::new(center)?,
-        UnitVector2::new([cos, sin])?,
-        [radius, PositiveLength::new(radius.get() * ratio)?],
+        stored.major_direction(UnitVector2::new([cos, sin])?),
+        [
+            PositiveLength::new(radii[0])?,
+            PositiveLength::new(radii[1])?,
+        ],
         range,
     )
 }
@@ -1381,10 +1382,10 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     match *raw.first()? {
         0x67 => {
             size = cl::LEN;
-            let x = read(cl::X)? * 1000.0;
-            let y = read(cl::Y)? * 1000.0;
-            let first = read(cl::PARAMETER_START)? * 1000.0;
-            let last = read(cl::PARAMETER_END)? * 1000.0;
+            let x = read(cl::X)? * MM_PER_M;
+            let y = read(cl::Y)? * MM_PER_M;
+            let first = read(cl::PARAMETER_START)? * MM_PER_M;
+            let last = read(cl::PARAMETER_END)? * MM_PER_M;
             geometries.push((
                 DrawingCurveGeometry::Line {
                     start: point(x + read(cl::DX)? * first, y + read(cl::DY)? * first)?,
@@ -1421,8 +1422,8 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             let mut points = Vec::new();
             for i in 0..count {
                 points.push(Point2::new(
-                    read(sp::LEN + i * 16)? * 1000.0,
-                    read(sp::LEN + i * 16 + 8)? * 1000.0,
+                    read(sp::LEN + i * 16)? * MM_PER_M,
+                    read(sp::LEN + i * 16 + 8)? * MM_PER_M,
                 ));
             }
             let mut knots = Vec::new();
@@ -1628,10 +1629,10 @@ fn trim_curve(
     let point = |x, y| FiniteVector::new([x, y]);
     match geometry {
         DrawingCurveGeometry::Line { .. } => {
-            let x = View::f64_le_at(raw, cl::X)? * 1000.0;
-            let y = View::f64_le_at(raw, cl::Y)? * 1000.0;
-            let dx = View::f64_le_at(raw, cl::DX)? * 1000.0;
-            let dy = View::f64_le_at(raw, cl::DY)? * 1000.0;
+            let x = View::f64_le_at(raw, cl::X)? * MM_PER_M;
+            let y = View::f64_le_at(raw, cl::Y)? * MM_PER_M;
+            let dx = View::f64_le_at(raw, cl::DX)? * MM_PER_M;
+            let dy = View::f64_le_at(raw, cl::DY)? * MM_PER_M;
             Some(DrawingCurveGeometry::Line {
                 start: point(x + dx * start, y + dy * start)?,
                 end: point(x + dx * end, y + dy * end)?,
@@ -1681,8 +1682,8 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
 fn text_box_position(bytes: &[u8]) -> Option<FiniteVector<2>> {
     use crate::layout::drawing_note_text as note;
     FiniteVector::new([
-        View::f64_le_at(bytes, note::X)? * 1000.0,
-        View::f64_le_at(bytes, note::Y)? * 1000.0,
+        View::f64_le_at(bytes, note::X)? * MM_PER_M,
+        View::f64_le_at(bytes, note::Y)? * MM_PER_M,
     ])
 }
 
