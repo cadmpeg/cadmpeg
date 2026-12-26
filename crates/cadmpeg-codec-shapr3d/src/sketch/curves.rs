@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use serde_json::Value;
 
@@ -32,6 +32,7 @@ const MAX_NURBS_ITEMS: usize = 20_000;
 pub(super) enum CurveWarning {
     PeriodicUnrolled,
     EllipseUnverified,
+    SplineMagnitudeOmitted(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -588,6 +589,7 @@ fn decode_fit_spline(
     let closed = obj.get("periodic").and_then(Value::as_bool);
 
     let mut handles = BTreeMap::new();
+    let mut omitted_magnitudes = 0_usize;
     if let Some(dvs) = obj.get("derivativeVectors").and_then(Value::as_array) {
         for (idx, dv) in dvs.iter().enumerate() {
             let Some(dobj) = dv.as_object() else {
@@ -603,17 +605,21 @@ fn decode_fit_spline(
                 continue;
             };
             if let (Some(idx_u32), Some(dir)) = (u32::try_from(idx).ok(), unit_vector2(dx, dy)) {
-                let mag = mm_from_m(dx.hypot(dy)).and_then(FiniteReal::new);
+                omitted_magnitudes += 1;
                 handles.insert(
                     idx_u32,
                     SplineHandle {
                         direction: Some(dir),
-                        magnitude: mag.map(Dimension::Literal),
+                        magnitude: None,
                         curvature: None,
                     },
                 );
             }
         }
+    }
+    if omitted_magnitudes > 0 {
+        out.warnings
+            .push(CurveWarning::SplineMagnitudeOmitted(omitted_magnitudes));
     }
 
     for (idx, entry) in raw_fit.iter().enumerate() {

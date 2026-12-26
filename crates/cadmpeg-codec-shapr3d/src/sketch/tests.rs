@@ -264,11 +264,25 @@ fn decodes_all_json_curve_types_and_validates_frames() {
         .iter()
         .find(|e| e.id.as_str().ends_with("#100-c-6"))
         .expect("fit spline entity");
-    assert!(matches!(
-        &fit.definition,
-        EntityDefinition::Defined { form, solved: Some(PlanarCurve::Nurbs(_)) }
-            if matches!(form.as_ref(), EntityForm::Interpolated(_))
-    ));
+    match &fit.definition {
+        EntityDefinition::Defined {
+            form,
+            solved: Some(PlanarCurve::Nurbs(_)),
+        } => {
+            let EntityForm::Interpolated(interp) = form.as_ref() else {
+                panic!("expected interpolated spline form");
+            };
+            let handle = interp
+                .handles
+                .get(&0)
+                .expect("forced handle at fit point 0");
+            let dir = handle.direction.expect("tangent direction");
+            assert!((dir.get()[0] - 1.0).abs() < 1e-12 && dir.get()[1].abs() < 1e-12);
+            assert!(handle.magnitude.is_none());
+            assert!(!interp.handles.contains_key(&1));
+        }
+        other => panic!("expected interpolated spline definition, got {other:?}"),
+    }
     let fit_roles: Vec<_> = entities
         .iter()
         .flat_map(|e| e.roles.iter())
@@ -299,6 +313,9 @@ fn decodes_all_json_curve_types_and_validates_frames() {
     assert!(losses
         .iter()
         .any(|l| Shapr3dLossCode::SketchCurveUnverified.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchSplineMagnitudeOmitted.matches(l)));
 }
 
 #[test]
@@ -1555,6 +1572,13 @@ fn decodes_all_legacy_typed_constraint_tables() {
         .filter(|l| Shapr3dLossCode::SketchConstraintNative.matches(l))
         .count();
     assert_eq!(native_losses, 6);
+    let unverified_losses = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| Shapr3dLossCode::SketchConstraintUnverified.matches(l))
+        .count();
+    assert_eq!(unverified_losses, 8);
     assert!(!decoded
         .report()
         .losses
@@ -1833,9 +1857,105 @@ fn emits_sketch_scan_capped_when_sketch_table_exceeds_btree_depth() {
     let decoded = Shapr3dCodec
         .decode(&mut Cursor::new(&archive), &options)
         .unwrap();
+    assert!(decoded.ir().design.sketches.is_empty());
+    assert!(decoded.ir().design.sketch_entities.is_empty());
     assert!(decoded
         .report()
         .losses
         .iter()
         .any(|l| Shapr3dLossCode::SketchScanCapped.matches(l)));
+}
+
+#[test]
+fn rejects_radius_constraint_targeting_ellipse() {
+    let ellipse_json = r#"{"type":5,"center":{"id":1,"x":0.0,"y":0.0},"direction":{"x":1.0,"y":0.0},"majorRadius":0.004,"minorRadius":0.002}"#;
+    let radius_json = r#"{"type":21,"curve":1,"radius":0.004}"#;
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(700), "Ellipse", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(1),
+                    Field::Int(700),
+                    Field::Text(ellipse_json),
+                    Field::Int(0),
+                ],
+            )],
+        },
+        TableData {
+            name: "Constraints",
+            sql: CONSTR_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(1),
+                    Field::Int(700),
+                    Field::Text(radius_json),
+                    Field::Int(0),
+                ],
+            )],
+        },
+    ]);
+    assert!(decoded.ir().design.sketch_constraints.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+}
+
+#[test]
+fn rejects_legacy_curve_id_duplicated_across_sketches() {
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![
+                controller_row(1, Field::Blob(b"s1"), "One", 0, 0.0),
+                controller_row(2, Field::Blob(b"s2"), "Two", 0, 0.01),
+            ],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: "CREATE TABLE SketchCurves(CurveID BLOB, SketchID BLOB, CurveType INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"dup"), Field::Blob(b"s1"), Field::Int(0)]),
+                (2, vec![Field::Blob(b"dup"), Field::Blob(b"s2"), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintPoints",
+            sql: "CREATE TABLE ConstraintPoints(PointID BLOB PRIMARY KEY, SketchID BLOB, XPosition DOUBLE, YPosition DOUBLE, Type INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"p0"), Field::Blob(b"s1"), Field::Float(0.0), Field::Float(0.0), Field::Int(0)]),
+                (2, vec![Field::Blob(b"p1"), Field::Blob(b"s1"), Field::Float(0.01), Field::Float(0.0), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "SketchLines",
+            sql: "CREATE TABLE SketchLines(LineID BLOB PRIMARY KEY, StartPointID BLOB, EndPointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"dup"), Field::Blob(b"p0"), Field::Blob(b"p1")])],
+        },
+    ]);
+    assert_eq!(decoded.ir().design.sketches.len(), 2);
+    assert!(decoded.ir().design.sketch_entities.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
 }

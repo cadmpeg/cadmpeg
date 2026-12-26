@@ -88,7 +88,7 @@ Two layouts exist:
    - Type `1` — Circular arc: `center`, `start`, `end`, swept counterclockwise from `start` to `end` in the right-handed sketch frame.
    - Type `2` — Circle: `center`, `radius`.
    - Type `3` — Control-point NURBS: `controlPoints`, `degree`, `knots` (distinct strictly increasing values), `multiplicities` (each in `1..=degree+1`), `weights` (positive values matching `controlPoints`, or `[]` for polynomial), `periodic`. Every control point `id` (including interior control points) is a valid target for point constraints and coincidences. Periodic curves unroll to open knot vectors by wrapping the first `degree` poles and extending knots by `last - first`.
-   - Type `4` — Fit spline: `interpolatingPoints`, `controlPointPositions`, `derivativeVectors` (each `{"x", "y", "forced"}`), `parametrization`, `knots`, `multiplicities`, `weights`, `degree`, `periodic`.
+   - Type `4` — Fit spline: `interpolatingPoints`, `controlPointPositions`, `derivativeVectors` (each `{"x", "y", "forced"}`, holding knot-parameter derivatives in meters per unit parameter; the decoder keeps the unit tangent direction and omits the magnitude with `shapr3d:sketch.spline-magnitude-omitted`), `parametrization`, `knots`, `multiplicities`, `weights`, `degree`, `periodic`.
    - Type `5` — Full ellipse: `center`, `direction`, `majorRadius`, `minorRadius`. When `majorRadius < minorRadius`, swapping radii and rotating `direction` by a quarter turn counterclockwise yields the major-first ellipse form.
 2. **Legacy typed-table layout (`SketchCurves.CurveType`, without `Data`):** joins `SketchCurves(CurveID, SketchID, CurveType)` to `SketchLines(LineID, StartPointID, EndPointID)`, `SketchArcs(ArcID, StartPointID, MidPointID, EndPointID, CenterPointID)`, `SketchCircles(CircleID, CenterPointID, StartPointID)`, and `SketchSplines(SplineID, SplineData)` (with `SketchSplinePoints(SplineID, PointID, PointIndexInSpline)`), referencing `ConstraintPoints(PointID, SketchID, XPosition, YPosition)`. Legacy arcs are oriented counterclockwise from `start` to `end` through `mid` (swapping `start` and `end` when `ccw(start, mid) > ccw(start, end)`).
 
@@ -101,7 +101,7 @@ Two layouts exist:
 - `Symbols(SymbolID, SketchID, Data)` stores compound sketch symbols (for example rectangle symbols with `type: 0`, `lines`, `center: {"id", "x", "y"}`, `subtype`). The `center.id` point is a valid reference target for coincidences and constraints.
 - `Constraints(ConstraintID, SketchID, Data, IsBroken)` stores JSON objects discriminated by integer `type`. Settled type numbers:
   - Type `0`: Angle between lines (`curve1`, `curve2`, `p1End`, `p2End`, optional `hasShared`, `angle` in radians). `p1End`/`p2End` select the direction pointing inward from the start (`false`) or end (`true`); the angle is measured counterclockwise from the first selected direction to the second.
-  - Type `1`: Arc radius (`arc`, `radius` in meters).
+  - Type `1`: Arc radius (`arc`, `radius` in meters; shares radius semantics with types `2` and `21`).
   - Type `2`: Circle radius (`circle`, `radius` in meters).
   - Type `3`: Point-to-point distance (`point1`, `point2`, `distance` in meters, `distanceType = 2` for Euclidean aligned distance).
   - Type `4`: Point-to-line distance (`point`, `line`, `distance` in meters).
@@ -128,6 +128,7 @@ Two layouts exist:
   - `ConstraintTangentArcOrCircle`, `ConstraintTangentLineAndArcOrCircle`, `ConstraintTangentLineAndLine`, and `ConstraintTangentSplineOnCurve(ConstraintID, SketchID, Curve1ID, Curve2ID, PointID)` (match JSON type `11`).
   - `ConstraintConcentricCirclesOrArcs`, `ConstraintEqualRadiusCirclesOrArcs`, `ConstraintSymmetryArcOrCircle`, `ConstraintSymmetryLineLine`, and `ConstraintSymmetryPointPoint` are retained as native sketch relations.
   - `ConstraintParameters` stores cached solver parameter values (referenced by `SketchArcs.{RadiusID,StartAngleID,EndAngleID}`), and `ConstraintVisuals` stores display label offsets `(LabelOffsetX, LabelOffsetY)`.
+  - Legacy tables whose semantics are not yet verified against geometry (`ConstraintAngleBetweenCurves`, `ConstraintDistanceBetweenPointAndLine`, `ConstraintEqualLengthLines`, `ConstraintMidpointOnLine`, `ConstraintParallelLine`, `ConstraintPointOnArc`, `ConstraintTangentLineAndLine`, `ConstraintTangentSplineOnCurve`) emit `shapr3d:sketch.constraint-unverified` when a row decodes to a neutral relation.
 - Auxiliary sketch tables:
   - `ConstraintVisualMementos(ConstraintID, SketchID, Data)` stores display label offsets (`offsetX`, `offsetY`, optional `offsetRelativeTo`).
   - `HistorySketchConstraints` carries constraint descriptors (including parametric `expressionNodeID` links); `HistorySketchDescriptorOrder` stores descriptor order; `HistorySketchPointCoincidences` stores coincidence descriptors; `SketchPatternCurveTracking` tracks patterned curves against their constraint descriptor.
@@ -313,7 +314,7 @@ Lengths are in meters and angles are in radians; MessagePack tag `3` encodes unt
 - **`Fillet` (`8` or `9` parameters):** `p[0]` edge or face/body boundary name list; `p[1]` and `p[2]` integer flags; `p[3]` radius (meters); `p[4]` unset or option; `p[5]` integer flag; `p[6]` and `p[7]` booleans; optional `p[8]` integer flag. Non-edge targets stay in the edge fillet set with `shapr3d:history.option-partial`.
 - **`Chamfer` (`6` or `7` parameters):** `p[0]` edge name list; `p[1]` and `p[2]` reference face names; `p[3]` first distance (meters); `p[4]` unset or second distance (meters); `p[5]` equal-distance boolean; optional `p[6]` integer flag.
 - **`Shell` (`2` parameters):** `p[0]` open face name list; `p[1]` signed wall thickness (meters). Positive thickness maps to `Outside` and negative to `Inside` with `shapr3d:history.option-partial`.
-- **`CreateCGPlaneWithFaceOffset` (`3` parameters):** `p[0]` reference face or principal plane; `p[1]` offset (meters); `p[2]` display size (meters).
+- **`CreateCGPlaneWithFaceOffset` (`3` parameters):** `p[0]` reference face or principal plane; `p[1]` offset (meters); `p[2]` display size (meters). Non-zero or non-literal offsets emit `shapr3d:history.option-partial` and omit the resolved position for principal planes because the offset sign relative to the normal is not established.
 - **`CreateCGPlaneWithMidPlane` (`3` parameters):** `p[0]` and `p[1]` reference faces or planes; `p[2]` display size (meters).
 - **`Align` (`5` parameters):** `p[0]` body name list; `p[1]` source frame map; `p[2]` target frame map; `p[3]` and `p[4]` optional options or fallback frame maps.
 - **`Rotate` (`6` or `7` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` edges; `p[3]` axis name; `p[4]` angle (radians); `p[5]` copy flag; optional `p[6]` extra name list.

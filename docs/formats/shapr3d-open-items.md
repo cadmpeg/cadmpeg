@@ -76,7 +76,7 @@
 
 ### SH-10. Sparse history operations and principal axis codes
 
-**Question.** Do `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, `CreateCGPlaneWithMidPlane`, `ProjectEdge`, and `HistoryNames` type-`16` axis codes `0`, `1`, and `2` keep stable layouts across schema versions?
+**Question.** Do `Loft`, `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, `CreateCGPlaneWithMidPlane`, `ProjectEdge`, and `HistoryNames` type-`16` axis codes `0`, `1`, and `2` keep stable layouts across schema versions?
 
 **Known.** Each operation has a consistent decoded layout and maps to a typed CADIR feature carrying `shapr3d:history.option-partial` pending multi-schema verification.
 

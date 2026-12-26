@@ -64,6 +64,20 @@ fn row_point(refs: &mut SketchRefs<'_>, row: &Row<'_, '_>, col: &str) -> Option<
     (refs.resolve_point)(&key)
 }
 
+fn is_unverified_legacy_table(table: &str) -> bool {
+    matches!(
+        table,
+        "ConstraintAngleBetweenCurves"
+            | "ConstraintDistanceBetweenPointAndLine"
+            | "ConstraintEqualLengthLines"
+            | "ConstraintMidpointOnLine"
+            | "ConstraintParallelLine"
+            | "ConstraintPointOnArc"
+            | "ConstraintTangentLineAndLine"
+            | "ConstraintTangentSplineOnCurve"
+    )
+}
+
 fn emit_outcome(
     table: &str,
     raw_id: &str,
@@ -75,6 +89,11 @@ fn emit_outcome(
     match result {
         Ok(ConstraintOutcome::Neutral(constraint)) => {
             ir.design.sketch_constraints.push(constraint);
+            if is_unverified_legacy_table(table) {
+                losses.push(Shapr3dLossCode::SketchConstraintUnverified.note(format!(
+                    "{table} row {raw_id} in sketch {sk_key}: legacy table layout and semantics are not established"
+                )));
+            }
         }
         Ok(ConstraintOutcome::Native(constraint, reason)) => {
             ir.design.sketch_constraints.push(constraint);
