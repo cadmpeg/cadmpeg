@@ -9,6 +9,7 @@
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+#[cfg(test)]
 use cadmpeg_ir::drawings::DrawingCurveGeometry;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
@@ -17,7 +18,9 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector2};
+#[cfg(test)]
+use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, OrthonormalFrame3, UnitVector2};
 
 use crate::records::{kind, Record, RecordTree};
 
@@ -124,7 +127,7 @@ pub(crate) struct Shape2d {
 impl Shape2d {
     /// Signed area of the outer boundary minus hole areas (millimetres squared).
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn net_signed_area(&self) -> f64 {
         let outer: f64 = self
             .segments
@@ -145,7 +148,7 @@ impl Shape2d {
 
     /// Absolute enclosed area (millimetres squared) when closed.
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn area(&self) -> f64 {
         self.net_signed_area().abs()
     }
@@ -163,7 +166,7 @@ impl Curve2d {
 
     /// Start and end points for an open curve, or `None` for closed curves.
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn endpoints(&self) -> Option<([f64; 2], [f64; 2])> {
         match *self {
             Self::Line { start, end } => Some((start, end)),
@@ -192,7 +195,7 @@ impl Curve2d {
 
     /// Contribution to Green's theorem integral `0.5 * ∫(x dy - y dx)`.
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn signed_area_term(&self) -> f64 {
         match *self {
             Self::Line { start, end } => 0.5 * (start[0] * end[1] - end[0] * start[1]),
@@ -291,7 +294,7 @@ impl Curve2d {
 
     /// Converts this curve to a CADIR drawing curve geometry.
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     pub(crate) fn to_drawing_curve(self) -> Option<DrawingCurveGeometry> {
         match self {
             Self::Line { start, end } => Some(DrawingCurveGeometry::Line {

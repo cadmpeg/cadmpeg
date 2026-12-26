@@ -190,7 +190,7 @@ pub(crate) fn decode_shapes_and_steps(
     losses: &mut Vec<LossNote>,
 ) -> Result<(usize, usize, usize), CodecError> {
     if format_version < 182 {
-        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+        losses.push(VwxLossCode::StepUnverified.note(format!(
             "2D shape and modelling step payload offsets for format version {format_version} are not verified"
         )));
         return Ok((0, 0, 0));
@@ -208,6 +208,7 @@ pub(crate) fn decode_shapes_and_steps(
         sketch_entities: Vec::new(),
         record_to_feature: HashMap::new(),
         body_by_key: index_existing_bodies(ir),
+        emitted_wire_bodies: Vec::new(),
         pio_formats: collect_pio_formats(tree, format_version),
         visited_records: BTreeSet::new(),
     };
@@ -262,6 +263,7 @@ struct ShapesDecoder<'a, 'b, 'c> {
     sketch_entities: Vec<SketchEntity<Planar>>,
     record_to_feature: HashMap<u32, FeatureId>,
     body_by_key: HashMap<String, BodyId>,
+    emitted_wire_bodies: Vec<BodyId>,
     pio_formats: HashMap<u32, PioKind>,
     visited_records: BTreeSet<u32>,
 }
@@ -413,7 +415,8 @@ impl ShapesDecoder<'_, '_, '_> {
                 .push_wire_body(ids, Vec::new(), vec![vertex_id])
                 .is_some()
             {
-                register_body_on_root(ir, body_id);
+                register_body_on_root(ir, body_id.clone());
+                self.emitted_wire_bodies.push(body_id);
                 self.stats.wire_bodies += 1;
             }
             return Ok(());
@@ -478,7 +481,8 @@ impl ShapesDecoder<'_, '_, '_> {
         let ids = wire_ids(&base_key);
         let body_id = ids.body.clone();
         if ir.geometry.push_wire_body(ids, edges, Vec::new()).is_some() {
-            register_body_on_root(ir, body_id);
+            register_body_on_root(ir, body_id.clone());
+            self.emitted_wire_bodies.push(body_id);
             self.stats.wire_bodies += 1;
         }
         Ok(())
@@ -1098,11 +1102,14 @@ impl ShapesDecoder<'_, '_, '_> {
         ir.design.features.append(&mut self.features);
         ir.design.sketches.append(&mut self.sketches);
         ir.design.sketch_entities.append(&mut self.sketch_entities);
+        let unproduced = std::mem::take(&mut self.emitted_wire_bodies);
         if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
             scope.roots.push(container_id);
+            scope.unproduced.extend(unproduced);
         } else {
             let mut scope = DesignScope::new(def_id);
             scope.roots.push(container_id);
+            scope.unproduced.extend(unproduced);
             ir.design.scopes.push(scope);
         }
     }
