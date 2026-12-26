@@ -2,6 +2,7 @@
 
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
+use super::endpoints::coordinate_rosters::CoordinateRosters;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, extended_wide_horizontal_relation_endpoint_indices,
     marker_is_selected_construction_line, roster_curve_endpoint_markers,
@@ -1228,7 +1229,8 @@ fn profile_roster_construction_axis(
     for marker in &lane.sketch_entities {
         markers.push(marker);
     }
-    let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+    let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
+    let markers = CoordinateRosters::new(markers, &lists);
     let mut first_axis = None;
     let mut second_axis = None;
     let mut marked = 0_usize;
@@ -1335,15 +1337,13 @@ fn profile_roster_construction_axis(
 fn profile_generated_surface_axis(
     lane: &FeatureInputLane,
     profile: &PlacedProfile<'_>,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
     transform: &MarkerTransform,
     surfaces: &[Surface],
 ) -> Option<AxisValue> {
     const QUANTUM: f64 = 1e-8;
     const NATIVE_TO_IR: f64 = 1000.0;
     const LINE_TOLERANCE: f64 = 1e-6;
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let (origin, normal, u_axis) = profile.frame;
 
     let mut axis = common_generated_surface_axis(surfaces)?;
@@ -1384,8 +1384,7 @@ fn profile_generated_surface_axis(
         .copied()
         .filter(|marker| marker.feature_ref.as_deref() == Some(profile.record))
     {
-        let curve_endpoints =
-            roster_curve_endpoint_markers(&lane.native_payload, curve, &coordinate_rosters);
+        let curve_endpoints = roster_curve_endpoint_markers(&lane.native_payload, curve, markers);
         for endpoint in curve_endpoints
             .into_iter()
             .filter(|endpoint| endpoint.object_index().is_some())
@@ -1455,20 +1454,16 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
 fn profile_curve_endpoint_ids<'a>(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&'a SketchInputEntity],
+    markers: &CoordinateRosters<'_, 'a>,
     indexed_only: bool,
 ) -> HashSet<&'a str> {
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let mut ids = HashSet::new();
     for curve in markers
         .iter()
         .copied()
         .filter(|marker| marker.feature_ref.as_deref() == Some(profile_native))
     {
-        for endpoint in
-            roster_curve_endpoint_markers(&lane.native_payload, curve, &coordinate_rosters)
-        {
+        for endpoint in roster_curve_endpoint_markers(&lane.native_payload, curve, markers) {
             if (indexed_only && endpoint.object_index().is_none()) || ids.contains(endpoint.id()) {
                 continue;
             }
@@ -1481,7 +1476,7 @@ fn profile_curve_endpoint_ids<'a>(
 fn profile_roster_origin_axis_endpoints(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
 ) -> Option<[[f64; 2]; 2]> {
     let curve_endpoints = profile_curve_endpoint_ids(lane, profile_native, markers, true);
     let mut unreferenced_points = markers.iter().copied().filter(|marker| {
@@ -1571,7 +1566,7 @@ fn profile_roster_origin_axis_endpoints(
 fn profile_roster_principal_axis_endpoints(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
 ) -> Option<[[f64; 2]; 2]> {
     let curve_endpoints = profile_curve_endpoint_ids(lane, profile_native, markers, true);
     let incidence = |axis: &[[f64; 2]; 2]| {
@@ -1615,10 +1610,8 @@ fn profile_roster_principal_axis_endpoints(
 fn profile_roster_implicit_axis_endpoints<'a>(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&'a SketchInputEntity],
+    markers: &CoordinateRosters<'_, 'a>,
 ) -> Option<[&'a SketchInputEntity; 2]> {
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let curve_candidates = markers.iter().copied().filter(|marker| {
         let Ok(offset) = usize::try_from(marker.offset()) else {
             return false;
@@ -1715,8 +1708,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         }) {
             continue;
         }
-        let endpoints =
-            roster_curve_endpoint_markers(&lane.native_payload, candidate, &coordinate_rosters);
+        let endpoints = roster_curve_endpoint_markers(&lane.native_payload, candidate, markers);
         let [start, end] = endpoints.as_slice() else {
             continue;
         };
@@ -1738,8 +1730,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
     let [candidate] = curve_candidates.as_slice() else {
         return None;
     };
-    let endpoints =
-        roster_curve_endpoint_markers(&lane.native_payload, candidate, &coordinate_rosters);
+    let endpoints = roster_curve_endpoint_markers(&lane.native_payload, candidate, markers);
     let [start, end] = endpoints.as_slice() else {
         return None;
     };
