@@ -151,8 +151,7 @@ fn sweep(
     object: &Object<'_>,
     end: usize,
     cut: bool,
-    losses: &mut Vec<LossNote>,
-) -> Result<(FeatureOperation, bool), String> {
+) -> Result<(FeatureOperation, bool, Vec<LossNote>), String> {
     let owner = &feature_id(object.id);
     let lists = sweep_profiles(object, end)
         .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
@@ -216,8 +215,7 @@ fn sweep(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    losses.extend(dropped);
-    Ok((operation, incomplete))
+    Ok((operation, incomplete, dropped))
 }
 
 pub(crate) fn project(
@@ -237,16 +235,19 @@ pub(crate) fn project(
         losses,
         |_, function, object, end, ir, losses| {
             let cut = function == SWEEP_CUTOUT_FUNCTION;
-            sweep(cluster, types, &index, ir, object, end, cut, losses).map_err(|reason| {
-                (
-                    SolidEdgeLossCode::FeatureExtentUnread,
-                    format!(
-                        "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \
-                         feature stays unresolved",
-                        object.id
-                    ),
-                )
-            })
+            let (operation, incomplete, dropped) =
+                sweep(cluster, types, &index, ir, object, end, cut).map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::FeatureExtentUnread,
+                        format!(
+                            "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \
+                             feature stays unresolved",
+                            object.id
+                        ),
+                    )
+                })?;
+            losses.extend(dropped);
+            Ok((operation, incomplete))
         },
     );
 }
