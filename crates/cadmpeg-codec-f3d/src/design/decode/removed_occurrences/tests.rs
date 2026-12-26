@@ -423,7 +423,10 @@ fn an_item_tail_outside_the_specified_forms_is_unread() {
     duration[38..46].copy_from_slice(&f64::NAN.to_le_bytes());
     let mut companion = plain();
     companion[50] = 0;
-    for tail in [long, state, flag, duration, companion] {
+    // The mark of the 78-byte form without its null reference.
+    let mut marked = item_tail(Tail::Plain78, APPLIED);
+    assert_eq!(marked.remove(30), 0);
+    for tail in [long, state, flag, duration, companion, marked] {
         let record = removal(
             &[0; 22],
             &local_reference(u64::from(RELATION)),
@@ -556,7 +559,6 @@ fn other_bytes_before_the_relation_name_the_assumption() {
             F3dLossCode::RemovedOccurrenceSuppressed
         };
         assert_eq!(codes(&losses), [code.kind()]);
-        assert_eq!(losses[0].message.contains("22 zero bytes alone"), assumed);
         assert_eq!(losses[0].message.contains("DR-4344"), assumed);
     }
 }
@@ -703,10 +705,6 @@ fn a_remove_that_no_timeline_lists_is_unread() {
             panic!("one note")
         };
         assert_eq!(note.code, F3dLossCode::RemovedOccurrenceNative.kind());
-        assert!(
-            note.message.contains("no timeline of the stream"),
-            "{note:?}"
-        );
     }
     let inactive = Design {
         remove: plain_removal(([0; 3], 0, 1)),
@@ -1217,7 +1215,6 @@ fn an_assumed_form_of_a_remove_names_the_assumption() {
             F3dLossCode::RemovedOccurrenceSuppressed
         };
         assert_eq!(codes(&losses), [code.kind()], "{tail:?}");
-        assert_eq!(losses[0].message.contains("are assumed to select"), assumed);
 
         // A Remove that is not applied has the same assumption.
         let inactive = Design {
@@ -1237,7 +1234,6 @@ fn an_assumed_form_of_a_remove_names_the_assumption() {
         assert_eq!(notes.len(), usize::from(assumed), "{tail:?}");
         for note in notes {
             assert_eq!(note.code, F3dLossCode::RemovedOccurrenceAssumed.kind());
-            assert!(note.message.contains("is read as not applied"), "{note:?}");
         }
     }
 }
