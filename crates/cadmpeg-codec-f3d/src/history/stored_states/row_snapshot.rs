@@ -1157,8 +1157,8 @@ impl SlotRevisionTree {
                 if let Some(res) = self.delta_reservation.as_mut().and_then(Arc::get_mut) {
                     if let Some(next_bytes) = res.bytes().checked_add(delta_bytes) {
                         let target = next_bytes.min(cap);
-                        if target > res.bytes() && !res.resize(target) {
-                            return;
+                        if target > res.bytes() {
+                            res.resize(target);
                         }
                     }
                 } else if let Some(res) = ledger.try_reserve(delta_bytes.min(cap)) {

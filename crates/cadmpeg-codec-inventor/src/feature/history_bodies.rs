@@ -24,7 +24,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
+use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{
@@ -32,6 +32,7 @@ use super::history_states::{
     SPLIT_TAG,
 };
 use super::history_views::{with_state_table, Decoded};
+use super::step_effects::StepEffect;
 use crate::kernel::ActiveCarrier;
 
 // resource-cap: MAX_HISTORY_BODIES = 4
@@ -193,6 +194,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
 fn result_requests(
     records: &[FeatureHistoryState],
     index: &super::history_states::StateIndex,
+    step_effects: &BTreeMap<String, StepEffect>,
     requested: &mut Vec<Want>,
     outcome: &mut Outcome,
 ) {
@@ -216,6 +218,11 @@ fn result_requests(
                 _ => continue,
             },
         };
+        let made = row
+            .state_before
+            .and_then(|ordinal| index.states.get(usize::try_from(ordinal).ok()?))
+            .is_some_and(|before| before.body_keys.binary_search(&key).is_err());
+        let changed = step_effects.get(&row.feature) == Some(&StepEffect::ChangesSolid);
         requested.push(Want {
             index: requested.len(),
             record,
@@ -224,7 +231,9 @@ fn result_requests(
             key,
             role,
             result_key_absent: role == Role::Result && row.body_key.is_some(),
-            stated: role == Role::LinkedResult || row.result_key.is_some(),
+            stated: role == Role::LinkedResult
+                || row.result_key.is_some()
+                || (row.body_key.is_none() && (made || changed)),
         });
         outcome.requested += 1;
     }
@@ -247,11 +256,18 @@ pub(crate) fn build(
     carrier: &ActiveCarrier<'_>,
     closed: &Closed<'_>,
     records: &[FeatureHistoryState],
+    step_effects: &BTreeMap<String, StepEffect>,
     nodes: &[super::node::Node],
 ) -> Result<Built, CodecError> {
     let mut built = Built::default();
     let mut requested = wants(records, &mut built.outcome);
-    result_requests(records, &closed.index, &mut requested, &mut built.outcome);
+    result_requests(
+        records,
+        &closed.index,
+        step_effects,
+        &mut requested,
+        &mut built.outcome,
+    );
     let bases = requested
         .iter()
         .filter(|want| want.role == Role::Base)
@@ -559,22 +575,33 @@ fn closed(
     geometry: &Topology,
     reached: &ReachedIds<'_>,
 ) -> Result<(), Open> {
-    let faces = || in_body(&geometry.faces, reached);
-    if body.kind != BodyKind::Solid || faces().next().is_none() {
+    if in_body(&geometry.faces, reached).next().is_none() {
         return Err(Open::Kind);
     }
+    let sheet = match body.kind {
+        BodyKind::Solid => false,
+        BodyKind::Sheet => true,
+        _ => return Err(Open::Kind),
+    };
     let records = TopologyRecords::new(geometry);
-    let mut uses = HashMap::<&str, usize>::new();
+    let mut uses = HashMap::<&str, [usize; 2]>::new();
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
-        *uses.entry(coedge.edge.as_str()).or_default() += 1;
+        let [forward, reversed] = uses.entry(coedge.edge.as_str()).or_default();
+        *match coedge.sense {
+            Sense::Forward => forward,
+            Sense::Reversed => reversed,
+        } += 1;
         if coedge.radial_next == coedge.id {
             self_partnered.insert(coedge.edge.as_str());
         }
     }
     let sound = in_body(&geometry.edges, reached).all(|edge| {
-        let count = uses.get(edge.id.as_str()).copied().unwrap_or(0);
+        let [forward, reversed] = uses.get(edge.id.as_str()).copied().unwrap_or_default();
+        let count = forward + reversed;
         count == 2
+            || (sheet && count == 1)
+            || (!sheet && count > 2 && forward == reversed)
             || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
             || (count == 1
                 && self_partnered.contains(edge.id.as_str())
