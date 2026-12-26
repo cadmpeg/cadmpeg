@@ -59,6 +59,8 @@ struct Case {
     named: Vec<u64>,
     before: Vec<PlaneFace>,
     after: Vec<PlaneFace>,
+    /// The angle between the stored line and the chord of each edge after the step.
+    turn: f64,
     places: Option<DesignProfilePlaces>,
     operation: DesignExtrudeOperation,
     length: f64,
@@ -74,6 +76,7 @@ impl Default for Case {
                 (1, 0.0, vec![SECTION.to_vec()]),
                 (2, 1.0, vec![SECTION.to_vec()]),
             ],
+            turn: 0.0,
             places: Some(moved()),
             operation: DesignExtrudeOperation::NewBody,
             length: 1.0,
@@ -134,7 +137,12 @@ fn bind_with(work: &ProfileGeometryWork, case: Case) -> Bound {
         "region_ordinal": 0, "hole": false, "member_count_offset": 340, "members": members,
     })]);
     let mut state = linked_state(2, Some(1));
-    state.1 = Some(plane_faces(&case.after));
+    let mut after = plane_faces(&case.after);
+    for line in &mut after.curve_axes {
+        let (u, v) = (line.direction.x, line.direction.y);
+        line.direction = Vector3::new(u - case.turn * v, v + case.turn * u, 0.0);
+    }
+    state.1 = Some(after);
     let mut previous = linked_state(1, None);
     previous.1 = Some(plane_faces(&case.before));
     let (profile, inferred, losses) = bind_changed_region(
@@ -306,6 +314,20 @@ fn a_reading_past_the_work_cap_keeps_the_pick_with_the_loss_of_the_cap() {
     assert_eq!(run(Some(0)), (true, true));
     let named = HELD.len() * (OUTLINE.len() + SECTION.len());
     assert_eq!(run(Some(named)), (true, true));
+}
+
+#[test]
+fn section_edges_within_the_tolerance_of_their_lines_show_the_profile() {
+    let turned = |turn| {
+        bind(Case {
+            turn,
+            ..Case::default()
+        })
+    };
+    let bound = turned(2.0e-8);
+    assert_eq!(bound.regions().len(), 1);
+    assert!(bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
+    assert!(turned(5.0e-8).is_native());
 }
 
 #[test]
