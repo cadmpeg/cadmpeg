@@ -5309,7 +5309,8 @@ pub(in super::super) fn transfer_native_brep(
                             ))
                         })()
                     };
-                    let sampled_chart_pcurve = if native_authoritative {
+                    let mut chart_path_misses_corner = false;
+                    let sampled_chart_pcurve = if native_authoritative || derived_pcurve.is_some() {
                         None
                     } else {
                         let mut records = scan.curves.two_chart_pcurves.iter().filter(|record| {
@@ -5320,7 +5321,47 @@ pub(in super::super) fn transfer_native_brep(
                             None
                         } else if let Some(record) = record {
                             let index = usize::from(record.faces[0] != *face_id);
-                            let built = sampled_curve::chart_pcurve(ctx, record, index)?;
+                            let corners = (|| {
+                                let binding = incidence.get(half_edge)?;
+                                let end = binding.end_vertex_id?;
+                                Some([
+                                    *solved_vertices.get(&binding.start_vertex_id.get())?,
+                                    *solved_vertices.get(&end.get())?,
+                                ])
+                            })();
+                            let gap = match (face_surface, corners) {
+                                (Some(position), Some(corners)) => {
+                                    sampled_curve::chart_path_end_gap(
+                                        ctx,
+                                        record,
+                                        index,
+                                        source_carriers
+                                            .surface_geometry(&ir.geometry.surfaces[position]),
+                                        corners,
+                                    )?
+                                }
+                                _ => None,
+                            }
+                            .map(|gap| source_carriers.millimetres(gap));
+                            let missed =
+                                gap.filter(|gap| *gap > cadmpeg_ir::units::COINCIDENCE_TOLERANCE);
+                            if let Some(gap) = missed {
+                                chart_path_misses_corner = true;
+                                refusal_cell.note(
+                                    format_args!(
+                                        "Stored path of curve {} on face {face_id}",
+                                        half_edge.curve_id
+                                    ),
+                                    &format_args!(
+                                        "the path ends {gap:.6} mm from a vertex of its edge"
+                                    ),
+                                );
+                            }
+                            let built = if chart_path_misses_corner {
+                                None
+                            } else {
+                                sampled_curve::chart_pcurve(ctx, record, index)?
+                            };
                             built.map(|geometry| {
                                 (
                                     geometry,
@@ -5350,10 +5391,11 @@ pub(in super::super) fn transfer_native_brep(
                     });
                     let intersection_pcurve =
                         proved_cylinder_intersections.contains(&half_edge.curve_id);
-                    let sampled_chart_is_available = matches!(
-                        pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag),
-                        Some("sampled_chart_pcurve")
-                    );
+                    let sampled_chart_is_available = chart_path_misses_corner
+                        || matches!(
+                            pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag),
+                            Some("sampled_chart_pcurve")
+                        );
                     let pcurve_geometry = if let Some(geometry) =
                         sampled_pcurves.remove(&(half_edge.curve_id, *face_id))
                     {

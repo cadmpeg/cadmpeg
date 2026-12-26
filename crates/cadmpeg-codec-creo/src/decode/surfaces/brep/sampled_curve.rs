@@ -177,6 +177,32 @@ pub(super) fn chart_pcurve(
         .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
+/// The distance from the ends of the stored path of `record` on `surface` to
+/// the `corners` of its edge, for the direction that fits better.
+///
+/// The value is absent when an end of the path has no point on the surface.
+pub(super) fn chart_path_end_gap(
+    ctx: &DecodeContext<'_>,
+    record: &TwoChartPcurveSamples,
+    face_index: usize,
+    surface: &SurfaceGeometry,
+    corners: [[f64; 3]; 2],
+) -> Result<Option<f64>, CodecError> {
+    let (Some(first), Some(last)) = (record.samples.first(), record.samples.last()) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(last)) = (
+        chart_point(ctx, surface, first[face_index])?,
+        chart_point(ctx, surface, last[face_index])?,
+    ) else {
+        return Ok(None);
+    };
+    let [start, end] = corners;
+    let forward = distance(first, start).max(distance(last, end));
+    let reverse = distance(first, end).max(distance(last, start));
+    Ok(Some(forward.min(reverse)))
+}
+
 /// The curve through the stored samples of `record`, on each surface that has
 /// geometry.
 ///
@@ -344,7 +370,7 @@ pub(super) fn carrier(
 
 #[cfg(test)]
 mod tests {
-    use super::carrier;
+    use super::{carrier, chart_path_end_gap};
     use crate::curve::TwoChartPcurveSamples;
     use cadmpeg_ir::geometry::{
         analytic::{CylinderSurface, PlaneSurface},
@@ -455,6 +481,37 @@ mod tests {
             .iter()
             .all(|gap| (gap - PART).abs() <= EPS_GAP));
         assert!(at(0.005).is_none());
+    }
+
+    #[test]
+    fn a_path_end_gap_is_measured_in_the_better_direction() {
+        const SHORT: f64 = 0.02;
+        const EPS_GAP: f64 = 1.0e-9;
+        let (cylinder, plane) = cylinder_and_plane();
+        let mut record = quarter_circle_samples();
+        let gap = |record: &TwoChartPcurveSamples, side, surface, corners| {
+            crate::decode::with_service_context(|ctx| {
+                chart_path_end_gap(ctx, record, side, surface, corners)
+            })
+            .expect("path end evaluation")
+            .expect("path end gap")
+        };
+        let (start, end) = ([1.0, 0.0, 0.5], [0.0, 1.0, 0.5]);
+        for corners in [[start, end], [end, start]] {
+            assert!(gap(&record, 0, &cylinder, corners) <= EPS_GAP);
+            assert!(gap(&record, 1, &plane, corners) <= EPS_GAP);
+        }
+        record.samples.last_mut().expect("last sample")[0][1] += SHORT;
+        for corners in [[start, end], [end, start]] {
+            assert!((gap(&record, 0, &cylinder, corners) - SHORT).abs() <= EPS_GAP);
+            assert!(gap(&record, 1, &plane, corners) <= EPS_GAP);
+        }
+        record.samples.clear();
+        assert!(crate::decode::with_service_context(|ctx| {
+            chart_path_end_gap(ctx, &record, 0, &cylinder, [start, end])
+        })
+        .expect("path end evaluation")
+        .is_none());
     }
 
     #[test]
