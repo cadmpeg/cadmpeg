@@ -9,14 +9,15 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
-    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    output_empty, stale_current_geometry, without_faces_and_bodies, without_partial_topology,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    NativeDispositions,
 };
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
+use cadmpeg_lower::lowering::lowering_report;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
