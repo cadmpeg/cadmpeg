@@ -382,8 +382,8 @@ impl GroupFit {
         self.members.checked_sub(self.carried.len())
     }
 
-    fn candidates(&self) -> impl Iterator<Item = &BTreeSet<i64>> {
-        [&self.cones, &self.slid, &self.resting, &self.vanished].into_iter()
+    fn candidates(&self) -> [&BTreeSet<i64>; 4] {
+        [&self.cones, &self.slid, &self.resting, &self.vanished]
     }
 
     /// Whether a cone and another face can take the same member.
@@ -391,7 +391,7 @@ impl GroupFit {
         let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
         self.missing().is_some_and(|missing| {
             missing > 0
-                && self.candidates().map(BTreeSet::len).sum::<usize>() > missing
+                && self.candidates().map(BTreeSet::len).iter().sum::<usize>() > missing
                 && !self.carried.is_empty()
                 && !self.cones.is_empty()
                 && (unchanged || self.cones.len() == missing && self.vanished.len() == missing)
@@ -420,6 +420,7 @@ impl GroupFit {
             .or_else(|| with(&[&self.vanished]))
             .or_else(|| with(&[&self.slid, &self.vanished]))
             .or_else(|| with(&[&self.cones]))
+            .or_else(|| with(&self.candidates()))
     }
 
     /// Whether `face` moves or is a candidate for a member.
@@ -427,7 +428,7 @@ impl GroupFit {
         if self.carried.is_empty() {
             return self.cones.contains(&face);
         }
-        self.carried.contains(&face) || self.candidates().any(|part| part.contains(&face))
+        self.carried.contains(&face) || self.candidates().iter().any(|part| part.contains(&face))
     }
 
     /// Whether `faces` can be the selection that the transitions show. Beside

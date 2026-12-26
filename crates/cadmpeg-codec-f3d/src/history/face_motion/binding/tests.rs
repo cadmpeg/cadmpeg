@@ -390,12 +390,30 @@ fn the_members_can_leave_out_a_moved_face_beside_a_moved_cone() {
     );
 }
 #[test]
-fn the_members_state_a_selection_that_the_candidates_cannot_complete() {
+fn candidates_that_number_the_missing_members_complete_the_selection() {
     let (before, after) = tangent_shaft();
     let few = changes(&[10, 30, 50], &[], &[]);
     assert_eq!(
         grouped(&[10, 30, 70], &few, &before, &after),
-        [None, Some(vec![10, 30, 70])]
+        [Some(vec![10, 30, 50]), None]
+    );
+    let four = [10, 30, 60, 70];
+    assert_eq!(
+        grouped(&four, &few, &before, &after),
+        [None, Some(four.to_vec())]
+    );
+}
+#[test]
+fn a_group_whose_changed_faces_are_cones_selects_among_them() {
+    let (before, after) = stepped_shaft();
+    let cones = changes(&[50, 60], &[], &[]);
+    assert_eq!(
+        grouped(&[50, 60], &cones, &before, &after),
+        [Some(vec![50, 60]), Some(vec![50, 60])]
+    );
+    assert_eq!(
+        grouped(&[50], &cones, &before, &after),
+        [None, Some(vec![50])]
     );
 }
 #[test]
