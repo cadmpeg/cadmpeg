@@ -902,4 +902,26 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
     });
 }
 
+#[test]
+fn inert_common_frame_distinguishes_zeroed_state_fields() {
+    use crate::native::attach::is_inert_common_frame;
+    use crate::om::common_frame::{CommonFrame, CommonFramePrefix, CommonFrameSuffix};
+
+    let make = |state: [u8; 8]| {
+        let prefix =
+            CommonFramePrefix::from_wire([0, 1, 2], &[&[0x00], &[0x01], &[0x02]], [1, 1, 1])
+                .expect("prefix");
+        let suffix = CommonFrameSuffix::from_wire(1, &[0x01], None, &[0xff]).expect("suffix");
+        CommonFrame::<u64, _>::new(prefix, state, suffix, 0u64).expect("frame")
+    };
+
+    assert!(is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 1, 0, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 1, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 1, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 1, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 1])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 2, 0, 0, 0])));
+}
+
 mod hole_geometry;
