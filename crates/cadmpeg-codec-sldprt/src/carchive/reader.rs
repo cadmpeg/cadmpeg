@@ -548,6 +548,8 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     pub(crate) path: Option<u32>,
     pub(crate) chain: Option<Vec<u32>>,
+    /// Whether the path has a contour chooser or a chain, so that it can be a part of its sketch.
+    pub(crate) partial: bool,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
 }
