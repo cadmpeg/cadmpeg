@@ -699,9 +699,8 @@ fn walk_mate_list(
     let Some(version) = walk_version(scan, config) else {
         return Ok(None);
     };
-    let Some(Ok((map, _))) =
-        crate::carchive::configuration_map(ctx, config, resolved, Some(version))?
-    else {
+    let read = crate::carchive::configuration_map(ctx, config, resolved, Some(version))?;
+    let Some(Ok((map, _))) = read.map(|read| read.map) else {
         return Ok(None);
     };
     crate::carchive::walk_mates(ctx, &map.classes, resolved, payload, Some(version))

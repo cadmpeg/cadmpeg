@@ -444,20 +444,27 @@ pub(super) struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub(super) fn new(sketches: &'a sketches::Sketches, parameters: &'a [Parameter]) -> Self {
+    pub(super) fn new(
+        sketches: &'a sketches::Sketches,
+        parameters: &'a [Parameter],
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
+        let mut stray = Vec::new();
         let mut planar = sketches
             .planar
             .iter()
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, PlanarRecords<'_>>>();
         for entity in &sketches.entities {
-            if let Some(held) = planar.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match planar.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.constraints {
-            if let Some(held) = planar.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match planar.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
         }
         let mut spatial = sketches
@@ -466,14 +473,22 @@ impl<'a> Records<'a> {
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, SpatialRecords<'_>>>();
         for entity in &sketches.spatial_entities {
-            if let Some(held) = spatial.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match spatial.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.spatial_constraints {
-            if let Some(held) = spatial.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match spatial.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
+        }
+        if let Some((record, sketch)) = stray.first() {
+            losses.push(F3dLossCode::SketchPlacementUnprojected.note(format!(
+                "{} sketch entities and relations, first {record}, name a sketch that the model does not state, first {sketch}; the model omits them.",
+                stray.len()
+            )));
         }
         Self {
             planar,
@@ -504,6 +519,19 @@ pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) unordered: &'a BTreeSet<FeatureId>,
     pub(super) parameters: &'a [&'a DesignParameter],
+}
+
+impl Scope<'_> {
+    fn native_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
+        self.parameters
+            .iter()
+            .find(|candidate| &candidate.id == parameter)
+            .and_then(|candidate| match candidate.kind {
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
+                _ => None,
+            })
+            .or_else(|| self.records.stored_quantity(parameter))
+    }
 }
 
 #[derive(Default)]
@@ -1096,15 +1124,7 @@ fn relation(
     }
     let parameter = relations::parameter(kind);
     let quantity = parameter.and_then(|parameter| match kind {
-        sketches::SketchConstraintDefinition::Native { .. } => scope
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter)
-            .and_then(|candidate| match candidate.kind {
-                Some(ValueKind::Quantity(quantity)) => Some(quantity),
-                _ => None,
-            })
-            .or_else(|| scope.records.stored_quantity(parameter)),
+        sketches::SketchConstraintDefinition::Native { .. } => scope.native_quantity(parameter),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
     let reference = constraint.driving == Some(false);
@@ -1146,7 +1166,12 @@ fn dimension(
         let stored = scope.records.stored_value(parameter, quantity);
         stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
     };
-    (bound, value)
+    let valueless = reference
+        && out
+            .parameters
+            .iter()
+            .any(|minted| &minted.id == parameter && minted.value.is_none());
+    (bound && !valueless, value)
 }
 
 fn mint(

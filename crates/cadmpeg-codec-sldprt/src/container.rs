@@ -2019,18 +2019,21 @@ pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
     end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
 }
 
-/// The payload of the first section named `wanted`, without regard to case,
-/// separator or compression suffix.
-pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
-    scan.sections()
-        .find(|section| {
-            section.name().is_some_and(|name| {
-                unwrapped_name(name)
-                    .replace('\\', "/")
-                    .eq_ignore_ascii_case(wanted)
-            })
+/// The first section named `wanted`, without regard to case, separator or
+/// compression suffix.
+pub(crate) fn section_named<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<Section<'a>> {
+    scan.sections().find(|section| {
+        section.name().is_some_and(|name| {
+            unwrapped_name(name)
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(wanted)
         })
-        .map(Section::payload)
+    })
+}
+
+/// The payload of the section that [`section_named`] finds.
+pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
+    section_named(scan, wanted).map(Section::payload)
 }
 
 /// The version that the storage name `_MO_VERSION_<n>` of `path` states.

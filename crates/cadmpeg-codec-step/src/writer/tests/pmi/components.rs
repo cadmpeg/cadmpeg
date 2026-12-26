@@ -2,8 +2,8 @@
 //! Annotations of parts and of their instances in an assembly.
 
 use super::{
-    annotation, charged, cube, face, round_trips, write, CadIr, PmiAnnotation, StepLossCode,
-    StepSchema, Value,
+    annotation, charged, cube, face, round_trips, target, write, CadIr, PmiAnnotation,
+    StepLossCode, StepSchema, Value,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -141,8 +141,112 @@ fn a_tolerance_and_a_note_of_a_product_read_back() {
     ]));
 }
 
+/// An assembly of two instances, `left` and `right`, of the assembly of two
+/// instances of the cube.
+fn nested(annotations: Vec<PmiAnnotation>) -> CadIr {
+    const GROUP: &str = "test:model:product-definition#group";
+    let mut ir = assembly(annotations);
+    let group_id = ProductDefinitionId::mint(GROUP).expect("identity");
+    let root = &mut ir.model.product_definitions[1];
+    let held = std::mem::replace(
+        &mut root.occurrences,
+        vec![occurrence_id("left"), occurrence_id("right")],
+    );
+    let mut group = ProductDefinition::new(group_id.clone(), Storage::Embedded);
+    group.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+    group.label = Some("group".into());
+    group.occurrences = held;
+    ir.model.product_definitions.insert(0, group);
+    let placed = ["left", "right"].into_iter().zip([0.0, 200.0]);
+    let placed = placed.map(|(name, y)| {
+        let mut rows = Transform::identity().affine_rows();
+        rows[1][3] = y;
+        let placement = Transform::affine(rows).expect("finite");
+        let mut occurrence =
+            Occurrence::new(occurrence_id(name), group_id.clone(), Some(placement));
+        occurrence.name = Some(name.into());
+        occurrence
+    });
+    ir.model.occurrences.extend(placed);
+    ir.model
+        .occurrences
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    ir
+}
+
+/// `target` with the path through the instances `names`, from the root.
+fn through(mut target: Value, names: &[&str]) -> Value {
+    let steps = names.iter().map(|name| {
+        cadmpeg_core::json!({
+            "occurrence": {"kind": "occurrence", "value": occurrence_id(name).to_string()}
+        })
+    });
+    target["path"] = steps.collect::<Vec<_>>().into();
+    target
+}
+
 #[test]
-fn a_path_of_several_instances_is_not_written() {
+fn a_target_in_an_instance_of_an_instance_reads_back() {
+    let top = |names: &[&str]| through(face("top"), names);
+    let ir = nested(vec![
+        flatness("left one", &cadmpeg_core::json!([top(&["left", "one"])])),
+        flatness("again", &cadmpeg_core::json!([top(&["left", "one"])])),
+        flatness("right one", &cadmpeg_core::json!([top(&["right", "one"])])),
+        flatness("in the group", &cadmpeg_core::json!([within("one", "top")])),
+        location(
+            "across",
+            &cadmpeg_core::json!([top(&["left", "two"]), top(&["right", "two"])]),
+        ),
+        annotation(
+            "A",
+            &cadmpeg_core::json!([through(face("bottom"), &["right", "two"])]),
+            &cadmpeg_core::json!({"kind": "datum", "identification": "A"}),
+        ),
+    ]);
+    round_trips(&ir);
+    let (text, _) = write(&ir, StepSchema::Ap242Edition3);
+    let paths = [
+        ("left", "one"),
+        ("right", "one"),
+        ("left", "two"),
+        ("right", "two"),
+    ];
+    assert_eq!(
+        text.matches("MULTI_LEVEL_REFERENCE_DESIGNATOR(").count(),
+        paths.len(),
+        "{text}"
+    );
+}
+
+/// The path of a length is of the assembly where its edges are in an instance,
+/// at each depth.
+#[test]
+fn a_length_along_the_edges_of_an_instance_reads_back() {
+    let length = |key: &str, names: &[&str]| {
+        let edges = ["4", "5"].map(|edge| through(target("edge", edge), names));
+        let definition = cadmpeg_core::json!({
+            "kind": "dimension",
+            "dimension": {"kind": "curve_length", "path": edges.to_vec()},
+            "nominal": {
+                "kind": "literal",
+                "value": {"value": 2.0 * 10.0, "quantity": "length"},
+            },
+            "modifiers": [],
+        });
+        let on = cadmpeg_core::json!([through(face("top"), names)]);
+        annotation(key, &on, &definition)
+    };
+    round_trips(&nested(vec![
+        length("in the group", &["one"]),
+        length("in the root", &["right", "two"]),
+    ]));
+}
+
+/// A path whose second instance is not in the definition that the first one
+/// places has no item, and no other annotation is on the aspect that would
+/// stand for it.
+#[test]
+fn a_path_that_its_instances_do_not_connect_is_not_written() {
     let mut deep = within("one", "top");
     let step = deep["path"][0].clone();
     deep["path"].as_array_mut().expect("path").push(step);
