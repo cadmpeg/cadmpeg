@@ -42,6 +42,7 @@ use cadmpeg_protein::{
 };
 
 use crate::container::ContainerScan;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::zero_fill_to;
 use cadmpeg_f3d_native::bytes::{
@@ -686,6 +687,7 @@ pub(crate) struct DecodedMaterials {
     pub(crate) unread_faces: BTreeSet<String>,
     pub(crate) has_topology_assignments: bool,
     pub(crate) untyped_distance_properties: usize,
+    pub(crate) untyped_distance_textures: NamedRecords,
     pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) physical_materials: Vec<PhysicalMaterial>,
     pub(crate) mass_properties: Vec<MassProperties>,
@@ -708,6 +710,7 @@ pub(crate) struct DecodedMaterialAssets {
     pub(crate) appearances: Vec<Appearance>,
     phys_defs: BTreeMap<String, DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
+    untyped_distance_textures: NamedRecords,
     given_up: Vec<GivenUpPart>,
     losses: Vec<LossNote>,
     face_appearances: FaceAppearances,
@@ -719,6 +722,7 @@ struct DecodedProteinEntry {
     appearances: Vec<Appearance>,
     phys_defs: Vec<DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
+    untyped_distance_textures: Vec<String>,
     given_up: Vec<GivenUpPart>,
     losses: Vec<LossNote>,
 }
@@ -743,6 +747,7 @@ fn decode_protein_entry<'a>(
     let mut given_up = Vec::new();
     let mut phys_defs = Vec::new();
     let mut untyped_distance_properties = 0usize;
+    let mut untyped_distance_textures = Vec::new();
     let source = protein_source(ctx, scan, &entry.name);
     let losses: Vec<_> = source
         .iter()
@@ -821,9 +826,11 @@ fn decode_protein_entry<'a>(
         let AppearanceCatalog {
             appearances: mut decoded,
             untyped_distances,
+            untyped_distance_textures: untyped,
             ..
         } = appearances_from_schema_records(&records)?;
         untyped_distance_properties = untyped_distances;
+        untyped_distance_textures = untyped;
         phys_defs.extend(physical_materials_from_schema_records(
             &records,
             &descriptions,
@@ -881,6 +888,7 @@ fn decode_protein_entry<'a>(
         appearances,
         phys_defs,
         untyped_distance_properties,
+        untyped_distance_textures,
         given_up,
         losses,
     })
@@ -926,12 +934,16 @@ pub(crate) fn decode_assets<'a>(
     let mut given_up = Vec::new();
     let mut losses = Vec::new();
     let mut untyped_distance_properties = 0usize;
+    let mut untyped_distance_textures = NamedRecords::default();
     for mut entry in decoded_entries {
         untyped_distance_properties = untyped_distance_properties
             .checked_add(entry.untyped_distance_properties)
             .ok_or_else(|| {
                 CodecError::Malformed("untyped material distance count overflows".into())
             })?;
+        for texture in &entry.untyped_distance_textures {
+            untyped_distance_textures.push(texture);
+        }
         for phys in entry.phys_defs {
             insert_physical_material_def(&mut phys_defs, phys)?;
         }
@@ -955,6 +967,7 @@ pub(crate) fn decode_assets<'a>(
         appearances: out,
         phys_defs,
         untyped_distance_properties,
+        untyped_distance_textures,
         given_up,
         losses,
         face_appearances,
@@ -973,6 +986,7 @@ pub(crate) fn bind_with_body_bindings(
         mut appearances,
         phys_defs,
         untyped_distance_properties,
+        untyped_distance_textures,
         given_up,
         mut losses,
         face_appearances,
@@ -984,10 +998,13 @@ pub(crate) fn bind_with_body_bindings(
         assumed_default_colors,
         unread: unread_faces,
     } = face_appearances;
-    let assumed_face_entries = assumed_faces.len();
+    let assumed_face_entries = assumed_faces
+        .iter()
+        .map(|face| face.face_guid.as_str())
+        .collect::<NamedRecords>();
     face_assignments.extend(assumed_faces);
     let mut index = AppearanceIndex::new(&appearances);
-    let mut shared_presets = 0_usize;
+    let mut shared_presets = NamedRecords::default();
     for assignment in assignments {
         let by_token = index.token(&appearances, &assignment.visual_guid);
         if !matches!(by_token, Selection::Absent) {
@@ -995,7 +1012,7 @@ pub(crate) fn bind_with_body_bindings(
         }
         match index.assignment(&appearances, assignment) {
             Selection::One(_) | Selection::Assumed(_) => continue,
-            Selection::Several => shared_presets += 1,
+            Selection::Several => shared_presets.push(&assignment.visual_guid),
             Selection::Absent => {}
         }
         appearances.push(Appearance {
@@ -1071,10 +1088,11 @@ pub(crate) fn bind_with_body_bindings(
     }
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
-    if shared_presets != 0 {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{shared_presets} visual token(s) of material assignments name no decoded appearance, and several appearances that differ have the preset stored with them; the bodies state the name of the preset alone (DR-4246A)."
-        )));
+    if !shared_presets.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+            &shared_presets,
+            "visual token(s) of material assignments name no decoded appearance, and several appearances that differ have the preset stored with them; the bodies state the name of the preset alone (DR-4246A).",
+        ));
     }
     let (physical_materials, mass_properties) = resolve_body_physical_materials(
         &bulkstreams,
@@ -1122,7 +1140,7 @@ pub(crate) fn bind_with_body_bindings(
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
     let mut version_assumed = BTreeSet::new();
     let mut owner_assumed = BTreeSet::new();
-    let mut doubled = 0_usize;
+    let mut doubled = NamedRecords::default();
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, visual_guid) in &stream.body_appearances.material {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
@@ -1156,7 +1174,7 @@ pub(crate) fn bind_with_body_bindings(
             }
         }
         let given = &stream.body_appearances;
-        doubled += given
+        let entities = given
             .stored
             .iter()
             .chain(
@@ -1167,8 +1185,13 @@ pub(crate) fn bind_with_body_bindings(
                     .map(|(entity, _)| entity),
             )
             .filter(|entity| matches!(body_map.get(entity), Some(BodyMapEntry::Ambiguous)))
-            .collect::<BTreeSet<_>>()
-            .len();
+            .collect::<BTreeSet<_>>();
+        for entity in entities {
+            doubled.push(&format!(
+                "{} entity {entity}",
+                cadmpeg_f3d_native::ids::native_scope(&stream.stream)
+            ));
+        }
         for entity_suffix in &stream.body_appearances.stored {
             stored_appearances.extend(appearance_body(
                 stream,
@@ -1178,10 +1201,11 @@ pub(crate) fn bind_with_body_bindings(
             )?);
         }
     }
-    if doubled != 0 {
-        losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
-            "{doubled} body entity or entities have a visual token and several body-map entries; the appearance stays unbound."
-        )));
+    if !doubled.is_empty() {
+        losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note_records(
+            &doubled,
+            "body entity or entities have a visual token and several body-map entries; the appearance stays unbound.",
+        ));
     }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
@@ -1227,64 +1251,75 @@ pub(crate) fn bind_with_body_bindings(
         overrides.extend(record_binding(over)?);
     }
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
-    let mut versions = 0_usize;
-    let mut owners = 0_usize;
-    let mut assumed_tokens = 0_usize;
+    let mut versions = NamedRecords::default();
+    let mut owners = NamedRecords::default();
+    let mut assumed_tokens = NamedRecords::default();
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
             stored_appearances.remove(body);
             let shown = (body.clone(), binding.appearance.clone());
-            versions += usize::from(version_assumed.contains(&shown));
-            owners += usize::from(owner_assumed.contains(&shown));
-            assumed_tokens += usize::from(selections.assumed.contains(&shown));
+            for (bodies, assumed) in [
+                (&mut versions, &version_assumed),
+                (&mut owners, &owner_assumed),
+                (&mut assumed_tokens, &selections.assumed),
+            ] {
+                if assumed.contains(&shown) {
+                    bodies.push(body.as_str());
+                }
+            }
         }
     }
-    if assumed_tokens != 0 {
-        losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
-            "{assumed_tokens} body or bodies have a visual token or a preset that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A)."
-        )));
+    if !assumed_tokens.is_empty() {
+        losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+            &assumed_tokens,
+            "body or bodies have a visual token or a preset that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
+        ));
     }
     if !selections.several.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
-            selections.several.len()
-        )));
+        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+            &selections.several.iter().map(BodyId::as_str).collect(),
+            "body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
+        ));
     }
     selections
         .absent
         .retain(|body| !stored_appearances.contains(body));
     if !selections.absent.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states none.",
-            selections.absent.len()
-        )));
+        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+            &selections.absent.iter().map(BodyId::as_str).collect(),
+            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states none.",
+        ));
     }
-    if versions != 0 {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{versions} body or bodies take their appearance from a body-presentation record of a type version for which that reading is assumed (DR-4237A)."
-        )));
+    if !versions.is_empty() {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+            &versions,
+            "body or bodies take their appearance from a body-presentation record of a type version for which that reading is assumed (DR-4237A).",
+        ));
     }
-    if owners != 0 {
-        losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note(format!(
-            "{owners} body or bodies take their appearance from the body-presentation record of another body, whose browser-node GUID names them; that they show it is assumed (DR-4237)."
-        )));
+    if !owners.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note_records(
+            &owners,
+            "body or bodies take their appearance from the body-presentation record of another body, whose browser-node GUID names them; that they show it is assumed (DR-4237).",
+        ));
     }
-    if assumed_face_entries != 0 {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a colour beside a shader family of form 0, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
-        )));
+    if !assumed_face_entries.is_empty() {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+            &assumed_face_entries,
+            "face entry or entries of body-presentation records have an inline type GUID, or a colour beside a shader family of form 0, in a combination for which that they set the appearance of the face is assumed (DR-4320).",
+        ));
     }
-    if assumed_default_colors != 0 {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_default_colors} face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A)."
-        )));
+    if !assumed_default_colors.is_empty() {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+            &assumed_default_colors,
+            "face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A).",
+        ));
     }
     if !stored_appearances.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
-            stored_appearances.len()
-        )));
+        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+            &stored_appearances.iter().map(BodyId::as_str).collect(),
+            "body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
+        ));
     }
     let has_topology_assignments = !assignments.is_empty()
         || !body_overrides.is_empty()
@@ -1297,6 +1332,7 @@ pub(crate) fn bind_with_body_bindings(
         unread_faces,
         has_topology_assignments,
         untyped_distance_properties,
+        untyped_distance_textures,
         given_up,
         physical_materials,
         mass_properties,
@@ -1546,7 +1582,7 @@ pub(crate) enum EntryOwner {
 struct FaceAppearances {
     settled: Vec<FaceAppearanceAssignment>,
     assumed: Vec<FaceAppearanceAssignment>,
-    assumed_default_colors: usize,
+    assumed_default_colors: NamedRecords,
     unread: BTreeSet<String>,
 }
 
@@ -1623,7 +1659,9 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
                 out.unread.extend(entries.unread);
                 out.assumed.extend(entries.assumed);
             }
-            out.assumed_default_colors += entries.assumed_default_colors;
+            for face in &entries.assumed_default_colors {
+                out.assumed_default_colors.push(face);
+            }
             out.settled.extend(entries.settled);
             out.settled.extend(paired);
         }

@@ -46,6 +46,7 @@ default = [
   "skp",
   "prc",
   "rvt",
+  "dwg",
   "xt",
   "3dxml",
   "jt",
@@ -78,6 +79,7 @@ vwx = ["cadmpeg-registry/vwx"]
 skp = ["cadmpeg-registry/skp"]
 prc = ["cadmpeg-registry/prc"]
 rvt = ["cadmpeg-registry/rvt"]
+dwg = ["cadmpeg-registry/dwg"]
 xt = ["cadmpeg-registry/xt"]
 3dxml = ["cadmpeg-registry/3dxml"]
 jt = ["cadmpeg-registry/jt"]
