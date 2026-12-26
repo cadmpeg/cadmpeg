@@ -9,7 +9,6 @@
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-#[cfg(test)]
 use cadmpeg_ir::drawings::DrawingCurveGeometry;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
@@ -18,9 +17,7 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-#[cfg(test)]
-use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, OrthonormalFrame3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector2};
 
 use crate::records::{kind, Record, RecordTree};
 
@@ -124,6 +121,7 @@ pub(crate) struct Shape2d {
     pub(crate) raw_vertex_count: usize,
 }
 
+#[cfg(test)]
 impl Shape2d {
     /// Signed area of the outer boundary minus hole areas (millimetres squared).
     #[must_use]
@@ -165,6 +163,7 @@ impl Curve2d {
     }
 
     /// Start and end points for an open curve, or `None` for closed curves.
+    #[cfg(test)]
     #[must_use]
     #[cfg(test)]
     pub(crate) fn endpoints(&self) -> Option<([f64; 2], [f64; 2])> {
@@ -294,7 +293,6 @@ impl Curve2d {
 
     /// Converts this curve to a CADIR drawing curve geometry.
     #[must_use]
-    #[cfg(test)]
     pub(crate) fn to_drawing_curve(self) -> Option<DrawingCurveGeometry> {
         match self {
             Self::Line { start, end } => Some(DrawingCurveGeometry::Line {

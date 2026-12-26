@@ -1991,7 +1991,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         if self.unread_materials > 0 {
             self.losses
                 .push(VwxLossCode::LayoutUnsupported.note(format!(
-                    "{} material resource record(s) (type 19) are unread (VW-structure-1)",
+                    "{} material resource record(s) (type 19) are unread (VW-05)",
                     self.unread_materials
                 )));
         }
@@ -3095,7 +3095,7 @@ mod tests {
         assert!(losses
             .iter()
             .any(|l| VwxLossCode::VisibilityGreyedReduced.matches(l)));
-        assert!(losses.iter().any(|l| l.message.contains("VW-structure-1")));
+        assert!(losses.iter().any(|l| l.message.contains("VW-05")));
 
         // Verify layers & CSED description & elevation.
         let floor = ir

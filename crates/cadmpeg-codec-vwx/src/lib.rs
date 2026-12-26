@@ -20,6 +20,7 @@ mod dialect;
 mod loss;
 mod records;
 mod shapes;
+mod sheets;
 mod snappy;
 mod structure;
 mod tables;
@@ -56,10 +57,10 @@ impl CodecBackend for VwxCodec {
     fn decode_impl(
         &self,
         ctx: &DecodeContext<'_>,
-        _token: NativeToken,
+        token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        decode::decode(ctx, token, root)
     }
 }
 

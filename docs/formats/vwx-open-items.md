@@ -18,9 +18,7 @@
 
 **Need.** Compare a minimal document declaring `hdr_len = 0x54` and an uncompressed document declaring non-`0x0100` body flags against a modern uncompressed little-endian document (`hdr_len = 0x94`, `body_flags = 0x0100`, compression flag `0`) to determine document-header offsets, compression rules, and body byte order.
 
-## Structure slice open items (temporary IDs)
-
-### VW-structure-1. Material resource records (type `19`)
+### VW-05. Material resource records (type `19`)
 
 **Question.** What layout encodes material definition resources (record type `19`), including colour, surface texture, and physical properties?
 
@@ -28,7 +26,7 @@
 
 **Need.** Save minimal documents containing one simple colour material and one textured composite material, then compare the type `19` payload and child records against a document with no material resources.
 
-### VW-structure-2. Trailing bytes in non-tiling type `48` records and wall-side texture part IDs
+### VW-06. Trailing bytes in non-tiling type `48` records and wall-side texture part IDs
 
 **Question.** What fields occupy the trailing bytes after tiled record fields in certain plug-in object and project-data type `48` records, what meanings correspond to non-overall `TDMD:rwtt` part IDs (`7`, `8`, `9`–`26`), and where are texture UV mapping overrides applied relative to `TDMD:rwtt` field `6`?
 
@@ -36,7 +34,7 @@
 
 **Need.** Save minimal documents that vary one wall side texture, one UV offset/scale/rotation setting, and one plug-in object parameter at a time, then diff the trailing record bytes and `TDMD:rwtt` field `6` doubles.
 
-### VW-51. CSG solid opcodes `0x09`, `0x10`, and `0x11` and short zero tails
+### VW-07. CSG solid opcodes `0x09`, `0x10`, and `0x11` and short zero tails
 
 **Question.** What exact modelling operations do CSG solid (type `84`) opcodes `0x09`, `0x10`, and `0x11` encode, and when do `0x10` and `0x13` emit a 12-byte zero tail instead of a slot table?
 
@@ -44,7 +42,7 @@
 
 **Need.** Save minimal single-body documents containing one constant-radius fillet, one chamfer, one variable fillet, one surface section, and one shell, then compare their type `84` opcode bytes and slot tables.
 
-### VW-52. Polyline vertex flag `0x40` and secondary polygon flags
+### VW-08. Polyline vertex flag `0x40` and secondary polygon flags
 
 **Question.** What editing or continuity state does polyline (type `21`) vertex flag bit `0x40` encode, what does header byte `ab_rel + 1` indicate when the final vertex lacks bit `0x80`, and what do polygon (type `5`) closed bytes above `1` on two-vertex records mean?
 
@@ -52,10 +50,42 @@
 
 **Need.** Save minimal polyline and two-vertex polygon documents toggling closed state, hidden edges, vertex smoothing, and endpoint markers, then diff `ab_rel..ab_rel + 2` and each vertex `flags` word.
 
-### VW-53. Pre-182 shape and modelling step payload offsets
+### VW-09. Pre-182 shape and modelling step payload offsets
 
 **Question.** What internal payload offsets shift in 2D shape and modelling step records for format versions earlier than `182` (`146`, `153`, `162`, and `176`)?
 
 **Known.** Format versions `182` and `186` use `ab_rel = 0x38` and match the same drawn-object and modelling-step payload offsets as versions `195` through `203`. In versions `146`, `153`, `162`, and `176`, shape payloads are shorter (8 bytes shorter for types `2`, `3`, `6`, and `17` in `146..=162`, and 8 to 16 bytes shorter for extrude type `24` across `146..=176`).
 
 **Need.** Save minimal documents in format versions `146` through `176` containing one line, one rectangle, one arc, one polyline, and one extrude, then compare payload field offsets against format version `182`.
+
+### VW-10. Viewport crop separation and legacy curve layouts
+
+**Question.** How should viewport crop boundaries (`porc`) be separated from cached hidden-line geometry (`hcac`) and section-cut geometry (`hcsc`) in CADIR, and how are 2D shape records inside viewport groups encoded before format version `195`?
+
+**Known.** Child groups carry their tags in grandchild type `76` raw 4-byte reversed records. For format versions `195` through `232`, supported 2D shape records inside `porc`, `hcac`, and `hcsc` decode into `Drawing::curves` via the shared 2D curve reader, while per-group child and curve counts are stored in viewport `source_settings`. Unsupported or unreadable records report `vwx:viewport.curves-pending`.
+
+**Need.** Decide whether CADIR `View` should carry a dedicated crop outline separate from `View::curves`, and inspect minimal pre-`195` documents containing viewport crops and cached line work.
+
+### VW-11. Dimension tolerances, overrides, and associativity
+
+**Question.** Where do type `63` dimensions store tolerance text, leader overrides, and associative geometry references?
+
+**Known.** Kind codes `0`, `1`, `3`, `4`, and `5`, six `f64` measurement coordinates, and child type `10` text labels decode cleanly.
+
+**Need.** Inspect minimal documents with bilateral/limit tolerances, overridden dimension strings, and associative wall/edge dimensions to map the remaining fields.
+
+### VW-12. Multi-run text styles and bottom-baseline vertical anchor
+
+**Question.** How should multi-run text formatting spans and the bottom-baseline vertical alignment code (`v_align == 4`) be represented without loss?
+
+**Known.** Text style runs and span tables parse cleanly, and CADIR `TextStyle` carries one height and font family per presentation.
+
+**Need.** Decide whether to extend CADIR with styled text runs or retain per-run metadata natively.
+
+### VW-13. Legacy text coordinate discrepancy and complex line types
+
+**Question.** Why do occasional unrotated type `10` records store transform origins (`t6`) outside their own plan bounding box, and how are complex line types (type `96`, `pl[7] == 2`) encoded?
+
+**Known.** Text records whose `t6` falls outside their bbox are rare and retain no child user-data transform; complex line types store repeated geometry outside the dashed segment array.
+
+**Need.** Compare minimal documents with moved/flipped text blocks and custom complex line types to confirm the exact origin transform and geometry block layout.
