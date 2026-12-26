@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop};
-use crate::test_support::{assert_lossless, assert_valid_model, decode};
+use crate::test_support::{assert_lossless, assert_single_loss, assert_valid_model, decode};
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -47,11 +47,12 @@ fn decode_accepts_a_bounded_sheet_join_within_global_resolution() {
     assert_valid_model(result.ir());
 }
 
-#[test]
-fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
+/// The unit-square sheet with the end of its first edge moved `gap` along the
+/// second edge.
+fn bounded_plane_with_gap(gap: &str) -> Vec<u8> {
     let mut bytes = bounded_plane_file();
     let original = b"110,1,1,0,1,0,0;";
-    let replacement = b"110,1,1,0,1,0.001001,0;";
+    let replacement = format!("110,1,1,0,1,{gap},0;").into_bytes();
     let start = bytes
         .windows(original.len())
         .position(|window| window == original)
@@ -61,10 +62,26 @@ fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |index| index + 1);
     let payload_end = line_start + 64;
-    bytes[start..start + replacement.len()].copy_from_slice(replacement);
+    bytes[start..start + replacement.len()].copy_from_slice(&replacement);
     bytes[start + replacement.len()..payload_end].fill(b' ');
+    bytes
+}
 
-    let result = decode(bytes);
+#[test]
+fn decode_takes_a_small_sheet_join_gap_as_the_tolerance_and_reports_it() {
+    let result = decode(bounded_plane_with_gap("0.0025"));
+
+    let face = face_by_id(result.ir(), "iges:model:face#D13");
+    assert_eq!(first_loop(result.ir(), face).coedges().len(), 4);
+    assert_sewn_with_tolerance(&result, face, 0.0025);
+    assert_single_loss(&result, IgesLossCode::BoundaryCurvesApart);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn decode_rejects_a_sheet_join_gap_beyond_the_boundary_fraction() {
+    // The boundary diagonal is √2, so the widest admitted gap is √2/500.
+    let result = decode(bounded_plane_with_gap("0.0029"));
     assert!(result
         .ir()
         .geometry
@@ -79,6 +96,43 @@ fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
         "{:#?}",
         result.report().losses
     );
+}
+
+/// A 10 by 10 sheet on a plane whose top boundary runs through a chamfer edge
+/// `chamfer` long, with the last side ending `gap` short of the first corner.
+fn chamfered_sheet(chamfer: &str, gap: &str) -> DecodeResult {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let line = |label, from: &str, to: &str| {
+        OwnedTestEntity::new(110, 0, label, "00010000", format!("110,{from},0,{to},0;"))
+    };
+    decode(owned_test_file(&[
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        line("A", "0,0", "10,0"),
+        line("B", "10,0", "10,10"),
+        line("C", "10,10", &format!("{chamfer},10")),
+        line("D", &format!("{chamfer},10"), "0,10"),
+        line("E", "0,10", &format!("0,{gap}")),
+        OwnedTestEntity::new(
+            141,
+            0,
+            "BOUND",
+            "00010000",
+            "141,0,1,1,5,3,1,0,5,1,0,7,1,0,9,1,0,11,1,0;",
+        ),
+        OwnedTestEntity::new(143, 0, "SHEET", "00000000", "143,0,1,1,13;"),
+    ]))
+}
+
+#[test]
+fn decode_rejects_a_join_gap_that_covers_an_edge_of_the_boundary() {
+    let admitted = chamfered_sheet("0.05", "0.02");
+    assert_eq!(admitted.ir().geometry.faces.len(), 1);
+    assert_single_loss(&admitted, IgesLossCode::BoundaryCurvesApart);
+    assert_valid_model(admitted.ir());
+
+    let covered = chamfered_sheet("0.03", "0.02");
+    assert!(covered.ir().geometry.faces.is_empty());
 }
 
 #[test]

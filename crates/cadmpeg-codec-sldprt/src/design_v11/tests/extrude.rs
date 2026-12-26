@@ -1335,3 +1335,66 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     assert_eq!(sides(&unshown), None);
     assert!(unshown.unread("the wall of a thin feature"));
 }
+
+/// The point of the origin feature is the origin of the part, not a point of a sketch.
+#[test]
+fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::construction::InputReference;
+
+    let keywords = boss_keywords(&[("D1", "10")]).replacen(
+        "<Sketch ",
+        r#"<Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch "#,
+        1,
+    );
+    let (ir, native, stated) = fixture(keywords.as_bytes());
+    let mut records = native.feature_histories[0].features.iter();
+    let record = records.find(|record| record.name == "Boss").unwrap();
+    let ends_at = |sketch| {
+        let termination = Termination::ToVertex {
+            reference: "vertex".to_owned(),
+            point: None,
+            entity: Some(WalkedEntity::SketchPoint {
+                sketch,
+                slot: None,
+                held: None,
+            }),
+            foreign: None,
+        };
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        let spec = end_spec(Some(termination), Some(false), None);
+        objects.end_specs.insert(record.id.clone(), spec);
+        let (timeline, _, _) =
+            typed_timeline_with_ids(&ir, &native, None, objects, &stated, None, no_ids());
+        let feature = timeline_feature(&timeline, "Boss");
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("expected typed extrude");
+        };
+        let Some(Span::Between { end, .. }) = &extrude.span else {
+            panic!("expected one side")
+        };
+        let Limit::ToPoint(point) = end.as_ref() else {
+            panic!("expected a point")
+        };
+        let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+            panic!("expected picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected a named point")
+        };
+        picks.as_slice()[0].target.clone()
+    };
+    // The design holds the origin feature as a datum.
+    let PickTarget::Datum {
+        feature,
+        part: None,
+    } = ends_at(106)
+    else {
+        panic!("expected the origin feature")
+    };
+    let mut records = native.feature_histories[0].features.iter();
+    let origin = records.find(|record| record.name == "Origin").unwrap();
+    let origin = crate::history::project::neutral_feature_id(&origin.id).unwrap();
+    assert_eq!(feature, origin);
+    assert!(matches!(ends_at(8), PickTarget::Native { .. }));
+}

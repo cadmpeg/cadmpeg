@@ -17,9 +17,6 @@
 //!     newly added seeds and newly inserted edges from live nodes (even when the suspect set
 //!     is empty), and reports `gained` and `lost` separately.
 
-#![cfg(test)]
-#![cfg_attr(test, allow(dead_code))]
-
 use std::collections::VecDeque;
 
 use cadmpeg_core::decode::{id_from_index, index_from_u32};
@@ -45,11 +42,6 @@ impl NodeId {
     pub(crate) fn index(self) -> usize {
         index_from_u32(self.0)
     }
-
-    #[inline]
-    pub(crate) const fn raw(self) -> u32 {
-        self.0
-    }
 }
 
 /// Opaque handle for one directed arc inside [`WitnessReachGraph`].
@@ -63,11 +55,6 @@ impl EdgeId {
     #[inline]
     pub(crate) fn index(self) -> usize {
         index_from_u32(self.0)
-    }
-
-    #[inline]
-    pub(crate) const fn raw(self) -> u32 {
-        self.0
     }
 }
 
@@ -108,6 +95,7 @@ pub(crate) struct ReachUpdate<'a> {
     pub(crate) lost: &'a [NodeId],
 }
 
+#[cfg(test)]
 impl ReachUpdate<'_> {
     #[inline]
     pub(crate) fn is_unchanged(&self) -> bool {
@@ -207,18 +195,6 @@ impl WitnessReachGraph {
         Ok(node)
     }
 
-    /// Looks up a previously interned node by identity.
-    #[inline]
-    pub(crate) fn find(&self, id: &str) -> Option<NodeId> {
-        self.names.get(id).copied()
-    }
-
-    /// Total number of non-root user nodes allocated in the graph.
-    #[inline]
-    pub(crate) fn node_count(&self) -> usize {
-        self.state.len() - usize::from(!self.state.is_empty())
-    }
-
     /// Whether `node` is currently reachable from the active seed set.
     #[inline]
     pub(crate) fn is_reached(&self, node: NodeId) -> bool {
@@ -226,12 +202,14 @@ impl WitnessReachGraph {
     }
 
     /// Current instrumentation counters.
+    #[cfg(test)]
     #[inline]
     pub(crate) const fn counters(&self) -> ReachCounters {
         self.counters
     }
 
     /// Resets instrumentation counters to zero.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn reset_counters(&mut self) {
         self.counters = ReachCounters::default();
@@ -334,6 +312,7 @@ impl WitnessReachGraph {
 
     /// Convenience helper combining `selected_bodies ∪ { b ∈ live_bodies | b ∉ keyed_bodies }`
     /// as virtual `SUPER_ROOT` seeds.
+    #[cfg(test)]
     pub(crate) fn reach_bodies(
         &mut self,
         selected_bodies: &[NodeId],

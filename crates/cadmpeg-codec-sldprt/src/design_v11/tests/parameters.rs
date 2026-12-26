@@ -331,6 +331,7 @@ fn parameters_with_scalars_and_records(
         named: std::collections::HashMap::new(),
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
+        loose: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {

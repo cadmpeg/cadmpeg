@@ -7,9 +7,17 @@ use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
+use crate::resolved_features::classes::WalkedClasses;
 use crate::resolved_features::hole_profile::hole_sketch_construction;
 use crate::test_support::name_record;
 use std::collections::{BTreeMap, HashMap};
+
+fn by_number(by_object: HashMap<u32, String>) -> WalkedClasses {
+    WalkedClasses {
+        by_object,
+        shared: HashMap::new(),
+    }
+}
 
 #[test]
 fn feature_ids_preserve_native_key_escaping() {
@@ -90,7 +98,7 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
     };
     let mut design = DesignClasses {
         scene: HashMap::new(),
-        walked: classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")]),
+        walked: by_number(classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")])),
         configured: HashMap::new(),
     };
     assert!(design.leave_unclassed(&histories));
@@ -140,7 +148,7 @@ fn a_walked_extrusion_class_replaces_a_bound_one() {
     let walked = walked.map(|(source, class)| (source, class.to_owned()));
     let design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from(walked),
+        walked: by_number(HashMap::from(walked)),
         configured: HashMap::new(),
     };
     enrich_design_classes(&mut histories, &design);
@@ -169,7 +177,7 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
     }];
     let mut design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from([(10, "moCut_c".to_owned())]),
+        walked: by_number(HashMap::from([(10, "moCut_c".to_owned())])),
         configured: HashMap::new(),
     };
     assert!(design.leave_unclassed(&histories));
@@ -207,11 +215,11 @@ fn a_walked_sketch_class_corrects_the_bound_one() {
     }];
     let design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from([
+        walked: by_number(HashMap::from([
             (10, "moProfileFeature_c".to_owned()),
             (11, "mo3DProfileFeature_c".to_owned()),
             (12, "moExtrusion_c".to_owned()),
-        ]),
+        ])),
         configured: HashMap::new(),
     };
 
@@ -258,10 +266,10 @@ fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
     }];
     let design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from([
+        walked: by_number(HashMap::from([
             (10, "moExtrusion_c".to_owned()),
             (11, "moProfileFeature_c".to_owned()),
-        ]),
+        ])),
         configured: HashMap::new(),
     };
 
@@ -1149,4 +1157,37 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     node.input_class = None;
     node.text = Some("operand".into());
     assert_eq!(feature_tree_node_role(&node, &[]), None);
+}
+
+/// Two objects have the number 7: a binder and a sketch of an inserted part.
+#[test]
+fn a_walked_class_of_a_shared_number_is_that_of_the_object_with_the_name() {
+    let records = ["Binder", "Sketch1", "Other"].map(|name| feature(name, Some("7"), 0));
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: records.to_vec(),
+    }];
+    let shared = [
+        ("Binder", "moDocsFolder_c"),
+        ("Sketch1", "moProfileFeature_c"),
+    ];
+    let shared = shared.map(|(name, class)| ((7, name.to_owned()), class.to_owned()));
+    let design = DesignClasses {
+        walked: WalkedClasses {
+            by_object: HashMap::new(),
+            shared: HashMap::from(shared),
+        },
+        ..DesignClasses::default()
+    };
+    enrich_design_classes(&mut histories, &design);
+    let features = histories[0].features.iter();
+    let classes = features.map(|feature| feature.input_class.as_deref());
+    assert_eq!(
+        classes.collect::<Vec<_>>(),
+        [Some("moDocsFolder_c"), Some("moProfileFeature_c"), None]
+    );
 }
