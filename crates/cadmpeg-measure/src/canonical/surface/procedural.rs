@@ -77,15 +77,16 @@ impl ProceduralChart<'_> {
         })
     }
 
-    fn refine(
+    fn refine_with_chart(
         &self,
+        chart: &Chart<'_>,
         eval: &Eval<'_, '_>,
         point: Point3,
         start: [f64; 2],
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
         let found = refine(
-            &Chart::Procedural(*self),
+            chart,
             eval,
             point,
             start,
@@ -103,12 +104,12 @@ impl ProceduralChart<'_> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
+        let chart = Chart::Procedural(*self);
         if let Some(seed) = seed {
-            if let Some(uv) = self.refine(eval, point, seed, tolerance)? {
+            if let Some(uv) = self.refine_with_chart(&chart, eval, point, seed, tolerance)? {
                 return Ok(Some(uv));
             }
         }
-        let chart = Chart::Procedural(*self);
         let mut starts = Vec::new();
         let mut span_hint: Option<(usize, usize)> = None;
         for i in 0..=self.seed_counts[0] {
@@ -133,7 +134,7 @@ impl ProceduralChart<'_> {
         }
         starts.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, start) in starts.into_iter().take(MAX_PROCEDURAL_INVERSION_STARTS) {
-            if let Some(uv) = self.refine(eval, point, start, tolerance)? {
+            if let Some(uv) = self.refine_with_chart(&chart, eval, point, start, tolerance)? {
                 return Ok(Some(uv));
             }
         }
@@ -160,10 +161,20 @@ pub(super) fn refine(
 ) -> Measure<Option<([f64; 2], Point3)>> {
     let mut uv = normalize(start);
     let mut span_hint: Option<(usize, usize)> = None;
-    let mut partials = match chart.partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
-        Ok(partials) => partials,
-        Err(failure) if skipped(&failure) => return Ok(None),
-        Err(failure) => return Err(failure),
+    let mut patch: Option<crate::canonical::column::LocalSurfacePatch> = None;
+    let mut partials = match chart {
+        Chart::Nurbs(nurbs) => {
+            match nurbs.partials_with_patch(eval, uv[0], uv[1], &mut span_hint, &mut patch) {
+                Ok(partials) => partials,
+                Err(failure) if skipped(&failure) => return Ok(None),
+                Err(failure) => return Err(failure),
+            }
+        }
+        _ => match chart.partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
+            Ok(partials) => partials,
+            Err(failure) if skipped(&failure) => return Ok(None),
+            Err(failure) => return Err(failure),
+        },
     };
     let mut distance = partials.point.distance(point);
     let mut previous = f64::INFINITY;
@@ -224,17 +235,32 @@ pub(super) fn refine(
             partials.point = reached_point;
             break;
         }
-        let reached = match chart.partials_unless_with_hint(
-            eval,
-            next[0],
-            next[1],
-            &mut span_hint,
-            &mut check_reject,
-        ) {
-            Ok(Some(reached)) => reached,
-            Ok(None) => break,
-            Err(failure) if skipped(&failure) => break,
-            Err(failure) => return Err(failure),
+        let reached = match chart {
+            Chart::Nurbs(nurbs) => {
+                match nurbs.partials_with_patch(eval, next[0], next[1], &mut span_hint, &mut patch)
+                {
+                    Ok(reached) => {
+                        if check_reject(reached.point) {
+                            break;
+                        }
+                        reached
+                    }
+                    Err(failure) if skipped(&failure) => break,
+                    Err(failure) => return Err(failure),
+                }
+            }
+            _ => match chart.partials_unless_with_hint(
+                eval,
+                next[0],
+                next[1],
+                &mut span_hint,
+                &mut check_reject,
+            ) {
+                Ok(Some(reached)) => reached,
+                Ok(None) => break,
+                Err(failure) if skipped(&failure) => break,
+                Err(failure) => return Err(failure),
+            },
         };
         uv = next;
         partials = reached;

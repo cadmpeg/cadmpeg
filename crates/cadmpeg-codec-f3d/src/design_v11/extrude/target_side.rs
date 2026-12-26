@@ -33,6 +33,7 @@ pub(super) fn settle(
     let by_name = |group: Option<&Group>| {
         group.is_some_and(|group| other_component::is_placed_by_name(group, source))
     };
+    let starts_by_name = || other_component::starts_by_name(faces, source);
     match (&*start, &*end) {
         (StoredEnd::Target { group: second, .. }, StoredEnd::Target { group: first, .. }) => {
             let targets = [*first, *second];
@@ -54,6 +55,8 @@ pub(super) fn settle(
                 Some("between its two target planes, against its stored direction reversal")
             } else if targets.into_iter().any(by_name) {
                 Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
+            } else if starts_by_name() {
+                Some("between its two target planes from its start face in another occurrence, which no stored cap confirms at the stored placements")
             } else {
                 None
             }
@@ -67,13 +70,18 @@ pub(super) fn settle(
                 Some("to its target plane as its offset moves it across the start plane")
             } else if by_name(*group) {
                 Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
+            } else if starts_by_name() {
+                Some("from its start face in another occurrence, which no stored cap confirms at the stored placements")
             } else {
                 None
             }
         }
+        // A target or a start of another occurrence that has its place by its name
+        // alone gives no known side.
         (StoredEnd::Target { group, side }, _) | (_, StoredEnd::Target { group, side }) => {
             let placed = reversed.is_none_or(|reversed| {
                 !by_name(*group)
+                    && !starts_by_name()
                     && heights().is_some_and(|heights| heights.on_side(reversed, *group, *side))
             });
             (!placed).then_some("as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start")

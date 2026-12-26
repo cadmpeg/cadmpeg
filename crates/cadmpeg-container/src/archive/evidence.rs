@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 
 use super::records::LocalHeader;
@@ -58,13 +58,10 @@ impl PackageEvidence {
             return Ok(Self::Zip);
         };
         let signed = index == 0
-            && match member.compression {
-                ZipCompression::Stored => is_signed(member.payload),
-                ZipCompression::Deflate => ctx
-                    .inflate_probe(View::over_retained(member.payload), HEAD_BYTES, false)?
-                    .is_some_and(|head| is_signed(&head)),
-                ZipCompression::Zstd | ZipCompression::Unsupported(_) => false,
-            };
+            && member
+                .compression
+                .start(ctx, member.payload, HEAD_BYTES)?
+                .is_some_and(|head| is_signed(&head));
         Ok(if signed { Self::Signed } else { Self::Named })
     }
 }

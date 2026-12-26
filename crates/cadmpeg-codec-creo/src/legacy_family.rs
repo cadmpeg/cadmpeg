@@ -290,6 +290,10 @@ fn copy_string_value(value: &legacy::StringValue) -> legacy::StringValue {
         legacy::StringValue::Utf8 { text } => legacy::StringValue::Utf8 {
             text: text.to_owned(),
         },
+        legacy::StringValue::EucJp { text, bytes } => legacy::StringValue::EucJp {
+            text: text.to_owned(),
+            bytes: bytes.to_vec().into(),
+        },
         legacy::StringValue::Bytes { bytes } => legacy::StringValue::Bytes {
             bytes: bytes.to_vec().into(),
         },
@@ -420,17 +424,14 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         if !matches!(instance.payload, ObjectPayload::Arrow) {
             return None;
         }
-        let Some(legacy::StringValue::Utf8 { text }) =
-            optional_string(index, instance.offset, "name")
-                .ok()
-                .flatten()
-        else {
-            return None;
-        };
-        if text.is_empty() || instance_names.contains(text.as_str()) {
+        let text = optional_string(index, instance.offset, "name")
+            .ok()
+            .flatten()
+            .and_then(legacy::StringValue::text)?;
+        if text.is_empty() || instance_names.contains(text) {
             return None;
         }
-        instance_names.insert(text.as_str());
+        instance_names.insert(text);
         let name = text.to_owned();
         let attributes = optional_integer(index, instance.offset, "attributes")
             .ok()

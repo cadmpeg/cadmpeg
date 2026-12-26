@@ -398,16 +398,17 @@ fn a_stored_hole_ring_can_make_several_holes() {
 }
 
 #[test]
-fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+fn lines_can_run_against_the_flags_of_a_ring_on_request() {
     let mut rounded = SIDES;
     rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
     let flags = Coincident::AssumedWithLinesAgainstFlags;
     for (outline, against, lengths) in [
         (SIDES, &[1][..], Some(vec![4])),
-        (SIDES, &[1, 3][..], None),
-        (SIDES, &[1, 2, 3, 4][..], None),
-        (rounded, &[3][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], Some(vec![4])),
+        (SIDES, &[1, 2, 3, 4][..], Some(vec![4])),
+        (rounded, &[1, 3, 4][..], Some(vec![4])),
         (rounded, &[2][..], None),
+        (rounded, &[1, 2, 3, 4][..], None),
     ] {
         let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
         let rings = [ring.to_vec()];
@@ -628,5 +629,37 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
             (None, false),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_ring_with_a_changed_curve_can_have_lines_against_their_flags() {
+    let moved = [(Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER)];
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    for (name, outline, against, changed, lengths) in [
+        ("a line against", SIDES, 1, None, Some(vec![4])),
+        ("an arc against", rounded, 2, None, None),
+        ("none against", SIDES, 0, Some(vec![4]), Some(vec![4])),
+    ] {
+        let mut ring = WHOLE_SIDES
+            .map(|(id, _)| (id, [u32::from(id == against), 1, 1]))
+            .to_vec();
+        ring.push((5, [0, 2, 3]));
+        let rings = [ring];
+        for (coincident, lengths) in [
+            (Coincident::AssumedWithLinesAgainstFlags, None),
+            (Coincident::AssumedWithChangedCurves, changed),
+            (
+                Coincident::AssumedWithChangedCurvesAndLinesAgainstFlags,
+                lengths,
+            ),
+        ] {
+            assert_eq!(
+                loop_lengths(outline, &moved, &rings, coincident),
+                (lengths, false),
+                "{name}"
+            );
+        }
     }
 }
