@@ -3951,7 +3951,9 @@ name of the wrapped list:
 | 52 | `moCirPatternSurfIdRep_c` | instance *k* | `moCirPattern_c` | `Instance` `[k]` of *n* |
 | 53 | `moCopySurfIdRep_c` | step *k* | `moMoveCopyBody_c` whose `Copies` is not zero | `Instance` `[k]` of *n* |
 | 53 | `moCopySurfIdRep_c` | body *k* | `moSplit_c` | `Split` of *n* by the feature, with *k* as `piece` |
+| 53 | `moCopySurfIdRep_c` | one word | `moSurfCut_c` | `Modified` by the feature, from *n* |
 | 56 | `moIndirectSurfIdRep_c` | none | `moMirrorSolid_c` | `Instance` `[1]` of *n* |
+| 56 | `moIndirectSurfIdRep_c` | none | `moDome_c` | `Generated`, role `Other("sldprt:56")`, with the generator *n* |
 | 55 | `moDerivedSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:55")`, with the generator *n* and the word as `index` |
 | 57 | `moLPatternSurfIdRep_c` | *i*, *j* | `moLPattern_c` | `Instance` `[i, j]` of *n*, or `[i]` for a pattern of one direction |
 | 59 | `moMirPatternSurfIdRep_c` | none | `moMirrorPattern_c` | `Instance` `[1]` of *n* |
@@ -3964,6 +3966,11 @@ name of the wrapped list:
 A `moSplit_c` parts new bodies from the body that it divides. A face of a new
 body wraps the list of the face that it had on the divided body, and a face of
 the body that stays keeps its own list.
+
+A `moSurfCut_c` wraps the lists of the faces that it leaves in the same way. The
+word is constant in each feature, and what it states is open item 103 of
+`cadir-v11.md`: it stays in the native name. A `moDome_c` wraps the list of the
+face that it raises.
 
 A `moMirrorPattern_c` about two planes makes three copies of a face. The copy
 across one plane has a code-59 list. The other two have code-132 lists: with
