@@ -6279,48 +6279,118 @@ pub(crate) mod held_line_old {
     pub(crate) const LINE: usize = 32;
 }
 
-/// Byte offsets for the `listed_assembly_class` record.
+/// Byte offsets for the `listed_document_tail` record.
+///
+/// Spec §11.9. Record length 27 B.
+///
+/// ```text
+/// Offsets are from the end of the document name.
+/// ```
+pub(crate) mod listed_document_tail {
+    /// Offset of `configuration` (`bytes[3]`). Spec §11.9.
+    pub(crate) const CONFIGURATION: usize = 24;
+}
+
+/// Byte offsets for the `listed_document_end` record.
+///
+/// Spec §11.9. Record length 12 B.
+///
+/// ```text
+/// Offsets are from the end of the configuration name.
+/// ```
+pub(crate) mod listed_document_end {
+    /// Record length in bytes. Spec §11.9.
+    pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `listed_root_tail` record.
+///
+/// Spec §11.9. Record length 22 B.
+///
+/// ```text
+/// Offsets are from the end of the name of the assembly. The count is absent when the list flag is 0.
+/// ```
+pub(crate) mod listed_root_tail {
+    /// Record length in bytes. Spec §11.9.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `form` (`u8`). Spec §11.9.
+    pub(crate) const FORM: usize = 7;
+    /// Offset of `lists` (`u32`, little-endian). Spec §11.9.
+    pub(crate) const LISTS: usize = 16;
+    /// Offset of `count` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const COUNT: usize = 20;
+}
+
+/// Byte offsets for the `listed_root_tail_short` record.
 ///
 /// Spec §11.9. Record length 18 B.
-pub(crate) mod listed_assembly_class {
-    /// Offset of `name` (`bytes[12]`). Spec §11.9.
-    pub(crate) const NAME: usize = 6;
-    /// Stated value of `name` (`bytes[12]`). Spec §11.9.
-    pub(crate) const NAME_VALUE: [u8; 12] = *b"moAssembly_c";
-}
-
-/// Byte offsets for the `listed_component_name_tail` record.
-///
-/// Spec §11.9. Record length 71 B.
 ///
 /// ```text
-/// Offsets are from the end of the instance name.
+/// Offsets are from the end of the name of the assembly. The count is absent when the list flag is 0.
 /// ```
-pub(crate) mod listed_component_name_tail {
+pub(crate) mod listed_root_tail_short {
     /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 71;
-    /// Offset of `zero` (`u32`, little-endian). Spec §11.9.
-    pub(crate) const ZERO: usize = 0;
-    /// Stated value of `zero` (`u32`). Spec §11.9.
-    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
-    /// Offset of `mark` (`u32`, little-endian). Spec §11.9.
-    pub(crate) const MARK: usize = 4;
-    /// Stated value of `mark` (`u32`). Spec §11.9.
-    pub(crate) const MARK_VALUE: u32 = 0x4000_0000;
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `form` (`u8`). Spec §11.9.
+    pub(crate) const FORM: usize = 7;
+    /// Offset of `lists` (`u32`, little-endian). Spec §11.9.
+    pub(crate) const LISTS: usize = 12;
+    /// Offset of `count` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const COUNT: usize = 16;
+}
+
+/// Byte offsets for the `listed_entry_name_tail` record.
+///
+/// Spec §11.9. Record length 37 B.
+///
+/// ```text
+/// Offsets are from the end of the name.
+/// ```
+pub(crate) mod listed_entry_name_tail {
+    /// Record length in bytes. Spec §11.9.
+    pub(crate) const LEN: usize = 37;
+    /// Offset of `zeros` (`bytes[3]`). Spec §11.9.
+    pub(crate) const ZEROS: usize = 4;
+    /// Stated value of `zeros` (`bytes[3]`). Spec §11.9.
+    pub(crate) const ZEROS_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
+    /// Offset of `form` (`u8`). Spec §11.9.
+    pub(crate) const FORM: usize = 7;
     /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
     pub(crate) const SOURCE_ID: usize = 8;
+    /// Offset of `message` (`u8`). Spec §11.9.
+    pub(crate) const MESSAGE: usize = 36;
 }
 
-/// Byte offsets for the `listed_component_name_tail_short` record.
+/// Byte offsets for the `listed_entry_name_tail_short` record.
 ///
-/// Spec §11.9. Record length 67 B.
+/// Spec §11.9. Record length 33 B.
 ///
 /// ```text
-/// Offsets are from the end of the instance name.
+/// Offsets are from the end of the name.
 /// ```
-pub(crate) mod listed_component_name_tail_short {
+pub(crate) mod listed_entry_name_tail_short {
     /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 67;
+    pub(crate) const LEN: usize = 33;
+    /// Offset of `zeros` (`bytes[3]`). Spec §11.9.
+    pub(crate) const ZEROS: usize = 4;
+    /// Offset of `form` (`u8`). Spec §11.9.
+    pub(crate) const FORM: usize = 7;
+    /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
+    pub(crate) const SOURCE_ID: usize = 8;
+    /// Offset of `message` (`u8`). Spec §11.9.
+    pub(crate) const MESSAGE: usize = 32;
+}
+
+/// Byte offsets for the `listed_entry_message_tail` record.
+///
+/// Spec §11.9. Record length 33 B.
+///
+/// ```text
+/// Offsets are from the end of the message, or of the name tail when there is no message.
+/// ```
+pub(crate) mod listed_entry_message_tail {
+    /// Offset of `comment` (`bytes[3]`). Spec §11.9.
+    pub(crate) const COMMENT: usize = 30;
 }
 
 /// Byte offsets for the `listed_component_comment_tail` record.
@@ -6415,66 +6485,28 @@ pub(crate) mod listed_component_box {
     pub(crate) const FLAG_VALUE: [u8; 2] = [0x00, 0x01];
 }
 
-/// Byte offsets for the `listed_component_reference` record.
+/// Byte offsets for the `listed_component_document_tail` record.
 ///
-/// Spec §11.9. Record length 10 B.
+/// Spec §11.9. Record length 11 B.
 ///
 /// ```text
-/// The configuration name follows.
+/// Offsets are from the end of the object reference.
 /// ```
-pub(crate) mod listed_component_reference {
-    /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 10;
+pub(crate) mod listed_component_document_tail {
+    /// Offset of `configuration` (`bytes[3]`). Spec §11.9.
+    pub(crate) const CONFIGURATION: usize = 8;
 }
 
-/// Byte offsets for the `listed_component_reference_wide` record.
+/// Byte offsets for the `listed_component_configuration_tail` record.
 ///
 /// Spec §11.9. Record length 14 B.
 ///
 /// ```text
-/// The configuration name follows.
+/// Offsets are from the end of the configuration name.
 /// ```
-pub(crate) mod listed_component_reference_wide {
-    /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 14;
-    /// Stated value of `class_lead` (`bytes[2]`). Spec §11.9.
-    pub(crate) const CLASS_LEAD_VALUE: [u8; 2] = [0xff, 0x7f];
-}
-
-/// Byte offsets for the `managed_component_name_tail` record.
-///
-/// Spec §11.9. Record length 18 B.
-///
-/// ```text
-/// Offsets are from the end of the instance name in Contents/CMgr.
-/// ```
-pub(crate) mod managed_component_name_tail {
-    /// Offset of `comment` (`bytes[4]`). Spec §11.9.
-    pub(crate) const COMMENT: usize = 10;
-    /// Stated value of `comment` (`bytes[4]`). Spec §11.9.
-    pub(crate) const COMMENT_VALUE: [u8; 4] = [0xff, 0xfe, 0xff, 0x00];
-    /// Offset of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END: usize = 14;
-    /// Stated value of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
-}
-
-/// Byte offsets for the `managed_component_name_tail_short` record.
-///
-/// Spec §11.9. Record length 16 B.
-///
-/// ```text
-/// Offsets are from the end of the instance name in Contents/CMgr.
-/// ```
-pub(crate) mod managed_component_name_tail_short {
-    /// Offset of `comment` (`bytes[4]`). Spec §11.9.
-    pub(crate) const COMMENT: usize = 8;
-    /// Stated value of `comment` (`bytes[4]`). Spec §11.9.
-    pub(crate) const COMMENT_VALUE: [u8; 4] = [0xff, 0xfe, 0xff, 0x00];
-    /// Offset of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END: usize = 12;
-    /// Stated value of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+pub(crate) mod listed_component_configuration_tail {
+    /// Offset of `stamp` (`u32`, little-endian). Spec §11.9.
+    pub(crate) const STAMP: usize = 10;
 }
 
 /// Byte offsets for the `managed_component_state` record.
@@ -6482,7 +6514,7 @@ pub(crate) mod managed_component_name_tail_short {
 /// Spec §11.9. Record length 40 B.
 ///
 /// ```text
-/// A framed string follows the words.
+/// The display state name follows the words.
 /// ```
 pub(crate) mod managed_component_state {
     /// Record length in bytes. Spec §11.9.
@@ -6511,4 +6543,60 @@ pub(crate) mod managed_component_state {
     pub(crate) const END: usize = 36;
     /// Stated value of `end` (`u32`). Spec §11.9.
     pub(crate) const END_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `managed_component_display_tail` record.
+///
+/// Spec §11.9. Record length 22 B.
+///
+/// ```text
+/// Offsets are from the end of the display state name.
+/// ```
+pub(crate) mod managed_component_display_tail {
+    /// Offset of `component` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const COMPONENT: usize = 20;
+}
+
+/// Byte offsets for the `managed_component_display_tail_short` record.
+///
+/// Spec §11.9. Record length 18 B.
+///
+/// ```text
+/// Offsets are from the end of the display state name.
+/// ```
+pub(crate) mod managed_component_display_tail_short {
+    /// Offset of `component` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const COMPONENT: usize = 16;
+}
+
+/// Byte offsets for the `managed_component_assembly_tail` record.
+///
+/// Spec §11.9. Record length 7 B.
+///
+/// ```text
+/// Offsets are from the end of the title of the assembly.
+/// ```
+pub(crate) mod managed_component_assembly_tail {
+    /// Record length in bytes. Spec §11.9.
+    pub(crate) const LEN: usize = 7;
+    /// Offset of `kind` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const KIND: usize = 0;
+    /// Stated value of `kind` (`u16`). Spec §11.9.
+    pub(crate) const KIND_VALUE: u16 = 0x0003;
+}
+
+/// Byte offsets for the `managed_component_feature_tail` record.
+///
+/// Spec §11.9. Record length 9 B.
+///
+/// ```text
+/// Offsets are from the end of the framed string.
+/// ```
+pub(crate) mod managed_component_feature_tail {
+    /// Record length in bytes. Spec §11.9.
+    pub(crate) const LEN: usize = 9;
+    /// Offset of `end` (`bytes[4]`). Spec §11.9.
+    pub(crate) const END: usize = 0;
+    /// Stated value of `end` (`bytes[4]`). Spec §11.9.
+    pub(crate) const END_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 }

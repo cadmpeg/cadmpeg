@@ -374,6 +374,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyVirtualComponentsNotTransferred,
     AssemblyPlacementUnresolved,
     AssemblyComponentStateUnread,
+    AssemblyComponentDocumentUnread,
+    AssemblyComponentBomUnread,
     AssemblyConfigurationsNotTransferred,
     AssemblyFlexiblePlacementsNotTransferred,
     AssemblyEmbeddedDocumentsNotTransferred,
@@ -900,6 +902,8 @@ impl SldprtLossCode {
             }
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyComponentStateUnread => "assembly.component-state-unread",
+            Self::AssemblyComponentDocumentUnread => "assembly.component-document-unread",
+            Self::AssemblyComponentBomUnread => "assembly.component-bom-unread",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyFlexiblePlacementsNotTransferred => {
                 "assembly.flexible-placements-not-transferred"
@@ -1431,9 +1435,12 @@ impl SldprtLossCode {
             | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
             | Self::AssemblyComponentStateUnread
+            | Self::AssemblyComponentBomUnread
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
-            Self::AssemblyPlacementUnresolved => Severity::Error,
+            Self::AssemblyPlacementUnresolved | Self::AssemblyComponentDocumentUnread => {
+                Severity::Error
+            }
             Self::AssemblyComponentsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
@@ -1555,6 +1562,8 @@ impl SldprtLossCode {
             | Self::AssemblyMateValueUnread
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyComponentStateUnread
+            | Self::AssemblyComponentDocumentUnread
+            | Self::AssemblyComponentBomUnread
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
@@ -2231,6 +2240,8 @@ mod tests {
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",
                 "assembly.component-state-unread",
+                "assembly.component-document-unread",
+                "assembly.component-bom-unread",
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",

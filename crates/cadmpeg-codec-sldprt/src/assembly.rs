@@ -453,7 +453,7 @@ pub(crate) fn read(
     }
     let listed = tree
         .is_none()
-        .then(|| sole_assembly_stream(&configuration_payloads))
+        .then(|| sole_assembly_stream(scan, &configuration_payloads))
         .flatten();
     let unreadable = format!(
         "The assembly document has no readable `{TREE_SECTION}` section. No occurrence, \
@@ -474,13 +474,14 @@ pub(crate) fn read(
             NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
         }
         None => match listed {
-            Some(payload) => {
-                let manager = configuration_payloads
-                    .get(listed::MANAGER_SECTION)
-                    .copied()
-                    .flatten();
-                listed::read(ctx, payload, manager)?
-            }
+            Some((index, configuration)) => read_listed(
+                ctx,
+                scan,
+                index,
+                configuration,
+                &configuration_payloads,
+                &virtual_sections,
+            )?,
             None => None,
         }
         .unwrap_or_else(|| NativeAssembly::structure_lost(unreadable)),
@@ -579,14 +580,62 @@ pub(crate) fn read(
     Ok(Some(projection))
 }
 
-/// The configuration stream of an assembly document that has one configuration.
-fn sole_assembly_stream<'a>(payloads: &NamedPayloads<'a>) -> Option<&'a [u8]> {
+/// The configuration stream of an assembly document that has one, with its
+/// index. The stream of a document that states another active configuration is
+/// not the one to read.
+fn sole_assembly_stream<'a>(
+    scan: &ContainerScan<'_>,
+    payloads: &NamedPayloads<'a>,
+) -> Option<(usize, &'a [u8])> {
     let mut streams = payloads.iter().filter_map(|(name, payload)| {
-        decimal_number::<u32>(name.strip_prefix(CONFIG_PREFIX)?)?;
-        *payload
+        let index = decimal_number::<usize>(name.strip_prefix(CONFIG_PREFIX)?)?;
+        Some((index, *payload))
     });
-    let first = streams.next()?;
-    (streams.next().is_none() && listed::is_assembly_stream(first)).then_some(first)
+    let (index, payload) = streams.next()?;
+    let active = match crate::container::active_configuration_index(scan) {
+        Some(active) => active == index,
+        None => !crate::container::has_manifest_configuration_rows(scan),
+    };
+    let payload = payload.filter(|payload| active && listed::is_assembly_stream(payload))?;
+    streams.next().is_none().then_some((index, payload))
+}
+
+/// The components of the document from its only configuration stream.
+fn read_listed(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    index: usize,
+    configuration: &[u8],
+    payloads: &NamedPayloads<'_>,
+    virtual_sections: &BTreeMap<String, Option<String>>,
+) -> Result<Option<NativeAssembly>, CodecError> {
+    let Some(version) = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        configuration,
+        crate::container::storage_sw_version(scan),
+    ) else {
+        return Ok(None);
+    };
+    let sections = listed::Sections {
+        configuration,
+        manager: payloads.get(listed::MANAGER_SECTION).copied().flatten(),
+        version,
+        virtual_sections,
+    };
+    let Some(mut native) = listed::read(ctx, sections)? else {
+        return Ok(None);
+    };
+    let others = crate::container::other_configuration_names(scan, index);
+    if !others.is_empty() {
+        native.push_loss(
+            SldprtLossCode::AssemblyConfigurationsNotTransferred.note(format!(
+                "The components of {} other configuration(s) are not transferred: {}.",
+                others.len(),
+                named(&others)
+            )),
+        );
+    }
+    Ok(Some(native))
 }
 
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {

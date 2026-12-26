@@ -2,281 +2,316 @@
 //! Component instances of an assembly document without a component instance
 //! tree, read from its configuration stream (`docs/formats/sldprt.md` §11.9).
 //!
-//! The `moAssembly_c` stream lists the paths of the documents that the
-//! assembly uses and writes one `moReference_c` object per component, with the
-//! instance name, the placement and the configuration name. The configuration
-//! manager `Contents/CMgr` names each instance again and holds its state.
+//! The `moAssembly_c` stream lists the documents that the assembly uses and
+//! states how many entries its root has. Each component is one entry, with the
+//! instance name, the placement, a reference to its document and the
+//! configuration name. The configuration manager `Contents/CMgr` names each
+//! component again and holds its state.
+
+mod components;
+mod documents;
+mod states;
+mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ids::ProductDefinitionId;
 
-use crate::framed_string::{text_at, text_range, MARKER};
-use crate::layout::listed_assembly_class as assembly_class;
-use crate::layout::listed_component_box as stored_box;
-use crate::layout::listed_component_box_absent as box_absent;
-use crate::layout::listed_component_comment_tail as comment_tail;
-use crate::layout::listed_component_comment_tail_short as short_comment_tail;
-use crate::layout::listed_component_name_tail as name_tail;
-use crate::layout::listed_component_name_tail_short as short_name_tail;
-use crate::layout::listed_component_placement as straight;
-use crate::layout::listed_component_placement_turned as turned;
-use crate::layout::listed_component_reference as reference;
-use crate::layout::listed_component_reference_wide as wide_reference;
-use crate::layout::managed_component_name_tail as managed_tail;
-use crate::layout::managed_component_name_tail_short as short_managed_tail;
-use crate::layout::managed_component_state as stored_state;
+use crate::carchive::declaration::declaration_at;
 use crate::loss::{named, SldprtLossCode};
+use components::{Entry, Placed};
 
+use super::mirror::RootInstance;
 use super::native::{
     document_stem, NativeAssembly, NativeDefinition, NativePlacement, NativePrototype,
 };
-use super::{EPS_PLACEMENT_SIMILARITY, METRES_TO_MILLIMETRES};
 
 pub(super) const MANAGER_SECTION: &str = "Contents/CMgr";
-const REFERENCE_CLASS: &[u8] = b"moReference_c";
+const ASSEMBLY_CLASS: &str = "moAssembly_c";
 const ROOT_MODEL: &str = "root";
-/// The longest name or path that is read, in UTF-16 code units.
-const LONGEST_TEXT: usize = 1024;
+/// The folder that holds the documents of virtual components while the
+/// assembly is open. Each assembly has a folder of its own in it.
+const VIRTUAL_FOLDER: &str = "VC~~";
 /// How often a definition of an external document holds the document path: in
 /// the document, in the source name, and in the identity, which writes a byte
 /// as up to three.
 const PATH_COPIES: usize = 5;
 
-/// What precedes the state words: the high byte of a class reference, or the
-/// end of a class declaration.
-const STATE_HEADS: [&[u8]; 2] = [&[0x80], b"moConfig_c"];
-
 /// Whether a configuration stream is the stream of an assembly document.
 pub(super) fn is_assembly_stream(payload: &[u8]) -> bool {
-    has(payload, assembly_class::NAME, &assembly_class::NAME_VALUE)
+    declaration_at(payload, 0).is_some_and(|declaration| declaration.name == ASSEMBLY_CLASS)
 }
 
-struct Component {
-    id: u32,
-    name: String,
-    configuration: String,
-    placement: Option<Transform>,
+/// The sections that an assembly document without an instance tree is read
+/// from.
+#[derive(Clone, Copy)]
+pub(super) struct Sections<'a> {
+    /// The only configuration stream.
+    pub(super) configuration: &'a [u8],
+    /// The configuration manager, when the document has a single one.
+    pub(super) manager: Option<&'a [u8]>,
+    pub(super) version: u32,
+    /// The sections of the virtual components (§11.5).
+    pub(super) virtual_sections: &'a BTreeMap<String, Option<String>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct State {
-    visible: bool,
-    suppressed: bool,
-}
-
-/// Reads the components of `payload`, the only configuration stream of the
-/// document. `None` when the stream does not have the layout.
+/// Reads the components of the document. `None` when the configuration stream
+/// does not have the layout.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    manager: Option<&[u8]>,
+    sections: Sections<'_>,
 ) -> Result<Option<NativeAssembly>, CodecError> {
-    let Some(manager) = manager else {
+    let payload = sections.configuration;
+    let Some(root) = components::root(ctx, payload, sections.version)? else {
         return Ok(None);
     };
-    let states = states(ctx, manager)?;
-    let own = documents(ctx, manager)?.into_iter().next();
-    let Some(root) =
-        NativeDefinition::tree_model(ROOT_MODEL, own.as_deref().and_then(document_stem))
-    else {
+    let name = Some(root.name.clone()).filter(|name| !name.trim().is_empty());
+    let Some(definition) = NativeDefinition::tree_model(ROOT_MODEL, name) else {
         return Ok(None);
     };
-    let owner = root.id().clone();
+    let owner = definition.id().clone();
     let mut native = NativeAssembly::default();
-    native.push_definition(root.into_root());
-    let Some(first) = find(payload, REFERENCE_CLASS) else {
-        return Ok(states.is_empty().then_some(native));
-    };
-    let components = components(ctx, payload, first + REFERENCE_CLASS.len())?;
-    if components.is_empty() {
+    native.push_definition(definition.into_root());
+    if root.stated == 0 {
+        return Ok(Some(native));
+    }
+    let entries = components::entries(ctx, payload, &root, sections.version)?;
+    if entries.is_empty() {
         return Ok(None);
     }
-    let mut listed = BTreeMap::<String, BTreeSet<Arc<str>>>::new();
-    let paths = documents(ctx, payload.get(..first).unwrap_or_default())?;
-    let located = paths
-        .iter()
-        .filter_map(|path| Some(path.rsplit_once(['\\', '/'])?.1.to_lowercase()))
-        .collect::<BTreeSet<_>>();
-    for path in paths {
-        // The bare file name of a document that is also listed with its folder.
-        if located.contains(&path.to_lowercase()) {
-            continue;
-        }
-        // An assembly does not contain itself.
-        if own
-            .as_ref()
-            .is_some_and(|own| own.eq_ignore_ascii_case(&path))
-        {
-            continue;
-        }
-        if let Some(stem) = document_stem(&path) {
-            let paths = listed.entry(stem.to_lowercase()).or_default();
-            if !paths.contains(path.as_str()) {
-                paths.insert(path.into());
-            }
-        }
+    let missing = root.stated - entries.len();
+    let documents = documents::read(ctx, payload)?;
+    let states = match sections.manager {
+        Some(manager) => states::read(ctx, manager, sections.version)?,
+        None => BTreeMap::new(),
+    };
+    let mut project = Project {
+        ctx,
+        native,
+        owner,
+        assembly: root.name,
+        documents: documents.unwrap_or_default(),
+        states,
+        virtual_sections: sections.virtual_sections,
+        external: BTreeMap::new(),
+        local: BTreeMap::new(),
+        claimed: BTreeSet::new(),
+        tally: Tally::default(),
+    };
+    for (ordinal, entry) in entries.into_iter().enumerate() {
+        project.entry(ordinal, entry)?;
     }
-    let read = components
-        .iter()
-        .map(|component| component.name.as_str())
-        .collect::<BTreeSet<_>>();
-    let mut unplaced = states
-        .keys()
-        .filter(|name| !read.contains(name.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut stateless = Vec::new();
-    let mut external = BTreeMap::<Arc<str>, BTreeSet<String>>::new();
-    let mut claimed = BTreeSet::new();
-    let mut occurrences = 0_usize;
-    for (ordinal, component) in components.into_iter().enumerate() {
-        ctx.charge_entities(1, "project SolidWorks listed component")?;
-        let document = component
-            .name
-            .rsplit_once('-')
-            .and_then(|(stem, _)| listed.get(&stem.to_lowercase()))
-            .and_then(|paths| {
-                let mut paths = paths.iter();
-                paths.next().filter(|_| paths.next().is_none())
-            });
-        let instance = NativePlacement::tree_occurrence_id(&component.id.to_string())
-            .filter(|_| claimed.insert(component.id));
-        let (Some(document), Some(placement), Some(instance)) =
-            (document, component.placement, instance)
-        else {
-            unplaced.push(component.name);
-            continue;
+    Ok(Some(project.finish(missing)))
+}
+
+#[derive(Default)]
+struct Tally {
+    external: usize,
+    placed: usize,
+    unplaced: Vec<String>,
+    undocumented: Vec<String>,
+    virtual_components: Vec<String>,
+    stateless: Vec<String>,
+}
+
+struct Project<'a> {
+    ctx: &'a DecodeContext<'a>,
+    native: NativeAssembly,
+    owner: ProductDefinitionId,
+    assembly: String,
+    documents: documents::Documents,
+    states: BTreeMap<String, states::State>,
+    virtual_sections: &'a BTreeMap<String, Option<String>>,
+    /// The external documents by their case-folded path, with the
+    /// configurations that are charged.
+    external: BTreeMap<String, (Arc<str>, BTreeSet<String>)>,
+    /// The definitions of the virtual components by document number.
+    local: BTreeMap<u32, ProductDefinitionId>,
+    claimed: BTreeSet<u32>,
+    tally: Tally,
+}
+
+impl Project<'_> {
+    fn entry(&mut self, ordinal: usize, entry: Entry) -> Result<(), CodecError> {
+        // The other entries are folders, which have no placement.
+        if !entry.component && !is_instance_name(&entry.name) {
+            return Ok(());
+        }
+        self.ctx
+            .charge_entities(1, "project SolidWorks listed component")?;
+        let instance = NativePlacement::tree_occurrence_id(&entry.id.to_string())
+            .filter(|_| self.claimed.insert(entry.id));
+        let (Some(placed), Some(instance)) = (entry.placed, instance) else {
+            self.tally.unplaced.push(entry.name);
+            return Ok(());
         };
-        let state = states.get(&component.name).copied().flatten();
-        if state.is_none() {
-            stateless.push(component.name.clone());
+        let (prototype, model) = self.prototype(&entry.name, entry.id, &placed)?;
+        let state = self.states.get(&entry.name).copied();
+        let visible = state.and_then(|state| state.visible);
+        let suppressed = state.and_then(|state| state.suppressed);
+        if visible.is_none() || suppressed.is_none() {
+            self.tally.stateless.push(entry.name.clone());
         }
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
-        occurrences += 1;
-        if !external
-            .get(document)
-            .is_some_and(|known| known.contains(&component.configuration))
-        {
-            ctx.charge_entities(1, "define SolidWorks listed document")?;
-            ctx.retain_bytes(
-                u64_from_index(document.len() * PATH_COPIES + component.configuration.len()),
+        self.tally.placed += 1;
+        self.native.push_root_instance(RootInstance {
+            component: Some(entry.id),
+            stamp: placed.stamp,
+            occurrence: instance.1.clone(),
+            model,
+            transform: placed.transform,
+        });
+        self.native.push_placement(
+            NativePlacement::tree_child(instance, prototype, self.owner.clone())
+                .placed(ordinal, placed.transform, entry.name, visible)
+                .with_suppression(suppressed),
+        );
+        Ok(())
+    }
+
+    /// The prototype of a component, and a text that is the same for the
+    /// components of one model.
+    fn prototype(
+        &mut self,
+        name: &str,
+        id: u32,
+        placed: &Placed,
+    ) -> Result<(NativePrototype, String), CodecError> {
+        let stated = placed.document.and_then(|number| {
+            let path = self.documents.get(&number)?;
+            (!path.trim().is_empty()).then_some((number, path))
+        });
+        let Some((number, path)) = stated else {
+            self.tally.undocumented.push(name.to_owned());
+            return Ok((NativePrototype::Unresolved, format!("component {id}")));
+        };
+        let model = |document: &str| format!("{document}\n{}", placed.configuration);
+        let own = virtual_component(path, &self.assembly, self.virtual_sections);
+        if let Some(site) = own {
+            let model = model(&format!("document {number}"));
+            let definition = match (self.local.get(&number), site) {
+                (Some(known), _) => Some(known.clone()),
+                (None, Some(site)) => {
+                    let definition = NativeDefinition::tree_model(
+                        &format!("document-{number}"),
+                        document_stem(path),
+                    )
+                    .map(|definition| definition.with_bodies_from(site));
+                    self.ctx
+                        .charge_entities(1, "define SolidWorks virtual component")?;
+                    definition.map(|definition| {
+                        let id = definition.id().clone();
+                        self.native.push_definition(definition);
+                        self.local.insert(number, id.clone());
+                        id
+                    })
+                }
+                (None, None) => None,
+            };
+            return Ok((
+                definition.map_or_else(
+                    || {
+                        self.tally.virtual_components.push(name.to_owned());
+                        NativePrototype::Unresolved
+                    },
+                    NativePrototype::Local,
+                ),
+                model,
+            ));
+        }
+        let folded = folded(path);
+        let model = model(&folded);
+        let (document, configurations) = self
+            .external
+            .entry(folded)
+            .or_insert_with(|| (path.as_str().into(), BTreeSet::new()));
+        if !configurations.contains(&placed.configuration) {
+            self.ctx
+                .charge_entities(1, "define SolidWorks listed document")?;
+            self.ctx.retain_bytes(
+                u64_from_index(document.len() * PATH_COPIES + placed.configuration.len()),
                 "define SolidWorks listed document",
             )?;
-            external
-                .entry(document.clone())
-                .or_default()
-                .insert(component.configuration.clone());
+            configurations.insert(placed.configuration.clone());
         }
-        native.push_placement(
-            NativePlacement::tree_child(
-                instance,
-                NativePrototype::external(document.clone(), Some(&component.configuration)),
-                owner.clone(),
-            )
-            .placed(
-                ordinal,
-                placement,
-                component.name,
-                state.map(|state| state.visible),
-            )
-            .with_suppression(state.map(|state| state.suppressed)),
-        );
+        self.tally.external += 1;
+        Ok((
+            NativePrototype::external(document.clone(), Some(&placed.configuration)),
+            model,
+        ))
     }
-    if occurrences > 0 {
-        native.push_loss(SldprtLossCode::AssemblyComponentsExternal.note(format!(
-            "{occurrences} component occurrence(s) reference {} external document(s). The \
-             referenced documents are not opened.",
-            external.len()
-        )));
-    }
-    if !unplaced.is_empty() {
-        native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-            "{} listed component(s) have no readable placement, document or identity and are \
-             omitted: {}.",
-            unplaced.len(),
-            named(&unplaced)
-        )));
-    }
-    if !stateless.is_empty() {
-        native.push_loss(SldprtLossCode::AssemblyComponentStateUnread.note(format!(
-            "The configuration manager does not give a readable state of {} component(s), which \
-             can be hidden or suppressed: {}.",
-            stateless.len(),
-            named(&stateless)
-        )));
-    }
-    Ok(Some(native))
-}
 
-/// The framed string at `at` and its end. Its bytes are charged before they
-/// are decoded, so that bytes that are no text cost the same as text.
-fn text(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    at: usize,
-) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(range) = text_range(payload, at).filter(|range| range.len() / 2 <= LONGEST_TEXT)
-    else {
-        return Ok(None);
-    };
-    ctx.retain_bytes(
-        u64_from_index(range.len()),
-        "read SolidWorks component string",
-    )?;
-    Ok(text_at(payload, at))
-}
-
-/// The framed strings of `payload` from `at` on, with their offsets and ends.
-/// The scan goes on behind a string that it has read.
-pub(super) struct Strings<'a> {
-    ctx: &'a DecodeContext<'a>,
-    payload: &'a [u8],
-    at: usize,
-}
-
-impl Iterator for Strings<'_> {
-    type Item = Result<(usize, String, usize), CodecError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let at = self.at + find(self.payload.get(self.at..)?, &MARKER)?;
-            match text(self.ctx, self.payload, at) {
-                Ok(Some((text, end))) => {
-                    self.at = end;
-                    return Some(Ok((at, text, end)));
-                }
-                Ok(None) => self.at = at + 1,
-                Err(error) => {
-                    self.at = self.payload.len();
-                    return Some(Err(error));
-                }
-            }
+    fn finish(self, missing: usize) -> NativeAssembly {
+        let Self {
+            mut native, tally, ..
+        } = self;
+        if tally.external > 0 {
+            native.push_loss(SldprtLossCode::AssemblyComponentsExternal.note(format!(
+                "{} component occurrence(s) reference {} external document(s). The \
+                 referenced documents are not opened.",
+                tally.external,
+                self.external.len()
+            )));
         }
-    }
-}
-
-pub(super) fn strings<'a>(ctx: &'a DecodeContext<'a>, payload: &'a [u8], at: usize) -> Strings<'a> {
-    Strings { ctx, payload, at }
-}
-
-fn documents(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Vec<String>, CodecError> {
-    let mut paths = Vec::new();
-    for string in strings(ctx, payload, 0) {
-        let (_, text, _) = string?;
-        let extension = text.rsplit_once('.').map(|(_, extension)| extension);
-        if extension.is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("sldprt") || extension.eq_ignore_ascii_case("sldasm")
-        }) {
-            paths.push(text);
+        if !tally.virtual_components.is_empty() {
+            native.push_loss(
+                SldprtLossCode::AssemblyVirtualComponentsNotTransferred.note(format!(
+                    "{} virtual component occurrence(s) have no body source and are not \
+                     transferred: {}.",
+                    tally.virtual_components.len(),
+                    named(&tally.virtual_components)
+                )),
+            );
         }
+        if !tally.undocumented.is_empty() {
+            native.push_loss(
+                SldprtLossCode::AssemblyComponentDocumentUnread.note(format!(
+                "{} component(s) are placed without their document, because the reference to it \
+                 or the document list is not read: {}.",
+                tally.undocumented.len(),
+                named(&tally.undocumented)
+            )),
+            );
+        }
+        if !tally.unplaced.is_empty() {
+            native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
+                "{} listed component(s) have no readable placement or no identity of their own \
+                 and are omitted: {}.",
+                tally.unplaced.len(),
+                named(&tally.unplaced)
+            )));
+        }
+        if missing > 0 {
+            native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
+                "The assembly lists {missing} more component(s) or folder(s) than are read. They \
+                 are omitted."
+            )));
+        }
+        if !tally.stateless.is_empty() {
+            native.push_loss(SldprtLossCode::AssemblyComponentStateUnread.note(format!(
+                "The configuration manager does not give a readable visibility or suppression of \
+                 {} component(s): {}.",
+                tally.stateless.len(),
+                named(&tally.stateless)
+            )));
+        }
+        if tally.placed > 0 {
+            native.push_loss(SldprtLossCode::AssemblyComponentBomUnread.note(format!(
+                "It is not read whether {} component(s) are excluded from the bill of materials.",
+                tally.placed
+            )));
+        }
+        native
     }
-    Ok(paths)
+}
+
+/// Paths that differ only in case are one document.
+fn folded(path: &str) -> String {
+    path.to_lowercase()
 }
 
 /// Whether `name` is `<document stem>-<instance number>`.
@@ -286,238 +321,34 @@ fn is_instance_name(name: &str) -> bool {
     })
 }
 
-fn has(payload: &[u8], at: usize, bytes: &[u8]) -> bool {
-    payload
-        .get(at..)
-        .is_some_and(|rest| rest.starts_with(bytes))
-}
-
-/// Whether a name that ends at `end` has the tail of a component record. Both
-/// layouts start alike.
-fn has_name_tail(payload: &[u8], end: usize) -> bool {
-    View::u32_le_at(payload, end + name_tail::ZERO) == Some(name_tail::ZERO_VALUE)
-        && View::u32_le_at(payload, end + name_tail::MARK) == Some(name_tail::MARK_VALUE)
-}
-
-/// Where the placement starts behind a comment that ends at `end`, for each
-/// layout of the comment tail that the bytes have.
-fn placement_starts(payload: &[u8], end: usize) -> [Option<usize>; 2] {
-    let byte = |offset: usize| payload.get(end + offset).copied();
-    let long = matches!(byte(comment_tail::MARK), Some(0 | 2))
-        && byte(comment_tail::ZERO) == Some(comment_tail::ZERO_VALUE)
-        && byte(comment_tail::ONE) == Some(comment_tail::ONE_VALUE);
-    let short = has(
-        payload,
-        end + short_comment_tail::MARK,
-        &short_comment_tail::MARK_VALUE,
-    ) && byte(short_comment_tail::ONE) == Some(short_comment_tail::ONE_VALUE);
-    [
-        long.then_some(end + comment_tail::LEN),
-        short.then_some(end + short_comment_tail::LEN),
-    ]
-}
-
-fn components(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    start: usize,
-) -> Result<Vec<Component>, CodecError> {
-    let mut found = Vec::new();
-    for string in strings(ctx, payload, start) {
-        let (_, name, end) = string?;
-        if !is_instance_name(&name) || !has_name_tail(payload, end) {
-            continue;
-        }
-        let Some(id) = View::u32_le_at(payload, end + name_tail::SOURCE_ID) else {
-            continue;
-        };
-        let mut comment = None;
-        for distance in [name_tail::LEN, short_name_tail::LEN] {
-            if comment.is_none() {
-                comment = text(ctx, payload, end + distance)?.map(|(_, end)| end);
-            }
-        }
-        let Some(comment) = comment else {
-            continue;
-        };
-        let mut headed = false;
-        let mut placed = None;
-        for at in placement_starts(payload, comment).into_iter().flatten() {
-            headed = true;
-            if placed.is_none() {
-                placed = placed_configuration(ctx, payload, at)?;
-            }
-        }
-        if !headed {
-            continue;
-        }
-        ctx.charge_entities(1, "read SolidWorks listed component")?;
-        let (placement, configuration) = placed.unzip();
-        found.push(Component {
-            id,
-            name,
-            placement,
-            configuration: configuration.unwrap_or_default(),
-        });
-    }
-    Ok(found)
-}
-
-/// The placement at `at` and the configuration name behind it. Without the name
-/// the placement is not the one of the layout.
-fn placed_configuration(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    at: usize,
-) -> Result<Option<(Transform, String)>, CodecError> {
-    let Some((Some(placement), after)) = placement(payload, at) else {
-        return Ok(None);
+/// The section of the virtual component with the document `path`, `None`
+/// inside when no single section holds it. `None` for a document that is not
+/// one of a virtual component.
+///
+/// The document of a virtual component is `<name>^<assembly>`. It stands in
+/// the folder of the assembly of that name below the folder of all virtual
+/// components, or the assembly document holds a section of that name.
+fn virtual_component(
+    path: &str,
+    assembly: &str,
+    sections: &BTreeMap<String, Option<String>>,
+) -> Option<Option<String>> {
+    let stem = document_stem(path)?;
+    let mut folders = path.rsplit(['\\', '/']).skip(1);
+    let holder = folders.next();
+    let stands = folders
+        .next()
+        .is_some_and(|folder| folder.eq_ignore_ascii_case(VIRTUAL_FOLDER));
+    let of = |holder: &str| {
+        stem.match_indices('^').find_map(|(at, _)| {
+            let name = stem.get(..at).filter(|name| !name.is_empty())?;
+            let rest = stem.get(at + 1..)?;
+            rest.eq_ignore_ascii_case(holder)
+                .then(|| sections.get(&format!("{}-sldprt", name.to_ascii_lowercase())))
+        })
     };
-    let reference = after
-        + if has(payload, after, &box_absent::FLAG_VALUE) {
-            box_absent::LEN
-        } else if has(payload, after, &stored_box::FLAG_VALUE) {
-            stored_box::LEN
-        } else {
-            return Ok(None);
-        };
-    let name = reference
-        + if has(payload, reference, &wide_reference::CLASS_LEAD_VALUE) {
-            wide_reference::LEN
-        } else {
-            reference::LEN
-        };
-    Ok(text(ctx, payload, name)?.map(|(name, _)| (placement, name)))
-}
-
-/// A rotation flag, the rotation of the row-vector matrix when it is set, the
-/// translation in metres and the scale `1`.
-fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
-    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    let (rotation, translation, scale, len) = match *payload.get(at)? {
-        straight::TURNED_VALUE => (
-            identity,
-            straight::TRANSLATION,
-            straight::SCALE,
-            straight::LEN,
-        ),
-        turned::TURNED_VALUE => (
-            View::f64s_le_at(payload, at + turned::ROTATION)?,
-            turned::TRANSLATION,
-            turned::SCALE,
-            turned::LEN,
-        ),
-        _ => return None,
-    };
-    let translation = View::f64s_le_at::<3>(payload, at + translation)?;
-    let [scale] = View::f64s_le_at(payload, at + scale)?;
-    let mut rows = [[0.0_f64; 4]; 3];
-    for (i, row) in rows.iter_mut().enumerate() {
-        for (j, cell) in row.iter_mut().take(3).enumerate() {
-            *cell = rotation[j * 3 + i];
-        }
-        row[3] = translation[i] * METRES_TO_MILLIMETRES;
+    if stands && stem.contains('^') {
+        return Some(holder.and_then(of).flatten().cloned().flatten());
     }
-    let one = scale.to_bits() == 1.0_f64.to_bits();
-    let placed = Transform::affine(rows)
-        .filter(|_| one)
-        .and_then(|transform| transform.component_placement(EPS_PLACEMENT_SIMILARITY));
-    Some((placed, at + len))
-}
-
-/// The state of every component that the configuration manager names, `None`
-/// where its state words have no established reading. The words of a component
-/// precede its name.
-fn states(
-    ctx: &DecodeContext<'_>,
-    manager: &[u8],
-) -> Result<BTreeMap<String, Option<State>>, CodecError> {
-    let mut states = BTreeMap::new();
-    let mut words = None;
-    for string in strings(ctx, manager, 0) {
-        let (at, name, end) = string?;
-        if let Some(found) = state_words(manager, at) {
-            words = Some(found);
-        }
-        let managed = has(
-            manager,
-            end + managed_tail::COMMENT,
-            &managed_tail::COMMENT_VALUE,
-        ) && has(manager, end + managed_tail::END, &managed_tail::END_VALUE)
-            || has(
-                manager,
-                end + short_managed_tail::COMMENT,
-                &short_managed_tail::COMMENT_VALUE,
-            ) && has(
-                manager,
-                end + short_managed_tail::END,
-                &short_managed_tail::END_VALUE,
-            );
-        if !is_instance_name(&name) || !managed {
-            continue;
-        }
-        ctx.charge_entities(1, "read SolidWorks component state")?;
-        let state = words.take().and_then(state);
-        states
-            .entry(name)
-            // Two different states of one name do not tell which one counts.
-            .and_modify(|kept: &mut Option<State>| *kept = kept.filter(|kept| Some(*kept) == state))
-            .or_insert(state);
-    }
-    ctx.charge_entities(
-        u64_from_index(states.len()),
-        "keep SolidWorks component states",
-    )?;
-    Ok(states)
-}
-
-/// The words of a component state.
-#[derive(Clone, Copy)]
-struct StateWords {
-    visibility: (u32, u32),
-    resolution: (u32, u32),
-}
-
-/// The state words that end at `end`, `None` where no state object ends there.
-fn state_words(manager: &[u8], end: usize) -> Option<StateWords> {
-    let start = end.checked_sub(stored_state::LEN)?;
-    let before = manager.get(..start)?;
-    if !STATE_HEADS.iter().any(|head| before.ends_with(head)) {
-        return None;
-    }
-    let word = |offset: usize| View::u32_le_at(manager, start + offset);
-    let ends = word(stored_state::ZERO)? == stored_state::ZERO_VALUE
-        && word(stored_state::SIX)? == stored_state::SIX_VALUE
-        && word(stored_state::ONE)? == stored_state::ONE_VALUE
-        && word(stored_state::END)? == stored_state::END_VALUE;
-    if !ends {
-        return None;
-    }
-    Some(StateWords {
-        visibility: (word(stored_state::VISIBILITY)?, word(stored_state::SHOWN)?),
-        resolution: (
-            word(stored_state::RESOLUTION)?,
-            word(stored_state::SUPPRESSED)?,
-        ),
-    })
-}
-
-/// The state that the words give, `None` where they have no established
-/// reading.
-fn state(words: StateWords) -> Option<State> {
-    let visible = match words.visibility {
-        (2, 1) => true,
-        (1, 0) => false,
-        _ => return None,
-    };
-    let suppressed = match words.resolution {
-        (0, 0) | (2, 1) => true,
-        (1 | 2, 0) => false,
-        _ => return None,
-    };
-    Some(State {
-        // A suppressed component is not shown, whatever its own visibility.
-        visible: visible && !suppressed,
-        suppressed,
-    })
+    of(assembly).flatten().cloned()
 }

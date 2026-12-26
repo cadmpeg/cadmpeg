@@ -86,6 +86,19 @@ impl ConfigurationBindings {
         self.documents.iter().any(|d| !d.configurations.is_empty())
     }
 
+    /// The names of the configurations other than the one with `index`. A
+    /// document that names one configuration names no other one.
+    pub(super) fn names_beside(&self, index: usize) -> Vec<&str> {
+        if self.resolved.len() < 2 {
+            return Vec::new();
+        }
+        self.resolved
+            .iter()
+            .filter(|(_, resolved)| **resolved != Some(index))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
     fn rows(&self) -> impl Iterator<Item = (&Manifest, &Configuration)> {
         self.documents.iter().flat_map(|document| {
             document

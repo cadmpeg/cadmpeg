@@ -1688,6 +1688,15 @@ pub(crate) fn manifest_configuration_name<'a>(
     scan.solidworks.configuration_bindings.name_for(index)
 }
 
+/// The names of the configurations that the document states beside the one with
+/// `index`.
+pub(crate) fn other_configuration_names<'a>(
+    scan: &'a ContainerScan<'_>,
+    index: usize,
+) -> Vec<&'a str> {
+    scan.solidworks.configuration_bindings.names_beside(index)
+}
+
 #[cfg(test)]
 fn manifest_active_configuration(scan: &ContainerScan<'_>) -> Option<(usize, Option<String>)> {
     scan.solidworks.manifest_active_configuration.unique()
