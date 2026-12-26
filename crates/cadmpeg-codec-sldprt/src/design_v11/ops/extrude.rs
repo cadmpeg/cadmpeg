@@ -1217,14 +1217,14 @@ impl Reader<'_> {
                 };
                 return Some(Limit::ToPlane(coincident(reference)));
             }
-            Termination::Body { list, .. } => {
+            Termination::Body { body, .. } => {
                 if *condition == FaceCondition::ToFace {
                     let depth = DEPTHS[side].into_iter().find_map(|name| {
                         self.kept(name, &LENGTH, Length::new, NativeOption::Length)
                     });
                     native_options.extend(depth);
                 }
-                let body = self.entity(&WalkedEntity::Body(Some(list.clone())));
+                let body = self.entity(body);
                 match named(std::iter::once(body)) {
                     Some(picks) => self.selection(picks),
                     None => self.unread_picks(ENDS_AT),
