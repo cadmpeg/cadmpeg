@@ -3014,13 +3014,13 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             | MeshProperty::CornerNormals
             | MeshProperty::TriangleGroups
             | MeshProperty::TextureAssignments
-            | MeshProperty::TextureCoordinates => omitted.push(property.name().to_owned()),
+            | MeshProperty::TextureCoordinates
+            | MeshProperty::ChordalDeflection => omitted.push(property.name().to_owned()),
             MeshProperty::Channels => omitted.append(&mut unheld_channels),
             MeshProperty::Colors if vertex_colors.is_empty() => {
                 omitted.push(property.name().to_owned());
             }
-            MeshProperty::Colors | MeshProperty::ChordalDeflection | MeshProperty::SourceObject => {
-            }
+            MeshProperty::Colors | MeshProperty::SourceObject => {}
         }
     }
     Ok(MeshAdmission {
