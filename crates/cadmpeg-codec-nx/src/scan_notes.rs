@@ -4,8 +4,9 @@
 use cadmpeg_core::bytes::assemble_u32_be;
 use cadmpeg_core::CodecError;
 
-use crate::decode::{self, Scan};
+use crate::container::Container;
 use crate::parasolid::StreamKind;
+use crate::scan::Scan;
 
 pub(super) fn summarize(
     scan: &Scan,
@@ -48,7 +49,7 @@ pub(super) fn summarize(
             scan.count(StreamKind::Preview),
         ),
     );
-    let (control_count, classified_control_count) = decode::offset_store_control_counts(c);
+    let (control_count, classified_control_count) = offset_store_control_counts(c);
     if control_count != 0 {
         notes.push(format!(
                 "NX object model: {classified_control_count} of {control_count} bounded offset-store control block(s) have an admitted complete grammar"
@@ -110,4 +111,24 @@ pub(super) fn summarize(
         );
     }
     Ok((crate::dialect::classify_layers(scan), notes))
+}
+
+pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
+    let mut total = 0;
+    let mut classified = 0;
+    for (_, section) in container.indexed_om_sections() {
+        let Some((control, _, records)) = section.as_offset_only() else {
+            continue;
+        };
+        total += 1;
+        if crate::om::offset_store_control_form(
+            control.bytes,
+            records.first().map(|record| record.bytes),
+        )
+        .is_some()
+        {
+            classified += 1;
+        }
+    }
+    (total, classified)
 }

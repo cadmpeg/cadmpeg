@@ -2,6 +2,7 @@
 //! Parameter tables of the `Shape Data` stream (`ironcad.md` §6.2).
 
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_ir::transform::Transform;
 
 use crate::placement::NAME_MARKER;
 
@@ -17,6 +18,14 @@ const LONG_NAME: u8 = 0xff;
 /// The shortest slot: four words, no formula, and three half-words.
 const SLOT_LEN: usize = 22;
 const FORMULA_LEN: usize = 8;
+
+pub(crate) const ANCHOR_TABLE: u32 = 5;
+/// The table of a placement item.
+pub(crate) const PLACEMENT_TABLE: u32 = 6;
+/// The bytes before the table of an anchor or a placement item.
+pub(crate) const FRAME_PREFIX: usize = 4;
+
+const EPS_AXIS: f64 = 1.0e-12;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Values {
@@ -189,6 +198,48 @@ fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
     }
     let end = at.checked_add(units * if wide { 2 } else { 1 })?;
     (end <= bytes.len()).then_some(end)
+}
+
+/// The rigid map of a placement or anchor table: a rotation about an axis
+/// through the origin, then a translation. A slot without a value is `0`.
+pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
+    if ![ANCHOR_TABLE, PLACEMENT_TABLE].contains(&table.kind) {
+        return None;
+    }
+    let value = |slot: u32| table.real(slot).unwrap_or(0.0);
+    let turn = rotation([value(4), value(5), value(6)], value(7));
+    Transform::affine([0, 1, 2].map(|row| {
+        let [x, y, z] = turn[row];
+        [x, y, z, value([1, 2, 3][row]) * scale]
+    }))
+}
+
+/// The rotation by `angle` about `axis`, the identity where either is zero.
+fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
+    let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if norm < EPS_AXIS || angle.abs() < EPS_AXIS {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let [ax, ay, az] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
+    let (sin_a, cos_a) = angle.sin_cos();
+    let one_minus_cos = 1.0 - cos_a;
+    [
+        [
+            one_minus_cos * ax * ax + cos_a,
+            one_minus_cos * ax * ay - sin_a * az,
+            one_minus_cos * ax * az + sin_a * ay,
+        ],
+        [
+            one_minus_cos * ax * ay + sin_a * az,
+            one_minus_cos * ay * ay + cos_a,
+            one_minus_cos * ay * az - sin_a * ax,
+        ],
+        [
+            one_minus_cos * ax * az - sin_a * ay,
+            one_minus_cos * ay * az + sin_a * ax,
+            one_minus_cos * az * az + cos_a,
+        ],
+    ]
 }
 
 #[cfg(test)]
