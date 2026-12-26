@@ -13,6 +13,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use crate::design::names::{Generator, TopoName};
 use crate::design::refs::EntityRef;
@@ -22,9 +23,8 @@ use crate::geometry::{Curve, Surface};
 use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
 use crate::subd::SubdSurface;
-use crate::topology::{
-    Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, ShellMember, Vertex,
-};
+use crate::topology::owners::{BodyOwners, EntityOwners};
+use crate::topology::{Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, Vertex};
 
 use super::selections::Stored;
 use super::states::{Extent, States};
@@ -60,6 +60,10 @@ pub(super) struct StateTopology<'a> {
     pub(super) bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
     regions: HashMap<&'a str, &'a Region, FastBuildHasher>,
     shells: HashMap<&'a str, &'a Shell, FastBuildHasher>,
+    loops: HashMap<&'a str, &'a Loop, FastBuildHasher>,
+    coedges: HashMap<&'a str, &'a Coedge, FastBuildHasher>,
+    shell_owners: BodyOwners<'a>,
+    owners: OnceLock<EntityOwners<'a>>,
     pub(super) faces: HashMap<&'a str, &'a Face, FastBuildHasher>,
     pub(super) edges: HashMap<&'a str, &'a Edge, FastBuildHasher>,
     pub(super) vertices: HashMap<&'a str, &'a Vertex, FastBuildHasher>,
@@ -69,9 +73,6 @@ pub(super) struct StateTopology<'a> {
     pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
     pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
 }
@@ -158,31 +159,6 @@ impl<'a> Collected<'a> {
                     .extend(faces.iter().copied());
             }
         }
-        let mut vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(self.vertices.len(), FastBuildHasher::default());
-        for (edge, record) in &self.edges {
-            for vertex in record.vertices() {
-                vertex_edges
-                    .entry(vertex.as_str())
-                    .or_default()
-                    .insert(edge);
-            }
-        }
-        let mut wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
-        let mut free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
-        for &shell in self.shells.values() {
-            for member in &shell.members {
-                match member {
-                    ShellMember::WireEdge { id } => {
-                        wire_shells.entry(id.as_str()).or_default().push(shell);
-                    }
-                    ShellMember::FreeVertex { id } => {
-                        free_shells.entry(id.as_str()).or_default().push(shell);
-                    }
-                    ShellMember::Subd { .. } => {}
-                }
-            }
-        }
         for record in self.loops.values() {
             if let LoopBoundary::Vertex { vertex, .. } = &record.boundary {
                 if self.faces.contains_key(record.face.as_str()) {
@@ -193,10 +169,18 @@ impl<'a> Collected<'a> {
                 }
             }
         }
+        let shell_owners = BodyOwners::from_refs(
+            self.regions.values().copied(),
+            self.shells.values().copied(),
+        );
         StateTopology {
             bodies: self.bodies,
             regions: self.regions,
             shells: self.shells,
+            loops: self.loops,
+            coedges: self.coedges,
+            shell_owners,
+            owners: OnceLock::new(),
             faces: self.faces,
             edges: self.edges,
             vertices: self.vertices,
@@ -206,9 +190,6 @@ impl<'a> Collected<'a> {
             subds: self.subds,
             edge_faces,
             vertex_faces,
-            vertex_edges,
-            wire_shells,
-            free_shells,
             edge_loops,
             loop_edges,
         }
@@ -254,46 +235,34 @@ impl<'a> StateTopology<'a> {
 
     pub(super) fn face_body(&self, face: &str) -> Option<&'a Body> {
         let face = self.faces.get(face)?;
-        let shell = self.shells.get(face.shell.as_str())?;
-        self.shell_body(shell)
-    }
-
-    fn shell_body(&self, shell: &Shell) -> Option<&'a Body> {
-        let region = self.regions.get(shell.region.as_str())?;
-        self.bodies.get(region.body.as_str()).copied()
+        let body = self.shell_owners.of_face(face)?;
+        self.bodies.get(body.as_str()).copied()
     }
 
     pub(super) fn edge_bodies(&self, edge: &str) -> BTreeSet<&'a str> {
-        let mut bodies: BTreeSet<&'a str> = self
-            .edge_faces
-            .get(edge)
-            .into_iter()
-            .flatten()
-            .filter_map(|face| self.face_body(face))
-            .map(|body| body.id.as_str())
-            .collect();
-        for &shell in self.wire_shells.get(edge).into_iter().flatten() {
-            bodies.extend(self.shell_body(shell).map(|body| body.id.as_str()));
-        }
-        bodies
+        self.recorded(self.owners().of_edge(edge))
     }
 
     pub(super) fn vertex_bodies(&self, vertex: &str) -> BTreeSet<&'a str> {
-        let mut bodies: BTreeSet<&'a str> = self
-            .vertex_faces
-            .get(vertex)
-            .into_iter()
-            .flatten()
-            .filter_map(|face| self.face_body(face))
-            .map(|body| body.id.as_str())
-            .collect();
-        for edge in self.vertex_edges.get(vertex).into_iter().flatten() {
-            bodies.extend(self.edge_bodies(edge));
-        }
-        for &shell in self.free_shells.get(vertex).into_iter().flatten() {
-            bodies.extend(self.shell_body(shell).map(|body| body.id.as_str()));
-        }
-        bodies
+        self.recorded(self.owners().of_vertex(vertex))
+    }
+
+    fn recorded(&self, mut bodies: Vec<&'a str>) -> BTreeSet<&'a str> {
+        bodies.retain(|body| self.bodies.contains_key(body));
+        bodies.into_iter().collect()
+    }
+
+    fn owners(&self) -> &EntityOwners<'a> {
+        self.owners.get_or_init(|| {
+            EntityOwners::from_refs(
+                self.regions.values().copied(),
+                self.shells.values().copied(),
+                self.faces.values().copied(),
+                self.loops.values().copied(),
+                self.coedges.values().copied(),
+                self.edges.values().copied(),
+            )
+        })
     }
 
     fn end_faces(&self, edge: &str) -> BTreeSet<&'a str> {

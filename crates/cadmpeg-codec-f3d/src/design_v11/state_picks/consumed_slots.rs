@@ -9,14 +9,15 @@ use std::sync::OnceLock;
 
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, EntityKind, FastMap, FastSet, LiveState, ScopeStates};
+use super::{entity_matches_slot, EntityKind, LiveState, ScopeStates};
 
 pub(super) struct ConsumedSlots<'a> {
     bodies: Vec<usize>,
     topologies: Vec<&'a Topology>,
-    owners: OnceLock<Owners<'a>>,
+    owners: OnceLock<EntityOwners<'a>>,
 }
 
 impl<'a> ConsumedSlots<'a> {
@@ -71,8 +72,10 @@ impl<'a> ConsumedSlots<'a> {
                 .iter()
                 .any(|&body| pool.bodies[body].as_str() == *owner)
         };
-        let owners = self.owners.get_or_init(|| Owners::new(&self.topologies));
-        match owners.bodies(kind, id).as_slice() {
+        let owners = self
+            .owners
+            .get_or_init(|| EntityOwners::from_topologies(&self.topologies));
+        match owning_bodies(owners, kind, id).as_slice() {
             [] => {}
             [owner] => return is_omitted(owner).then_some(Exactness::Derived),
             several => {
@@ -105,107 +108,12 @@ fn namespace(id: &str) -> Option<&str> {
     id.rsplit_once('#').map(|(space, _)| space)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Level {
-    Body,
-    Region,
-    Shell,
-    Face,
-    Loop,
-    Edge,
-    Vertex,
-}
-
-type Record<'a> = (Level, &'a str);
-
-struct Owners<'a>(FastMap<Record<'a>, Vec<Record<'a>>>);
-
-impl<'a> Owners<'a> {
-    fn new(topologies: &[&'a Topology]) -> Self {
-        let mut owners = Self(FastMap::default());
-        for topology in topologies {
-            owners.record(topology);
-        }
-        owners
-    }
-
-    fn state(&mut self, record: Record<'a>, owner: Record<'a>) {
-        let owners = self.0.entry(record).or_default();
-        if !owners.contains(&owner) {
-            owners.push(owner);
-        }
-    }
-
-    fn record(&mut self, topology: &'a Topology) {
-        for region in &topology.regions {
-            self.state(
-                (Level::Region, region.id.as_str()),
-                (Level::Body, region.body.as_str()),
-            );
-        }
-        for shell in &topology.shells {
-            let owner = (Level::Shell, shell.id.as_str());
-            self.state(owner, (Level::Region, shell.region.as_str()));
-            for edge in shell.wire_edges() {
-                self.state((Level::Edge, edge.as_str()), owner);
-            }
-            for vertex in shell.free_vertices() {
-                self.state((Level::Vertex, vertex.as_str()), owner);
-            }
-        }
-        for face in &topology.faces {
-            self.state(
-                (Level::Face, face.id.as_str()),
-                (Level::Shell, face.shell.as_str()),
-            );
-        }
-        for ring in &topology.loops {
-            let owner = (Level::Loop, ring.id.as_str());
-            self.state(owner, (Level::Face, ring.face.as_str()));
-            for vertex in ring.vertices() {
-                self.state((Level::Vertex, vertex.as_str()), owner);
-            }
-        }
-        for coedge in &topology.coedges {
-            self.state(
-                (Level::Edge, coedge.edge.as_str()),
-                (Level::Loop, coedge.owner_loop.as_str()),
-            );
-        }
-        for edge in &topology.edges {
-            for vertex in edge.vertices() {
-                self.state(
-                    (Level::Vertex, vertex.as_str()),
-                    (Level::Edge, edge.id.as_str()),
-                );
-            }
-        }
-    }
-
-    fn bodies(&self, kind: EntityKind, id: &'a str) -> Vec<&'a str> {
-        let level = match kind {
-            EntityKind::Body => Level::Body,
-            EntityKind::Face => Level::Face,
-            EntityKind::Edge => Level::Edge,
-            EntityKind::Vertex => Level::Vertex,
-        };
-        let mut seen = FastSet::default();
-        let mut open = vec![(level, id)];
-        let mut bodies = Vec::new();
-        while let Some(record) = open.pop() {
-            if !seen.insert(record) {
-                continue;
-            }
-            if record.0 == Level::Body {
-                bodies.push(record.1);
-                continue;
-            }
-            let Some(owners) = self.0.get(&record) else {
-                return Vec::new();
-            };
-            open.extend(owners);
-        }
-        bodies
+fn owning_bodies<'a>(owners: &EntityOwners<'a>, kind: EntityKind, id: &'a str) -> Vec<&'a str> {
+    match kind {
+        EntityKind::Body => vec![id],
+        EntityKind::Face => owners.of_face(id),
+        EntityKind::Edge => owners.of_edge(id),
+        EntityKind::Vertex => owners.of_vertex(id),
     }
 }
 

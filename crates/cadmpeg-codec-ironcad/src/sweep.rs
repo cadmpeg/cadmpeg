@@ -568,16 +568,7 @@ pub(crate) struct BodyFaces<'a>(HashMap<&'a BodyId, Vec<Option<KernelFace<'a>>>>
 
 impl<'a> BodyFaces<'a> {
     pub(crate) fn new(topology: &'a Topology) -> Self {
-        let regions: HashMap<_, _> = topology
-            .regions
-            .iter()
-            .map(|region| (&region.id, &region.body))
-            .collect();
-        let shells: HashMap<_, _> = topology
-            .shells
-            .iter()
-            .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-            .collect();
+        let owners = topology.body_owners();
         let surfaces: HashMap<_, _> = topology
             .surfaces
             .iter()
@@ -590,7 +581,7 @@ impl<'a> BodyFaces<'a> {
             .collect();
         let mut faces: HashMap<_, Vec<_>> = HashMap::new();
         for face in &topology.faces {
-            let Some(&body) = shells.get(&face.shell) else {
+            let Some(body) = owners.of_face(face) else {
                 continue;
             };
             let carrier = surfaces

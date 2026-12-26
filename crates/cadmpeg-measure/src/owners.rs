@@ -8,6 +8,7 @@ use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
 use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
@@ -115,44 +116,39 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             maps.body_vertices.insert(id, Vec::new());
             maps.body_faces.insert(id, Vec::new());
         }
+        let body_index = BodyIndex::new(geometry);
+        let body_owners = geometry.body_owners();
         for shell in &geometry.shells {
-            let Some(body) = owners.shell_body(shell.id.as_str()) else {
+            let Some(body) = body_owners.of_shell(&shell.id).map(BodyId::as_str) else {
                 continue;
             };
-            let mut shell_edges = Vec::new();
-            let mut shell_faces = Vec::new();
-            let mut shell_vertices = Vec::new();
-            for face in owners.stated_shell_faces(&shell.id) {
-                shell_faces.push(face.id.as_str());
-                for loop_id in face.loops.stated() {
-                    let Some(face_loop) = owners.loop_(loop_id.as_str()) else {
-                        continue;
-                    };
-                    shell_vertices
-                        .extend(face_loop.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-                    for coedge in face_loop.coedges() {
-                        let Some(coedge) = owners.coedge(coedge.as_str()) else {
-                            continue;
-                        };
-                        shell_edges.push(coedge.edge.as_str());
-                    }
+            let mut faces = Vec::new();
+            let mut edges = Vec::new();
+            let mut vertices = Vec::new();
+            body_index.walk(UsedRecord::Shell(&shell.id), |record| match record {
+                UsedRecord::Face(id) => {
+                    faces.push(id.as_str());
+                    true
                 }
-            }
-            shell_edges.extend(shell.wire_edges().map(cadmpeg_ir::ids::EdgeId::as_str));
-            shell_vertices.extend(shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-            for &edge_id in &shell_edges {
-                if let Some(edge) = owners.edge(edge_id) {
-                    shell_vertices.extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+                UsedRecord::Edge(id) => {
+                    edges.push(id.as_str());
+                    true
                 }
-            }
-            if let Some(list) = maps.body_faces.get_mut(body) {
-                list.extend(shell_faces);
-            }
-            if let Some(list) = maps.body_edges.get_mut(body) {
-                list.extend(shell_edges);
-            }
-            if let Some(list) = maps.body_vertices.get_mut(body) {
-                list.extend(shell_vertices);
+                UsedRecord::Vertex(id) => {
+                    vertices.push(id.as_str());
+                    false
+                }
+                UsedRecord::Coedge(_) | UsedRecord::Loop(_) | UsedRecord::Shell(_) => true,
+                _ => false,
+            });
+            for (lists, found) in [
+                (&mut maps.body_faces, faces),
+                (&mut maps.body_edges, edges),
+                (&mut maps.body_vertices, vertices),
+            ] {
+                if let Some(list) = lists.get_mut(body) {
+                    list.extend(found);
+                }
             }
         }
         for list in maps.body_faces.values_mut() {

@@ -1033,3 +1033,79 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
         assert!(project_thicken(&ir, std::slice::from_ref(&output)).is_none());
     });
 }
+
+#[test]
+fn solid_body_index_uses_last_record_wins_for_duplicate_topology_ids() {
+    use cadmpeg_ir::ids::{FaceId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
+
+    let body = mint::<BodyId>("test:model:entity#body");
+    let other_body = mint::<BodyId>("test:model:entity#other-body");
+    let region = mint::<RegionId>("test:model:entity#region");
+    let other_region = mint::<RegionId>("test:model:entity#other-region");
+    let shell = mint::<ShellId>("test:model:entity#shell");
+    let face = mint::<FaceId>("test:model:entity#face");
+    let old_surface = mint::<SurfaceId>("test:model:entity#surface-old");
+    let new_surface = mint::<SurfaceId>("test:model:entity#surface-new");
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry.bodies.push(Body {
+        id: body.clone(),
+        kind: BodyKind::Sheet,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry.bodies.push(Body {
+        id: body.clone(),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry
+        .regions
+        .push(Region::new(region.clone(), other_body, vec![shell.clone()]));
+    ir.geometry.regions.push(Region::new(
+        region.clone(),
+        body.clone(),
+        vec![shell.clone()],
+    ));
+    ir.geometry
+        .shells
+        .push(Shell::new(shell.clone(), other_region));
+    ir.geometry
+        .shells
+        .push(Shell::new(shell.clone(), region.clone()));
+    ir.geometry.faces.push(Face {
+        id: face.clone(),
+        shell: shell.clone(),
+        surface: old_surface,
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(Vec::new()),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
+    ir.geometry.faces.push(Face {
+        id: face.clone(),
+        shell: shell.clone(),
+        surface: new_surface.clone(),
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(Vec::new()),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
+
+    let faces = SolidBodyIndex::new(&ir)
+        .connected_solid_body_faces(&body)
+        .expect("last Solid body record should win over earlier Sheet duplicate");
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].id, face);
+    assert_eq!(faces[0].surface, new_surface);
+}

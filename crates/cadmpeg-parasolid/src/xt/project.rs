@@ -4622,19 +4622,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     for (idx, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.as_str(), idx);
     }
-    let mut region_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.regions.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for region in &ir.geometry.regions {
-        if let Some(&body) = body_indices.get(region.body.as_str()) {
-            region_bodies.insert(region.id.as_str(), body);
-        }
-    }
-    let mut shell_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.shells.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
+    let owners = ir.geometry.body_owners();
     let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
@@ -4645,8 +4633,10 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         faced_shells.insert(face.shell.as_str());
     }
     for shell in &ir.geometry.shells {
-        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.insert(shell.id.as_str(), body);
+        if let Some(&body) = owners
+            .of_shell(&shell.id)
+            .and_then(|id| body_indices.get(id.as_str()))
+        {
             if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
                 wire_bodies[body] = true;
             }
@@ -4680,7 +4670,10 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         }
     }
     for face in &ir.geometry.faces {
-        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
+        if let Some(&body) = owners
+            .of_face(face)
+            .and_then(|id| body_indices.get(id.as_str()))
+        {
             face_bodies.insert(face.id.as_str(), body);
             let closed = face
                 .loops

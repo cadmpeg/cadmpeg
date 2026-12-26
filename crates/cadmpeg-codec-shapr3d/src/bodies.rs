@@ -1116,25 +1116,13 @@ fn decode_one_body(
     for body in &mut geometry.bodies {
         apply_source_overrides(body, source);
     }
-    let body_by_region: BTreeMap<String, BodyId> = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str().to_owned(), region.body.clone()))
-        .collect();
-    let body_by_shell: BTreeMap<String, BodyId> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            let body = body_by_region.get(shell.region.as_str())?.clone();
-            Some((shell.id.as_str().to_owned(), body))
-        })
-        .collect();
-    let mut faces_by_body: BTreeMap<String, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
+    let owners = geometry.body_owners();
+    let mut faces_by_body: BTreeMap<&str, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
     for face in &geometry.faces {
         let node_id = host.face_node_ids.get(face.id.as_str()).copied();
-        if let Some(body_id) = body_by_shell.get(face.shell.as_str()) {
+        if let Some(body_id) = owners.of_face(face) {
             faces_by_body
-                .entry(body_id.as_str().to_owned())
+                .entry(body_id.as_str())
                 .or_default()
                 .push((face.id.clone(), node_id));
         }

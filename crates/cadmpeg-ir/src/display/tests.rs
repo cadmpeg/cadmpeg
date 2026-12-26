@@ -313,3 +313,72 @@ fn the_fields_of_a_rewritten_document_state_its_display() {
     assert!(faces[1..].iter().all(|face| face.color.is_none()));
     assert!(with_own_display(&shown).is_none());
 }
+
+#[test]
+fn display_index_uses_last_record_wins_for_duplicate_regions_and_shells() {
+    use crate::ids::{BodyId, RegionId};
+    use crate::topology::{Body, BodyKind, Region, Shell};
+
+    let mut ir = placed_cube();
+    let body_1 = ir.geometry.bodies[0].id.clone();
+    let body_2 = BodyId::mint("test:display:body#2").unwrap();
+    let region_0 = ir.geometry.regions[0].id.clone();
+    let shell_0 = ir.geometry.shells[0].id.clone();
+    let face_0 = ir.geometry.faces[0].id.clone();
+
+    ir.geometry.bodies[0].color = Some(color(0.1, 1.0));
+    ir.geometry.bodies.push(Body {
+        id: body_2.clone(),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: Some(color(0.9, 1.0)),
+        visible: None,
+        unstated: None,
+    });
+
+    let mut dup_region = ir.clone();
+    dup_region
+        .geometry
+        .regions
+        .push(Region::new(region_0, body_2.clone(), vec![shell_0.clone()]));
+    assert_eq!(
+        dup_region
+            .geometry
+            .body_owners()
+            .of_face(&dup_region.geometry.faces[0]),
+        Some(&body_2)
+    );
+    let index = DisplayIndex::of(&dup_region);
+    assert_eq!(
+        index.body(&face_0),
+        Some(AsRef::<crate::ids::Identity>::as_ref(&body_2))
+    );
+    assert_eq!(index.color(&face_0), Some(color(0.9, 1.0)));
+
+    let mut dup_shell = ir;
+    let region_2 = RegionId::mint("test:display:region#2").unwrap();
+    dup_shell.geometry.regions.push(Region::new(
+        region_2.clone(),
+        body_2.clone(),
+        vec![shell_0.clone()],
+    ));
+    dup_shell
+        .geometry
+        .shells
+        .push(Shell::new(shell_0, region_2));
+    assert_eq!(
+        dup_shell
+            .geometry
+            .body_owners()
+            .of_face(&dup_shell.geometry.faces[0]),
+        Some(&body_2)
+    );
+    let index = DisplayIndex::of(&dup_shell);
+    assert_eq!(
+        index.body(&face_0),
+        Some(AsRef::<crate::ids::Identity>::as_ref(&body_2))
+    );
+    assert_eq!(index.color(&face_0), Some(color(0.9, 1.0)));
+    assert_ne!(body_1, body_2);
+}

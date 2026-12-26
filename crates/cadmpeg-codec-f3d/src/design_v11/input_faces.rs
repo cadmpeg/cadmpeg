@@ -160,8 +160,7 @@ pub(super) fn resolve(
 
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
-    regions: FastMap<&'a str, &'a Region>,
-    shells: FastMap<&'a str, &'a Shell>,
+    owners: cadmpeg_ir::topology::owners::BodyOwners<'a>,
     faces: Vec<&'a Face>,
     face_unique: FastMap<&'a str, Option<&'a Face>>,
     surfaces: FastMap<&'a str, Option<&'a Surface>>,
@@ -174,16 +173,6 @@ impl<'a> FaceState<'a> {
             FastMap::with_capacity_and_hasher(topology.bodies.len(), FastBuildHasher::default());
         for body in &topology.bodies {
             bodies.insert(body.id.as_str(), body);
-        }
-        let mut regions =
-            FastMap::with_capacity_and_hasher(topology.regions.len(), FastBuildHasher::default());
-        for region in &topology.regions {
-            regions.insert(region.id.as_str(), region);
-        }
-        let mut shells =
-            FastMap::with_capacity_and_hasher(topology.shells.len(), FastBuildHasher::default());
-        for shell in &topology.shells {
-            shells.insert(shell.id.as_str(), shell);
         }
         let mut faces = Vec::with_capacity(topology.faces.len());
         let mut face_unique =
@@ -205,8 +194,7 @@ impl<'a> FaceState<'a> {
         }
         Self {
             bodies,
-            regions,
-            shells,
+            owners: topology.body_owners(),
             faces,
             face_unique,
             surfaces,
@@ -214,9 +202,8 @@ impl<'a> FaceState<'a> {
     }
 
     fn owner_body(&self, face: &Face) -> Option<&'a Body> {
-        let shell = self.shells.get(face.shell.as_str())?;
-        let region = self.regions.get(shell.region.as_str())?;
-        self.bodies.get(region.body.as_str()).copied()
+        let body_id = self.owners.of_face(face)?;
+        self.bodies.get(body_id.as_str()).copied()
     }
 }
 
@@ -370,10 +357,13 @@ impl<'a> FaceStates<'a> {
             surface_unique.insert(id, val);
         }
 
+        let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
+            regions.values().copied(),
+            shells.values().copied(),
+        );
         Some(FaceState {
             bodies,
-            regions,
-            shells,
+            owners,
             faces: ordered_faces,
             face_unique,
             surfaces: surface_unique,

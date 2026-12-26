@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use cadmpeg_ir::index::FastBuildHasher;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::ShellMember;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 
 use super::TopologyData;
 use crate::loss::StepLossCode;
@@ -68,56 +68,31 @@ fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: Positiv
 
 fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
     let geometry = &ir.geometry;
-    let mut regions = Bounds::<&RegionId>::default();
-    for region in &geometry.regions {
-        if let Some(&bound) = body_bounds.get(&region.body) {
-            raise(&mut regions, &region.id, bound);
-        }
-    }
-    let mut shells = Bounds::<&ShellId>::default();
+    let index = BodyIndex::new(geometry);
+    let mut faces = Bounds::<&FaceId>::default();
     let mut edges = Bounds::<&EdgeId>::default();
     let mut vertices = Bounds::<&VertexId>::default();
-    for shell in &geometry.shells {
-        let Some(&bound) = regions.get(&shell.region) else {
-            continue;
-        };
-        raise(&mut shells, &shell.id, bound);
-        for member in &shell.members {
-            match member {
-                ShellMember::WireEdge { id } => raise(&mut edges, id, bound),
-                ShellMember::FreeVertex { id } => raise(&mut vertices, id, bound),
-                ShellMember::Subd { .. } => {}
+    for (body, &bound) in body_bounds {
+        index.walk(UsedRecord::Body(body), |record| match record {
+            UsedRecord::Face(id) => {
+                raise(&mut faces, id, bound);
+                true
             }
-        }
-    }
-    let mut faces = Bounds::<&FaceId>::default();
-    for face in &geometry.faces {
-        if let Some(&bound) = shells.get(&face.shell) {
-            raise(&mut faces, &face.id, bound);
-        }
-    }
-    let mut loops = Bounds::<&LoopId>::default();
-    for loop_ in &geometry.loops {
-        let Some(&bound) = faces.get(&loop_.face) else {
-            continue;
-        };
-        raise(&mut loops, &loop_.id, bound);
-        for vertex in loop_.vertices() {
-            raise(&mut vertices, vertex, bound);
-        }
-    }
-    for coedge in &geometry.coedges {
-        if let Some(&bound) = loops.get(&coedge.owner_loop) {
-            raise(&mut edges, &coedge.edge, bound);
-        }
-    }
-    for edge in &geometry.edges {
-        let Some(&bound) = edges.get(&edge.id) else {
-            continue;
-        };
-        for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
-            raise(&mut vertices, vertex, bound);
-        }
+            UsedRecord::Edge(id) => {
+                raise(&mut edges, id, bound);
+                true
+            }
+            UsedRecord::Vertex(id) => {
+                raise(&mut vertices, id, bound);
+                false
+            }
+            UsedRecord::Coedge(_)
+            | UsedRecord::Loop(_)
+            | UsedRecord::Shell(_)
+            | UsedRecord::Region(_)
+            | UsedRecord::Body(_) => true,
+            _ => false,
+        });
     }
     let faces = geometry
         .faces

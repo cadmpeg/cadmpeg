@@ -329,6 +329,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
     if feature_id == 0 {
         return false;
     }
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
     crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
         .into_iter()
         .filter(|row| row.feature_id == feature_id)
@@ -344,32 +345,12 @@ pub(in crate::decode) fn native_solid_contains_feature(
             else {
                 return false;
             };
-            let Some(shell) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .shells
-                    .iter()
-                    .filter(|shell| shell.id == face.shell),
-            ) else {
-                return false;
-            };
-            let Some(region) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .regions
-                    .iter()
-                    .filter(|region| region.id == shell.region),
-            ) else {
-                return false;
-            };
-            let Some(body) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .filter(|body| body.id == region.body),
-            ) else {
-                return false;
-            };
-            body.kind == cadmpeg_ir::topology::BodyKind::Solid
-                && body.id.as_str().starts_with("creo:visibgeom:body#")
-                && region.stated_shells().any(|listed| listed == &shell.id)
+            owners.of_face(face).is_some_and(|id| {
+                let mut bodies = ir.geometry.bodies.iter();
+                id.as_str().starts_with("creo:visibgeom:body#")
+                    && bodies.any(|body| {
+                        &body.id == id && body.kind == cadmpeg_ir::topology::BodyKind::Solid
+                    })
+            })
         })
 }

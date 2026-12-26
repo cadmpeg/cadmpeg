@@ -619,26 +619,7 @@ impl crate::document::Topology {
     /// pointers in one pass over each arena.
     #[must_use]
     pub fn child_lists(&self) -> ChildLists<'_> {
-        let mut lists = ChildLists::default();
-        for face in &self.faces {
-            lists.faces.entry(&face.shell).or_default().push(face);
-        }
-        for region in &self.regions {
-            lists.regions.entry(&region.body).or_default().push(region);
-        }
-        lists.marked_shells.extend(
-            self.shells
-                .iter()
-                .filter(|shell| shell.unstated.is_some())
-                .map(|shell| &shell.id),
-        );
-        lists.marked_bodies.extend(
-            self.bodies
-                .iter()
-                .filter(|body| body.unstated.is_some())
-                .map(|body| &body.id),
-        );
-        lists
+        ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
     }
 }
 
@@ -653,6 +634,53 @@ pub struct ChildLists<'a> {
 }
 
 impl<'a> ChildLists<'a> {
+    /// The lists of these records. Where two regions or two faces have one
+    /// identity, the last counts, as in
+    /// [`TopologyRecords`](crate::index::records::TopologyRecords).
+    #[must_use]
+    pub fn last_wins(
+        bodies: &'a [Body],
+        regions: &'a [Region],
+        shells: &'a [Shell],
+        faces: &'a [Face],
+    ) -> Self {
+        fn last<'a, T>(
+            items: &'a [T],
+            id: impl Fn(&'a T) -> &'a str,
+        ) -> impl Iterator<Item = &'a T> {
+            let places = items.iter().enumerate().map(|(at, item)| (id(item), at));
+            let last: std::collections::HashMap<_, _, FastBuildHasher> = places.collect();
+            let kept = move |(at, item): &(usize, &'a T)| last[id(item)] == *at;
+            items.iter().enumerate().filter(kept).map(|(_, item)| item)
+        }
+        Self::of(
+            bodies,
+            last(regions, |region| region.id.as_str()),
+            shells,
+            last(faces, |face| face.id.as_str()),
+        )
+    }
+
+    fn of(
+        bodies: &'a [Body],
+        regions: impl IntoIterator<Item = &'a Region>,
+        shells: &'a [Shell],
+        faces: impl IntoIterator<Item = &'a Face>,
+    ) -> Self {
+        let mut lists = Self::default();
+        for face in faces {
+            lists.faces.entry(&face.shell).or_default().push(face);
+        }
+        for region in regions {
+            lists.regions.entry(&region.body).or_default().push(region);
+        }
+        let shells = shells.iter().filter(|shell| shell.unstated.is_some());
+        lists.marked_shells.extend(shells.map(|shell| &shell.id));
+        let bodies = bodies.iter().filter(|body| body.unstated.is_some());
+        lists.marked_bodies.extend(bodies.map(|body| &body.id));
+        lists
+    }
+
     /// Every face whose [`Face::shell`] names `shell`. For reference walks.
     #[must_use]
     pub fn stated_shell_faces(&self, shell: &ShellId) -> &[&'a Face] {

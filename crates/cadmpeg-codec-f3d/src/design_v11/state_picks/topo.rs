@@ -7,15 +7,14 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{CurveGeometry, InlineCurve, InlineSurface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{EntityPool, LiveState, PagedBits};
-use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-
-const PARALLEL_INDEX_ENTITIES: usize = 1024;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 pub(super) struct BaseGeometry<'a> {
     pub(super) layer: TopoLayer<'a>,
@@ -24,17 +23,9 @@ pub(super) struct BaseGeometry<'a> {
 
 impl<'a> BaseGeometry<'a> {
     pub(super) fn new(geometry: &'a Topology) -> Self {
-        let parallel = cadmpeg_core::parallelism() > 1
-            && geometry.faces.len() + geometry.edges.len() >= PARALLEL_INDEX_ENTITIES;
-        let (layer, reach) = cadmpeg_f3d_native::scoped::join(
-            parallel,
-            || {
-                let mut layer = TopoLayer::default();
-                layer.record(geometry);
-                layer
-            },
-            || Reach::new(geometry),
-        );
+        let mut layer = TopoLayer::default();
+        layer.record(geometry);
+        let reach = Reach::new(geometry);
         Self { layer, reach }
     }
 }
@@ -250,100 +241,11 @@ impl<'a> TopoIndex<'a> {
     }
 }
 
-type Members<'a, T> = FastMap<&'a str, Vec<&'a T>>;
-
-pub(super) struct Reach<'a> {
-    bodies: FastSet<&'a str>,
-    body_regions: Members<'a, str>,
-    region_shells: Members<'a, str>,
-    shell_faces: Members<'a, FaceId>,
-    shell_edges: Members<'a, EdgeId>,
-    shell_vertices: Members<'a, VertexId>,
-    face_loops: Members<'a, str>,
-    loop_edges: Members<'a, EdgeId>,
-    loop_vertices: Members<'a, VertexId>,
-    edge_vertices: Members<'a, VertexId>,
-}
+pub(super) struct Reach<'a>(BodyIndex<'a>);
 
 impl<'a> Reach<'a> {
-    pub(super) fn new(geometry: &'a Topology) -> Self {
-        let mut body_regions = Members::default();
-        for region in &geometry.regions {
-            body_regions
-                .entry(region.body.as_str())
-                .or_default()
-                .push(region.id.as_str());
-        }
-        let edges: FastSet<&str> = geometry.edges.iter().map(|edge| edge.id.as_str()).collect();
-        let mut edge_vertices = Members::default();
-        for edge in &geometry.edges {
-            let vertices = edge.vertices().collect::<Vec<_>>();
-            if !vertices.is_empty() {
-                edge_vertices.insert(edge.id.as_str(), vertices);
-            }
-        }
-        let mut region_shells = Members::default();
-        let mut shell_edges = Members::default();
-        let mut shell_vertices = Members::default();
-        for shell in &geometry.shells {
-            region_shells
-                .entry(shell.region.as_str())
-                .or_default()
-                .push(shell.id.as_str());
-            for edge in shell.wire_edges() {
-                if edges.contains(edge.as_str()) {
-                    shell_edges.entry(shell.id.as_str()).or_default().push(edge);
-                }
-            }
-            let free = shell.free_vertices().collect::<Vec<_>>();
-            if !free.is_empty() {
-                shell_vertices.insert(shell.id.as_str(), free);
-            }
-        }
-        let mut shell_faces = Members::default();
-        for face in &geometry.faces {
-            shell_faces
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(&face.id);
-        }
-        let mut face_loops = Members::default();
-        let mut loop_vertices = Members::default();
-        for loop_rec in &geometry.loops {
-            face_loops
-                .entry(loop_rec.face.as_str())
-                .or_default()
-                .push(loop_rec.id.as_str());
-            let vertices = loop_rec.vertices().collect::<Vec<_>>();
-            if !vertices.is_empty() {
-                loop_vertices.insert(loop_rec.id.as_str(), vertices);
-            }
-        }
-        let mut loop_edges = Members::default();
-        for coedge in &geometry.coedges {
-            if edges.contains(coedge.edge.as_str()) {
-                loop_edges
-                    .entry(coedge.owner_loop.as_str())
-                    .or_default()
-                    .push(&coedge.edge);
-            }
-        }
-        Self {
-            bodies: geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.as_str())
-                .collect(),
-            body_regions,
-            region_shells,
-            shell_faces,
-            shell_edges,
-            shell_vertices,
-            face_loops,
-            loop_edges,
-            loop_vertices,
-            edge_vertices,
-        }
+    pub(super) const fn new(geometry: &'a Topology) -> Self {
+        Self(BodyIndex::new(geometry))
     }
 
     pub(super) fn extent<'b>(
@@ -352,49 +254,35 @@ impl<'a> Reach<'a> {
         pool: &mut EntityPool,
     ) -> LiveState {
         let mut live = LiveBits::default();
+        let records = self.0.records();
         for body in bodies {
-            if !self.bodies.contains(body.as_str()) {
+            let Some(body) = records.bodies(body.as_str()) else {
                 continue;
-            }
-            live.bodies.insert(pool.intern_body(body));
-            for region in listed(&self.body_regions, body.as_str()) {
-                for shell in listed(&self.region_shells, region) {
-                    self.shell_extent(shell, &mut live, pool);
-                }
-            }
+            };
+            self.0
+                .walk(UsedRecord::Body(&body.id), |record| match record {
+                    UsedRecord::Body(id) => live.bodies.insert(pool.intern_body(id)),
+                    UsedRecord::Face(id) => live.faces.insert(pool.intern_face(id)),
+                    UsedRecord::Edge(id) => {
+                        records.edges(id.as_str()).is_some()
+                            && live.edges.insert(pool.intern_edge(id))
+                    }
+                    UsedRecord::Vertex(id) => {
+                        live.vertices.insert(pool.intern_vertex(id));
+                        false
+                    }
+                    UsedRecord::Coedge(_)
+                    | UsedRecord::Loop(_)
+                    | UsedRecord::Shell(_)
+                    | UsedRecord::Region(_) => true,
+                    _ => false,
+                });
         }
         LiveState {
             bodies: Arc::new(live.bodies),
             faces: Arc::new(live.faces),
             edges: Arc::new(live.edges),
             vertices: Arc::new(live.vertices),
-        }
-    }
-
-    fn shell_extent(&self, shell: &str, live: &mut LiveBits, pool: &mut EntityPool) {
-        for vertex in listed(&self.shell_vertices, shell) {
-            live.vertices.insert(pool.intern_vertex(vertex));
-        }
-        for edge in listed(&self.shell_edges, shell) {
-            self.edge_extent(edge, live, pool);
-        }
-        for face in listed(&self.shell_faces, shell) {
-            live.faces.insert(pool.intern_face(face));
-            for loop_id in listed(&self.face_loops, face.as_str()) {
-                for vertex in listed(&self.loop_vertices, loop_id) {
-                    live.vertices.insert(pool.intern_vertex(vertex));
-                }
-                for edge in listed(&self.loop_edges, loop_id) {
-                    self.edge_extent(edge, live, pool);
-                }
-            }
-        }
-    }
-
-    fn edge_extent(&self, edge: &EdgeId, live: &mut LiveBits, pool: &mut EntityPool) {
-        live.edges.insert(pool.intern_edge(edge));
-        for vertex in listed(&self.edge_vertices, edge.as_str()) {
-            live.vertices.insert(pool.intern_vertex(vertex));
         }
     }
 }
@@ -405,10 +293,6 @@ struct LiveBits {
     faces: PagedBits,
     edges: PagedBits,
     vertices: PagedBits,
-}
-
-fn listed<'m, 'a, T: ?Sized>(members: &'m Members<'a, T>, key: &str) -> &'m [&'a T] {
-    members.get(key).map_or(&[], Vec::as_slice)
 }
 
 #[cfg(test)]
