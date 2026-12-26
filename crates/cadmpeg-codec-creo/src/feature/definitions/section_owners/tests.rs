@@ -94,7 +94,13 @@ fn schema_placement_owner_does_not_own_a_nested_sections_datum() {
         offset: 0,
     };
     let mut losses = Vec::new();
-    let corrected = reconcile(vec![sketch.clone()], &[], &[table], &[], &mut losses);
+    let corrected = reconcile(
+        vec![sketch.clone()],
+        &[],
+        std::slice::from_ref(&table),
+        &[],
+        &mut losses,
+    );
     assert_eq!(
         corrected
             .first()
@@ -107,6 +113,22 @@ fn schema_placement_owner_does_not_own_a_nested_sections_datum() {
         losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionOwnerInferred.kind())
     );
+    losses.clear();
+    let repeated = reconcile(
+        vec![definition(50, 51, 10), sketch.clone()],
+        &[],
+        std::slice::from_ref(&table),
+        &[],
+        &mut losses,
+    );
+    assert_eq!(
+        repeated
+            .iter()
+            .map(|record| record.identity.owner_feature_id())
+            .collect::<Vec<_>>(),
+        [Some(50), None]
+    );
+    assert_eq!(losses.len(), 1);
     losses.clear();
     let unchanged = reconcile(vec![sketch], &[], &[], &[], &mut losses);
     assert_eq!(

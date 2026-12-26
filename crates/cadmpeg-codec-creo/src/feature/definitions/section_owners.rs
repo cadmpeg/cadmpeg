@@ -58,7 +58,8 @@ pub(crate) fn reconcile(
         .chain(replays)
         .filter_map(|definition| definition.section_3d.as_ref()?.sketch_plane_entity_id)
         .collect::<BTreeSet<_>>();
-    for definition in &mut definitions {
+    let mut moves = BTreeMap::new();
+    for (index, definition) in definitions.iter().enumerate() {
         let wrapper = feature_array(&definition.body).is_some();
         if !wrapper && !definition.body.starts_with(b"\xe0\x01feat_id\0") {
             continue;
@@ -101,16 +102,43 @@ pub(crate) fn reconcile(
         {
             continue;
         }
+        moves.insert(index, (stated, plane, owner, wrapper));
+    }
+    let claims = definitions
+        .iter()
+        .enumerate()
+        .filter(|(_, definition)| definition.section_3d.is_some())
+        .filter_map(|(index, definition)| {
+            let owner = moves
+                .get(&index)
+                .map(|(_, _, owner, _)| *owner)
+                .or(definition.identity.owner_feature_id())?;
+            Some((index, owner))
+        })
+        .collect::<Vec<_>>();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        let Some(&(stated, plane, owner, wrapper)) = moves.get(&index) else {
+            continue;
+        };
+        let taken = wrapper
+            && claims
+                .iter()
+                .any(|(other, claimed)| *other != index && *claimed == owner);
         definition.identity = DefinitionIdentity::Parsed {
             schema_id: if wrapper {
                 definition.identity.schema_id()
             } else {
                 None
             },
-            owner_feature_id: Some(owner),
+            owner_feature_id: (!taken).then_some(owner),
+        };
+        let consequence = if taken {
+            "; that feature already has its own section, so this record keeps no owner"
+        } else {
+            ""
         };
         losses.push(CreoLossCode::SectionOwnerInferred.note(format!(
-            "assumption: section at {} uses datum {plane} of feature {owner}; its enclosing feat_id names {stated}",
+            "assumption: section at {} uses datum {plane} of feature {owner}; its enclosing feat_id names {stated}{consequence}",
             definition.offset
         )));
     }

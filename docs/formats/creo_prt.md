@@ -5000,7 +5000,9 @@ A schema definition can start with a feature array:
 labelled `id`, null `symbol_key`, and `model_type = 2`, or the positional head
 `f7 <entry-class> <feature-id> f6 02`. This wrapper can contain a placement
 record of an enclosing feature and a section with a different datum-table owner. The decoder assumes the
-unique table owner for that section and charges the same code. The enclosing
+unique table owner for that section and charges the same code. When that
+feature already has its own section record, the wrapped record keeps no owner,
+and the note says so. The enclosing
 placement record alone does not identify the section owner.
 A shared datum does not select an owner. Generated faces can refuse an owner;
 they do not select between section definitions. Sections that still claim one
