@@ -1556,7 +1556,7 @@ fn try_decode_text_model(
                     header,
                     terminator: stream.terminator,
                 }),
-                sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+                sha256: Some(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)),
                 history_boundary: None,
                 cached_history_header: None,
                 lazy: false,
@@ -2302,10 +2302,6 @@ impl<'a> F3dDecodeSession<'a> {
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
-            Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
-                SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
-            },
             _ => decode_beside(self.ctx, self.scan, mode)?,
         };
         prereqs.history_retained_allowance = allowance;
@@ -2580,6 +2576,7 @@ impl<'a> F3dDecodeSession<'a> {
                 &mut table.references,
                 &local_sources,
                 &local.occurrences,
+                &mut self.report.losses,
             );
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
@@ -5643,15 +5640,9 @@ struct BesidePrereqs {
     material_assets: materials::DecodedMaterialAssets,
 }
 
-enum SingleBrepSlot {
-    Stream(ModelStream),
-    Beside(BesidePrereqs),
-}
-
 enum PendingBeside {
     Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
     Trace(BesidePrereqs, cadmpeg_core::decode::DecodeTrace),
-    Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
 }
 
 fn decode_beside<'a>(
@@ -5921,12 +5912,6 @@ impl SelectedBreps {
         } else {
             (256 << 20, 128 << 20)
         };
-        if breps.len() == 1 && workers >= 2 {
-            let (streams, pending) = self.decode(ctx, scan, breps, workers);
-            merge(breps, streams)?;
-            self.solved.remove(&breps[0].name);
-            return Ok(pending);
-        }
         let mut wave_ranges = Vec::new();
         let mut pos = 0;
         while pos < breps.len() {
@@ -6031,73 +6016,6 @@ impl SelectedBreps {
         } else {
             None
         })
-    }
-
-    fn decode<'a>(
-        &'a self,
-        ctx: &'a DecodeContext<'a>,
-        scan: &'a ContainerScan<'a>,
-        breps: &'a [&'a BrepFacts],
-        workers: usize,
-    ) -> (Vec<Result<ModelStream, CodecError>>, Option<PendingBeside>) {
-        if breps.len() == 1 && workers >= 2 {
-            let slots = [true, false];
-            let forks = ctx.fork_each_with(
-                cadmpeg_core::decode::ForkOptions {
-                    workers,
-                    max_inflight_weight: None,
-                },
-                &slots,
-                |&is_brep| if is_brep { 2 } else { 1 },
-                |local, &is_brep| {
-                    if is_brep {
-                        self.stream(local, scan, breps[0])
-                            .ok()
-                            .map(SingleBrepSlot::Stream)
-                    } else {
-                        decode_beside(local, scan, self.prereq_mode)
-                            .ok()
-                            .map(SingleBrepSlot::Beside)
-                    }
-                },
-            );
-            let mut iter = forks.into_iter();
-            if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
-                if ctx.commit_fork(&stream_fork) {
-                    if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
-                    }
-                }
-            }
-            return (vec![self.stream(ctx, scan, breps[0])], None);
-        }
-        let (forks, pending) = ctx.fork_each_with_beside(
-            cadmpeg_core::decode::ForkOptions {
-                workers,
-                max_inflight_weight: None,
-            },
-            breps,
-            |candidate| candidate.uncompressed_len,
-            |local, candidate| self.stream(local, scan, candidate).ok(),
-            Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
-        );
-        let mut streams = forks
-            .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-            .collect::<Vec<_>>();
-        let done = streams.len();
-        let remaining = &breps[done..];
-        for candidate in remaining {
-            streams.push(self.stream(ctx, scan, candidate));
-        }
-        (
-            streams,
-            if remaining.is_empty() {
-                pending.map(PendingBeside::Direct)
-            } else {
-                None
-            },
-        )
     }
 
     fn stream(
@@ -6736,6 +6654,7 @@ struct MetadataIr {
 }
 
 fn append_metadata_unknown(
+    scan: &ContainerScan<'_>,
     unknowns: &mut Vec<UnknownRecord>,
     brep: &BrepFacts,
 ) -> Result<(), CodecError> {
@@ -6747,7 +6666,14 @@ fn append_metadata_unknown(
             "F3D BREP name cannot form an unknown-record identity: {error}"
         ))
     })?;
-    let digest = brep.sha256.as_str().to_owned();
+    let digest = match &brep.sha256 {
+        Some(sha) => sha.as_str().to_owned(),
+        None => scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)
+                .as_str()
+                .to_owned())
+        })?,
+    };
     unknowns.push(UnknownRecord::unavailable(
         id,
         0,
@@ -6766,7 +6692,7 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
     ir.tolerances = tolerances;
     if let Some(brep) = brep {
-        append_metadata_unknown(&mut unknowns, brep)?;
+        append_metadata_unknown(scan, &mut unknowns, brep)?;
     }
 
     Ok(MetadataIr {
