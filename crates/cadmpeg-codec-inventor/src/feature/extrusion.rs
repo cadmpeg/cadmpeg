@@ -184,10 +184,8 @@ pub(super) fn work_point_plane(
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
-    let reversed = ExtrudeDirection::reversal_against_normal(*direction, normal)?;
-    if ahead <= EPS_POINT_AHEAD {
-        return None;
-    }
+    let reversed = (ahead > EPS_POINT_AHEAD)
+        .then(|| ExtrudeDirection::reversal_against_normal(*direction, normal))??;
     let oriented_normal = Vector3::from(if reversed { normal.negated() } else { normal });
     let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
     Some(Termination::ToPlane(PlaneTarget {
