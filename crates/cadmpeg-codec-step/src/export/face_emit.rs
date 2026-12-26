@@ -124,10 +124,6 @@ impl<'a, T> ArenaMap<'a, T> {
     pub(super) fn contains_key(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
-
-    pub(super) fn values(&self) -> impl Iterator<Item = &'a T> + '_ {
-        self.0.values().map(|&(_, item)| item)
-    }
 }
 
 pub(crate) struct ModelTables<'a> {
