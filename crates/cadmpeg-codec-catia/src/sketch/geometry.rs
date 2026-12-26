@@ -161,7 +161,7 @@ pub(crate) fn is_drawn_class(class: &str) -> bool {
         || PROJECTED_CLASSES.contains(&class)
 }
 
-pub(super) fn projection_mode(class: &str) -> Option<DerivationMode> {
+pub(crate) fn projection_mode(class: &str) -> Option<DerivationMode> {
     Some(match class {
         "R21ProjectedGeometrySet"
         | "R7ProjectedGeometrySet"
@@ -173,6 +173,7 @@ pub(super) fn projection_mode(class: &str) -> Option<DerivationMode> {
         | "R6IntersectedGeometrySet"
         | "Intersected3DGeometrySet"
         | "IntersectedGeomSet" => DerivationMode::Intersect,
+        "R6SilhouetteGeometrySet" | "SilhouetteGeomSet" => DerivationMode::Silhouette,
         "OffsetGeometrySet" | "Offset" => {
             DerivationMode::Native(nonblank_literal!("catia:OffsetGeometrySet"))
         }

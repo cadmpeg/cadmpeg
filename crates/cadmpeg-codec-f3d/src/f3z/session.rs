@@ -631,7 +631,7 @@ impl<'a> F3zSession<'a> {
         design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
-            crate::history::archive_pool::with_active_pool(&self.archive.history_pool, id, || {
+            crate::archive_pool::with_active_pool(&self.archive.history_pool, id, || {
                 let arena = DecodeArena::new();
                 ctx.with_arena(&arena, |local| {
                     let native_compact = if self.full_native || id == self.model_root {
