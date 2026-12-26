@@ -1160,6 +1160,7 @@ fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t()
         let mut losses = Vec::new();
         let mut head_consumed = BTreeMap::new();
         let reader = Reader {
+            pose_gap: &mut None,
             workers,
             projected_ends: 0,
             ctx: &ctx,
