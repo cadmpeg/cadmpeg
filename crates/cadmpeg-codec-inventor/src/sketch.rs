@@ -82,6 +82,9 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
                 | LINE_CIRCLE_CONSTRUCTION_FLAG
                 | USED_REGION_FLAG
         }
+        PmDcSketchEntityKind::Ellipse { .. } => {
+            PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | REGION_CURVE_FLAG
+        }
         PmDcSketchEntityKind::Spline { .. } => {
             PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | SPLINE_PROFILE_FLAG
         }
@@ -183,7 +186,8 @@ fn has_unresolved_flags(entity: &PmDcSketchEntity) -> bool {
             | PmDcSketchEntityKind::Circle { .. }
             | PmDcSketchEntityKind::Ellipse { .. }
             | PmDcSketchEntityKind::Spline { .. }
-    ) && entity.entity_flags & !resolved_curve_flags(entity) != 0
+    ) && !marks_construction(entity)
+        && entity.entity_flags & !resolved_curve_flags(entity) != 0
 }
 
 const EPS_SKETCH_BLOCK_PLACEMENT_RIGID: f64 = 1.0e-9;
@@ -1071,6 +1075,7 @@ pub(crate) fn inventory(
         }
     }
     box_member::check_roles(&mut inventory);
+    member_curve::resolve_referents(ctx, document, &mut inventory)?;
     Ok(inventory)
 }
 

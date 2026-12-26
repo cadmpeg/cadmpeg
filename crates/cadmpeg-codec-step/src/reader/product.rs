@@ -69,6 +69,8 @@ pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
+    /// The loss of each definition whose shape representation holds no body.
+    pub(super) without_body: BTreeMap<u64, LossNote>,
 }
 
 fn join_product_references(ids: impl IntoIterator<Item = u64>) -> String {
@@ -179,6 +181,7 @@ pub(super) fn decode(
     }
     let definition_units = definition_unit_systems(exchange, ctx)?;
 
+    let mut without_body = BTreeMap::new();
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
     let committed_bodies = ir
@@ -268,11 +271,10 @@ pub(super) fn decode(
                         .map(std::borrow::ToOwned::to_owned),
                 }
             };
-            let has_shape_binding =
-                definition.is_some_and(|definition| shape_bindings.contains_key(&definition));
-            let mut bodies = definition
-                .and_then(|definition| shape_bindings.remove(&definition))
-                .unwrap_or_default();
+            let bound = definition
+                .and_then(|definition| Some((definition, shape_bindings.remove(&definition)?)));
+            let bound_definition = bound.as_ref().map(|(definition, _)| *definition);
+            let mut bodies = bound.map(|(_, bodies)| bodies).unwrap_or_default();
             let missing = bodies
                 .iter()
                 .filter(|body| !committed_bodies.contains(*body))
@@ -292,10 +294,14 @@ pub(super) fn decode(
                 )));
             }
             let is_assembly = definition.is_some_and(|definition| assemblies.contains(&definition));
-            if has_shape_binding && bodies.is_empty() && !is_assembly {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "{owner} has a shape representation with no committed topology body"
-                )));
+            if let Some(definition) = bound_definition.filter(|_| bodies.is_empty() && !is_assembly)
+            {
+                without_body.insert(
+                    definition,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "{owner} has a shape representation with no committed topology body"
+                    )),
+                );
             }
 
             let units =
@@ -694,6 +700,7 @@ pub(super) fn decode(
             product_definition_ids_by_source,
             product_definition_ids_by_shape,
             prototypes_by_definition: definition_prototypes,
+            without_body,
         },
         claims: typed.into(),
         losses,
@@ -981,7 +988,7 @@ fn definition_unit_systems(
     Ok(result)
 }
 
-fn definition_representations(
+pub(super) fn definition_representations(
     exchange: &Exchange,
     pds: &BTreeMap<u64, u64>,
 ) -> std::collections::BTreeMap<u64, std::collections::BTreeSet<u64>> {

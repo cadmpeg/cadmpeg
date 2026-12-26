@@ -329,7 +329,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         let body = path_ordinal_frame(path, u32::try_from(path.len()).unwrap(), &ordinals);
         let mut table = OperationTables::default();
         register(&ctx, &mut table, stream, &body, Some(4)).unwrap();
-        assert_eq!(table.native, 0, "{case}");
+        assert_eq!(table.native.count(), 0, "{case}");
         let roots = BTreeMap::from([(
             cadmpeg_f3d_native::ids::native_scope(stream),
             RootComponent {
@@ -810,4 +810,38 @@ fn a_mirrored_outer_occurrence_gives_its_mirrored_inner_placement() {
     );
     assert_rows(placed[0], mirror(100.0, 0.0));
     assert_rows(placed[1], mirror(0.0, 30.0));
+}
+
+#[test]
+fn native_operation_tables_name_every_duplicate_and_unread_frame() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let stream = "Design/BulkStream.dat";
+    let scope = cadmpeg_f3d_native::ids::native_scope(stream);
+    let mut table = OperationTables::default();
+    assert!(table.poses.is_empty());
+    assert_eq!(table.native, NamedRecords::default());
+    register(&ctx, &mut table, stream, &[], Some(1)).unwrap();
+    assert!(table.poses.is_empty());
+    assert_eq!(table.native, NamedRecords::from_iter([scope.as_str()]));
+
+    let mut table = OperationTables::default();
+    for carrier in [20_u64, 21, 22] {
+        let mut body = frame(6, true);
+        let start = header::RECORD_INDEX;
+        body.get_mut(start..start + 8)
+            .unwrap()
+            .copy_from_slice(&carrier.to_le_bytes());
+        register(&ctx, &mut table, stream, &body, Some(1)).unwrap();
+        assert_eq!(table.poses.len(), 1);
+        if carrier == 20 {
+            assert!(table.poses.values().all(Option::is_some));
+            assert!(table.native.is_empty());
+        } else {
+            assert!(table.poses.values().all(Option::is_none));
+            let names = (20..=carrier)
+                .map(|record| format!("{scope} record {record}"))
+                .collect::<Vec<_>>();
+            assert_eq!(table.native, names.iter().map(String::as_str).collect());
+        }
+    }
 }
