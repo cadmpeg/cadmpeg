@@ -95,6 +95,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     let mut shared_calls: Option<CallTable> = None;
                     let mut calls_loaded = false;
                     let mut body_sources = Vec::new();
+                    let mut active_partitions: Option<history::refs::ActivePartitions> = None;
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         calls_loaded = true;
                         shared_calls = match names::read_calls(&db) {
@@ -112,10 +113,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 None
                             }
                         };
+                        let collect_history_topology = summary.has_history_tables
+                            && ctx.depth().scope().holds(ArenaClass::Design);
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
                             shared_calls.as_ref(),
+                            collect_history_topology,
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -123,6 +127,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         model_transferred = outcome.transferred;
                         scan_capped |= outcome.scan_capped;
                         body_sources = outcome.body_sources;
+                        if collect_history_topology {
+                            active_partitions = Some(history::refs::ActivePartitions {
+                                partitions: outcome.partition_topologies,
+                                imported_bodies: outcome.imported_bodies,
+                                scan_capped: false,
+                            });
+                        }
                     }
                     if model_transferred {
                         if let Some(root) = ir.state_root_definition(
@@ -196,7 +207,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 }
                                 if !calls_loaded {
                                     shared_calls = match names::read_calls(&db) {
-                                        Ok(table) => Some(table),
+                                        Ok(table) => {
+                                            scan_capped |= table.scan_capped;
+                                            Some(table)
+                                        }
                                         Err(
                                             error @ (CodecError::ResourceLimit(_)
                                             | CodecError::Io(_)),
@@ -226,10 +240,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                     history::decode_into(
                                         &db,
                                         &summary.settings,
-                                        &history::HistoryInputs {
+                                        history::HistoryInputs {
                                             names,
                                             calls: shared_calls.as_ref(),
                                             bodies_by_partition: &bodies_by_partition,
+                                            active_partitions,
                                         },
                                         &mut ir,
                                         &mut losses,

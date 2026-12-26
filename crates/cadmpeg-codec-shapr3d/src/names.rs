@@ -171,12 +171,14 @@ impl HistoryNameTable {
         rows: &mut Vec<(i64, i64, Option<i64>, String)>,
     ) -> Result<(), CodecError> {
         for _ in 0..MAX_DEDUP_PASSES {
-            let mut first: HashMap<(i64, String), i64> = HashMap::with_capacity(rows.len());
             let mut merged: HashMap<i64, i64> = HashMap::new();
-            for (id, kind, _, text) in rows.iter() {
-                let lowest = *first.entry((*kind, text.clone())).or_insert(*id);
-                if lowest != *id {
-                    merged.insert(*id, lowest);
+            {
+                let mut first: HashMap<(i64, &str), i64> = HashMap::with_capacity(rows.len());
+                for (id, kind, _, text) in rows.iter() {
+                    let lowest = *first.entry((*kind, text.as_str())).or_insert(*id);
+                    if lowest != *id {
+                        merged.insert(*id, lowest);
+                    }
                 }
             }
             if merged.is_empty() {
@@ -584,8 +586,56 @@ pub(crate) struct CallTable {
     pub(crate) scan_capped: bool,
 }
 
-#[cfg(test)]
 impl CallTable {
+    /// Final set of partition identifiers removed or consumed according to the
+    /// ordered cached call records.
+    pub(crate) fn removed_partitions(&self) -> BTreeSet<i64> {
+        let mut removed = BTreeSet::new();
+        for rec in &self.records {
+            match rec.kind {
+                CallKind::ModelerEffects => {
+                    for &(pid, mark) in &rec.partitions {
+                        if mark == DELETED_MARK {
+                            removed.insert(pid);
+                        } else {
+                            removed.remove(&pid);
+                        }
+                    }
+                }
+                CallKind::PersistedCalls3 => {
+                    for &(pid, mark) in &rec.partitions {
+                        if mark == DELETED_MARK {
+                            removed.insert(pid);
+                        } else {
+                            removed.remove(&pid);
+                        }
+                    }
+                    for entry in &rec.record_entries {
+                        if entry.consumed {
+                            removed.insert(entry.partition_id);
+                        }
+                    }
+                }
+                CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
+                    for &(pid, state) in &rec.partition_states {
+                        match state {
+                            TouchState::UsedUp => {
+                                removed.insert(pid);
+                            }
+                            TouchState::Changed => {
+                                removed.remove(&pid);
+                            }
+                            TouchState::Kept => {}
+                        }
+                    }
+                }
+                CallKind::None | CallKind::Other => {}
+            }
+        }
+        removed
+    }
+
+    #[cfg(test)]
     pub(crate) const fn self_tag(&self) -> Option<i64> {
         match self.kind {
             CallKind::ModelerEffects | CallKind::PersistedCalls3 => Some(SELF_TAG_LEGACY),
