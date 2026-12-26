@@ -659,22 +659,12 @@ pub(crate) fn apply_to_ir(
     let mut unresolved_placements = items.unresolved_placements;
     let mut unrecognized_unresolved = 0_usize;
 
-    let unique_import_items: HashMap<i64, &BodyItem> = {
-        let mut counts: HashMap<i64, usize> = HashMap::new();
-        for item in items.body_items_by_partition.values() {
-            if let Some(imp_id) = item.import_body_id {
-                *counts.entry(imp_id).or_insert(0) += 1;
-            }
-        }
+    let unique_import_items: HashMap<i64, &BodyItem> = cadmpeg_core::decode::unique_entries(
         items
             .body_items_by_partition
             .values()
-            .filter_map(|item| {
-                let imp_id = item.import_body_id?;
-                (counts.get(&imp_id) == Some(&1)).then_some((imp_id, item))
-            })
-            .collect()
-    };
+            .filter_map(|item| Some((item.import_body_id?, item))),
+    );
 
     for source in sources {
         let Some(&b_idx) = body_pos.get(source.body_id.as_str()) else {

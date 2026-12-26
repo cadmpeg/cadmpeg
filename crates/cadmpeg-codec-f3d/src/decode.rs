@@ -129,10 +129,11 @@ fn container_only_dimension_parameters(
         {
             let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                 .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-            dimensions
-                .entry((stream, parameter.record_index))
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(parameter));
+            cadmpeg_core::decode::insert_unique(
+                &mut dimensions,
+                (stream, parameter.record_index),
+                parameter,
+            );
         }
     }
     let mut parameters_by_id = std::collections::HashSet::new();

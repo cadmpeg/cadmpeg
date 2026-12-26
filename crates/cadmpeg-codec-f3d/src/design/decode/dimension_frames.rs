@@ -1294,10 +1294,11 @@ impl<'a> DimensionOwners<'a> {
                 continue;
             };
             if dimensions.get(&(stream, owner.parameter_record_index())) == Some(&true) {
-                index
-                    .entry((stream, owner.byte_offset()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(owner.companion_record_index()));
+                cadmpeg_core::decode::insert_unique(
+                    &mut index,
+                    (stream, owner.byte_offset()),
+                    owner.companion_record_index(),
+                );
             }
         }
         Self(index)
