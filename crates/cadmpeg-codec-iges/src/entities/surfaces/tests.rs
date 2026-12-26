@@ -520,6 +520,103 @@ fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
     assert_valid_model(result.ir());
 }
 
+/// A quadratic rail over `[0, 1]` through the plane of height `z`.
+fn curved_rail(poles: [[f64; 2]; 3], z: f64) -> OwnedTestEntity {
+    let poles: String = poles
+        .iter()
+        .flat_map(|[x, y]| [x, y, &z].map(|value| format!("{value},")))
+        .collect();
+    OwnedTestEntity::new(
+        126,
+        0,
+        "RAIL",
+        "00010000",
+        format!("126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,{poles}0,1,0,0,1;"),
+    )
+}
+
+const RAIL_POLES: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 2.0], [3.0, 0.0]];
+
+#[test]
+fn rails_that_are_translates_rule_a_surface_of_equal_arc_length() {
+    let mut reversed = RAIL_POLES;
+    reversed.reverse();
+    for (second, direction) in [(RAIL_POLES, 0), (reversed, 1)] {
+        let result = decode(owned_test_file(&[
+            curved_rail(RAIL_POLES, 0.0),
+            curved_rail(second, 4.0),
+            OwnedTestEntity::new(
+                118,
+                0,
+                "RULED",
+                "00000000",
+                format!("118,1,3,{direction},0;"),
+            ),
+        ]));
+        assert_eq!(
+            nurbs_surface_at(first_nurbs_surface(&result), 0.25, 0.5),
+            Ok(Point3::new(0.5625, 0.75, 2.0))
+        );
+        assert_valid_model(result.ir());
+    }
+
+    let mut other = RAIL_POLES;
+    other[1][0] = 1.1;
+    let result = decode(owned_test_file(&[
+        curved_rail(RAIL_POLES, 0.0),
+        curved_rail(other, 4.0),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,1,3,0,0;"),
+    ]));
+    assert!(result.ir().geometry.surfaces.is_empty());
+}
+
+/// The carrier of the surface has the parameters of its rails, and the source
+/// parameters are fractions of their arc lengths.
+#[test]
+fn a_parameter_curve_on_a_surface_of_equal_arc_length_is_not_read() {
+    let face = |preference: u8| {
+        decode(owned_test_file(&[
+            curved_rail(RAIL_POLES, 0.0),
+            curved_rail(RAIL_POLES, 4.0),
+            OwnedTestEntity::new(118, 0, "RULED", "00010000", "118,1,3,0,0;"),
+            OwnedTestEntity::new(110, 0, "END", "00010000", "110,3,0,0,3,0,4;"),
+            curved_rail([RAIL_POLES[2], RAIL_POLES[1], RAIL_POLES[0]], 4.0),
+            OwnedTestEntity::new(110, 0, "START", "00010000", "110,0,0,4,0,0,0;"),
+            OwnedTestEntity::new(102, 0, "MODEL", "00010000", "102,4,1,7,9,11;"),
+            OwnedTestEntity::new(
+                106,
+                63,
+                "PCURVE",
+                "00010500",
+                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+            ),
+            OwnedTestEntity::new(
+                142,
+                0,
+                "ONSURF",
+                "00010000",
+                format!("142,0,5,15,13,{preference};"),
+            ),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,5,1,0,17;"),
+        ]))
+    };
+    let result = face(2);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| coedge.pcurves.is_empty()));
+    assert_valid_model(result.ir());
+    assert!(face(1).ir().geometry.faces.is_empty());
+}
+
 #[test]
 fn a_revolution_names_the_model_curve_of_a_type_142_generatrix() {
     let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(

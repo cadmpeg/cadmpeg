@@ -78,7 +78,7 @@ pub(super) fn project(
         facts,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
-        rollback_stated: false,
+        in_work_stated: false,
         restated: BTreeSet::new(),
         features: Vec::new(),
         containers: Vec::new(),
@@ -131,9 +131,9 @@ pub(super) fn project(
             )));
         }
         match tree.current {
-            Evidence::Read(current) if !stated.rollback_stated => {
+            Evidence::Read(current) if !stated.in_work_stated => {
                 stated.charges.rollbacks.push(format!(
-                    "the in-work object, entity {current}, is no member of a stated body and is no stated body"
+                    "the in-work object, entity {current}, is no member of a stated body and is no stated body or set"
                 ));
             }
             Evidence::Unread => stated.charges.rollbacks.push(format!(
@@ -484,7 +484,7 @@ struct Statements<'c, 'l, 'n> {
     hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
     current: Option<u32>,
     tools: Option<&'l BooleanTools<'l>>,
-    rollback_stated: bool,
+    in_work_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,
     containers: Vec<Container>,
@@ -509,6 +509,8 @@ impl Statements<'_, '_, '_> {
             SetKind::Body => None,
         };
         if let Some(kind) = kind {
+            // A set in work builds each of its members, so no rollback states it.
+            self.in_work_stated |= Some(set.container.entity_id) == self.current;
             let mut members = BTreeSet::new();
             for item in &set.members {
                 let place = Place::Unordered {
@@ -584,7 +586,7 @@ impl Statements<'_, '_, '_> {
                     .map_or(Rollback::End, Rollback::Before)
             })
         };
-        self.rollback_stated |= rollback.is_some();
+        self.in_work_stated |= rollback.is_some();
         self.push_body(id, set.name, members, rollback)
     }
 
