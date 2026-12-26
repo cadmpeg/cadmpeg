@@ -41,6 +41,7 @@ mod body;
 mod boundary;
 mod budget;
 mod canonical;
+mod checked_fit;
 pub mod compare;
 mod context;
 mod declared;
