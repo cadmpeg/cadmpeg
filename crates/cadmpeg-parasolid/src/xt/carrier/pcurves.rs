@@ -5048,45 +5048,6 @@ pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
     )
 }
 
-pub(crate) fn pcurve_ends_need_blend_spine_tolerance(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    edge_id: &EdgeId,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    parameter_range: Option<[f64; 2]>,
-    fit_tolerance: Option<f64>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let without_spine = fit_tolerance.map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-        tolerance.max(LINEAR_RESOLUTION_MM)
-    });
-    let with_spine = blend_spine_cache_fit_tolerance_with_index(index, surface_id, without_spine);
-    if with_spine <= without_spine {
-        return Ok(false);
-    }
-    let Some(coincident_surface) = pcurve_surface_endpoints_with_index_and_budget(
-        index,
-        surface_id,
-        geometry,
-        parameter_range,
-        geometry_budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    Ok(pcurve_matches_edge_endpoints_with_index(
-        index,
-        edge_id,
-        coincident_surface,
-        Some(with_spine),
-    )? && !pcurve_matches_edge_endpoints_with_index(
-        index,
-        edge_id,
-        coincident_surface,
-        Some(without_spine),
-    )?)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeferredFinPcurve {
     pub(crate) coedge: CoedgeId,

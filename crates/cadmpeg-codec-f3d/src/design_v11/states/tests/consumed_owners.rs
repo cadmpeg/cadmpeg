@@ -30,7 +30,7 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
-    let [history] = history_owners(&[design.scope.bodies.clone()], &current)
+    let [history] = history_owners(&[design.scope.bodies.clone()], current.owners())
         .try_into()
         .expect("one history");
     assert_eq!(history, None);
@@ -42,7 +42,7 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
         &BTreeMap::from([(77, pair(&["2"], None)), (78, pair(&["1", "2"], None))]),
         &BTreeSet::from([&part]),
         history.as_ref(),
-        &current,
+        current.owners(),
     );
     assert_eq!(consumed.placed, BTreeMap::from([(77, Some(1))]));
     assert_eq!(
@@ -136,7 +136,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
-    let [history] = history_owners(&[design.scope.bodies.clone()], &current)
+    let [history] = history_owners(&[design.scope.bodies.clone()], current.owners())
         .try_into()
         .expect("one history");
     assert_eq!(history.as_ref(), Some(&part));
@@ -151,7 +151,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
         ]),
         &BTreeSet::from([&other]),
         history.as_ref(),
-        &current,
+        current.owners(),
     );
     assert_eq!(
         consumed.owners,
@@ -165,7 +165,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
         placed: BTreeMap::from([(79, None)]),
         ..Consumed::default()
     };
-    alone.own(&BTreeMap::new(), &BTreeSet::new(), None, &current);
+    alone.own(&BTreeMap::new(), &BTreeSet::new(), None, current.owners());
     assert!(alone.placed.is_empty() && alone.owners.is_empty());
     assert_eq!(alone.unowned, BTreeSet::from([79]));
 }
@@ -285,7 +285,7 @@ fn consumed_of(
             &[history_blob],
             &[history],
             &std::collections::HashMap::new(),
-            &current,
+            current.owners(),
         )
     });
     let [consumed] = consumed.try_into().ok().expect("one history");
@@ -375,7 +375,7 @@ fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() 
         )]),
         &BTreeSet::from([&part, &other]),
         None,
-        &current,
+        current.owners(),
     );
     assert_eq!(
         consumed.owners,

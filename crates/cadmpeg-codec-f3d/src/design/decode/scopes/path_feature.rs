@@ -531,10 +531,10 @@ fn referenced_angle_revolve_construction(
     })
 }
 
-/// A typed-reference one-sided fixed-angle `Revolve` scope for a new body: the
-/// unmarked u32-one prologue with its angle-owner reference in the 51-byte typed
-/// spelling, a 900-byte token-independent frame, and six typed ordered
-/// references.
+/// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked u32-one
+/// prologue with its angle-owner reference in the 51-byte typed spelling. The
+/// table of a Boolean operation lists two more references, the body-operand group
+/// and its member.
 fn typed_unmarked_u32_one_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -542,8 +542,6 @@ fn typed_unmarked_u32_one_revolve_construction(
     start: usize,
 ) -> Option<path_features::DesignRevolveConstruction> {
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve
-        || parameter_scope_payload_length(scope) != Some(TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH)
-        || scope.reference_members().len() != 6
         || bytes.get(
             start + typed_unmarked_u32_one::ZERO_RUN_10..start + typed_unmarked_u32_one::OPERATION,
         ) != Some(&[0; 10])
@@ -552,6 +550,17 @@ fn typed_unmarked_u32_one_revolve_construction(
         || View::u32_le_at(bytes, start + typed_unmarked_u32_one::U32_ONE) != Some(1)
     {
         return None;
+    }
+    let operation_offset = start + typed_unmarked_u32_one::OPERATION;
+    let operation = extrude_operation_at(bytes, operation_offset)?;
+    match (
+        parameter_scope_payload_length(scope)?,
+        scope.reference_members().len(),
+    ) {
+        (TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH, 6) => {}
+        (TYPED_UNMARKED_U32_ONE_BOOLEAN_REVOLVE_LENGTH, 8)
+            if operation != DesignExtrudeOperation::NewBody => {}
+        _ => return None,
     }
     let angle_record_index = cadmpeg_f3d_native::bytes::typed_local_reference_target(
         bytes,
@@ -565,9 +574,8 @@ fn typed_unmarked_u32_one_revolve_construction(
         return None;
     }
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-    let operation_offset = start + typed_unmarked_u32_one::OPERATION;
     Some(path_features::DesignRevolveConstruction {
-        operation: extrude_operation_at(bytes, operation_offset)?,
+        operation,
         operation_offset: u64::try_from(operation_offset).ok()?,
         travel: path_features::DesignRevolveTravel::Angle(cadmpeg_ir::scalar::PositiveAngle::new(
             angle.evaluated_value().get(),
@@ -582,6 +590,8 @@ fn typed_unmarked_u32_one_revolve_construction(
 }
 
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
+
+const TYPED_UNMARKED_U32_ONE_BOOLEAN_REVOLVE_LENGTH: u64 = 1002;
 
 fn to_object_revolve_construction(
     bytes: &[u8],
