@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use super::super::owned::{Items, Owned};
 use super::super::{
     assumed_tails, contradicted_owned, ended_unheld, evaluation_id, keeps, left_open,
-    plan_histories, unplaced_links, with_owned, Attempt, Part, PreparedScope,
-    PreparedScopeProjection, OWNED_STATES_RESERVE,
+    plan_histories, stated_bodies, unplaced_links, with_owned, Attempt, Part, PreparedOutcome,
+    PreparedScope, PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
@@ -211,7 +211,7 @@ fn offer(
     let kept = with_owned(
         &ctx,
         Items::new(&document, &bindings),
-        (owed, PreparedScope::Projected(projection(prepared))),
+        (owed, PreparedScope::projected(projection(prepared), None)),
         |_| {
             let arena = DecodeArena::new();
             let local = ctx.checkpoint().resume(&arena);
@@ -229,7 +229,7 @@ fn offer(
         },
     )
     .expect("a reading");
-    let PreparedScope::Projected(kept) = kept else {
+    let PreparedOutcome::Projected(kept) = kept.outcome else {
         panic!("the scope has states");
     };
     let left = (0..=64)
@@ -514,7 +514,12 @@ fn mirror(record: u32, states: (i64, i64), owner: u64, captured: bool) -> Design
     scope
 }
 
-fn component(record: u32, states: (i64, i64), item: u32, collection: u32) -> DesignParameterScope {
+pub(super) fn component(
+    record: u32,
+    states: (i64, i64),
+    item: u32,
+    collection: u32,
+) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::Extrude, record, states);
     scope.component_item = Some(DesignComponentItem {
         item: Located {
@@ -539,7 +544,7 @@ fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
     edited
 }
 
-fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::Records {
+pub(super) fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::Records {
     super::super::Records {
         design_parameter_scopes: scopes,
         design_feature_timelines: vec![DesignFeatureTimeline::try_new(
@@ -838,13 +843,14 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
         native_ref: None,
     };
     let charged = |creating: &[usize], bodies: Vec<Body>| {
+        let evals = [evaluation(bodies)];
         ended_unheld(
             &design.scope.definition,
             "BREP.x",
             &consumed,
             &creating.iter().copied().collect(),
             &head.read,
-            &[evaluation(bodies)],
+            &stated_bodies(&evals),
         )
     };
     let loss = charged(&[1], Vec::new()).expect("a loss");
