@@ -4,7 +4,10 @@
 //! A placed carrier states the parameterization of the placed form it replaces:
 //! an affine map keeps that of a NURBS carrier, a line pcurve, a polyline and a
 //! point, and a proper rigid motion keeps that of every analytic carrier. Any
-//! other placement returns `None`, and the caller keeps the placed form.
+//! other placement returns `None`, and the caller keeps the placed form or
+//! takes the [`image`] with its own parameters.
+
+pub mod image;
 
 use std::borrow::Cow;
 
