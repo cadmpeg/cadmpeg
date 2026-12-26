@@ -108,3 +108,38 @@ fn owned_radius_consensus_withholds_conflicting_pair_offsets_and_saturation() {
         assert_eq!(evidence, InlineType26MinorRadius::Withheld);
     }
 }
+
+#[test]
+fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fallback() {
+    // 12-slot local_sys with asymmetric right-handed orthonormal rotation:
+    // col0 (ref) = (0, 1, 0), col1 = (0, 0, 1), col2 (axis) = (1, 0, 0), origin = (0, 0, 0).
+    // Note that columns != rows: row2 is (0, 1, 0) while col2 is (1, 0, 0).
+    // Row-major storage of those 3 basis columns followed by origin:
+    // row0 = [0, 0, 1], row1 = [1, 0, 0], row2 = [0, 1, 0], origin = [0, 0, 0].
+    let mut body = vec![0x99, 0xe3];
+    // 12 slots in torus/orthonormal local-system lane: 0x18 = 0.0, 0x0f = 1.0
+    body.extend_from_slice(&[
+        0x18, 0x18, 0x0f, // row0: (0, 0, 1)
+        0x0f, 0x18, 0x18, // row1: (1, 0, 0)
+        0x18, 0x0f, 0x18, // row2: (0, 1, 0)
+        0x18, 0x18, 0x18, // origin: (0, 0, 0)
+    ]);
+    // Radius = 1.0 in type26 radius-slot lane (0x0f), then closing 0xe3.
+    body.extend_from_slice(&[0x0f, 0xe3]);
+    let parsed = crate::decode::with_service_context(|ctx| {
+        crate::surface::legacy_inline_surface_body(
+            ctx,
+            crate::surface::SurfaceKind::Cylinder,
+            &body,
+            &scalar::ScalarCache::default(),
+        )
+    })
+    .expect("bounded parse")
+    .expect("orthonormal cylinder carrier");
+    let Some(crate::surface::InlineSurfaceCarrier::Cylinder { frame, .. }) = parsed.carrier else {
+        panic!("expected cylinder carrier");
+    };
+    assert_eq!(frame.frame.axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(frame.frame.ref_direction(), [0.0, 1.0, 0.0]);
+    assert!((frame.radius.get() - 1.0).abs() <= 1.0e-12);
+}

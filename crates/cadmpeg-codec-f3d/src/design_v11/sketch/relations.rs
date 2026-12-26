@@ -429,7 +429,7 @@ fn circular(
             .map(|(instance, index)| SketchPatternInstance {
                 index: InstanceIndex(vec![index]),
                 entities: instance.entities.clone(),
-                suppressed: None,
+                suppressed: instance.entities.is_empty().then_some(true),
             })
             .collect(),
     })
@@ -454,7 +454,7 @@ fn rectangular(
                 instances.push(SketchPatternInstance {
                     index: InstanceIndex(vec![i, j]),
                     entities: entities.clone(),
-                    suppressed: None,
+                    suppressed: entities.is_empty().then_some(true),
                 });
             }
         }
