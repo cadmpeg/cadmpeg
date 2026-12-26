@@ -519,3 +519,97 @@ fn owner_grouping_keeps_visible_body_face_sharing_active_datum_id() {
     assert_eq!(grouped.bodies, [shell(&[1])]);
     assert_eq!(grouped.non_body_faces, vec![2]);
 }
+
+#[test]
+fn wire_only_components_use_body_rows_and_refuse_conflicting_bodies() {
+    let component = FaceComponent::new_for_test(vec![1, 2, 3], vec![10]).expect("wire component");
+    let admitted = vec![&component];
+    let specs = [NeutralShellSpec {
+        faces: Vec::new(),
+        wire_curves: BTreeSet::from([10]),
+    }];
+    let geomlists = b"\xe0\x01frst_geom_ptr\0\x01\xe0\x01first_quilt_ptr\0\x46".to_vec();
+    let geometry = b"\xe0\x00srf_array\0\xf8\x02\
+\xe3\x01\x22\x04\x01\x00\x00\xe3\x02\xe1\
+\xe3\x02\x22\x05\x01\x00\x00\xe3\x02\xe1\
+\xe0\x00qlt_array\0\xf3\xf8\x01\xf7\x33\xfb\xe3\
+\xe0\x01quilt_id\0\x46\xe0\x01data_type\0\x39\
+\xe0\x01feat_id\0\x05\xe0\x01first_geom_ptr\0\x02\
+\xe0\x01used_by_feat_id\0\xf6\xe0\x01next_quilt_ptr\0\x00"
+        .to_vec();
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "test",
+        &[("Geomlists", geomlists), ("ND:0:VisibGeom:0", geometry)],
+    ));
+    assert_eq!(scan.framing.solid_geometry_root, Some(1));
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &admitted,
+        &specs,
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("one body owns wires");
+    assert_eq!(grouped.bodies, specs);
+    assert_eq!(grouped.owned_curves, BTreeSet::from([10]));
+    push_owned_planes(&mut scan, &[(3, SurfaceOwner::Body(425))]);
+    assert!(super::super::surface_owned_body_components(
+        &scan,
+        &admitted,
+        &specs,
+        Some(1),
+        &BTreeSet::new()
+    )
+    .is_none());
+    let faces = [shell(&[1, 2])];
+    assert!(super::super::surface_owned_body_components(
+        &scan,
+        &admitted,
+        &faces,
+        Some(1),
+        &BTreeSet::new()
+    )
+    .is_none());
+}
+
+#[test]
+fn inferred_exclusions_charge_once_and_stated_owners_charge_no_assumption() {
+    for inferred in [false, true] {
+        let mut scan = body_plane_scan();
+        scan.framing.solid_geometry_root = inferred.then_some(1);
+        push_owned_planes(
+            &mut scan,
+            &[(2, SurfaceOwner::Unowned), (3, SurfaceOwner::Quilt(808))],
+        );
+        scan.surfaces.quilt_geometry_ids.insert(3);
+        let mut faces = BTreeMap::from([(1, Vec::new()), (2, Vec::new()), (3, Vec::new())]);
+        let mut losses = Vec::new();
+        let excluded = super::super::exclude_explicit_unowned_faces(
+            &scan,
+            &mut faces,
+            &mut BTreeMap::new(),
+            &mut losses,
+        );
+        assert_eq!(excluded.faces, BTreeSet::from([2, 3]));
+        assert_eq!(faces.keys().copied().collect::<Vec<_>>(), [1]);
+        let count = |code: crate::loss::CreoLossCode| {
+            losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count()
+        };
+        assert_eq!(
+            count(crate::loss::CreoLossCode::TopologyRowOwnersInferred),
+            if inferred { 2 } else { 0 }
+        );
+        assert_eq!(
+            count(crate::loss::CreoLossCode::TopologyExplicitUnownedSurface),
+            usize::from(!inferred)
+        );
+        assert_eq!(
+            super::super::inferred_owner_loss(&scan, 1).map(|loss| loss.code),
+            inferred.then(|| crate::loss::CreoLossCode::TopologyRowOwnersInferred.kind())
+        );
+        assert!(super::super::inferred_owner_loss(&scan, 99).is_none());
+    }
+}

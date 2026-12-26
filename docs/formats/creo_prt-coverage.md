@@ -176,6 +176,16 @@ that gate.
   surface-row owner `list_id` values at least `0x4000` keep quilt components
   separate from material bodies. An unused legacy quilt that shares no surface
   row or loop curve with another body transfers as its own sheet body.
+- ND single-root files without `n_bodies` or row owner fields use the stored
+  `frst_geom_ptr` and counted quilt roster to assume surface owners. Quilt
+  lists stay outside the solid. Boundary-`00` rows outside those lists name
+  the solid; boundary-`06`, `08`, and `f6` rows remain unowned. A boundary-`01`
+  row can join the unique same-feature quilt whose list reaches an unread
+  target. Each affected transferred or excluded face receives
+  `topology.row-owners-inferred` with its row identifier and offset. Incomplete
+  frames, repeated identities, overlapping lists, and incompatible roots
+  refuse this path. Body-owned rows can own wires in a component with no
+  admitted face; admitted faces retain the strict owner gate.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and complete `crv_pnt_arr` sample paths. A path with samples

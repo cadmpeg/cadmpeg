@@ -784,6 +784,29 @@ struct OwnedBodyComponents {
     owned_curves: BTreeSet<u32>,
 }
 
+fn inferred_owner_loss(
+    scan: &ContainerScan,
+    face_id: u32,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let root = scan.framing.solid_geometry_root?;
+    let row = scan
+        .surfaces
+        .row_owners
+        .iter()
+        .find(|row| row.surface_id == face_id)
+        .or_else(|| {
+            let partner = periodic_twin_partners(scan).get(&face_id).copied()?;
+            scan.surfaces
+                .row_owners
+                .iter()
+                .find(|row| row.surface_id == partner)
+        })?;
+    Some(crate::loss::CreoLossCode::TopologyRowOwnersInferred.note(format!(
+        "assumption: surface row {} at byte {} has owner {:?} in the single-solid layout rooted at {root}; the row states no owner",
+        row.surface_id, row.offset, row.owner
+    )))
+}
+
 fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTreeSet<u32> {
     use crate::surface::owners::SurfaceOwner;
 
@@ -905,6 +928,11 @@ fn exclude_explicit_unowned_faces<'a>(
         .copied()
         .collect();
     let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();
+    losses.extend(
+        excluded_faces
+            .iter()
+            .filter_map(|face| inferred_owner_loss(scan, *face)),
+    );
     let quilts =
         quilts::QuiltBodies::from_faces(&scan.surfaces.quilt_bodies, eligible_faces, face_regions);
     let mut unowned_loop_curves = BTreeSet::new();
@@ -923,11 +951,16 @@ fn exclude_explicit_unowned_faces<'a>(
     }
     eligible_faces.retain(|face_id, _| !excluded_faces.contains(face_id));
     face_regions.retain(|face_id, _| !excluded_faces.contains(face_id));
-    losses.extend(unowned_faces.iter().map(|face_id| {
-        crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
-            "source face {face_id} has no body or quilt owner; its topology remains native"
-        ))
-    }));
+    losses.extend(
+        unowned_faces
+            .iter()
+            .filter(|_| scan.framing.solid_geometry_root.is_none())
+            .map(|face_id| {
+                crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
+                    "source face {face_id} has no body or quilt owner; its topology remains native"
+                ))
+            }),
+    );
     losses.extend(
         quilt_faces
             .iter()
@@ -1036,6 +1069,7 @@ fn surface_owned_body_components(
             })
             .or_insert(Some(row.owner));
     }
+    let inferred_wires = scan.framing.solid_geometry_root.is_some();
     let namespaces = NativeSurfaceNamespaces::new(scan);
     let nonvisible_faces: BTreeSet<u32> = scan
         .surfaces
@@ -1135,7 +1169,11 @@ fn surface_owned_body_components(
                 }
                 continue;
             }
-            let row_face = row_face?;
+            let row_face = match row_face {
+                Some(row_face) => row_face,
+                None if inferred_wires && admitted_sources.is_empty() => continue,
+                None => return None,
+            };
             let (Some(1), Some(owner)) = (
                 visible_row_counts.get(&row_face).copied(),
                 owners.get(&row_face).copied(),
@@ -1152,6 +1190,8 @@ fn surface_owned_body_components(
                         return None;
                     }
                 }
+                Some(SurfaceOwner::Quilt(_) | SurfaceOwner::Unowned)
+                    if inferred_wires && admitted_sources.is_empty() => {}
                 None | Some(SurfaceOwner::Quilt(_) | SurfaceOwner::Unowned) => {
                     non_body_face = true;
                 }
@@ -4547,7 +4587,9 @@ pub(in super::super) fn transfer_native_brep(
         &unowned_face_ids,
     );
     let selected_body_count = crate::topology::selected_body_count(
-        scan.framing.declared_body_count,
+        scan.framing
+            .declared_body_count
+            .or(scan.framing.solid_geometry_root.map(|_| 1)),
         scan.framing.first_quilt_ptr,
         admitted_components.len(),
     );
@@ -4575,7 +4617,8 @@ pub(in super::super) fn transfer_native_brep(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
     ) || legacy_owned_body_count.is_some())
-        && (empty_component_count != 0
+        && (scan.framing.solid_geometry_root.is_some()
+            || empty_component_count != 0
             || selected_body_count != Some(body_components.len())
             || !unowned_face_ids.is_empty()))
     .then(|| {
@@ -4637,8 +4680,8 @@ pub(in super::super) fn transfer_native_brep(
         );
     }
     diagnostics.body_count_mismatch = !owner_grouped
-        && !body_components.is_empty()
-        && selected_body_count != Some(body_components.len());
+        && (scan.framing.solid_geometry_root.is_some()
+            || (!body_components.is_empty() && selected_body_count != Some(body_components.len())));
     diagnostics.legacy_body_ownership_ambiguous =
         !owner_grouped && !legacy_body_ownership_is_unambiguous(scan, admitted_components.len());
     diagnostics.empty_component_count = empty_component_count;
@@ -5208,6 +5251,7 @@ pub(in super::super) fn transfer_native_brep(
                     tolerance: None,
                 },
             )?;
+            losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
                 let ring = native_loop_ring(native_loop, *face_id)?;
                 ctx.charge_entities(1, "admit Creo model loops")?;

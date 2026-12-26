@@ -765,6 +765,43 @@ up, and its body owns the rows.
 Following `next_geom_ptr` over the unique `srf_array` rows from that root to
 zero resolves the quilt's surface-row identifiers when the chain is complete;
 every row in the chain is a quilt-owned face.
+A `qlt_array` frame stores its count after an optional `f2` or `f3` marker
+and `f8`. Its named first record stores `quilt_id`, `data_type = 39`, the
+feature `feat_id`, `first_geom_ptr`, nullable `used_by_feat_id`, and
+`next_quilt_ptr`. Later records store
+`e3 <quilt_id> 39 <attr0> <attr1> <feat_id> <first_geom_ptr>
+<used_by_feat_id> <next_quilt_ptr> <topol_ref_data>`.
+Each attribute is a compact integer or a four-byte flag word beginning `ea`.
+The topology member starts with null `e1` or compound `e3`.
+An acyclic walk from `Geomlists.first_quilt_ptr` through unique quilt
+identities to zero must contain the declared number of records.
+
+The ND single-root layout stores `Geomlists.frst_geom_ptr` in place of
+`n_bodies` and omits the surface-row owner fields. A positive root names its
+one solid. With a nonzero `first_quilt_ptr`, complete counted surface frames,
+unique surface identities, and a complete quilt-record walk, the following
+owner assumptions apply:
+
+- An unused quilt owns the visible rows reached through its `first_geom_ptr`
+  and `next_geom_ptr` links. A used quilt with the solid's root leaves those
+  rows with the solid. A repeated claim or a quilt claim on the solid root
+  prevents these assumptions.
+- A boundary-`00` row outside the unused quilt lists belongs to the solid.
+  This assumption also covers rows past an unread target of the solid chain.
+- A boundary-`01` row belongs to its listed quilt. When a quilt surface list
+  reaches an unread target, a remaining boundary-`01` row with that quilt's
+  feature belongs to the quilt only if one such quilt names the feature.
+- Boundary-`06`, `08`, and `f6` rows outside quilt lists have no material owner.
+  A quilt claim on such a row prevents these assumptions.
+
+An unresolved row keeps its owner unread. These assumptions apply only when
+the solid root has one visible boundary-`00` row, every used quilt names that
+root, and every unused quilt has a positive surface root. The stored
+`n_bodies` and row owner fields take precedence. Each transferred face that
+uses an assumed owner receives `topology.row-owners-inferred`; the note names
+the source row and its byte offset. Each excluded quilt or unowned face
+receives that note at topology transfer. Parsing alone charges no assumption.
+
 A `geom_type = 22`, `boundary_type = 01`, `next_geom_ptr = 0` row is an
 unbounded feature plane. When it is the unique plane row carrying its
 `feat_id`, its placed carrier is the datum-plane definition for that feature.
@@ -3785,6 +3822,14 @@ body identity, same-model scope, and material roster before joining shells.
 A missing target, repeated identity, incomplete chain, or unresolved owner
 leaves that membership unresolved; a count or the first component does not
 supply it.
+
+For the ND single-root assumptions above, owner grouping must succeed before
+body topology transfers. The root supplies one expected solid; face-component
+size supplies no ownership. In a component with no admitted face, the
+body-owned surface rows can own its retained wires. Missing rows and known
+quilt or null owners do not constrain those wires. Conflicting body owners
+or a visible row with an unread owner keep that grouping unresolved. Admitted
+faces continue to require their own resolved owners.
 
 Within an independently owned material group, neutral shells follow admitted
 face connectivity through shared edges or vertices. A connected admitted-face

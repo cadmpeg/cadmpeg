@@ -1558,7 +1558,23 @@ as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
-**Need.** Parse and bind complete body/root records, every unique chain target,
+The ND single-root form stores a positive `Geomlists.frst_geom_ptr`, a
+nonzero `first_quilt_ptr`, no `n_bodies`, and surface rows without `list_id`.
+Its counted quilt records can be complete while a surface chain reaches an
+unread target. Boundary-`00` rows outside unused quilt lists are assumed to
+belong to the one solid; boundary-`06`, `08`, and `f6` rows are assumed
+unowned. A boundary-`01` row can be assumed to belong to the unique
+same-feature quilt with an unread chain target. These assumptions have
+`topology.row-owners-inferred` notes. They do not establish the missing
+chain targets or a complete material roster. A used quilt names the solid
+root separately from the unused quilt rosters.
+
+**Need.** Save a single solid with a construction surface, then change that
+surface to a quilt, consume the quilt, and save again in both root and
+explicit-owner layouts. Compare the surface owner fields, boundary bytes,
+solid chain targets, quilt records, and same-feature rows. Save two solids
+with disconnected shells and compare their complete body/root records and
+material rosters. Bind every unique chain target
 and the same-model material regime before assigning shells. Preserve missing
 or conflicting membership and distinguish solids from nonsolid quilts.
 
