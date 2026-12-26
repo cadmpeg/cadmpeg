@@ -65,11 +65,14 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
+/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
+    "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    cadmpeg_f3d_native::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -330,4 +333,55 @@ pub(super) fn identity_guid_pair(
         )))
     })()
     .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact_fixed_scalar;
+    use super::typed_extrude_scalar;
+
+    const EXTRUDE_TYPE: &[u8; 36] = b"DD405BC2-D673-44F0-8833-5CB2A1C186C7";
+    const SHELL_TYPE: &[u8; 36] = b"E8063467-BC05-4688-8196-AECB90F0EFEE";
+    const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
+    const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
+    const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
+
+    fn typed_scalar(owner_type: &[u8; 36]) -> Vec<u8> {
+        let mut bytes = vec![0; typed_extrude_scalar::LEN];
+        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
+        bytes[4..7].copy_from_slice(b"326");
+        bytes[7..11].copy_from_slice(&30u32.to_le_bytes());
+        bytes[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
+        let mut reference = |offset: usize, target: u64, guid: &[u8; 36]| {
+            bytes[offset] = 1;
+            bytes[offset + 1..offset + 9].copy_from_slice(&target.to_le_bytes());
+            bytes[offset + 9..offset + 13].copy_from_slice(&36u32.to_le_bytes());
+            bytes[offset + 13..offset + 49].copy_from_slice(guid);
+        };
+        reference(24, 10, owner_type);
+        reference(88, 31, b"7A6A3D31-BE74-4E19-9115-20642944C2E4");
+        reference(147, 10, owner_type);
+        reference(200, 32, b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
+        reference(252, 10, owner_type);
+        bytes[75] = 1;
+        bytes[80..88].copy_from_slice(&(-2.5f64).to_le_bytes());
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"260");
+        bytes.extend_from_slice(&30u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
+        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
+            let bytes = typed_scalar(owner);
+            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+            let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
+            assert_eq!(scalar.owner_record_index, Some(10));
+            assert_eq!(scalar.value.get(), -2.5);
+        }
+        let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
 }
