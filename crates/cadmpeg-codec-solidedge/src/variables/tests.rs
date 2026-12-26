@@ -1027,6 +1027,7 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
         "CLSID_JDim",
         "CLSID_JMPart",
         "CLSID_JMConstruction",
+        "CLSID_JMTopologyProxy",
     ];
     let nm = nm_payload(&[
         (30, "ch_d1", NmOwner::Feature(10, 2, 39)),
@@ -1222,6 +1223,7 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
     ];
     let objects = vec![
         (0, 1, nm),
+        (5, 50, vec![0_u8; 8]),
         (2, 30, jdim_payload(1, 0.001, None, 52)),
         (2, 31, jdim_payload(1, 0.002, None, 52)),
         (2, 32, jdim_payload(1, 0.0015, None, 52)),
@@ -1255,6 +1257,7 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
                 "JMChamferFunction",
                 192,
                 &[
+                    (crate::layout::chamfer_slots::EDGES, 50),
                     (crate::layout::chamfer_slots::FIRST, 30),
                     (crate::layout::chamfer_slots::SECOND, 31),
                 ],
@@ -1267,6 +1270,7 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
                 "JMChamferFunction",
                 192,
                 &[
+                    (crate::layout::chamfer_slots::EDGES, 50),
                     (crate::layout::chamfer_slots::FIRST, 32),
                     (crate::layout::chamfer_slots::SECOND, 33),
                 ],
@@ -1437,6 +1441,78 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
             Some(Dimension::Parameter(id("sc_z"))),
         ]
     );
+}
+
+#[test]
+fn a_chamfer_with_two_edge_sets_links_its_one_setback_to_both() {
+    const SECOND_SET: usize = 148;
+    const SETBACK: usize = 176;
+    let classes = [
+        "Name Manager object",
+        "CLSID_JDim",
+        "CLSID_JMPart",
+        "CLSID_JMTopologyProxy",
+    ];
+    let nm = nm_payload(&[
+        (30, "setback", NmOwner::Feature(10, 2, 39)),
+        (31, "at_156", NmOwner::Feature(11, 2, 39)),
+        (32, "at_184", NmOwner::Feature(12, 2, 39)),
+    ]);
+    let literal = |value| Some(Dimension::Literal(PositiveLength::new(value).unwrap()));
+    let set = || ChamferSet {
+        edges: unread_sel(),
+        size: Some(ChamferSize::Distances {
+            first: literal(1.0),
+            second: literal(2.0),
+        }),
+        reference: None,
+        flip: None,
+        measure: None,
+    };
+    let chamfer = FeatureOperation::Chamfer(Box::new(Chamfer {
+        sets: vec![set(), set()],
+        controls: BlendControls::default(),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    }));
+    let objects = vec![
+        (0, 1, nm),
+        (1, 30, jdim_payload(1, 0.001, None, 52)),
+        (1, 31, jdim_payload(1, 0.001, None, 52)),
+        (1, 32, jdim_payload(1, 0.002, None, 52)),
+        (
+            2,
+            10,
+            part_payload(
+                "JMChamferFunction",
+                192,
+                &[
+                    (crate::layout::chamfer_slots::EDGES, 50),
+                    (SECOND_SET, 51),
+                    (crate::layout::chamfer_slots::FIRST, 31),
+                    (SETBACK, 30),
+                    (crate::layout::chamfer_slots::SECOND, 32),
+                ],
+            ),
+        ),
+        (3, 50, vec![0_u8; 8]),
+        (3, 51, vec![0_u8; 8]),
+    ];
+    let (ir, losses) = run_link_scenario(&classes, &objects, vec![feature_stub(10, chamfer)]);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let FeatureOperation::Chamfer(chamfer) = &ir.design.features[0].definition.operation else {
+        panic!()
+    };
+    assert_eq!(chamfer.sets.len(), 2);
+    for set in &chamfer.sets {
+        assert_eq!(
+            set.size,
+            Some(ChamferSize::Distances {
+                first: Some(Dimension::Parameter(param_named(&ir, "setback").id.clone())),
+                second: literal(2.0),
+            })
+        );
+    }
 }
 
 #[test]

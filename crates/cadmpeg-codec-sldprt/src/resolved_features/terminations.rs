@@ -57,7 +57,7 @@ pub(crate) enum Termination {
     },
     Body {
         condition: FaceCondition,
-        list: Vec<u32>,
+        body: Box<WalkedEntity>,
     },
     Face {
         condition: FaceCondition,
@@ -242,13 +242,13 @@ impl Termination {
             (
                 Self::Body {
                     condition: a,
-                    list: a_list,
+                    body: a_body,
                 },
                 Self::Body {
                     condition: b,
-                    list: b_list,
+                    body: b_body,
                 },
-            ) => a == b && a_list == b_list,
+            ) => a == b && a_body == b_body,
             (
                 Self::Face {
                     condition: a,
@@ -1894,9 +1894,9 @@ fn walked_end(
                         list.as_ref(),
                         foreign.as_ref(),
                     ),
-                    WalkedEndTarget::Body(list) => Termination::Body {
+                    WalkedEndTarget::Body(body) => Termination::Body {
                         condition,
-                        list: list.clone(),
+                        body: body.clone(),
                     },
                     WalkedEndTarget::Vertex { .. } => return None,
                 }

@@ -123,9 +123,17 @@ impl NodePositions {
     }
 }
 
+/// The references at the top of a stream, each with its place and the map index that it names, and
+/// the objects of the features in the stream.
+type ObjectOrder = (Vec<(usize, u32)>, Vec<crate::carchive::NumberedObject>);
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
+    /// What the walk of each `Config-N` stream reads, by its lane.
+    pub(crate) config_walks: HashMap<String, Option<crate::carchive::Walk>>,
+    /// The references at the top of the stream of each lane and the objects of its features.
+    object_orders: HashMap<String, ObjectOrder>,
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
     planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
     pub(crate) texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
@@ -159,6 +167,12 @@ pub(crate) struct ExactProfiles {
     split_lines: HashMap<String, Vec<crate::carchive::reader::WalkedSplitLine>>,
     /// The wraps that the walk of each lane read.
     wraps: HashMap<String, Vec<crate::carchive::reader::WalkedWrap>>,
+    /// The drafts that the walk of each lane read.
+    drafts: HashMap<String, Vec<crate::carchive::reader::WalkedDraft>>,
+    /// The references of planes that the walk of each lane read.
+    plane_references: HashMap<String, Vec<crate::carchive::reader::WalkedPlane>>,
+    /// The turn words of the helices that the walk of each lane read.
+    helices: HashMap<String, Vec<crate::carchive::reader::HelixWords>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -474,6 +488,50 @@ impl ExactProfiles {
         spans
     }
 
+    pub(crate) fn insert_object_order(
+        &mut self,
+        lane: &str,
+        references: Vec<(usize, u32)>,
+        numbered: Vec<crate::carchive::NumberedObject>,
+    ) {
+        self.object_orders
+            .insert(lane.to_owned(), (references, numbered));
+    }
+
+    /// The places in the lane `lane` of the features whose objects the lane `config` holds, by
+    /// their numbers. The place of such a feature is that of the reference to its object. A
+    /// feature without one stands after the feature that holds it, by the place of its own object.
+    pub(crate) fn referenced_places(&self, lane: &str, config: &str) -> HashMap<u32, (u64, u64)> {
+        let (Some((references, _)), Some((_, objects))) =
+            (self.object_orders.get(lane), self.object_orders.get(config))
+        else {
+            return HashMap::new();
+        };
+        let mut places = HashMap::new();
+        for (at, index) in references {
+            let mut named = objects.iter().filter(|object| object.index == *index);
+            if let Some(object) = named.next() {
+                places
+                    .entry(object.number)
+                    .or_insert((u64_from_index(*at), 0));
+            }
+        }
+        for (owner, children) in self.children.get(config).into_iter().flatten() {
+            let Some(&(place, _)) = places.get(owner) else {
+                continue;
+            };
+            for child in children {
+                let mut own = objects.iter().filter(|object| object.number == *child);
+                if let Some(object) = own.next() {
+                    places
+                        .entry(*child)
+                        .or_insert((place, u64_from_index(object.at)));
+                }
+            }
+        }
+        places
+    }
+
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
         self.children.insert(lane.to_owned(), children);
     }
@@ -596,6 +654,26 @@ impl ExactProfiles {
         contacts.get(first..last).unwrap_or_default()
     }
 
+    /// Keep the turn words of the helices that the walk of the lane `lane`
+    pub(crate) fn insert_helices(
+        &mut self,
+        lane: &str,
+        helices: Vec<crate::carchive::reader::HelixWords>,
+    ) {
+        self.helices.insert(lane.to_owned(), helices);
+    }
+
+    /// The turn words of the one helix of the feature number `feature` in the
+    /// lane `lane`.
+    pub(crate) fn helix(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        let helices = self.helices.get(lane)?.iter();
+        sole::sole(helices.filter(|helix| helix.feature == feature)).copied()
+    }
+
     pub(crate) fn insert_loft_merges(&mut self, lane: &str, merges: Vec<(String, u32)>) {
         self.loft_merges.insert(lane.to_owned(), merges);
     }
@@ -644,6 +722,47 @@ impl ExactProfiles {
         let wraps = self.wraps.get(lane)?.iter();
         let mut wraps = wraps.filter(|wrap| wrap.feature == feature);
         wraps.next().filter(|_| wraps.next().is_none())
+    }
+
+    /// Keep the drafts that the walk of the lane `lane` read.
+    pub(crate) fn insert_drafts(
+        &mut self,
+        lane: &str,
+        drafts: Vec<crate::carchive::reader::WalkedDraft>,
+    ) {
+        self.drafts.insert(lane.to_owned(), drafts);
+    }
+
+    /// The one draft of the lane `lane` whose feature has the number `feature`.
+    pub(crate) fn draft(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        let drafts = self.drafts.get(lane)?.iter();
+        let mut drafts = drafts.filter(|draft| draft.feature == feature);
+        drafts.next().filter(|_| drafts.next().is_none())
+    }
+
+    /// Keep the references of planes that the walk of the lane `lane` read.
+    pub(crate) fn insert_plane_references(
+        &mut self,
+        lane: &str,
+        planes: Vec<crate::carchive::reader::WalkedPlane>,
+    ) {
+        self.plane_references.insert(lane.to_owned(), planes);
+    }
+
+    /// The references of the one plane named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn plane_references(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let planes = self.plane_references.get(lane)?.iter();
+        let plane = sole::sole(planes.filter(|plane| plane.name == name))?;
+        Some(&plane.references)
     }
 
     pub(crate) fn insert_mirrors(

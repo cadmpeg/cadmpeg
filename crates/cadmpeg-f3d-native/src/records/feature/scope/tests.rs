@@ -254,6 +254,47 @@ fn emboss_scope_wire_retains_native_controls_and_matches_the_borrowed_writer() {
 }
 
 #[test]
+fn extrude_scope_wire_retains_the_wall_block() {
+    use crate::records::feature::extrude::{
+        DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    };
+
+    let walls = DesignExtrudeWalls {
+        thin: true,
+        thin_offset: 70,
+        sides: [
+            DesignExtrudeWall {
+                location: DesignExtrudeWallLocation::Center,
+                location_offset: 71,
+                owner: Some(9),
+            },
+            DesignExtrudeWall {
+                location: DesignExtrudeWallLocation::Side2,
+                location_offset: 86,
+                owner: None,
+            },
+        ],
+    };
+    let scope = super::DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        super::DesignScopePayload::Extrude(Some(super::DesignExtrudeScope {
+            extrude_walls: Some(walls),
+            ..super::DesignExtrudeScope::default()
+        })),
+        40,
+    )
+    .unwrap();
+    let owned = super::DesignParameterScopeSerde::from(scope.clone());
+    let stored = json::to_value(&scope).unwrap();
+    assert_eq!(stored, json::to_value(&owned).unwrap());
+    let restored: super::DesignParameterScope = json::from_value(stored).unwrap();
+    assert_eq!(
+        restored.extrude().and_then(|extrude| extrude.extrude_walls),
+        Some(walls)
+    );
+}
+
+#[test]
 fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
     let seed = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0";
     let copy = |step: u32| {

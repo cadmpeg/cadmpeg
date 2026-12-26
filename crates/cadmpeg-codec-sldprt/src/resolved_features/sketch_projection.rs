@@ -1,7 +1,7 @@
 //! Sketch projection from B-rep geometry.
 
 use super::assembly::contains_ascii_case_insensitive;
-use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
+use super::datums::coplanar;
 use super::names::configuration;
 use super::sketch_edges::{
     nurbs_edge_trim_range, project_edge, project_endpoint_constraints, EndpointConstraintSource,
@@ -63,24 +63,11 @@ impl FacePlane {
     }
 
     pub(crate) fn holds(&self, origin: Point3, normal: Vector3) -> bool {
-        let scale = [
-            self.origin.x,
-            self.origin.y,
-            self.origin.z,
-            origin.x,
-            origin.y,
-            origin.z,
-        ]
-        .into_iter()
-        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-        parallel_plane_offset(
+        coplanar(
             (self.origin, self.normal),
             (origin, normal),
-            PARALLEL_NORMAL_SINE,
+            [LINEAR_RESOLUTION_MM, ORIGIN_ON_PLANE],
         )
-        .is_some_and(|(distance, _)| {
-            distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
-        })
     }
 }
 
@@ -216,9 +203,13 @@ pub(crate) fn sketches(
             )
         };
         let workers = cadmpeg_core::parallelism().min(MAX_STREAM_WORKERS);
-        let mut forked = ctx
-            .fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
-            .into_iter();
+        let mut forked = (workers > 1 && streams.len() >= 4)
+            .then(|| {
+                ctx.fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
+                    .into_iter()
+            })
+            .into_iter()
+            .flatten();
         let mut committing = true;
         for (stream_ordinal, stream) in streams.iter().enumerate() {
             let committed = forked

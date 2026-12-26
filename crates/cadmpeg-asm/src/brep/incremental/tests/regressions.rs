@@ -174,21 +174,21 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         );
 
         assert_asm_brep_eq(
-            &wave_out.steps[0].output.to_asm_brep_for_oracle(),
-            &serial_s0.to_asm_brep_for_oracle(),
+            &wave_out.steps[0].output.to_asm_brep(),
+            &serial_s0.to_asm_brep(),
             &format!("wave({workers}T) step 0 vs serial"),
         );
         assert_asm_brep_eq(
-            &wave_out.steps[1].output.to_asm_brep_for_oracle(),
-            &serial_s1.to_asm_brep_for_oracle(),
+            &wave_out.steps[1].output.to_asm_brep(),
+            &serial_s1.to_asm_brep(),
             &format!("wave({workers}T) step 1 vs serial"),
         );
 
         // Verify O(1) rewind checkpoints restore exact step 0 and wave_base states!
         eng_wave.rewind(&wave_out.steps[0].checkpoint);
         assert_asm_brep_eq(
-            &eng_wave.to_asm_brep_for_oracle(),
-            &serial_s0.to_asm_brep_for_oracle(),
+            &eng_wave.to_asm_brep(),
+            &serial_s0.to_asm_brep(),
             &format!("wave({workers}T) rewind to step 0"),
         );
         eng_wave.rewind(&wave_out.wave_base_checkpoint);
@@ -196,7 +196,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         let ctx_b = default_ctx(&arena_b);
         let expected_base = baseline_unit(&ctx_b, &base, &bytes, None, &table0, "wave").unwrap();
         assert_asm_brep_eq(
-            &eng_wave.to_asm_brep_for_oracle(),
+            &eng_wave.to_asm_brep(),
             &expected_base,
             &format!("wave({workers}T) rewind to wave_base"),
         );
@@ -266,7 +266,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         "t22",
         "T22 simultaneous restate veto + sense flip",
     );
-    let brep_t22 = out_t22.to_asm_brep_for_oracle();
+    let brep_t22 = out_t22.to_asm_brep();
     assert_eq!(brep_t22.bodies[0].kind, BodyKind::Sheet);
     let PcurveGeometry::Nurbs { nurbs } = &brep_t22.pcurves[0].geometry else {
         panic!("expected nurbs pcurve");
@@ -398,7 +398,7 @@ fn t7_sticky_undecoded_carrier_when_face_pool_fails_and_wire_recovers() {
         "t7-sticky",
         "T7 sticky R_UNDECODED_CARRIER across face fail + wire recover",
     );
-    let brep = out.to_asm_brep_for_oracle();
+    let brep = out.to_asm_brep();
     assert!(
         brep.curves.iter().any(|c| c.id.as_str().ends_with("#13")),
         "wire recovery must emit curve #13"
@@ -590,7 +590,7 @@ fn regression_2000_face_shell_single_face_edit_is_o_delta() {
     let ctx_b = default_ctx(&arena_b);
     let baseline = baseline_unit(&ctx_b, &recs, &bytes, None, &table, "big-shell")
         .expect("baseline 2,000-face decode");
-    let inc = step1.to_asm_brep_for_oracle();
+    let inc = step1.to_asm_brep();
     assert_asm_brep_eq(&inc, &baseline, "2,000-face shell single-coedge edit");
 }
 
@@ -622,7 +622,7 @@ fn regression_coedge_reparent_between_bodies_updates_both_body_kinds() {
         "two bodies initial (B0 Solid, B30 Sheet)",
     );
     let b0_init = out0
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .bodies
         .iter()
         .find(|b| b.id.as_str().ends_with("#0"))
@@ -648,7 +648,7 @@ fn regression_coedge_reparent_between_bodies_updates_both_body_kinds() {
         "coedge 10 reparented from Body 0 to Body 30",
     );
     let b0_after = out1
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .bodies
         .iter()
         .find(|b| b.id.as_str().ends_with("#0"))
@@ -687,7 +687,7 @@ fn regression_malformed_analytic_curve_sets_sticky_undecoded_and_unknown() {
         "malformed-analytic",
         "malformed straight curve retains unknown + undecoded edge + stats",
     );
-    let brep = out.to_asm_brep_for_oracle();
+    let brep = out.to_asm_brep();
     assert!(
         brep.unknowns
             .iter()
@@ -934,8 +934,8 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
     // 1T wave == 4T wave bit-for-bit across all 3 steps!
     for i in 0..3 {
         assert_asm_brep_eq(
-            &wave_4t.steps[i].output.to_asm_brep_for_oracle(),
-            &wave_1t.steps[i].output.to_asm_brep_for_oracle(),
+            &wave_4t.steps[i].output.to_asm_brep(),
+            &wave_1t.steps[i].output.to_asm_brep(),
             "1T vs 4T scoped wave step",
         );
     }
@@ -958,8 +958,297 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
     )
     .expect("whole scoped decode");
     assert_asm_brep_eq(
-        &wave_4t.steps[2].output.to_asm_brep_for_oracle(),
+        &wave_4t.steps[2].output.to_asm_brep(),
         whole_scoped.as_brep(),
         "4T scoped wave final vs decode_whole_unit_scoped",
     );
+}
+
+#[test]
+fn shared_loop_and_coedge_stays_incremental_and_matches_baseline() {
+    // Two faces (#3 and #4) share loop #5 (and coedge #9) alongside 2,000 unrelated
+    // faces on the same shell. Editing face #3 must stay `AsmStepPlan::Incremental`,
+    // touch O(1) rows in `dirty_manifest`, and match baseline `decode_graph_with_workers`
+    // bit-for-bit.
+    let bytes = vec![b'S'; 128];
+    let mut recs = two_face_records(true); // slots 0..=20
+                                           // Point BOTH face #3 and face #4 at shared loop #5.
+    recs[3] = face_rec(3, -1, 4, 5, 2, 15, false);
+    recs[4] = face_rec(4, -1, 21, 5, 2, 16, false);
+
+    // Append 2,000 unrelated faces (slots 21..=2020) chained from face #4.
+    let unrelated = 2_000_usize;
+    let base_slot = 21_usize;
+    for i in 0..unrelated {
+        let slot = base_slot + i;
+        let next = if i + 1 < unrelated {
+            i64::try_from(slot + 1).expect("slot fits i64")
+        } else {
+            -1
+        };
+        recs.push(face_rec(slot, -1, next, -1, 2, 15, false));
+    }
+
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let _init = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        upserts(&recs),
+        &bytes,
+        None,
+        "shared-loop",
+        "initial shared-loop table matches baseline",
+    );
+
+    // Step 1: flip face #3's sense while still sharing loop #5 with face #4.
+    let edited_f3 = face_rec(3, -1, 4, 5, 2, 15, true);
+    recs[3] = edited_f3.clone();
+    let out1 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&edited_f3)],
+        &bytes,
+        None,
+        "shared-loop",
+        "editing face with shared loop matches baseline",
+    );
+    assert!(
+        matches!(out1.plan(), AsmStepPlan::Incremental { .. }),
+        "shared loop edit must stay Incremental, got {:?}",
+        out1.plan()
+    );
+    let touched_faces = out1
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces <= 4,
+        "shared loop edit must touch O(1) faces (not 2,000), saw {touched_faces}"
+    );
+
+    // Step 2: detach face #3 from shared loop #5 (loop #5 transfers live ownership to face #4!).
+    let detached_f3 = face_rec(3, -1, 4, -1, 2, 15, true);
+    recs[3] = detached_f3.clone();
+    let out2 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&detached_f3)],
+        &bytes,
+        None,
+        "shared-loop",
+        "detaching one face from shared loop matches baseline",
+    );
+    assert!(
+        matches!(out2.plan(), AsmStepPlan::Incremental { .. }),
+        "shared loop detach must stay Incremental, got {:?}",
+        out2.plan()
+    );
+    let touched_faces2 = out2
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces2 <= 4,
+        "shared loop detach must touch O(1) faces (not 2,000), saw {touched_faces2}"
+    );
+
+    // Step 3: point face #3 at loop #6 whose first_coedge is coedge #7 (shared with loop #5 on face #4).
+    let shared_coedge_f3 = face_rec(3, -1, 4, 6, 2, 15, true);
+    let shared_coedge_l6 = loop_rec(6, -1, 7, 3);
+    recs[3] = shared_coedge_f3.clone();
+    recs[6] = shared_coedge_l6.clone();
+    let out3 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&shared_coedge_f3), upsert(&shared_coedge_l6)],
+        &bytes,
+        None,
+        "shared-loop",
+        "sharing coedge across two distinct loops matches baseline",
+    );
+    assert!(
+        matches!(out3.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge edit must stay Incremental, got {:?}",
+        out3.plan()
+    );
+    let touched_faces3 = out3
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces3 <= 4,
+        "shared coedge edit must touch O(1) faces (not 2,000), saw {touched_faces3}"
+    );
+
+    // Step 4: edit shared coedge #7 directly (setting null edge=-1 and unlinking coedge #8)
+    // while coedge #7 is shared across loop #5 (face #4) and loop #6 (face #3), then re-attach
+    // edge #11 so `walked_coedge_faces_rev` re-walks BOTH faces even without edge links!
+    let null_edge_c7 = coedge_rec(7, 7, 7, 7, -1, false, 5, -1);
+    recs[7] = null_edge_c7.clone();
+    let out4a = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&null_edge_c7)],
+        &bytes,
+        None,
+        "shared-loop",
+        "editing shared coedge to null edge updates both walking faces",
+    );
+    assert!(
+        matches!(out4a.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge edit must stay Incremental, got {:?}",
+        out4a.plan()
+    );
+    let restored_c7 = coedge_rec(7, 8, 8, 7, 11, false, 5, -1);
+    recs[7] = restored_c7.clone();
+    let out4b = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&restored_c7)],
+        &bytes,
+        None,
+        "shared-loop",
+        "editing shared coedge with previously null edge updates both walking faces",
+    );
+    assert!(
+        matches!(out4b.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge null->live edit must stay Incremental, got {:?}",
+        out4b.plan()
+    );
+    let touched_faces4b = out4b
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces4b <= 4,
+        "shared coedge edit must touch O(1) faces (not 2,000), saw {touched_faces4b}"
+    );
+
+    // Step 5: detach face #3 from loop #6 so coedge #7 returns exclusively to loop #5 on face #4.
+    let release_f3 = face_rec(3, -1, 4, -1, 2, 15, true);
+    recs[3] = release_f3.clone();
+    let out5 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&release_f3)],
+        &bytes,
+        None,
+        "shared-loop",
+        "releasing shared coedge transfers back to remaining loop",
+    );
+    assert!(
+        matches!(out5.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge release must stay Incremental, got {:?}",
+        out5.plan()
+    );
+    let touched_faces5 = out5
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces5 <= 4,
+        "shared coedge release must touch O(1) faces (not 2,000), saw {touched_faces5}"
+    );
+}
+
+#[test]
+fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
+    let records = vec![
+        Record {
+            index: 1,
+            name: "body".into(),
+            tokens: vec![Token::Ref(2), Token::Long(42)].into(),
+            offset: 0,
+            len: 1,
+        },
+        Record {
+            index: 2,
+            name: "lump".into(),
+            tokens: vec![Token::Ref(3), Token::Ref(1)].into(),
+            offset: 1,
+            len: 1,
+        },
+        Record {
+            index: 3,
+            name: "shell".into(),
+            tokens: vec![Token::Ref(4), Token::Ref(2)].into(),
+            offset: 2,
+            len: 1,
+        },
+        Record {
+            index: 4,
+            name: "face".into(),
+            tokens: vec![Token::Long(7), Token::Ref(3)].into(),
+            offset: 3,
+            len: 1,
+        },
+        Record {
+            index: 5,
+            name: "string_attrib-name_attrib-gen-attrib".into(),
+            tokens: vec![
+                Token::Ref(1),
+                Token::Str("name".into()),
+                Token::Str("b".into()),
+            ]
+            .into(),
+            offset: 4,
+            len: 1,
+        },
+    ];
+    let table = SubtypeTable::from_records(&records);
+    let arena = DecodeArena::new();
+    let bytes = [0_u8; 16];
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+    let whole = decode_whole_unit_local(
+        &ctx,
+        &records,
+        &bytes,
+        (None, &table),
+        None,
+        "unit_slim",
+        FORMAT,
+    )
+    .unwrap();
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let inc = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: upserts(&records),
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "unit_slim",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            1,
+        )
+        .unwrap()
+        .to_asm_brep();
+
+    assert_asm_brep_eq(
+        &inc,
+        whole.as_brep(),
+        "Purpose::Unit slimming: engine vs decode_whole_unit_local",
+    );
+    for g in [whole.as_brep(), &inc] {
+        assert_eq!(g.bodies.len(), 1);
+        assert_eq!(g.body_native_keys.len(), 1);
+        assert!(g.attributes.is_empty());
+        assert!(g.edge_continuities.is_empty());
+        assert!(g.edge_ownerships.is_empty());
+        assert!(g.vertex_ownerships.is_empty());
+        assert!(g.face_sidedness.is_empty());
+        assert!(g.face_native_keys.is_empty());
+        assert!(g.tolerant_coedge_parameters.is_empty());
+        assert!(g.tolerant_edge_tails.is_empty());
+        assert!(g.tolerant_vertex_tails.is_empty());
+        assert!(g.mesh_surface_sentinels.is_empty());
+        assert!(g.wire_topologies.is_empty());
+        assert!(g.transform_hints.is_empty());
+    }
 }

@@ -548,6 +548,14 @@ region. `index_map_offset`, `index_map`, `node_id_index_map`, and
 `schema_embedding_map` are indexed-transmit fields; an ordinary unindexed
 body has offset zero and null map pointers.
 
+`child` heads a list of child BODY nodes, linked by `next` and `previous`,
+whose `owner` is the listing BODY. Each child owns one run of the region chain
+of the listing BODY: `region` of the child names the first REGION of the run,
+and `owner` of each REGION in the run names the child. `body` of each such
+REGION still names the listing BODY. `shell` of the child names a shell in one
+REGION of the run. A run can be one solid REGION, or a void REGION and the
+solid REGION after it.
+
 The REGION field list is `node_id, attributes_features, body, next, previous,
 shell, frame, type, owner`. Its eight-field form omits `frame`; its seven-field
 base form omits both `frame` and `owner`. `attributes_features` has pointer
@@ -995,6 +1003,11 @@ domain is the trim interval, or the solved NURBS pcurve knot domain when the FIN
 references the SP_CURVE directly. Each FIN of a tolerant edge can carry its own
 curve. When the curve of the first FIN does not resolve, the curve of the radial
 partner FIN is the carrier path.
+A surface curve built from a `FIN.curve` runs in increasing pcurve parameter.
+The FIN that names the curve runs with it when its `TRIMMED_CURVE` has
+`parm_1 < parm_2`, or, for a direct `SP_CURVE`, when the curve sense is `+`;
+otherwise it runs against it. The EDGE's vertex order and the senses of its
+coedges follow from that direction and the sense of that FIN.
 A FIN pcurve attaches to a coedge only when its `SP_CURVE.surface` and the
 owning `FACE.surface` reference the same surface in the same physical stream.
 Coincident surface geometry does not establish this identity. Evaluation
@@ -1096,9 +1109,9 @@ Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPS
 
 **Self-intersecting TORUS.** A TORUS whose minor radius is at least its major radius is self-intersecting. Let `d` be the distance of a point from the axis and `h` its signed distance along the axis. The point set is the outer sheet `(d − R)² + h² = r²` and the inner sheet `(d + R)² + h² = r²`, for the major radius `R` and the minor radius `r`. The parameterization covers both sheets: where `R + r·cos v` is negative, `u` names the point at `u + π` on the inner sheet. A point of the surface lies on one sheet, except on the axis, where the sheets meet. A circle coaxial with the torus lies on one sheet, and its constant-minor-angle pcurve states that sheet's latitude and its half-turn phase.
 
-**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`. The surface translates the section curve along the unit `sweep` direction. A parameter-space curve on a SWEPT_SURF states `u` as the section curve parameter and `v` as the distance along `sweep` in metres; a LINE section parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
+**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null. The surface translates the section curve along the unit `sweep` direction. `scale` is the least curvature radius of the section, and does not scale the sweep: for a CIRCLE its radius, for an ELLIPSE `minor² / major`, and for a B_CURVE the least radius at the midpoints of its nonempty knot spans, or the least radius at its two ends. A section without curvature has the `scale` `1e4`. A parameter-space curve on a SWEPT_SURF states `u` as the section curve parameter and `v` as the distance along `sweep` in metres; a LINE section parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
-**SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Null `start`, `end`, `start_param`, and `end_param` values select a full revolution. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
+**SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Finite `start_param` and `end_param` values bound the profile curve; null `start`, `end`, `start_param`, and `end_param` values leave the profile unbounded. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
 **OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. A zero distance gives the support surface with the same parameterization and normal; its point equals the support point, also at a degenerate support normal. The validity check and the distance are independent fields. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
 
@@ -1440,9 +1453,13 @@ support refs +20,+22,+24    (large-index capable): support 0, support 1, spine
 
 A subtype `E` record has the same fields as a subtype `R` record. Its two
 support offsets have equal magnitudes, and both thumb weights are `1.0`. One
-support of a subtype `E` record is a subtype `R` record with zero offsets, the
-zero-radius canal of an edge, and the `E` spine lies on the pipe of radius `r`
-about that edge.
+support of a subtype `E` record is a BLEND_SURF. Where that support has zero
+offsets, it is the zero-radius canal of an edge: the ball rolls on the edge,
+and the `E` spine lies on the pipe of radius `r` about the edge. The section is
+then the circular arc of radius `r` about the spine point, as in a subtype `R`
+record: the chart points of an INTERSECTION on the `E` surface lie at the
+distance `r` from the spine. The support can also be a BLEND_SURF with nonzero
+offsets.
 
 A constant circular BLEND_SURF without a section cache has the surface
 parameter `u` along its spine and the parameter `v` across the section, from
@@ -1496,12 +1513,18 @@ is the envelope of the ball along the spine: at each spine station, the
 circular arc of the ball radius about the centre, between the two contact
 points. The contact points are the points of the two supports closest to the
 centre. The natural normal points away from the ball centre, and the FACE
-sense is stated against that normal. A spine that is a chart (§6.3) of the
-centre locus approximates the locus. The exact centre at a chart point is the
-point of the chart's normal plane at the ball radius from both supports.
-Where the two contacts are one point, the section is that point. A chart can
-end at such a point, where the supports touch. Within the rounding of the
-supports, the centres solved just before it leave the locus sideways. The
+sense is stated against that normal. A B-spline support can collapse to a point
+along one parameter. At an end of the other parameter its normal there is the
+limit of its normal along that parameter, not the cross product of the partials
+at the point, where that limit is the same for every value of the collapsed
+parameter. Where it is not, as at the apex of a cone, and between the ends, the
+support has no normal there. A chart (§6.3) that ends at such an apex takes the
+limit along the support's parameter line at its end. A spine that is a chart
+(§6.3) of the centre locus approximates the locus. The exact centre at a chart
+point is the point of the chart's normal plane at the ball radius from both
+supports. Where the two contacts are one point, the section is that point. A
+chart can end at such a point, where the supports touch. Within the rounding of
+the supports, the centres solved just before it leave the locus sideways. The
 centres then run from the last chart stretch to the stored end in one piece,
 along which the ball touches both supports at its radius. A SWEPT_SURF
 or SPUN_SURF support states its extent through the FACE that it carries. A

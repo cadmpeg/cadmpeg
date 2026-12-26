@@ -12,8 +12,9 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
+use super::lane_objects::{from_object, scalar};
 use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sole::unanimous;
 
 const RADIUS_NAME: &str = "D1";
@@ -77,30 +78,12 @@ fn lane_reading(
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
-    let end = match order[at + 1..]
+    let (start, after) = from_object(lane, source)?;
+    let end = after
         .iter()
         .find(|&&(_, id)| !is_gauge_table(by_source, id))
-    {
-        Some(&(offset, _)) => usize::try_from(offset).ok()?,
-        None => lane.native_payload.len(),
-    };
-    let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
+        .map_or(lane.native_payload.len(), |&(offset, _)| offset);
+    let window = lane.native_payload.get(start..end)?;
     Some(Reading {
         thickness: thickness(window).map(f64::to_bits),
         radius: scalar(lane, feature, RADIUS_NAME).map(f64::to_bits),
@@ -167,36 +150,13 @@ pub(crate) fn body_thicknesses(
     thicknesses
 }
 
-fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
-    let names = lane
-        .names
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry.value.as_str()))
-        .collect::<HashMap<_, _>>();
-    let mut found: Option<u64> = None;
-    for record in &lane.scalars {
-        if record.feature_ref.as_deref() != Some(feature.id.as_str())
-            || names.get(record.name.as_str()) != Some(&name)
-        {
-            continue;
-        }
-        let bits = record.value?.get().to_bits();
-        match found {
-            None => found = Some(bits),
-            Some(prior) if prior == bits => {}
-            Some(_) => return None,
-        }
-    }
-    found.map(f64::from_bits)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::classed_feature;
 
     use super::*;
-    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
+    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, ObjectId};
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn history() -> FeatureHistory {

@@ -6,9 +6,11 @@ use std::mem::discriminant;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::body::Pattern;
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{Boolean, SolidOutput};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::scalar::Length;
 
 use super::super::read::objects::Objects;
@@ -56,9 +58,55 @@ pub(super) fn restate(
         (FeatureOperation::Revolve(base), FeatureOperation::Revolve(own)) if held.operation => {
             operation(&mut base.output, &own.output);
         }
+        (FeatureOperation::Pattern(base), FeatureOperation::Pattern(own))
+            if is_native_sldprt_pattern(base)
+                && is_native_sldprt_pattern(own)
+                && has_table_pattern_options(own) =>
+        {
+            restate_table_pattern(base, own);
+        }
         _ => {}
     }
     restated
+}
+
+pub(super) fn can_restate_table_pattern(base: &FeatureDefinition, own: &FeatureDefinition) -> bool {
+    matches!(
+        (&base.operation, &own.operation),
+        (FeatureOperation::Pattern(base), FeatureOperation::Pattern(own))
+            if is_native_sldprt_pattern(base)
+                && is_native_sldprt_pattern(own)
+                && has_table_pattern_options(own)
+    )
+}
+
+fn is_table_pattern_option(name: &CodecName) -> bool {
+    name.as_str().starts_with("sldprt:table_pattern_")
+}
+
+fn is_native_sldprt_pattern(pattern: &Pattern) -> bool {
+    matches!(
+        &pattern.layout,
+        PatternLayout::Native(kind) if kind.as_str() == "sldprt:pattern"
+    )
+}
+
+fn has_table_pattern_options(pattern: &Pattern) -> bool {
+    pattern.native_options.keys().any(is_table_pattern_option)
+}
+
+fn restate_table_pattern(base: &mut Pattern, own: &Pattern) {
+    restate_table_pattern_options(&mut base.native_options, &own.native_options);
+    base.instances.clone_from(&own.instances);
+}
+
+fn restate_table_pattern_options(base: &mut NativeOptions, own: &NativeOptions) {
+    base.retain(|name, _| !is_table_pattern_option(name));
+    for (name, value) in own {
+        if is_table_pattern_option(name) {
+            base.insert(name.clone(), value.clone());
+        }
+    }
 }
 
 fn span<Q: Clone>(base: &mut Span<Q>, own: &Span<Q>) {

@@ -10,7 +10,8 @@
 //! sheet is the prism of the wall's profile. The flange stays native unless
 //! the edge is the one such edge, no feature that changes the sheet lies
 //! between the wall and the flange, and the final B-rep holds the flange's
-//! two bend faces over the whole edge.
+//! two bend faces over the whole edge, or over a part of it as wide as the
+//! rectangle of the flange's outline sketch.
 
 use std::collections::HashMap;
 
@@ -23,14 +24,15 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
     SheetMetalKind, SheetMetalRule,
 };
-use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use self::sheet::{Sheet, Vec3};
@@ -158,6 +160,15 @@ pub(super) fn project(
                         "{}: flange relief settings remain unread in the native record",
                         features[at].id
                     )));
+                if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
+                            "{}: the stored extent option of the flange along its edge is not \
+                             read; its distances from the two ends of the edge are those of its \
+                             bend in the final body",
+                            features[at].id
+                        )));
+                }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(
                     &mut features[at].definition.operation,
@@ -471,9 +482,13 @@ fn build(
     }
     .filter(|value| *value > 0.0)
     .ok_or("the flange's bend radius is not stored")?;
-    if !sheet::bend_spans_edge(brep, picked.start, picked.end, radius, picked.thickness) {
-        return Err("the final body holds no bend of that radius over the whole picked edge");
-    }
+    let span = sheet::bend_span(brep, picked.start, picked.end, radius, picked.thickness)
+        .ok_or("the final body holds no one bend of that radius along the picked edge")?;
+    let outline = flange
+        .outline
+        .as_deref()
+        .and_then(|record| outline_width(features, record, inputs));
+    let width = width(&span, outline)?;
     let radius_dimension = match own_radius {
         Some(id) => Some(Dimension::Parameter(id.clone())),
         None => picked.rule.bend.radius.clone(),
@@ -488,7 +503,7 @@ fn build(
             edges,
             height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
             angle: Some(Dimension::Parameter(angle.clone())),
-            width: Some(FlangeWidth::Full),
+            width: Some(width),
             bend: BendSpec {
                 radius: Some(radius_dimension),
                 radius_side: Some(RadiusSide::Inside),
@@ -501,6 +516,74 @@ fn build(
             outline: None,
         },
     })
+}
+
+/// The width of the flange whose bend covers `span` of the picked edge: the
+/// whole edge, or the part of it that the bend covers where the outline of
+/// the flange is as wide.
+fn width(span: &sheet::BendSpan, outline: Option<f64>) -> Result<FlangeWidth, &'static str> {
+    if span.is_full() {
+        return Ok(FlangeWidth::Full);
+    }
+    let outline = outline
+        .ok_or("its bend covers a part of the edge and its outline is not read as a rectangle")?;
+    if (outline - (span.high - span.low)).abs() > sheet::PICK_TOLERANCE {
+        return Err("its bend covers a part of the edge that is not as wide as its outline");
+    }
+    let setback = |value: f64| {
+        NonNegativeLength::new(value)
+            .map(|value| Some(Dimension::Literal(value)))
+            .ok_or("its bend runs past an end of the edge")
+    };
+    Ok(FlangeWidth::FromEnds {
+        first: setback(span.low)?,
+        second: setback(span.length - span.high)?,
+    })
+}
+
+/// The width of the rectangle that the sketch of the history record `record`
+/// draws. The first axis of the sketch runs along the picked edge.
+fn outline_width(features: &[Feature], record: &str, inputs: &Inputs<'_>) -> Option<f64> {
+    let feature = &features[super::sheet_metal::position(features, record)?];
+    let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
+        return None;
+    };
+    let sides = super::profile_check::curves(sketch, inputs.entities)
+        .ok()?
+        .into_values()
+        .map(|curve| match curve {
+            PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    rectangle_width(&sides)
+}
+
+/// The extent along the first axis of the rectangle that the four lines
+/// `sides` draw, two along each axis.
+fn rectangle_width(sides: &[[Point2; 2]]) -> Option<f64> {
+    let near = |a: f64, b: f64| (a - b).abs() <= sheet::PICK_TOLERANCE;
+    let (across, up) = sides
+        .iter()
+        .partition::<Vec<&[Point2; 2]>, _>(|[start, end]| near(start.v, end.v));
+    let ([bottom, top], [left, right]) = (across.as_slice(), up.as_slice()) else {
+        return None;
+    };
+    let ordered = |a: f64, b: f64| (a.min(b), a.max(b));
+    let same = |a: (f64, f64), b: (f64, f64)| near(a.0, b.0) && near(a.1, b.1);
+    let along = |side: &[Point2; 2]| ordered(side[0].u, side[1].u);
+    let height = |side: &[Point2; 2]| ordered(side[0].v, side[1].v);
+    let (columns, rows) = (
+        ordered(left[0].u, right[0].u),
+        ordered(bottom[0].v, top[0].v),
+    );
+    (near(left[0].u, left[1].u)
+        && near(right[0].u, right[1].u)
+        && [bottom, top].iter().all(|side| same(along(side), columns))
+        && [left, right].iter().all(|side| same(height(side), rows))
+        && !near(columns.0, columns.1)
+        && !near(rows.0, rows.1))
+    .then_some(columns.1 - columns.0)
 }
 
 fn edge_pick(

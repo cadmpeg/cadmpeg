@@ -28,7 +28,7 @@
 
 **Question.** What does a stated `scale` of a swept surface (type 67) do to the sweep parameter?
 
-**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction. Under [`parasolid.md`](parasolid.md) §6.1 and open item "SWEPT_SURF scale" in [`parasolid-open-items.md`](parasolid-open-items.md), a finite `scale` reads as a linear sweep along `sweep` at unit parameter speed; the Solid Edge decoder applies that reading and charges `surface.swept-scale-assumed`.
+**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction. Under [`parasolid.md`](parasolid.md) §6.1 and open item "SWEPT_SURF scale samples" in [`parasolid-open-items.md`](parasolid-open-items.md), a finite `scale` is the least curvature radius of the section and does not scale the sweep. The Solid Edge decoder does not compare the two values, and charges `surface.swept-scale-assumed`.
 
 **Need.** A Solid Edge part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
@@ -898,3 +898,11 @@ bytes, operand entries and trailing value block.
 **Known.** Section 8.1 states the `JMFastMirrorFunction` seed list at function-name end `+ 88` and the `JMFastPatternFunction` seed list at `+ 116` (header `0x80000010`, `u32` count, mark `0x80000000` or `0x10` when count is zero, entries at stride `20`). When count is `0` with mark `0x10`, the wrapper group slot still names an earlier feature, while the carrier stores no seed and the feature leaves no surviving faces; the decoder refuses the empty list with `feature.pattern-unread`. For multi-seed `JMFastMirrorFunction` and `JMFastPatternFunction` carriers, `SolidEdge/MNKR_ATTR_CID` names only the carrier object and `MONIKER/MONIKER_DATA_ATTRIB` carries only the body GUID index and creation-order face index, so faces emit `TopoName::Generated` and the document charges `face.pattern-copy-unstated` (§12.1).
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
+
+### DR-5237. Edge sets of a chamfer with two sizes
+
+**Question.** Where does a chamfer of type `42` or `43` with several edge sets store its reference faces, its second setback and its angle?
+
+**Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
+
+**Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.

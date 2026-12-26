@@ -28317,6 +28317,86 @@ source = "spec"
 anchor = "Offset 208 is the identity flag."
 
 [[record]]
+name = "local_component_occurrence_sourced_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
+kind = "byte"
+section = "3.1"
+anchor = "an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196"
+size = 219
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219."
+
+[[record.gap]]
+offset = 0
+size = 196
+note = "The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets."
+
+[[record.field]]
+name = "source_reference"
+offset = 196
+type = "bytes[11]"
+source = "spec"
+anchor = "an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196"
+
+[[record.field]]
+name = "component_reference_repeat"
+offset = 207
+type = "bytes[9]"
+source = "spec"
+anchor = "the repeated component reference is at offset 207"
+
+[[record.gap]]
+offset = 216
+size = 2
+note = "Zero trailing field of the repeated component-record reference."
+
+[[record.field]]
+name = "identity_flag"
+offset = 218
+type = "u8"
+source = "spec"
+anchor = "the identity flag at offset 218"
+
+[[record]]
+name = "local_component_occurrence_empty_attributes_sourced_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
+kind = "byte"
+section = "3.1"
+anchor = "is assumed to store the same reference in place of its zero byte at offset 200"
+size = 223
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223."
+
+[[record.gap]]
+offset = 0
+size = 200
+note = "The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets."
+
+[[record.field]]
+name = "source_reference"
+offset = 200
+type = "bytes[11]"
+source = "spec"
+anchor = "is assumed to store the same reference in place of its zero byte at offset 200"
+
+[[record.field]]
+name = "component_reference_repeat"
+offset = 211
+type = "bytes[9]"
+source = "spec"
+anchor = "the repeated component reference is then at offset 211"
+
+[[record.gap]]
+offset = 220
+size = 2
+note = "Zero trailing field of the repeated component-record reference."
+
+[[record.field]]
+name = "identity_flag"
+offset = 222
+type = "u8"
+source = "spec"
+anchor = "the identity flag at offset 222"
+
+[[record]]
 name = "local_component_occurrence_identity_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"
@@ -46930,6 +47010,61 @@ source = "spec"
 anchor = "The owner-marked extended Thread prefix has the owner-marked prologue through offset 32."
 
 [[record]]
+name = "work_axis_scope_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A `WorkAxis` scope stores the property-block presence byte at offset 20 and a property block"
+size = 21
+note = "Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "The specification states no field in this range."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A `WorkAxis` scope stores the property-block presence byte at offset 20"
+
+[[record]]
+name = "work_axis_scope_body"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A u32 and a non-null same-segment marked reference follow the property block"
+size = 13
+note = "Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "A u32 with no settled meaning."
+
+[[record.field]]
+name = "axis_entity_marker"
+offset = 4
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A u32 and a non-null same-segment marked reference follow the property block"
+
+[[record.field]]
+name = "axis_entity"
+offset = 5
+type = "u64"
+source = "spec"
+anchor = "The reference names the constructed axis entity of the scope"
+
+[[record]]
 name = "constructed_plane_entity_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs"
 kind = "byte"
@@ -54204,6 +54339,124 @@ anchor = "the indexed header with the conic's record index, eight zero bytes"
 value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
+name = "sketch_spline_carrier_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A legacy inline sketch NURBS begins at curve payload offset 133"
+size = 27
+note = "Offsets are relative to the start of the class payload. The first reference follows at offset 27."
+
+[[record.field]]
+name = "carrier_reference"
+offset = 0
+type = "u64"
+source = "spec"
+anchor = "It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes"
+
+[[record.field]]
+name = "class_tag_length"
+offset = 8
+type = "u32"
+source = "derived"
+anchor = "It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes"
+note = "The nested header follows the eight-byte carrier reference."
+value = 3
+
+[[record.field]]
+name = "class_tag"
+offset = 12
+type = "bytes[3]"
+source = "derived"
+anchor = "It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes"
+note = "The class tag follows the four-byte `u32 3`."
+
+[[record.field]]
+name = "record_index"
+offset = 15
+type = "u32"
+source = "derived"
+anchor = "It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes"
+note = "The record index follows the three-byte class tag."
+
+[[record.field]]
+name = "zero_run"
+offset = 19
+type = "bytes[8]"
+source = "derived"
+anchor = "It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes"
+note = "The zero bytes follow the four-byte record index."
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "sketch_spline_tolerance_run"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The four bytes after the first reference are zero"
+size = 12
+note = "Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12."
+
+[[record.field]]
+name = "zero_run"
+offset = 0
+type = "bytes[4]"
+source = "derived"
+anchor = "The four bytes after the first reference are zero"
+note = "The zero bytes follow the first reference."
+value = [0, 0, 0, 0]
+
+[[record.field]]
+name = "fit_tolerance"
+offset = 4
+type = "f64"
+source = "derived"
+anchor = "The f64 fit tolerance follows, then four zero bytes and `01`"
+note = "The tolerance follows the four zero bytes."
+
+[[record]]
+name = "sketch_spline_degree_run"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "Two Boolean state bytes, the u32 degree, and the eight-byte token `95 D6 26 E8 0B 2E 11 3E` follow"
+size = 14
+note = "Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14."
+
+[[record.field]]
+name = "first_flag"
+offset = 0
+type = "u8"
+source = "derived"
+anchor = "Two Boolean state bytes, the u32 degree, and the eight-byte token `95 D6 26 E8 0B 2E 11 3E` follow"
+note = "The first Boolean byte follows the last reference."
+
+[[record.field]]
+name = "second_flag"
+offset = 1
+type = "u8"
+source = "derived"
+anchor = "Two Boolean state bytes, the u32 degree, and the eight-byte token `95 D6 26 E8 0B 2E 11 3E` follow"
+note = "The second Boolean byte follows the first."
+
+[[record.field]]
+name = "degree"
+offset = 2
+type = "u32"
+source = "derived"
+anchor = "Two Boolean state bytes, the u32 degree, and the eight-byte token `95 D6 26 E8 0B 2E 11 3E` follow"
+note = "The degree follows the two Boolean bytes."
+
+[[record.field]]
+name = "token"
+offset = 6
+type = "bytes[8]"
+source = "derived"
+anchor = "Two Boolean state bytes, the u32 degree, and the eight-byte token `95 D6 26 E8 0B 2E 11 3E` follow"
+note = "The token follows the four-byte degree."
+value = [149, 214, 38, 232, 11, 46, 17, 62]
+
+[[record]]
 name = "sketch_item_relation_head"
 kind = "byte"
 section = "Records of a Sketch item"
@@ -54473,6 +54726,119 @@ offset = 138
 type = "f64"
 source = "spec"
 anchor = "the arc point, and the f64 arc radius"
+
+[[record]]
+name = "sketch_item_dimension_frame_tangent"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/dimensions.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "The measurement of a tangent frame is 251 bytes"
+size = 251
+note = "Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement."
+
+[[record.field]]
+name = "prefix_count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "starts with u32 `2`"
+value = 2
+
+[[record.field]]
+name = "prefix_first"
+offset = 4
+type = "f64"
+source = "spec"
+anchor = "starts with u32 `2`, the f64 values `0` and `1`"
+value = 0.0
+
+[[record.field]]
+name = "prefix_second"
+offset = 12
+type = "f64"
+source = "spec"
+anchor = "starts with u32 `2`, the f64 values `0` and `1`"
+value = 1.0
+
+[[record.field]]
+name = "prefix_count_2"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "the f64 values `0` and `1`, and u32 `1`"
+value = 1
+
+[[record.field]]
+name = "curve_payload"
+offset = 24
+type = "f64[12]"
+source = "spec"
+anchor = "the 96-byte analytic payload of the measured circular curve"
+
+[[record.field]]
+name = "zero"
+offset = 120
+type = "u8"
+source = "spec"
+anchor = "a zero byte, and the byte `1`"
+value = 0
+
+[[record.field]]
+name = "marker"
+offset = 121
+type = "u8"
+source = "spec"
+anchor = "a zero byte, and the byte `1`"
+value = 1
+
+[[record.field]]
+name = "dimension_line_start"
+offset = 122
+type = "f64[3]"
+source = "spec"
+anchor = "the dimension-line ends `P0` and `P1`"
+
+[[record.field]]
+name = "dimension_line_end"
+offset = 146
+type = "f64[3]"
+source = "spec"
+anchor = "the dimension-line ends `P0` and `P1`"
+
+[[record.field]]
+name = "second_anchor"
+offset = 170
+type = "f64[3]"
+source = "spec"
+anchor = "the second anchor `A2`"
+
+[[record.field]]
+name = "fourth_point"
+offset = 194
+type = "f64[3]"
+source = "spec"
+anchor = "a fourth point, the offset flag"
+
+[[record.field]]
+name = "offset_flag"
+offset = 218
+type = "u8"
+source = "spec"
+anchor = "a fourth point, the offset flag"
+
+[[record.field]]
+name = "value"
+offset = 219
+type = "f64"
+source = "spec"
+anchor = "the f64 measured value, and the first anchor `A1`"
+
+[[record.field]]
+name = "first_anchor"
+offset = 227
+type = "f64[3]"
+source = "spec"
+anchor = "the f64 measured value, and the first anchor `A1`"
 
 [[record]]
 name = "sketch_item_dimension_frame_text"

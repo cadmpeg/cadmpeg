@@ -81,6 +81,8 @@ pub(crate) struct Listed {
 
 /// The state-word bit of a part function that states it suppressed (§4.3).
 const SUPPRESSED_BIT: u32 = 0x10;
+/// The state-word bit of a part function that Solid Edge did not apply (§4.3).
+const NOT_APPLIED_BIT: u32 = 0x08;
 /// The stream that names the feature-tree items (§4.3).
 const NAMES_STREAM: &str = "PartsLiteData";
 const NAME_UNITS_MAX: usize = 256;
@@ -855,6 +857,56 @@ fn unread_form(cluster: &Cluster<'_>) -> String {
     "unresolved or duplicate entry form".to_owned()
 }
 
+/// What the state word of a part function states about its result (§4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PartState {
+    Applied,
+    Suppressed,
+    NotApplied,
+}
+
+impl PartState {
+    /// Whether the feature has no part in the body.
+    fn is_inactive(self) -> bool {
+        self != Self::Applied
+    }
+}
+
+/// The state of the `CLSID_JMPart` object `object`.
+fn part_state(object: &Object<'_>) -> Option<PartState> {
+    let state = View::u32_le_at(object.bytes, function_object::STATE)?;
+    Some(if state & SUPPRESSED_BIT != 0 {
+        PartState::Suppressed
+    } else if state & NOT_APPLIED_BIT != 0 {
+        PartState::NotApplied
+    } else {
+        PartState::Applied
+    })
+}
+
+/// Charges the listed part functions that Solid Edge did not apply (§4.3).
+fn charge_not_applied(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    losses: &mut Vec<LossNote>,
+) {
+    let count = listed
+        .iter()
+        .filter_map(|entry| cluster.object(entry.object))
+        .filter(|object| {
+            types.class_name(object.form, object.flags) == Some(PART_CLASS)
+                && part_state(object) == Some(PartState::NotApplied)
+        })
+        .count();
+    if count > 0 {
+        losses.push(SolidEdgeLossCode::FeatureNotAppliedAssumed.note(format!(
+            "the state word of {count} feature(s) is read as a feature that Solid Edge did not \
+             apply; each is stated as suppressed"
+        )));
+    }
+}
+
 fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<Vec<Listed>> {
     let mut seen = BTreeSet::new();
     let mut features = Vec::new();
@@ -884,8 +936,7 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<V
             other => Kind::Other(other.to_owned()),
         };
         let suppressed = match class {
-            PART_CLASS => View::u32_le_at(object.bytes, function_object::STATE)
-                .map(|state| state & SUPPRESSED_BIT != 0),
+            PART_CLASS => part_state(&object).map(PartState::is_inactive),
             GROUP_CLASS => View::u32_le_at(object.bytes, group_feature_object::SUPPRESSED)
                 .and_then(|state| match state {
                     0 => Some(false),
@@ -1583,10 +1634,10 @@ fn expand_hole_groups(
                 let suppressed = if entry.suppressed == Some(true) {
                     Some(true)
                 } else {
-                    cluster.object(hole_id).and_then(|part| {
-                        View::u32_le_at(part.bytes, function_object::STATE)
-                            .map(|state| state & SUPPRESSED_BIT != 0)
-                    })
+                    cluster
+                        .object(hole_id)
+                        .and_then(|part| part_state(&part))
+                        .map(PartState::is_inactive)
                 };
                 next.push(Listed {
                     object: hole_id,
@@ -1712,6 +1763,7 @@ pub(crate) fn project<'a>(
         charge_legacy_operands(losses);
     }
     unlisted::charge(cluster, types, &listed, &apart, stored.design, losses);
+    charge_not_applied(cluster, types, &listed, losses);
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()

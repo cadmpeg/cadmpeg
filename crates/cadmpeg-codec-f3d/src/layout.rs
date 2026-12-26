@@ -6901,6 +6901,30 @@ pub(crate) mod local_component_occurrence_prefix {
     pub(crate) const IDENTITY_FLAG: usize = 208;
 }
 
+/// Byte offsets for the `local_component_occurrence_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 219 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+/// ```
+pub(crate) mod local_component_occurrence_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 196;
+}
+
+/// Byte offsets for the `local_component_occurrence_empty_attributes_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 223 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+/// ```
+pub(crate) mod local_component_occurrence_empty_attributes_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 200;
+}
+
 /// Byte offsets for the `local_component_occurrence_identity_tail` record.
 ///
 /// Spec §3.1. Record length 20 B.
@@ -11223,6 +11247,30 @@ pub(crate) mod thread_owner_extended_scope_prefix {
     pub(crate) const ENTRY_COUNT: usize = 34;
 }
 
+/// Byte offsets for the `work_axis_scope_prefix` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+/// ```
+pub(crate) mod work_axis_scope_prefix {
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
+}
+
+/// Byte offsets for the `work_axis_scope_body` record.
+///
+/// Spec §3.1. Record length 13 B.
+///
+/// ```text
+/// Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+/// ```
+pub(crate) mod work_axis_scope_body {
+    /// Offset of `axis_entity_marker` (`u8`). Spec §3.1.
+    pub(crate) const AXIS_ENTITY_MARKER: usize = 4;
+}
+
 /// Byte offsets for the `constructed_plane_entity_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.
@@ -12557,6 +12605,64 @@ pub(crate) mod sketch_conic_curve_members_head {
     pub(crate) const ZERO_RUN: usize = 11;
 }
 
+/// Byte offsets for the `sketch_spline_carrier_head` record.
+///
+/// Spec §3.1. Record length 27 B.
+///
+/// ```text
+/// Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+/// ```
+pub(crate) mod sketch_spline_carrier_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 27;
+    /// Offset of `class_tag_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CLASS_TAG_LENGTH: usize = 8;
+    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
+    pub(crate) const CLASS_TAG: usize = 12;
+    /// Offset of `record_index` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const RECORD_INDEX: usize = 15;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 19;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `sketch_spline_tolerance_run` record.
+///
+/// Spec §3.1. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+/// ```
+pub(crate) mod sketch_spline_tolerance_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Stated value of `zero_run` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `fit_tolerance` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FIT_TOLERANCE: usize = 4;
+}
+
+/// Byte offsets for the `sketch_spline_degree_run` record.
+///
+/// Spec §3.1. Record length 14 B.
+///
+/// ```text
+/// Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+/// ```
+pub(crate) mod sketch_spline_degree_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `second_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_FLAG: usize = 1;
+    /// Offset of `degree` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const DEGREE: usize = 2;
+    /// Offset of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN: usize = 6;
+    /// Stated value of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN_VALUE: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.
 ///
 /// Spec §Records of a Sketch item. Record length 129 B.
@@ -12607,6 +12713,36 @@ pub(crate) mod sketch_item_dimension_frame_angular {
     pub(crate) const SECOND_LINE_END: usize = 66;
     /// Offset of `second_line_start` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
     pub(crate) const SECOND_LINE_START: usize = 90;
+}
+
+/// Byte offsets for the `sketch_item_dimension_frame_tangent` record.
+///
+/// Spec §Records of a Sketch item. Record length 251 B.
+///
+/// ```text
+/// Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_tangent {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 251;
+    /// Offset of `prefix_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT: usize = 0;
+    /// Stated value of `prefix_count` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_VALUE: u32 = 0x0000_0002;
+    /// Offset of `prefix_count_2` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2: usize = 20;
+    /// Stated value of `prefix_count_2` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO: usize = 120;
+    /// Stated value of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 121;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `value` (`f64`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const VALUE: usize = 219;
 }
 
 /// Byte offsets for the `sketch_item_dimension_frame_text` record.

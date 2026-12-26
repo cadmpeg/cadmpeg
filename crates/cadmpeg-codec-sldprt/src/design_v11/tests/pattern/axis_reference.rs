@@ -67,6 +67,7 @@ fn a_circular_axis_picks_the_sketch_line_that_its_reference_holds() {
             axis_entity: None,
             mirror_plane: None,
             reverse: None,
+            table_pattern: None,
             other_sources: false,
         };
         let walked = WalkedPatterns::from([(lane.id.clone(), vec![list])]);

@@ -39,6 +39,8 @@ pub(super) struct Typed<'a> {
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
@@ -47,6 +49,7 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     pub(super) operations: Vec<LossNote>,
     pub(super) unread: Vec<(FeatureId, &'static str)>,
+    pub(super) configured_unread: Vec<(FeatureId, &'static str)>,
     pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     pub(super) configured: Vec<Stated>,
     pub(super) active: Vec<Feature>,
@@ -218,6 +221,14 @@ pub(super) fn project<'a>(
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
     let mut active = Vec::new();
+    let mut configured_unread = Vec::new();
+    let mut push_unread = |items: Vec<(FeatureId, &'static str)>| {
+        for item in items {
+            if !configured_unread.contains(&item) {
+                configured_unread.push(item);
+            }
+        }
+    };
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
         context.read = read;
@@ -230,12 +241,14 @@ pub(super) fn project<'a>(
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         active.clone_from(&untyped);
-        ops::project(&mut active, &context);
+        let projected = ops::project(&mut active, &context);
+        push_unread(projected.table_pattern_unread_operands());
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
@@ -252,7 +265,11 @@ pub(super) fn project<'a>(
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
+        if scope.active != Some(configuration) {
+            push_unread(projected.table_pattern_unread_operands());
+        }
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
@@ -298,7 +315,7 @@ pub(super) fn project<'a>(
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let mut notes = operations.notes();
+    let mut notes = operations.notes_with_configured(&configured_unread);
     notes.extend(sketch_records_unread(
         &operations.picked_sketches(),
         &sketches,
@@ -377,6 +394,7 @@ pub(super) fn project<'a>(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         conic_ratio,
+        turns,
         sketches,
         names,
         loss,
@@ -385,6 +403,7 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         unread: operations.unread_operands(),
+        configured_unread,
         extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,

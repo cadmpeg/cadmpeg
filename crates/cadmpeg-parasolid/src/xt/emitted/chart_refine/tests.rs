@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the shared chart refinement.
 
+use crate::xt::emitted::blend_fit::{BlendGeometry, Side, SolvedSpines};
 use crate::xt::emitted::evaluate;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -524,10 +525,16 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let (missed, _, _) =
-        evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
-            .unwrap()
-            .unwrap();
+    let (missed, _, _) = evaluate::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        points[0],
+        None,
+        &mut None,
+        evaluate::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .unwrap();
     assert!(missed.distance(points[0]) > 1.0, "{missed:?}");
 
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points.clone())));
@@ -563,4 +570,125 @@ fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
     )
     .unwrap();
     assert!(refined.is_none());
+}
+
+#[test]
+fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    // A quarter of a pointed dome about the z axis, r = 4v and z = 6v - 2v².
+    // Its edge v = 0 collapses to the apex, where the normal differs from one
+    // meridian to the next.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let meridian = |x: f64, y: f64| {
+        [(0.0, 0.0), (2.0, 3.0), (4.0, 4.0)]
+            .map(|(r, z)| Point3::new(r * x, r * y, z))
+            .to_vec()
+    };
+    let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
+    let dome = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(
+                vec![meridian(1.0, 0.0), meridian(1.0, 1.0), meridian(0.0, 1.0)],
+                Some(vec![vec![1.0; 3], vec![half; 3], vec![1.0; 3]]),
+            ),
+            false,
+        )
+        .unwrap(),
+    ));
+    // The plane x = y holds the axis and cuts the dome along one meridian.
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(half, -half, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .unwrap(),
+    ));
+    let points = (0..=8)
+        .map(|k| {
+            let v = 1.0 - f64::from(k) / 8.0;
+            Point3::new(4.0 * v * half, 4.0 * v * half, 6.0 * v - 2.0 * v * v)
+        })
+        .collect();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points)));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&plane), Support::Analytic(&dome)];
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=64 {
+        let at = f64::from(sample) / 8.0;
+        let p = evaluate::curve_point(&ctx, &solved, at)
+            .unwrap()
+            .unwrap()
+            .get();
+        let v = p.x.hypot(p.y) / 4.0;
+        assert!((p.x - p.y).abs() < 2.0e-5, "{at}: {p:?}");
+        assert!(
+            (p.z - (6.0 * v - 2.0 * v * v)).abs() < 5.0e-5,
+            "{at}: {p:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
+    // A ball of radius 2 rolls along y in the corner of the floor `z = 0` and
+    // the wall `x = 0`, and touches the floor on the line `x = 2`. A chart on
+    // the floor 0.005 beside that line leaves the pipe by 0.005^2 / 4, within
+    // the linear resolution.
+    let floor = floor();
+    let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(vec![
+        Point3::new(2.0, 0.0, 2.0),
+        Point3::new(2.0, 10.0, 2.0),
+    ])));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solved_spines = SolvedSpines::default();
+    let ball = BlendGeometry::new(
+        &ctx,
+        &spine,
+        [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+        2.0,
+        &solved_spines,
+    )
+    .unwrap();
+    let supports = [Support::Analytic(&floor), Support::Track(&ball, 0)];
+    let along = |x: f64| polyline(vec![Point3::new(x, 0.25, 0.0), Point3::new(x, 0.75, 0.0)]);
+
+    let on = |chart: &NurbsCurve| {
+        super::stored_on_supports_with_feet(&ctx, chart, supports)
+            .unwrap()
+            .0
+    };
+    assert!(on(&along(2.0)));
+    let beside = along(2.005);
+    assert!(!on(&beside));
+
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(beside));
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for (parameter, y) in [(0.0, 0.25), (0.5, 0.5), (1.0, 0.75)] {
+        let point = evaluate::curve_point(&ctx, &solved, parameter)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(
+            point.distance(Point3::new(2.0, y, 0.0)) <= super::REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
+        );
+    }
 }

@@ -136,8 +136,21 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         9400,
     );
     unbound.component_record_index = 4;
-    let carriers = [outer, inner, unbound];
-    let sources = crate::design::components::LocalComponentSources {
+    let mut sourced = local_carrier(
+        "f3d:Design/BulkStream.dat:design-component-occurrence#9500",
+        9500,
+    );
+    sourced.component_record_index = 2;
+    sourced.owner_entity = 52;
+    let sourced = sourced
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let sourced_inner = inner
+        .clone()
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let carriers = [outer, inner, unbound, sourced];
+    let mut sources = crate::design::components::LocalComponentSources {
         hidden_bodies: None,
         scopes: &[],
         occurrences: &carriers,
@@ -149,16 +162,21 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     };
     let instance = [occurrence("f3d:model:occurrence#inner", Some(OWNER), 0.0)];
     let listed = |owners: &[u64]| owned(11, owners, translation(20.0, 4.0, 0.0));
-    for (pose, superseded) in [
-        (listed(&[9222]), false),
-        (listed(&[9222, 9300]), false),
-        (listed(&[9300]), true),
-        (chained(11, &[9300, 9222], 20.0), false),
-        (chained(11, &[9222], 20.0), true),
-        (chained(11, &[7, 9222], 20.0), false),
-        (chained(11, &[9300, 9400], 20.0), false),
+    for (pose, superseded, assumed) in [
+        (listed(&[9222]), false, false),
+        (listed(&[9222, 9300]), false, false),
+        (listed(&[9300]), true, false),
+        (chained(11, &[9300, 9222], 20.0), false, false),
+        (chained(11, &[9222], 20.0), true, false),
+        (chained(11, &[7, 9222], 20.0), false, false),
+        (chained(11, &[9300, 9400], 20.0), false, false),
+        // Occurrence 9500 is a fixed frame with a source reference.
+        (chained(11, &[9500, 9222], 20.0), false, true),
+        (listed(&[9500]), false, true),
     ] {
-        for (local, superseded) in [(&instance[..], superseded), (&[], false)] {
+        for (local, superseded, assumed) in
+            [(&instance[..], superseded, assumed), (&[], false, false)]
+        {
             let mut reference = with_owned(Vec::new(), vec![pose.clone()]);
             let source = reference.placement_source.as_mut().unwrap();
             STREAM.clone_into(&mut source.stream);
@@ -167,11 +185,81 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
                 type_guid: None,
             });
             let mut references = [reference];
-            crate::xref_compose::superseded::mark(&mut references, &sources, local);
+            let mut losses = Vec::new();
+            crate::xref_compose::superseded::mark(&mut references, &sources, local, &mut losses);
+            assert_eq!(losses.len(), usize::from(assumed));
+            assert!(losses
+                .iter()
+                .all(|loss| loss.code
+                    == crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()));
             assert_eq!(
                 references[0].owned_poses[0].superseded, superseded,
                 "{:?}",
                 pose.owner_record_indices
+            );
+        }
+    }
+
+    // An owner that only a fixed frame with a source reference places gives no
+    // mark.
+    let [outer, ..] = &carriers;
+    let sourced_owner = [outer.clone(), sourced_inner];
+    sources.occurrences = &sourced_owner;
+    let mut reference = with_owned(Vec::new(), vec![listed(&[9300])]);
+    let source = reference.placement_source.as_mut().unwrap();
+    STREAM.clone_into(&mut source.stream);
+    source.owner = Some(cadmpeg_f3d_native::records::xref::XrefLocalOwner {
+        target: 52,
+        type_guid: None,
+    });
+    let mut references = [reference];
+    let mut losses = Vec::new();
+    crate::xref_compose::superseded::mark(&mut references, &sources, &instance, &mut losses);
+    assert!(!references[0].owned_poses[0].superseded);
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn superseded_carrier_names_preserve_the_count_at_root_and_with_equal_poses() {
+    use super::super::super::{superseded_carriers, without_superseded};
+
+    let old = chained(12, &[9300], 20.0);
+    let kept = chained(11, &[9222], 20.0);
+    let reference = with_owned(
+        Vec::new(),
+        vec![
+            old.clone(),
+            kept.clone(),
+            old,
+            kept,
+            chained(13, &[9400], 20.0),
+        ],
+    );
+    for (owners, expected) in [
+        (vec![vec![9222]], vec![12, 12, 13]),
+        (Vec::new(), vec![12, 11, 12, 11, 13]),
+        (vec![vec![9222], vec![9300]], vec![13]),
+        (vec![vec![9222], vec![9300], vec![9400]], Vec::new()),
+    ] {
+        let current = without_superseded(&reference, || owners.clone());
+        let removed = reference.owned_poses.len() - current.owned_poses.len();
+        for at_root in [false, true] {
+            let carriers =
+                superseded_carriers(&reference.owned_poses, &current.owned_poses, at_root)
+                    .collect::<Vec<_>>();
+            let old_count = match removed {
+                0 => 0,
+                removed if at_root => removed - 1,
+                removed => removed,
+            };
+            assert_eq!(carriers.len(), old_count);
+            assert_eq!(
+                carriers,
+                expected
+                    .iter()
+                    .copied()
+                    .skip(usize::from(at_root))
+                    .collect::<Vec<_>>()
             );
         }
     }

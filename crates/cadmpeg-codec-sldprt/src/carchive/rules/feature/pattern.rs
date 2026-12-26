@@ -6,8 +6,8 @@ use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
     body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
-    next_named_object, objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT,
-    PMARK, REVOLVE_HEAD_REACH,
+    next_named_object, objat, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
+    PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::reader::{
@@ -287,6 +287,9 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
     let circular = reader
         .last_class()
         .is_some_and(|class| &*class == "moCirPattern_c");
+    let table = reader
+        .last_class()
+        .is_some_and(|class| &*class == "moTablePattern_c");
     let opened = reader.counter;
     match featpattern_body(reader) {
         Ok(value) => {
@@ -305,7 +308,7 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
                 .iter()
                 .skip(lists)
                 .any(|list| Some(list.at) == owner && list.body_sources.is_some());
-            if circular && !body {
+            if (circular && !body) || table {
                 reader.pattern_seeds.truncate(lists);
             } else if body {
                 reader.note_pattern_parameters(from, opened);
@@ -320,6 +323,21 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
     let count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
+    if class == "moTablePattern_c"
+        && reader
+            .pu16(reader.p)
+            .is_ok_and(|n| n > 0 && u32::from(n) <= BODY_SELECTOR_IDS)
+        && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
+    {
+        let n = reader.u16()?;
+        for _ in 0..n {
+            reader.ptr(Some(&["moCompSolidBody_c"]))?;
+        }
+        body_selector(reader)?;
+        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, PMARK)? {
+            reader.skip(4);
+        }
+    }
     let axis_list = reader.eq(reader.p, &[0, 0]) && isclass(reader, reader.p + 2, &["suObList"])?;
     if !isclass(reader, reader.p, PMARK)? && !axis_list {
         let Some(at) = (reader.p..reader.p + REVOLVE_HEAD_REACH)
@@ -348,6 +366,7 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
                 other_sources: false,
                 mirror_plane: None,
                 reverse: None,
+                table_pattern: None,
             });
         }
     }
@@ -361,17 +380,20 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = &*class;
     let (count, seeds) = seed_head(reader, class)?;
     reader.ptr(Some(&["suObList"]))?;
-    if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
-        reader.skip(4);
-        reader.ptr(Some(&["suObArray"]))?;
-        reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
-    } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
-        || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
-    {
-        reader.skip(11);
-    } else {
-        return Err(bad(format!("pattern head at +{}", reader.p)));
-    }
+    let skipped_items =
+        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
+            reader.skip(4);
+            let items = reader.ptr(Some(&["suObArray"]))?;
+            reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
+            Some(items)
+        } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+            || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
+        {
+            reader.skip(11);
+            None
+        } else {
+            return Err(bad(format!("pattern head at +{}", reader.p)));
+        };
     reader.st.sk.set_body_list(true);
     let bodies_at = reader.p;
     let bodies = reader.ptr(Some(&["suObList"]));
@@ -423,7 +445,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
              that follows its third list, which no fourth list and no fixed block follow"
                 .to_owned(),
         );
-        return pattern_fields(reader, class, count, later, body_ids.as_deref());
+        return pattern_fields(
+            reader,
+            class,
+            count,
+            later,
+            body_ids.as_deref(),
+            skipped_items.as_ref(),
+        );
     } else {
         let block = if class == "moCirPattern_c" { 228 } else { 192 };
         let short = (reader.p..reader.p + block)
@@ -434,7 +463,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.ptr(Some(&["suObList"]))?;
     pattern_list_end(reader, class)?;
-    pattern_fields(reader, class, count, later, body_ids.as_deref())
+    pattern_fields(
+        reader,
+        class,
+        count,
+        later,
+        body_ids.as_deref(),
+        skipped_items.as_ref(),
+    )
 }
 
 /// Keep the body list at `at` as the seeds of a circular pattern whose seed list is empty.
@@ -517,7 +553,11 @@ fn pattern_fields(
     count: V,
     later: bool,
     body_ids: Option<&[V]>,
+    skipped_items: Option<&Ptr>,
 ) -> Res<V> {
+    if class == "moTablePattern_c" {
+        return super::table_pattern::table_pattern_fields(reader, count, skipped_items);
+    }
     display_objects(reader)?;
     if class == "moLPattern_c" {
         let flags = linear_pattern_reverse(reader)?;

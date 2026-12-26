@@ -364,10 +364,34 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The turn words of the helix `record`.
+    pub(in crate::design_v11) fn helix_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let words = |lane: &records::FeatureInputLane| exact.helix(&lane.id, feature);
+        words(self.lane(|lane| words(lane).is_some())?)
+    }
+
     pub(in crate::design_v11) fn loft_merge(&self, record: &records::Feature) -> Option<u32> {
         let exact = self.objects.witnessed.exact_profiles;
         let merge = |lane: &records::FeatureInputLane| exact.loft_merge(&lane.id, &record.name);
         merge(self.lane(|lane| merge(lane).is_some())?)
+    }
+
+    /// The references of the plane `record` that constraints place, as the
+    /// archive walk read them.
+    pub(in crate::design_v11) fn plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let held = |lane: &records::FeatureInputLane| {
+            exact.plane_references(&lane.id, &record.name).is_some()
+        };
+        exact.plane_references(&self.lane(held)?.id, &record.name)
     }
 
     pub(in crate::design_v11) fn mirror_plane(
@@ -448,6 +472,17 @@ impl Read<'_> {
         lanes.find_map(|lane| exact.wrap(&lane.id, feature))
     }
 
+    /// The operands of the draft `record` that the archive walk read.
+    pub(in crate::design_v11) fn draft(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.draft(&lane.id, feature))
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
@@ -464,6 +499,18 @@ impl Read<'_> {
         let mut children = lanes.map(|lane| exact.children(&lane.id, number));
         let children = children.find(|children| !children.is_empty());
         children.unwrap_or_default().to_vec()
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None` where the walk
+    /// did not read one of them.
+    pub(in crate::design_v11) fn walked_components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
+        Some(read.collect::<Option<Vec<_>>>()?.concat())
     }
 
     pub(in crate::design_v11) fn walked_faces(
@@ -1018,26 +1065,15 @@ fn post_stop_plane_face_markers(
     end: usize,
     classes: Option<&HashMap<u16, String>>,
 ) -> Vec<usize> {
-    const MARKER: &[u8; 16] = &crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
     const PLANE_LOOKBACK: usize = 450;
     const INLINE_FACE_REF: &[u8] = b"\xff\xff\x01\x00\x0b\x00moFaceRef_c";
     const REFPLN_TRAILER: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0];
     let payload = &lane.native_payload;
     let slice_end = end.min(payload.len());
-    if start >= slice_end || slice_end - start < MARKER.len() {
-        return Vec::new();
-    }
     let mut markers = Vec::new();
-    let mut at = start;
-    while at + MARKER.len() <= slice_end {
-        let Some(rel) = payload[at..slice_end]
-            .windows(MARKER.len())
-            .position(|window| window == MARKER.as_slice())
-        else {
-            break;
-        };
-        let marker = at + rel;
-        at = marker + 1;
+    for marker in
+        crate::resolved_features::selections::component_vector_markers(payload, start..slice_end)
+    {
         let Some(h) = marker.checked_sub(20) else {
             continue;
         };

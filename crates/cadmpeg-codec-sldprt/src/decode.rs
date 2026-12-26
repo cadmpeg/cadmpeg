@@ -2882,7 +2882,7 @@ fn build_ir(
             mark_owners,
             mark_spans,
             configuration_maps,
-            walked_patterns,
+            mut walked_patterns,
             mut base_bodies,
             sheet_allowances,
         ),
@@ -2994,13 +2994,22 @@ fn build_ir(
         exact_profiles.loose_parameters =
             crate::resolved_features::assembly::configuration_parameters(ctx, scan)?;
     }
+    if part {
+        crate::resolved_features::assembly::walk_config_lanes(
+            ctx,
+            scan,
+            &supplemental_config_lanes,
+            &mut exact_profiles,
+            &mut walked_patterns,
+        )?;
+    }
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let mut design_classes = if modeling || ctx.wants_native("sldprt") {
         crate::history::DesignClasses {
             scene: crate::tessellation::scene_feature_classes(scan),
             walked: crate::resolved_features::classes::walked_object_classes(
-                &lanes,
+                lanes.iter().chain(&supplemental_config_lanes),
                 &exact_profiles,
             ),
             configured: HashMap::new(),
@@ -3033,6 +3042,13 @@ fn build_ir(
             &design_classes.scene,
             &mut pmi_losses,
             active_history_configuration,
+            |lane| {
+                let mut configs = supplemental_config_lanes.iter();
+                let config = configs.find(|config| config.configuration == lane.configuration);
+                config.map_or_else(HashMap::new, |config| {
+                    exact_profiles.referenced_places(&lane.id, &config.id)
+                })
+            },
         );
         pmi_losses.extend(crate::resolved_features::wrap::enrich(
             &mut histories,

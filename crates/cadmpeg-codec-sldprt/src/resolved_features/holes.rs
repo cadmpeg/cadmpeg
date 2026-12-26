@@ -4,7 +4,7 @@ use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
-use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
+use super::datums::same_plane;
 use super::hole_profile::{
     display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
     HoleTip, ProfileSizes, Shown,
@@ -28,7 +28,6 @@ use std::ops::Range;
 
 pub(crate) mod catalog;
 
-const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 use crate::records::FeatureSource;
@@ -375,6 +374,9 @@ fn hole_profile_from_position_source<'a>(
     first.map(|profile| (profile, 1))
 }
 
+/// Profiles that follow a hole's position sketch. A profile whose identity is
+/// the next after the hole's belongs to that hole at any distance of an earlier
+/// position sketch, unless another form gives the profile to a hole.
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
@@ -407,12 +409,24 @@ pub(crate) fn serialized_hole_profiles<'a>(
                     || rank == 3);
             let following_position = source.checked_add(1) == Some(position)
                 && position.checked_add(2) == Some(profile_source);
-            if !between && !preceding && !following && !following_position {
+            let near = between || preceding || following || following_position;
+            let next = position < source && source.checked_add(1) == Some(profile_source);
+            if !near && !next {
                 return None;
             }
             (!claimed.contains(&profile.source_text()) && !claimed.contains(&profile.id))
-                .then_some((hole, profile))
+                .then_some((hole, profile, near))
         })
+        .collect::<Vec<_>>();
+    let near_profiles = candidates
+        .iter()
+        .filter(|(_, _, near)| *near)
+        .map(|(_, profile, _)| profile.id.as_str())
+        .collect::<HashSet<_>>();
+    let candidates = candidates
+        .iter()
+        .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
+        .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
     let mut counts = HashMap::<&str, usize>::new();
     for (_, profile) in &candidates {
@@ -1161,7 +1175,7 @@ fn resolved_support_component_frame(
         return None;
     }
     let component = plane_index.profile_component_frame(context_start, start, end)?;
-    coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
+    same_plane(reference.as_tuple(), component).then_some(component)
 }
 
 /// The placement that the principal-plane component records of a profile
@@ -1522,13 +1536,13 @@ fn scoped_reference_support_frame(
     };
     match reference {
         Some((reference, binding)) => {
-            let component = component
-                .filter(|component| coplanar_plane_frames(reference.as_tuple(), *component));
+            let component =
+                component.filter(|component| same_plane(reference.as_tuple(), *component));
             if reference.u_axis_source == SketchPlaneUAxisSource::ConstructedMidPlane {
                 match component {
                     Some(component) => Some(SupportFrame::stored(component)),
                     None => explicit()
-                        .filter(|frame| coplanar_plane_frames(reference.as_tuple(), *frame))
+                        .filter(|frame| same_plane(reference.as_tuple(), *frame))
                         .map(SupportFrame::stored),
                 }
             } else {
@@ -1543,28 +1557,6 @@ fn scoped_reference_support_frame(
         }
         None => component.or_else(explicit).map(SupportFrame::stored),
     }
-}
-
-pub(crate) fn coplanar_plane_frames(
-    reference: (Point3, Vector3, Vector3),
-    candidate: (Point3, Vector3, Vector3),
-) -> bool {
-    let scale = reference
-        .0
-        .x
-        .abs()
-        .max(reference.0.y.abs())
-        .max(reference.0.z.abs())
-        .max(candidate.0.x.abs())
-        .max(candidate.0.y.abs())
-        .max(candidate.0.z.abs())
-        .max(1.0);
-    parallel_plane_offset(
-        (reference.0, reference.1),
-        (candidate.0, candidate.1),
-        PARALLEL_NORMAL_SINE,
-    )
-    .is_some_and(|(distance, _)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
 pub(super) struct SketchFeatureFrames {

@@ -4,6 +4,7 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod face_extend;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -135,7 +136,10 @@ pub(super) fn extrude(
         );
     }
     let mut profile = profile(source);
-    profile_place::state(&mut profile, &mut native_options, source);
+    if !profile_place::state_faces(&mut profile, &mut native_options, source) {
+        profile_place::state(&mut profile, &mut native_options, source);
+        profile_place::charge_unplaced_faces(source, losses);
+    }
     let Extent {
         reversed,
         mut span,
@@ -187,12 +191,11 @@ pub(super) fn extrude(
     }
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
-    if let Some(Span::Between { start, end }) = &span {
-        if [start, end]
-            .iter()
-            .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
-        {
+    if let Some(span) = &mut span {
+        if ends_at_geometry(span) {
             match extent_word(prologue) {
+                Some(word)
+                    if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
                 Some(word) => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:extent_word"),
@@ -707,7 +710,7 @@ pub(super) fn travel_plane(
     if let Some(scope) = named.filter(|scope| {
         scope
             .work_plane_frame()
-            .is_none_or(|frame| frame.work_plane_entity != scope.record_index.checked_sub(1))
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
     }) {
         source.assume(
             F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
@@ -735,6 +738,15 @@ pub(super) fn plane(
         )],
         Some(plane),
     ))
+}
+
+fn ends_at_geometry(span: &Span<Length>) -> bool {
+    let Span::Between { start, end } = span else {
+        return false;
+    };
+    [start, end]
+        .iter()
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
@@ -884,6 +896,7 @@ fn to_group(
         source.unread.push(TARGET);
         return Limit::Unread;
     };
+    charge_zero_offset(offset, "target offset", source);
     let offset = offset.filter(|offset| offset.value != 0.0);
     if let Some(mut plane) = travel_plane(group, TARGET, source) {
         if let Some(offset) = offset {
@@ -926,6 +939,19 @@ fn to_group(
         extend: None,
         far: None,
     }
+}
+
+fn charge_zero_offset(offset: Option<&Measure>, operand: &str, source: &mut Source<'_>) {
+    let Some(id) = offset
+        .filter(|offset| offset.value == 0.0)
+        .and_then(|offset| offset.parameter.as_ref())
+    else {
+        return;
+    };
+    let parameter = source
+        .own_parameters()
+        .find(|parameter| parameter.id == *id);
+    source.charge_zero(parameter, operand);
 }
 
 fn offset_plane(plane: &mut Construction<kinds::Plane>, offset: &Measure) -> Option<Vector3> {
@@ -1022,6 +1048,7 @@ fn origin(
         }
         return offset.map(ExtrudeOrigin::Offset);
     }
+    charge_zero_offset(stored, "start offset", source);
     let stored = stored.filter(|offset| offset.value != 0.0);
     if let [group] = faces.start[..] {
         if let Some(mut plane) = travel_plane(group, START, source) {

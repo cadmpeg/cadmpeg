@@ -1090,22 +1090,14 @@ fn compact_surface_selection_candidates_for_class(
     else {
         return Vec::new();
     };
-    let Some(last_marker) = bounded_payload
-        .len()
-        .checked_sub(COMPACT_EDGE_VECTOR_MARKER.len())
-    else {
-        return Vec::new();
-    };
-    if body > last_marker {
-        return Vec::new();
-    }
-    let mut candidates = Vec::new();
-    for marker in body..=last_marker {
-        if let Some(components) = compact_surface_selection_at(bounded_payload, marker) {
-            candidates.push((marker, components));
-        }
-    }
-    candidates
+    component_vector_markers(bounded_payload, body..bounded_payload.len())
+        .filter_map(|marker| {
+            Some((
+                marker,
+                compact_surface_selection_at(bounded_payload, marker)?,
+            ))
+        })
+        .collect()
 }
 
 fn cosmetic_thread_cylinder_references(
@@ -1633,7 +1625,7 @@ pub(crate) const COMPACT_EDGE_VECTOR_MARKER: [u8; 16] = [
 ];
 
 /// The markers of the component vectors in `range` of `payload`.
-pub(super) fn component_vector_markers(
+pub(crate) fn component_vector_markers(
     payload: &[u8],
     range: Range<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
@@ -2140,7 +2132,7 @@ fn compact_component_reference_list_at(
     compact_component_reference_list(payload, marker, true)
 }
 
-fn compact_component_reference_list(
+pub(super) fn compact_component_reference_list(
     payload: &[u8],
     marker: usize,
     require_distinct_framing: bool,

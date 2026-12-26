@@ -31,6 +31,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -1405,6 +1406,7 @@ struct OperandSlots<'a> {
     member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     vertex_operands: HashSet<OperandKey<'a>>,
+    edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
 }
 
 impl<'a> OperandSlots<'a> {
@@ -1455,12 +1457,15 @@ impl<'a> OperandSlots<'a> {
             .iter()
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
             .flat_map(|(stream, scope)| {
-                scope.extrude_limit_faces().iter().map(move |limit| {
-                    (
-                        (stream, scope.record_index, limit.record_index),
-                        (limit.brep_source.as_str(), &limit.face),
-                    )
-                })
+                let faces = scope.extrude_limit_faces().iter();
+                faces
+                    .chain(scope.extrude_profile_faces())
+                    .map(move |limit| {
+                        (
+                            (stream, scope.record_index, limit.record_index),
+                            (limit.brep_source.as_str(), &limit.face),
+                        )
+                    })
             })
             .collect();
 
@@ -1836,6 +1841,18 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
+        let edge_operands =
+            unique_index(records.design_edge_operands.iter().filter_map(|operand| {
+                Some((
+                    (
+                        native_stream(&operand.id)?,
+                        operand.scope_record_index,
+                        operand.record_index(),
+                    ),
+                    operand,
+                ))
+            }));
+
         let changed_reference_candidates =
             unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 Some((
@@ -1881,6 +1898,7 @@ impl<'a> OperandSlots<'a> {
             member_unresolved,
             face_operands,
             vertex_operands,
+            edge_operands,
         }
     }
 
@@ -2825,6 +2843,28 @@ impl<'a> ScopeStates<'a> {
     }
 }
 
+fn unread_edge_recipe(operand: &DesignEdgeOperand) -> String {
+    if operand.recipe_structure.is_none() {
+        return "the decoder reads no endpoint clauses from the program of its edge recipe"
+            .to_owned();
+    }
+    let names_edge = operand.recipe_program.first() == Some(&0);
+    let absent = operand
+        .recipe_reference_contexts
+        .iter()
+        .filter(|context| context.preceding_faces.is_empty())
+        .map(|context| context.reference_ordinal)
+        .filter(|ordinal| !names_edge || *ordinal != 0)
+        .collect::<Vec<_>>();
+    if absent.is_empty() {
+        "its edge recipe binds no single edge of the state before the feature".to_owned()
+    } else {
+        format!(
+            "operands {absent:?} of its edge recipe name no face of the state before the feature"
+        )
+    }
+}
+
 fn integer_native_record(pick: &Picked) -> Option<u32> {
     let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
         return None;
@@ -3245,8 +3285,14 @@ impl FeatureWalker<'_, '_> {
         selection: &mut Selection<O>,
     ) {
         let stored = self.states.of_feature(self.feature).anchored(&selection.at);
-        let Picks::Named(members) = &mut selection.picks else {
-            return;
+        let selected = match &mut selection.picks {
+            Picks::Named(members) => vec![members],
+            Picks::Rule {
+                terms,
+                resolved: None,
+                ..
+            } => terms.iter_mut().map(|term| &mut term.seeds).collect(),
+            _ => return,
         };
         if stored.is_empty() {
             return;
@@ -3258,26 +3304,30 @@ impl FeatureWalker<'_, '_> {
                 && pick.target == (PickTarget::Native { within: None })
                 && self.names_absent_faces(&stored, pick)
         };
-        if !members.as_slice().iter().any(withdrawn) {
-            return;
-        }
-        let mut picks = members.as_slice().to_vec();
-        let mut records = Vec::new();
-        for pick in &mut picks {
-            if withdrawn(pick) {
-                pick.witness = None;
-                records.extend(integer_native_record(pick));
+        let mut charged = Vec::new();
+        for members in selected {
+            let mut picks = members.as_slice().to_vec();
+            let mut records = Vec::new();
+            for pick in &mut picks {
+                if withdrawn(pick) {
+                    pick.witness = None;
+                    records.extend(integer_native_record(pick));
+                }
+            }
+            if records.is_empty() {
+                continue;
+            }
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+                charged.append(&mut records);
             }
         }
-        if let Ok(rebuilt) = Members::new(picks) {
-            *members = rebuilt;
-            self.unresolved.extend(records.into_iter().map(|record| {
-                (
-                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
-                    format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
-                )
-            }));
-        }
+        self.unresolved.extend(charged.into_iter().map(|record| {
+            (
+                F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+            )
+        }));
     }
 
     fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
@@ -3375,7 +3425,10 @@ impl FeatureWalker<'_, '_> {
             None if self.slots.vertex_operands.contains(&key) => {
                 "its vertex recipe selects no vertex of the state before the feature".to_owned()
             }
-            None => "its native record has no decoded operand-slot binding".to_owned(),
+            None => match self.slots.edge_operands.get(&key) {
+                Some(Some(operand)) => unread_edge_recipe(operand),
+                _ => "its native record has no decoded operand-slot binding".to_owned(),
+            },
         }
     }
 
@@ -4716,12 +4769,24 @@ impl FeatureWalker<'_, '_> {
                     self.profile("section", profile, ExpectedKind::Face);
                 }
                 self.selection("path", &mut sweep.path, ExpectedKind::Any);
+                self.unresolved_picks(
+                    F3dLossCode::FeatureSweepPathUnresolved,
+                    "path",
+                    ExpectedKind::Any,
+                    &sweep.path,
+                );
                 self.sweep_controls("controls", &mut sweep.controls);
                 for (index, guide) in sweep.guides.iter_mut().enumerate() {
                     self.selection(
                         &format!("guides.{index}.path"),
                         &mut guide.path,
                         ExpectedKind::Any,
+                    );
+                    self.unresolved_picks(
+                        F3dLossCode::FeatureSweepPathUnresolved,
+                        "guide",
+                        ExpectedKind::Any,
+                        &guide.path,
                     );
                 }
                 self.spine_limits("limits", &mut sweep.limits);

@@ -1,0 +1,42 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "compression": "lzma",
+        "offset": "145",
+        "root_lsg": "true",
+        "segment_id": "102030405060708090a0b0c0d0e0f001",
+        "segment_type": "1",
+        "segment_type_name": "lsg"
+      },
+      "kind": "stored",
+      "name": "segment/000-lsg-102030405060708090a0b0c0d0e0f001",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 83
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {},
+        "dialect": "jt:v10"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "JT 10.5 (Version 10.5 JT)",
+    "byte order: little-endian",
+    "TOC at offset 109 (1 segments)",
+    "LSG segment: 102030405060708090a0b0c0d0e0f001"
+  ]
+}

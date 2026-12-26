@@ -53,7 +53,9 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
         )
         .unwrap();
         assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.starts_with("1 decoded Design parameter"));
+        assert_eq!(losses[0].code, F3dLossCode::ParameterUnitUntyped.kind());
+        assert!(losses[0].message.contains(&other.id));
+        assert!(!losses[0].message.contains(&mass.id));
         ir.native
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
@@ -79,7 +81,8 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
             &mut losses,
         )
         .unwrap();
-        assert!(losses[0].message.starts_with("2 decoded Design parameter"));
+        assert!(losses[0].message.contains(&mass.id));
+        assert!(losses[0].message.contains(&other.id));
     });
 }
 
@@ -215,9 +218,9 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .unwrap(),
     );
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.native_sketch_relations, 5);
-    assert_eq!(gaps.native_equal_ellipses, 2);
-    assert_eq!(gaps.native_dimensions, 1);
+    assert_eq!(gaps.native_sketch_relations.count(), 5);
+    assert_eq!(gaps.native_equal_ellipses.count(), 2);
+    assert_eq!(gaps.native_dimensions.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -230,9 +233,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0]
-        .message
-        .starts_with("2 sketch relation(s) with only the equal bit on two elliptical entities"));
+    assert!(named[0].message.contains("native:sketch-relation"));
 }
 
 #[test]
@@ -377,9 +378,9 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
     }
 
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.withheld_equal_ellipse_groups, 2);
-    assert_eq!(gaps.native_equal_ellipses, 0);
-    assert_eq!(gaps.native_dimensions, 1);
+    assert_eq!(gaps.withheld_equal_ellipse_groups.count(), 2);
+    assert_eq!(gaps.native_equal_ellipses.count(), 0);
+    assert_eq!(gaps.native_dimensions.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -392,9 +393,14 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0].message.starts_with(
-        "2 dimension locus group(s) whose owner role names the equal constraint and no other constraint"
-    ));
+    for record_index in [0, 1] {
+        assert!(named[0].message.contains(&format!(
+            "{stream}:design-dimension-locus-group#{record_index}"
+        )));
+    }
+    assert!(!named[0]
+        .message
+        .contains(&format!("{stream}:design-dimension-locus-group#2")));
 }
 
 #[test]
@@ -403,14 +409,32 @@ fn fixture_text_style_gaps_have_a_distinct_loss_count() {
         let mut native = F3dNative::default();
         native.sketch_texts.push(case.decode());
         let gaps = design_projection_gaps(&native);
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
+            .unwrap();
+        let code = if case.neutral_state {
+            crate::loss::F3dLossCode::SketchTextUnprojected
+        } else {
+            crate::loss::F3dLossCode::SketchTextStyleUnprojected
+        };
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == code.kind())
+            .unwrap();
+        assert!(loss.message.contains(&native.sketch_texts[0].id));
         assert_eq!(
-            gaps.unprojected_sketch_text_styles,
+            gaps.unprojected_sketch_text_styles.count(),
             usize::from(!case.neutral_state),
             "{}",
             case.label
         );
         assert_eq!(
-            gaps.unprojected_sketch_texts,
+            gaps.unprojected_sketch_texts.count(),
             usize::from(case.neutral_state),
             "{}",
             case.label
@@ -516,7 +540,7 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
     }
 
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.one_operand_offset_frames, 1);
+    assert_eq!(gaps.one_operand_offset_frames.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -529,7 +553,8 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchOffsetOneOperandAssumed.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0].message.starts_with("1 offset dimension(s)"));
+    assert!(named[0].message.contains("native:frame-one"));
+    assert!(!named[0].message.contains("native:frame-two"));
 }
 
 #[test]
@@ -541,18 +566,165 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
         let mut native = F3dNative::default();
         native.sketch_relations.push(case.decode());
         let gaps = design_projection_gaps(&native);
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
+            .unwrap();
+        let code = if neutral_state {
+            crate::loss::F3dLossCode::SketchRelationUnprojected
+        } else {
+            crate::loss::F3dLossCode::SketchPatternStateUnprojected
+        };
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == code.kind())
+            .unwrap();
+        assert!(loss.message.contains(&native.sketch_relations[0].id));
         let unsupported = !neutral_state;
         assert_eq!(
-            gaps.unprojected_sketch_pattern_states,
+            gaps.unprojected_sketch_pattern_states.count(),
             usize::from(unsupported),
             "{}",
             case.label
         );
         assert_eq!(
-            gaps.unprojected_sketch_relations,
+            gaps.unprojected_sketch_relations.count(),
             usize::from(!unsupported),
             "{}",
             case.label
         );
     }
+}
+
+#[test]
+fn design_projection_gaps_count_ownerless_geometry_once() {
+    use crate::design::sketches::{SketchEntity, SketchGeometry};
+    use crate::loss::F3dLossCode;
+    use cadmpeg_f3d_native::records::sketch_geometry::{
+        SketchPoint, SketchSurface, SketchSurfaceGeometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::Length;
+
+    let id = |kind: &str| format!("synthetic:test:{kind}#1");
+    let mut native = F3dNative::default();
+    native.sketch_points.push(
+        SketchPoint::try_from(crate::design::test_support::sketch_point_draft(
+            id("point"),
+            1,
+        ))
+        .unwrap(),
+    );
+    native.sketch_curve_identities.push(SketchCurveIdentity {
+        id: id("curve"),
+        record_index: 1,
+        owner_reference: None,
+        geometry_group: None,
+        class_tag: "000".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(1).unwrap(),
+        secondary_id: 0,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    });
+    native.sketch_surfaces.push(SketchSurface {
+        id: id("surface"),
+        record_index: 1,
+        owner_reference: None,
+        class_tag: "000".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        entity_genesis: None,
+        persistent_id: std::num::NonZeroU64::new(1).unwrap(),
+        geometry: SketchSurfaceGeometry::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+        )
+        .unwrap(),
+    });
+    let mut sketches = Sketches::default();
+    for owner in [None, Some(2)] {
+        native.sketch_points.first_mut().unwrap().owner_reference = owner;
+        native
+            .sketch_curve_identities
+            .first_mut()
+            .unwrap()
+            .owner_reference = owner;
+        native.sketch_surfaces.first_mut().unwrap().owner_reference = owner;
+        let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+        assert_eq!(
+            [
+                gaps.unprojected_sketch_points.count(),
+                gaps.unprojected_sketch_curves.count(),
+                gaps.unprojected_sketch_surfaces.count()
+            ],
+            [1; 3]
+        );
+        assert_eq!(
+            gaps.ownerless_sketch_geometry,
+            if owner.is_none() { [1; 3] } else { [0; 3] }
+        );
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+        for code in [
+            F3dLossCode::SketchPointUnprojected,
+            F3dLossCode::SketchCurveUnprojected,
+            F3dLossCode::SketchSurfaceUnprojected,
+        ] {
+            assert_eq!(
+                report
+                    .losses
+                    .iter()
+                    .filter(|loss| loss.code == code.kind())
+                    .count(),
+                1
+            );
+        }
+    }
+    for kind in ["point", "curve", "surface"] {
+        sketches.entities.push(
+            SketchEntity::new(
+                SketchEntityId::mint(id(kind)).unwrap(),
+                SketchId::mint(id("sketch")).unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
+            )
+            .with_native_ref(Some(id(kind))),
+        );
+    }
+    native.sketch_points.first_mut().unwrap().owner_reference = None;
+    native
+        .sketch_curve_identities
+        .first_mut()
+        .unwrap()
+        .owner_reference = None;
+    native.sketch_surfaces.first_mut().unwrap().owner_reference = None;
+    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    assert_eq!(
+        [
+            gaps.unprojected_sketch_points.count(),
+            gaps.unprojected_sketch_curves.count(),
+            gaps.unprojected_sketch_surfaces.count()
+        ],
+        [0; 3]
+    );
+    assert_eq!(gaps.ownerless_sketch_geometry, [0; 3]);
 }
