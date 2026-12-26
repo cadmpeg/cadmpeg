@@ -713,20 +713,10 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             }
             SupportedPrototype::Spline(_) => {
                 let mut refusal = crate::lane_refusal::LaneRefusals::new();
-                let (recognized, complete) =
-                    complete_named_spline(scan, section, row, &mut section_replays)?;
-                let nurbs = if let Some(grid) = complete {
-                    interpolation_spline_surface(
-                        ctx,
-                        &grid,
-                        &format_args!("VisibGeom surface row {} named spline", row.id),
-                        &mut refusal,
-                    )?
-                } else if recognized {
+                if owns_spline_row(scan, section, row, &mut section_replays)? {
                     continue;
-                } else {
-                    prototype_spline_nurbs(ctx, record, &mut refusal)?
-                };
+                }
+                let nurbs = prototype_spline_nurbs(ctx, record, &mut refusal)?;
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
@@ -788,31 +778,24 @@ impl SectionSplineReplays {
     }
 }
 
-fn complete_named_spline(
+fn owns_spline_row(
     scan: &ContainerScan,
     section: &crate::container::Section,
     row: &crate::surface::SurfaceRow,
     sections: &mut BTreeMap<usize, SectionSplineReplays>,
-) -> Result<(bool, Option<crate::interpolation_grid::InterpolationGrid>), cadmpeg_core::CodecError>
-{
+) -> Result<bool, cadmpeg_core::CodecError> {
     let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {
-        return Ok((false, None));
+        return Ok(false);
     };
     let Some(offset) = row.offset.checked_sub(section.offset()) else {
-        return Ok((false, None));
+        return Ok(false);
     };
     let state = sections
         .entry(section.offset())
         .or_insert_with(|| SectionSplineReplays::new(scan, section));
-    let recognized = state
+    state
         .prototypes
-        .owns_row(payload, &state.relative_rows, offset)?;
-    let grid = state
-        .prototypes
-        .complete_row(payload, &state.relative_rows, offset)?
-        .filter(|read| read.named)
-        .map(|read| read.grid.clone());
-    Ok((recognized, grid))
+        .owns_row(payload, &state.relative_rows, offset)
 }
 
 fn relative_surface_rows(
@@ -845,9 +828,6 @@ pub(in super::super) fn transfer_positional_spline_replays(
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
     for parameter in &scan.surfaces.parameters {
-        if parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose {
-            continue;
-        }
         let Some(row) =
             crate::surface::unique_surface_row(&scan.surfaces.rows, parameter.surface_id)
         else {
@@ -887,13 +867,13 @@ pub(in super::super) fn transfer_positional_spline_replays(
             .entry(section_index)
             .or_insert_with(|| SectionSplineReplays::new(scan, section));
         let recognized = prototypes.owns_row(payload, relative_rows, relative_row_offset)?;
-        let complete = prototypes
-            .complete_row(payload, relative_rows, relative_row_offset)?
-            .filter(|read| !read.named);
+        let complete = prototypes.complete_row(payload, relative_rows, relative_row_offset)?;
         let inherited_extents = complete.is_some_and(|read| read.inherited_extents);
         let replay = if let Some(read) = complete {
             read.grid.clone()
-        } else if recognized {
+        } else if recognized
+            || parameter.boundary != crate::surface::SurfaceBodyBoundary::CompoundClose
+        {
             continue;
         } else {
             let Some(prototype) = crate::surface::positional_spline_replay_prototype(

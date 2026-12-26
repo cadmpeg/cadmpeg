@@ -977,6 +977,8 @@ array starts with `f8 <extent_ci>`. A positional vector array can state
 Assumption: an omitted extent equals the corresponding extent of the preceding
 complete spline row in the same counted `srf_array`. A refused spline row
 ends this chain. A row that states all six extents can start a new chain.
+Rows of other kinds between two spline rows do not affect the chain, whether or
+not the decoder reads them.
 
 The envelope and each array use separate scalar runs. They use the
 `fillet_srf` spline scalar lane, with the quarter-turn literals `11..17` of

@@ -7,8 +7,9 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 #[test]
 fn complete_spline_transfer_charges_only_inherited_extents_once() {
     let parameters = [0.0, 1.0];
-    for stated in [[false; 6], [true; 6]] {
-        let mut payload = b"srf_array\0\xf8\x03".to_vec();
+    for (stated, declared) in [([false; 6], 3), ([true; 6], 3), ([false; 6], 4)] {
+        let mut payload = b"srf_array\0\xf8".to_vec();
+        payload.push(declared);
         for (id, named, stated) in [
             (7_u8, true, [true; 6]),
             (8, false, stated),

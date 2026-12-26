@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 
 use super::fillet::{read_named_field_prefix, read_scalars_with, skip_optional_ref, ScalarLane};
 use super::row_prefix::positional_body_start;
-use super::{complete_surface_array_bounds, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
+use super::{surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
 use crate::interpolation_grid::InterpolationGrid;
 use crate::psb;
 
@@ -233,12 +233,14 @@ impl SplineReplayPrototypes {
         rows: &[SurfaceRow],
         offset: usize,
     ) -> Result<Option<&SplineRow>, CodecError> {
-        let bounds = self
-            .complete_bounds
-            .get_or_insert_with(|| complete_surface_array_bounds(payload));
         let complete = match &mut self.complete_rows {
             Some(complete) => complete,
-            slot => slot.insert(complete_rows(payload, bounds, rows)?),
+            slot => {
+                let bounds = surface_array_frames(payload)
+                    .map(|frame| (frame.start, frame.end))
+                    .collect::<Vec<_>>();
+                slot.insert(complete_rows(payload, &bounds, rows)?)
+            }
         };
         Ok(complete.get(&offset).and_then(Option::as_ref))
     }
