@@ -807,6 +807,7 @@ mod tests {
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",
                 "geometry.section-spline-unresolved",
+                "geometry.spline-row-extents-assumed",
                 "geometry.surface-prototype-field-retained",
                 "geometry.plane-compact-frame-unresolved",
                 "geometry.plane-angular-frame-unresolved",

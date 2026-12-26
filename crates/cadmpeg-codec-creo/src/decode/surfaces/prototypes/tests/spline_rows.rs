@@ -49,6 +49,7 @@ fn complete_spline_transfer_charges_only_inherited_extents_once() {
 
 #[test]
 fn mixed_derivative_corners_reproduce_an_asymmetric_bicubic_patch() {
+    const EPS_PATCH: f64 = 1.0e-9;
     let values = [0.0, 1.0];
     let point = |u: f64, v: f64| [u, v, (u + 0.5).powi(2) * (v + 0.5).powi(3) / 8.0];
     let du = |u: f64, v: f64| [1.0, 0.0, (u + 0.5) * (v + 0.5).powi(3) / 4.0];
@@ -106,7 +107,6 @@ fn mixed_derivative_corners_reproduce_an_asymmetric_bicubic_patch() {
             t.powi(3),
         ]
     };
-    const EPS_PATCH: f64 = 1.0e-9;
     for u in [0.2, 0.5, 0.8] {
         for v in [0.2, 0.5, 0.8] {
             let mut actual = [0.0; 3];
@@ -153,7 +153,11 @@ fn complete_reader_refusal_does_not_fall_through_to_prototype_replay() {
             .geometry
             .surfaces
             .iter()
-            .any(|s| s.id.as_str() == id));
+            .any(|s| s.id.as_str() == id
+                && matches!(
+                    s.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                )));
     }
     assert!(!result
         .report()
