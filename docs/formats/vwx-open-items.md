@@ -2,13 +2,13 @@
 
 # Vectorworks open items
 
-### VW-03. Parasolid body carrier framing and placement transforms
+### VW-03. Elevated symbol-instance height and per-body visibility flags
 
-**Question.** How are visibility and appearance attributes bound to embedded Parasolid neutral-binary transmit streams and native 3D records?
+**Question.** Do symbol instances (type `15`) placed on an elevated design layer store absolute Z or layer-relative Z when the symbol definition itself was created at `z = 0`, and how should object/class visibility flags propagate onto individual emitted bodies?
 
-**Known.** Section 19 of a type `114` solid cache record frames each plain `PS\x00\x00` neutral-binary transmit stream without a section header prefix. One transmit unit equals `10 m` (`10_000 mm`). CSG solids (type `84`), NURBS surfaces (type `113`), walls (type `68`), slabs (type `71`), layers (type `31`), and poly-meshes (type `85`) store geometry in parent coordinates; extrudes (type `24`), sweeps (type `34`), plug-in objects (type `86`), and primitives (type `95`) store section `19` caches in local coordinates under their own 12-double row-vector matrices. Helper groups (`gchw`, `ggcw`, `cotq`, `porc`, `onna`, `mnna`, `hcac`), viewports (type `122`), CSG operand children, and duplicate child faces under plug-in objects with direct section `19` caches are excluded.
+**Known.** Names, palette colors, textures, classes, layers, and symbol/plug-in-object occurrence placements are now bound onto emitted bodies, tessellations, and wire shapes via `SolidOwnerHint`. Extrudes (type `24`), primitives (type `95`), CSG solids (type `84`), and 3D plug-in objects (type `86`) store absolute world Z; child extrudes inside 3D plug-in objects stay in local frame at `z = 0`. Symbol instances on elevated design layers are left unshifted and emit `vwx:layout.unsupported`.
 
-**Need.** Bind object and class names, colors, visibility, textures, and symbol instance placements onto the emitted IR items using each owning record's UUID identity.
+**Need.** Save a minimal document with a visible symbol instance whose definition lives at `z = 0` placed on an elevated design layer and compare against an export; finalize per-body visibility propagation alongside class visibility overrides.
 
 ### VW-14. Multiple extrude (type 38) cached-body coordinate frame
 

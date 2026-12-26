@@ -4,7 +4,7 @@
 //! `109`), worksheets (`18`, `56`, `60`), placed bitmaps (`14`), and embedded
 //! image fills / shader bitmaps (`119`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::assets::{Asset, AssetId};
@@ -66,30 +66,6 @@ fn set_opt_name(fields: &mut Map<String, Value>, tables: &DocumentTables, ref_nu
             fields.insert("name".to_owned(), Value::String(name.to_owned()));
         }
     }
-}
-
-fn find_image_in_119(payload: &[u8]) -> Option<(&[u8], &'static str)> {
-    // Reversed 4-byte format tag sits in payload +0x40..+0x60 (0x48 in 203+, 0x50 in 195).
-    let tag_slice = payload.get(0x40..payload.len().min(0x68))?;
-    let expect_png = memchr::memmem::find(tag_slice, b" gnp").is_some();
-    let expect_jpg = memchr::memmem::find(tag_slice, b"gepj").is_some();
-    if !expect_png && !expect_jpg {
-        return None;
-    }
-    let scan_end = payload.len().min(280);
-    let scan_start = 130.min(scan_end);
-    let slice = &payload[scan_start..scan_end];
-    let (rel, media_type) = if expect_png {
-        (
-            memchr::memmem::find(slice, b"\x89PNG\r\n\x1a\n")?,
-            "image/png",
-        )
-    } else {
-        (memchr::memmem::find(slice, b"\xff\xd8\xff")?, "image/jpeg")
-    };
-    let raw = &payload[scan_start + rel..];
-    let trimmed = trim_image_tail(raw, media_type);
-    (!trimmed.is_empty()).then_some((trimmed, media_type))
 }
 
 fn placement_for_bitmap(
@@ -458,6 +434,7 @@ pub(super) struct ResourceEnv<'a, 'b> {
     pub(super) tree: &'a RecordTree<'b>,
     pub(super) tables: &'a DocumentTables,
     pub(super) drawings: &'a DrawingsIndex,
+    pub(super) embedded_119_records: &'a BTreeSet<u32>,
     pub(super) format_version: u32,
 }
 
@@ -582,7 +559,7 @@ pub(super) fn emit_resources(
                 }
             }
             kind::BITMAP_FILL => {
-                if env.format_version < 195 {
+                if env.format_version < 195 || env.embedded_119_records.contains(&rec.index()) {
                     continue;
                 }
                 let parent_type = env
@@ -598,7 +575,8 @@ pub(super) fn emit_resources(
                     out.skipped_thumbnails += 1;
                     continue;
                 }
-                let Some((bytes, media_type)) = find_image_in_119(pl) else {
+                let Some((media_type, bytes)) = crate::structure::extract_image_119_payload(pl)
+                else {
                     out.damaged += 1;
                     continue;
                 };
@@ -707,10 +685,10 @@ fn flush_resource_arenas(
         );
     }
     if out.budget_drops > 0 {
-        losses.push(
-            VwxLossCode::RecordDamaged
-                .note("one or more embedded images exceeded the decode retention budget"),
-        );
+        losses.push(VwxLossCode::ImageBudgetExceeded.note(format!(
+            "{} embedded image(s) exceeded the decode retention budget",
+            out.budget_drops
+        )));
     }
     if out.damaged > 0 {
         losses.push(

@@ -608,8 +608,34 @@ fn skips_helpers_viewports_and_symbol_instances_and_places_pio_children() {
     );
     let p0 = decoded.ir().geometry.points[0].position().get();
     let p1 = decoded.ir().geometry.points[1].position().get();
-    assert_eq!([p0.x, p0.y, p0.z], [51.0, -18.0, 13.0]);
+    // PIO geometry stays in PIO-local coordinates; the PIO occurrence carries [50, -20, 10].
+    assert_eq!([p0.x, p0.y, p0.z], [1.0, 2.0, 3.0]);
     assert_eq!([p1.x, p1.y, p1.z], [4.0, 5.0, 6.0]);
+    let pio_occ = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.transform.is_some())
+        .expect("PIO occurrence carries transform");
+    let rows = pio_occ.transform.unwrap().affine_rows();
+    assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [50.0, -20.0, 10.0]);
+    let pio_def = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.id == pio_occ.prototype)
+        .expect("PIO definition exists");
+    assert_eq!(pio_def.bodies.len(), 1);
+    let root_def = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .expect("root definition exists");
+    assert!(root_def.bodies.is_empty());
 }
 
 #[test]

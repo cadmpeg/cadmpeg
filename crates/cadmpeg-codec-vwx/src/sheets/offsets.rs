@@ -368,7 +368,7 @@ pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
 
 /// Trim trailing pad bytes after a known PNG `IEND` chunk or JPEG `EOI` marker
 /// when present at the very tail of an embedded image slice (within 16 bytes).
-pub(super) fn trim_image_tail<'a>(bytes: &'a [u8], media_type: &str) -> &'a [u8] {
+pub(crate) fn trim_image_tail<'a>(bytes: &'a [u8], media_type: &str) -> &'a [u8] {
     if media_type == "image/png" {
         const IEND: &[u8] = b"IEND\xae\x42\x60\x82";
         if let Some(pos) = memchr::memmem::rfind(bytes, IEND) {

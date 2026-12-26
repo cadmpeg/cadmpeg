@@ -443,7 +443,7 @@ fn collect_group_curves(
                 continue;
             };
             let rt = rec.rec_type();
-            if rt == kind::USER_DATA {
+            if rt == kind::USER_DATA || rt == kind::END || rt == 14 {
                 continue;
             }
             if rt == kind::GROUP {

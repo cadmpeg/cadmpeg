@@ -310,7 +310,7 @@ fn decodes_nested_containers_tables_and_both_compressions() {
             .losses
             .iter()
             .any(|loss| VwxLossCode::BodiesPending.matches(loss)));
-        assert!(decoded
+        assert!(!decoded
             .report()
             .losses
             .iter()
@@ -658,13 +658,15 @@ fn emits_body_scan_capped_when_record_walk_exceeds_work_budget() {
         [0; 16],
         &[],
     );
-    let payload_len = 1_200_000_usize;
+    let marker = b"TRANSMIT FILE";
+    let payload_len = 1_200_000_usize + marker.len();
     let total_len = u64::try_from(header.len() + payload_len).unwrap();
     let mut rec_prefix = header;
     rec_prefix[0..8].copy_from_slice(&total_len.to_le_bytes());
     let head_block = snappy_block_from_literal(&rec_prefix);
-    let payload_block = snappy_rle_block(b"PS\x00\x00", payload_len);
-    let snappy_body = frame_snappy_blocks(&[head_block, payload_block]);
+    let payload_block = snappy_rle_block(b"PS\x00\x00", 1_200_000_usize);
+    let tail_block = snappy_block_from_literal(marker);
+    let snappy_body = frame_snappy_blocks(&[head_block, payload_block, tail_block]);
     let vwx = build_vwx(&VwxFixtureSpec {
         compression: 1,
         body_bytes: &snappy_body,
@@ -934,10 +936,167 @@ fn decodes_design_layer_shapes_and_modelling_steps_cleanly() {
         .report()
         .losses
         .iter()
+        .any(|loss| VwxLossCode::SolidCacheMissing.matches(loss)));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
         .any(|loss| VwxLossCode::StepMissingBody.matches(loss)));
     assert!(decoded
         .report()
         .losses
         .iter()
         .any(|loss| VwxLossCode::ConstraintUnread.matches(loss)));
+}
+
+#[test]
+fn elevated_layer_2d_shapes_avoid_double_elevation_and_flag_symbols_and_indirect_cycles() {
+    let layout = RecordHeaderLayout::V200;
+    let push = |out: &mut Vec<u8>, rt: u8, ref_num: u32, parent: u64, pl: &[u8]| {
+        out.extend_from_slice(&build_record(layout, rt, ref_num, 0, parent, [0; 16], pl));
+    };
+    let line_pl = |x1: f64, y1: f64, x2: f64, y2: f64| {
+        let mut p = vec![0_u8; 0x18];
+        p.extend_from_slice(&y1.to_le_bytes());
+        p.extend_from_slice(&x1.to_le_bytes());
+        p.extend_from_slice(&y2.to_le_bytes());
+        p.extend_from_slice(&x2.to_le_bytes());
+        p.extend_from_slice(&0_u32.to_le_bytes());
+        p
+    };
+    let sym_inst_pl = |sym_ref: u32| {
+        // v210 payload offsets: def_ref at 0x8e - 0x50 = 0x3e, mat at 0x96 - 0x50 = 0x46, scale at 0x100 - 0x50 = 0xb0.
+        let mut p = vec![0_u8; 0xc8];
+        p[0x3e..0x42].copy_from_slice(&sym_ref.to_le_bytes());
+        let id_mat = [
+            1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0,
+        ];
+        for (i, v) in id_mat.iter().enumerate() {
+            p[0x46 + i * 8..0x46 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in [1.0_f64, 1.0, 1.0].iter().enumerate() {
+            p[0xb0 + i * 8..0xb0 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        p
+    };
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&build_name_list_v200(&[(0, ""), (1, "L1"), (5, "SymA")]));
+    // Design layer L1 with elevation 500.0 mm.
+    let mut layer_pl = vec![0_u8; 0x242];
+    layer_pl[0x1ac..0x1b4].copy_from_slice(&500.0_f64.to_le_bytes());
+    layer_pl[0x1ec] = 1;
+    let lname: Vec<u8> = "L1".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    layer_pl.extend_from_slice(&u32::try_from(lname.len()).unwrap().to_le_bytes());
+    layer_pl.extend_from_slice(&lname);
+    layer_pl.extend_from_slice(&0_u32.to_le_bytes());
+    layer_pl.extend_from_slice(&0_u32.to_le_bytes());
+    push(&mut body, kind::LAYER, 1, 0x1000, &layer_pl);
+    let layer_addr = 0x2000_u64;
+    // 1. Direct 2D line on elevated layer -> Z = 500.0.
+    push(
+        &mut body,
+        kind::LINE,
+        0,
+        layer_addr,
+        &line_pl(0.0, 0.0, 10.0, 0.0),
+    );
+    // 2. Group on elevated layer containing a 2D line -> Z = 500.0.
+    push(&mut body, kind::GROUP, 0, layer_addr, &[]);
+    push(
+        &mut body,
+        kind::LINE,
+        0,
+        0x3000,
+        &line_pl(0.0, 10.0, 10.0, 10.0),
+    );
+    push(&mut body, kind::END, 0, 0x3000, &[]);
+    // 3. PIO on elevated layer containing a 2D line -> must NOT get emitted at Z = 500.0.
+    let mut pio_pl = vec![0_u8; 0x108];
+    let pio_mat = [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 500.0,
+    ];
+    for (i, v) in pio_mat.iter().enumerate() {
+        pio_pl[0xa0 + i * 8..0xa0 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    push(&mut body, kind::PLUG_IN_OBJECT, 0, layer_addr, &pio_pl);
+    push(
+        &mut body,
+        kind::LINE,
+        0,
+        0x4000,
+        &line_pl(99.0, 99.0, 100.0, 99.0),
+    );
+    push(&mut body, kind::END, 0, 0x4000, &[]);
+    // 4. Symbol instance on elevated layer -> emits LayoutUnsupported (height unverified).
+    push(&mut body, kind::SYMBOL, 0, layer_addr, &sym_inst_pl(5));
+    push(&mut body, kind::END, 0, layer_addr, &[]);
+
+    // SymA containing: direct line (Z=0), group with line (Z=0), and group with indirect self-instance (cycle!).
+    push(&mut body, kind::SYMBOL_DEFINITION, 5, 0x1000, &[]);
+    push(
+        &mut body,
+        kind::LINE,
+        0,
+        0x5000,
+        &line_pl(0.0, 20.0, 10.0, 20.0),
+    );
+    push(&mut body, kind::GROUP, 0, 0x5000, &[]);
+    push(
+        &mut body,
+        kind::LINE,
+        0,
+        0x6000,
+        &line_pl(0.0, 30.0, 10.0, 30.0),
+    );
+    push(&mut body, kind::SYMBOL, 0, 0x6000, &sym_inst_pl(5));
+    push(&mut body, kind::END, 0, 0x6000, &[]);
+    push(&mut body, kind::END, 0, 0x5000, &[]);
+    push(&mut body, kind::END, 0, 0x1000, &[]);
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+
+    // Expect 4 wire bodies: 2 on layer/group (z=500), 2 in SymA/group (z=0); PIO line excluded.
+    assert_eq!(
+        ir.geometry.bodies.len(),
+        4,
+        "PIO 2D line must not double-elevate"
+    );
+    let mut zs: Vec<f64> = ir
+        .geometry
+        .points
+        .iter()
+        .map(|p| p.position().get().z)
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    assert_eq!(zs.len(), 8);
+    for z in &zs[..4] {
+        assert!((*z - 0.0).abs() < 1.0e-6, "expected symdef z=0, got {z}");
+    }
+    for z in &zs[4..] {
+        assert!((*z - 500.0).abs() < 1.0e-6, "expected layer z=500, got {z}");
+    }
+    assert!(
+        decoded.report().losses.iter().any(|l| {
+            VwxLossCode::LayoutUnsupported.matches(l) && l.message.contains("symbol instance")
+        }),
+        "expected elevated symbol instance LayoutUnsupported loss, got {:?}",
+        decoded.report().losses
+    );
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| VwxLossCode::ProductCycle.matches(l)),
+        "expected indirect SymA -> Group -> SymA cycle to be caught"
+    );
 }

@@ -334,7 +334,7 @@ fn collect_callout_formats(tree: &RecordTree<'_>) -> BTreeMap<u32, FormatSchema>
             continue;
         }
         let pl = rec.payload();
-        let Some(fc) = u32_at(pl, 0).and_then(|v| usize::try_from(v).ok()) else {
+        let Some(fc) = u16_at(pl, 0).map(usize::from) else {
             continue;
         };
         let Some(expected) = fc

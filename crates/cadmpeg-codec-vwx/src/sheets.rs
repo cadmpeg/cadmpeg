@@ -4,9 +4,11 @@
 
 mod annotations;
 mod drawings;
-mod offsets;
+pub(crate) mod offsets;
 mod preview;
 mod resources;
+
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -23,6 +25,7 @@ pub(crate) struct ProjectEnv<'a, 'b> {
     pub(crate) token: NativeToken,
     pub(crate) tree: &'a RecordTree<'b>,
     pub(crate) tables: &'a DocumentTables,
+    pub(crate) embedded_119_records: &'a BTreeSet<u32>,
     pub(crate) format_version: u32,
     pub(crate) work: &'a WorkBudget,
 }
@@ -59,6 +62,7 @@ pub(crate) fn project(
             tree: env.tree,
             tables: env.tables,
             drawings: &drawings_index,
+            embedded_119_records: env.embedded_119_records,
             format_version: env.format_version,
         },
         ir,

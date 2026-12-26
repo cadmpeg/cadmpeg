@@ -20,7 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName};
@@ -39,7 +39,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, Hand, NativeOptions, SolidOutput, Thickness,
 };
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
@@ -58,7 +58,23 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use crate::curves::{self, body_offset_rel, Curve2d, Shape2d, ShapeError};
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordTree};
+use crate::solids::{self, EmittedGeometry, EmittedSolid, SKIP_GROUP_TAGS};
+use crate::structure::{OwnerHintTarget, SolidOwnerHint};
 use crate::tables::{DocumentTables, LayerKind};
+
+/// Output returned by [`decode_shapes_and_steps`] for downstream structure binding.
+#[derive(Debug, Default)]
+pub(crate) struct ShapesOutcome {
+    pub(crate) wire_bodies: usize,
+    pub(crate) sketches: usize,
+    pub(crate) owner_hints: Vec<SolidOwnerHint>,
+}
+
+struct StepGroup {
+    stem: String,
+    members: Vec<Member>,
+    result_bodies: Vec<BodyId>,
+}
 
 /// Record type for `Vectorworks` roof objects (`83`).
 const KIND_ROOF: u8 = 83;
@@ -68,17 +84,6 @@ const KIND_ROOF_FACE: u8 = kind::SLAB;
 const KIND_CONSTRAINT: u8 = 110;
 /// Record type for `Vectorworks` solid cache carrying embedded `Parasolid` streams.
 const KIND_BODY: u8 = kind::BODY;
-/// Slot table offset relative to record start for modern (`210+`) type `114` records.
-const T114_TBL_V210: usize = 0x60;
-/// Slot table offset relative to record start for `203` type `114` records.
-const T114_TBL_V203: usize = 0x56;
-/// Slot table offset relative to record start for `195` type `114` records.
-const T114_TBL_V195: usize = 0x4e;
-/// Active slot entry count in a type `114` cache table.
-const T114_SLOT_COUNT: usize = 14;
-/// Slot identifier carrying the `Parasolid` transmit stream inside type `114`.
-const T114_SLOT_PARASOLID: u16 = 19;
-
 /// Maximum recursive traversal depth through groups, symbols, and CSG trees.
 // resource-cap: MAX_TREE_DEPTH = 1
 const MAX_TREE_DEPTH: usize = 64;
@@ -87,20 +92,15 @@ const ZERO_PITCH_TOL: f64 = 1e-9;
 /// Minimum positive turn count emitted for a helical sweep.
 const MIN_HELIX_TURNS: f64 = 1e-9;
 
-/// Helper group tags skipped when collecting standalone shapes or steps.
-const SKIP_GROUP_TAGS: &[[u8; 4]] = &[
-    *b"gchw", *b"ggcw", *b"cotq", *b"porc", *b"onna", *b"mnna", *b"hcac",
-];
-
 /// Summary counters accumulated while decoding shapes and modelling steps.
 #[derive(Default)]
 struct ShapesStats {
     wire_bodies: usize,
-    features: usize,
     sketches: usize,
     hidden_sides: usize,
     damaged_shapes: usize,
     damaged_steps: usize,
+    symdef_steps_skipped: usize,
     missing_extrude_bodies: usize,
     missing_sweep_bodies: usize,
     missing_mxtrd_bodies: usize,
@@ -113,7 +113,7 @@ struct ShapesStats {
 }
 
 impl ShapesStats {
-    fn into_losses(self) -> Vec<LossNote> {
+    fn into_losses(self, emit_missing_body: bool) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if self.hidden_sides > 0 {
             losses.push(VwxLossCode::ShapeHiddenSides.note(format!(
@@ -139,7 +139,16 @@ impl ShapesStats {
                 "modelling step type(s) decoded with limited cross-group verification: {detail}"
             )));
         }
-        if self.missing_extrude_bodies + self.missing_sweep_bodies + self.missing_mxtrd_bodies > 0 {
+        if self.symdef_steps_skipped > 0 {
+            losses.push(VwxLossCode::StepUnverified.note(format!(
+                "{} modelling step(s) inside symbol definitions skipped rather than placed on the document timeline",
+                self.symdef_steps_skipped
+            )));
+        }
+        if emit_missing_body
+            && self.missing_extrude_bodies + self.missing_sweep_bodies + self.missing_mxtrd_bodies
+                > 0
+        {
             losses.push(VwxLossCode::StepMissingBody.note(format!(
                 "missing stored solid body cache on {} extrude(s), {} sweep(s), {} multiple extrude(s)",
                 self.missing_extrude_bodies, self.missing_sweep_bodies, self.missing_mxtrd_bodies
@@ -179,21 +188,42 @@ fn fmt_counts(map: &BTreeMap<&'static str, usize>) -> String {
         .join(", ")
 }
 
+/// Inputs to [`decode_shapes_and_steps`].
+pub(crate) struct ShapesInputs<'a, 'ctx> {
+    pub(crate) ctx: &'a DecodeContext<'ctx>,
+    pub(crate) tree: &'a RecordTree<'a>,
+    pub(crate) tables: &'a DocumentTables,
+    pub(crate) solids_emitted: &'a [EmittedSolid],
+    pub(crate) format_version: u32,
+    pub(crate) work: &'a WorkBudget,
+}
+
 /// Decodes design-layer 2D shapes and modelling steps into `ir`.
 pub(crate) fn decode_shapes_and_steps(
-    ctx: &DecodeContext<'_>,
-    tree: &RecordTree<'_>,
-    tables: &DocumentTables,
-    format_version: u32,
-    work: &WorkBudget,
+    inputs: &ShapesInputs<'_, '_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(usize, usize, usize), CodecError> {
+) -> Result<ShapesOutcome, CodecError> {
+    let ctx = inputs.ctx;
+    let tree = inputs.tree;
+    let tables = inputs.tables;
+    let solids_emitted = inputs.solids_emitted;
+    let format_version = inputs.format_version;
+    let work = inputs.work;
     if format_version < 182 {
         losses.push(VwxLossCode::StepUnverified.note(format!(
             "2D shape and modelling step payload offsets for format version {format_version} are not verified"
         )));
-        return Ok((0, 0, 0));
+        return Ok(ShapesOutcome::default());
+    }
+    let mut bodies_by_rec: HashMap<u32, Vec<BodyId>> = HashMap::new();
+    for entry in solids_emitted {
+        if let EmittedGeometry::Body(id) = &entry.geometry {
+            bodies_by_rec
+                .entry(entry.record_index)
+                .or_default()
+                .push(id.clone());
+        }
     }
     let mut decoder = ShapesDecoder {
         ctx,
@@ -203,12 +233,12 @@ pub(crate) fn decode_shapes_and_steps(
         ab: body_offset_rel(format_version),
         stats: ShapesStats::default(),
         members: Vec::new(),
+        step_groups: Vec::new(),
         features: Vec::new(),
         sketches: Vec::new(),
         sketch_entities: Vec::new(),
-        record_to_feature: HashMap::new(),
-        body_by_key: index_existing_bodies(ir),
-        emitted_wire_bodies: Vec::new(),
+        bodies_by_rec,
+        owner_hints: Vec::new(),
         pio_formats: collect_pio_formats(tree, format_version),
         visited_records: BTreeSet::new(),
     };
@@ -219,7 +249,7 @@ pub(crate) fn decode_shapes_and_steps(
             continue;
         }
         for child_idx in tree.children(layer.record_index) {
-            decoder.visit_design_child(child_idx, layer.elevation_mm, 0, ir)?;
+            decoder.visit_design_child(child_idx, layer.elevation_mm, false, 0, ir)?;
         }
     }
 
@@ -227,7 +257,7 @@ pub(crate) fn decode_shapes_and_steps(
     for rec in tree.iter() {
         if rec.rec_type() == kind::SYMBOL_DEFINITION {
             for child_idx in tree.children(rec.index()) {
-                decoder.visit_design_child(child_idx, 0.0, 0, ir)?;
+                decoder.visit_design_child(child_idx, 0.0, true, 0, ir)?;
             }
         }
     }
@@ -240,14 +270,53 @@ pub(crate) fn decode_shapes_and_steps(
     }
 
     let wire_bodies = decoder.stats.wire_bodies;
-    let features = decoder.stats.features;
     let sketches = decoder.stats.sketches;
     if !decoder.features.is_empty() {
         decoder.install_timeline(ir);
     }
 
-    losses.extend(decoder.stats.into_losses());
-    Ok((wire_bodies, features, sketches))
+    let owner_hints = std::mem::take(&mut decoder.owner_hints);
+    // For format version 195+, missing section-19 caches are already reported by solids.
+    losses.extend(decoder.stats.into_losses(format_version < 195));
+    Ok(ShapesOutcome {
+        wire_bodies,
+        sketches,
+        owner_hints,
+    })
+}
+
+/// Populates the root design scope's `unproduced` body set after `structure`
+/// has finished assigning every body to its owning product definition.
+pub(crate) fn reconcile_scope_bodies(ir: &mut CadIr) {
+    if ir.design.scopes.is_empty() {
+        return;
+    }
+    let valid_bodies: BTreeSet<BodyId> = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
+    let scope_def = ir.design.scopes[0].definition.clone();
+    let spanned: BTreeSet<String> = ir
+        .spanned_definitions(&scope_def)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let owned_in_span: BTreeSet<BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|d| spanned.contains(d.id.as_str()))
+        .flat_map(ProductDefinition::listed_bodies)
+        .cloned()
+        .collect();
+    let mut seen = BTreeSet::new();
+    for state in &mut ir.design.scopes[0].current {
+        state.bodies.retain(|b| {
+            valid_bodies.contains(b) && owned_in_span.contains(b) && seen.insert(b.clone())
+        });
+    }
+    ir.design.scopes[0]
+        .current
+        .retain(|state| !state.bodies.is_empty());
+    let unproduced = ir.unproduced_bodies(&ir.design.scopes[0]);
+    ir.design.scopes[0].unproduced = unproduced;
 }
 
 struct ShapesDecoder<'a, 'b, 'c> {
@@ -258,12 +327,12 @@ struct ShapesDecoder<'a, 'b, 'c> {
     ab: usize,
     stats: ShapesStats,
     members: Vec<Member>,
+    step_groups: Vec<StepGroup>,
     features: Vec<Feature>,
     sketches: Vec<Sketch>,
     sketch_entities: Vec<SketchEntity<Planar>>,
-    record_to_feature: HashMap<u32, FeatureId>,
-    body_by_key: HashMap<String, BodyId>,
-    emitted_wire_bodies: Vec<BodyId>,
+    bodies_by_rec: HashMap<u32, Vec<BodyId>>,
+    owner_hints: Vec<SolidOwnerHint>,
     pio_formats: HashMap<u32, PioKind>,
     visited_records: BTreeSet<u32>,
 }
@@ -279,6 +348,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         idx: u32,
         z_elev: f64,
+        in_symdef: bool,
         depth: usize,
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
@@ -297,7 +367,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 return Ok(());
             }
             for child_idx in self.tree.children(idx) {
-                self.visit_design_child(child_idx, z_elev, depth + 1, ir)?;
+                self.visit_design_child(child_idx, z_elev, in_symdef, depth + 1, ir)?;
             }
             return Ok(());
         }
@@ -309,6 +379,26 @@ impl ShapesDecoder<'_, '_, '_> {
             self.emit_standalone_shape(rec, z_elev, ir)?;
             return Ok(());
         }
+        if in_symdef
+            && matches!(
+                rt,
+                kind::EXTRUDE
+                    | kind::SWEEP
+                    | kind::MULTIPLE_EXTRUDE
+                    | kind::CSG_SOLID
+                    | KIND_ROOF
+                    | KIND_ROOF_FACE
+            )
+        {
+            // Keep symbol-definition modelling steps off the root document timeline.
+            self.stats.symdef_steps_skipped += 1;
+            return Ok(());
+        }
+        if in_symdef && rt == kind::PLUG_IN_OBJECT && self.pio_kind_of(idx).is_some() {
+            self.stats.symdef_steps_skipped += 1;
+            return Ok(());
+        }
+        let start_members = self.members.len();
         match rt {
             kind::EXTRUDE => {
                 self.emit_extrude(rec, depth)?;
@@ -346,6 +436,15 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             _ => {}
         }
+        if self.members.len() > start_members {
+            let members = self.members.split_off(start_members);
+            let result_bodies = self.bodies_by_rec.get(&idx).cloned().unwrap_or_default();
+            self.step_groups.push(StepGroup {
+                stem: solids::object_scope(rec),
+                members,
+                result_bodies,
+            });
+        }
         Ok(())
     }
 
@@ -373,7 +472,7 @@ impl ShapesDecoder<'_, '_, '_> {
         // Track hidden polyline sides and <3-group shape categories.
         self.count_shape_diagnostics(rec.rec_type(), &shape);
 
-        let key_stem = record_identity_stem(rec);
+        let key_stem = solids::object_scope(rec);
         let assoc =
             NonBlankString::new(key_stem.clone()).map(|object_id| SourceObjectAssociation {
                 format: cadmpeg_ir::codec_id!("vwx"),
@@ -415,8 +514,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 .push_wire_body(ids, Vec::new(), vec![vertex_id])
                 .is_some()
             {
-                register_body_on_root(ir, body_id.clone());
-                self.emitted_wire_bodies.push(body_id);
+                self.owner_hints.push(SolidOwnerHint {
+                    record_index: rec.index(),
+                    target: OwnerHintTarget::Body(body_id),
+                });
                 self.stats.wire_bodies += 1;
             }
             return Ok(());
@@ -481,8 +582,10 @@ impl ShapesDecoder<'_, '_, '_> {
         let ids = wire_ids(&base_key);
         let body_id = ids.body.clone();
         if ir.geometry.push_wire_body(ids, edges, Vec::new()).is_some() {
-            register_body_on_root(ir, body_id.clone());
-            self.emitted_wire_bodies.push(body_id);
+            self.owner_hints.push(SolidOwnerHint {
+                record_index: rec.index(),
+                target: OwnerHintTarget::Body(body_id),
+            });
             self.stats.wire_bodies += 1;
         }
         Ok(())
@@ -498,10 +601,10 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some(raw_bot), Some(raw_top)) = (
+        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
             read_frame(payload, self.ab + 0x40),
-            read_finite_f64(payload, self.ab + 0xa4),
-            read_finite_f64(payload, self.ab + 0xac),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xa4),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xac),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
@@ -517,7 +620,7 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let stem = record_identity_stem(rec);
+        let stem = solids::object_scope(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame, &profiles)?;
         let has_body = self.has_parasolid_body_child(rec.index());
         if !has_body {
@@ -546,7 +649,6 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
-        self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
 
@@ -560,10 +662,10 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some(raw_bot), Some(raw_top)) = (
+        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
             read_frame(payload, self.ab + 0x40),
-            read_finite_f64(payload, self.ab + 0xa4),
-            read_finite_f64(payload, self.ab + 0xac),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xa4),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xac),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
@@ -583,7 +685,7 @@ impl ShapesDecoder<'_, '_, '_> {
             .unverified_steps
             .entry("multiple_extrude")
             .or_default() += 1;
-        let stem = record_identity_stem(rec);
+        let stem = solids::object_scope(rec);
         let mut sections = Vec::new();
         for (i, shape) in profiles.iter().enumerate() {
             let mut section_frame = frame.clone();
@@ -645,7 +747,6 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
-        self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
 
@@ -659,11 +760,11 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some(pitch), Some(start_deg), Some(arc_deg)) = (
+        let (Some((frame, mirrored)), Some([pitch]), Some([start_deg]), Some([arc_deg])) = (
             read_frame(payload, self.ab + 0x40),
-            read_finite_f64(payload, self.ab + 0xb4),
-            read_finite_f64(payload, self.ab + 0xc4),
-            read_finite_f64(payload, self.ab + 0xcc),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xb4),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xc4),
+            View::finite_f64s_le_at::<1>(payload, self.ab + 0xcc),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
@@ -682,7 +783,7 @@ impl ShapesDecoder<'_, '_, '_> {
         if !self.has_parasolid_body_child(rec.index()) {
             self.stats.missing_sweep_bodies += 1;
         }
-        let stem = record_identity_stem(rec);
+        let stem = solids::object_scope(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame.clone(), &profiles)?;
         let axis_origin = FinitePoint3::new(Point3::new(
             frame.origin.get().x + axis_x * frame.x_axis.as_raw().x,
@@ -747,7 +848,6 @@ impl ShapesDecoder<'_, '_, '_> {
             }))
         };
         let feat_id = self.push_feature(&stem, op);
-        self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
 
@@ -765,7 +865,7 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(None);
         }
         let opcode = payload[self.ab + 0xf1];
-        let stem = record_identity_stem(rec);
+        let stem = solids::object_scope(rec);
 
         // Emit operand children first so they precede this CSG feature in tree order.
         let mut operand_features = Vec::new();
@@ -856,7 +956,7 @@ impl ShapesDecoder<'_, '_, '_> {
             0x11 => {
                 *self.stats.unverified_steps.entry("csg_fillet").or_default() += 1;
                 let radius = (payload.len() >= self.ab + 0x12e)
-                    .then(|| read_finite_f64(payload, self.ab + 0x126))
+                    .then(|| View::finite_f64s_le_at::<1>(payload, self.ab + 0x126).map(|[v]| v))
                     .flatten()
                     .and_then(PositiveLength::new);
                 let size = radius.map(|r| FilletSize::Radius(Dimension::Literal(r)));
@@ -896,7 +996,7 @@ impl ShapesDecoder<'_, '_, '_> {
             0x13 => {
                 *self.stats.unverified_steps.entry("csg_shell").or_default() += 1;
                 let thick = (payload.len() >= self.ab + 0x12e)
-                    .then(|| read_finite_f64(payload, self.ab + 0x126))
+                    .then(|| View::finite_f64s_le_at::<1>(payload, self.ab + 0x126).map(|[v]| v))
                     .flatten()
                     .and_then(PositiveLength::new);
                 let bodies = operand_features.first().map(|fid| {
@@ -920,7 +1020,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }))
             }
             0x1a => {
-                let bodies = self.body_by_key.get(&stem).map(|id| vec![id.clone()]);
+                let bodies = self.bodies_by_rec.get(&rec.index()).cloned();
                 FeatureOperation::Stored {
                     bodies,
                     tessellations: Vec::new(),
@@ -939,16 +1039,15 @@ impl ShapesDecoder<'_, '_, '_> {
         };
 
         let feat_id = self.push_feature(&stem, op);
-        self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
 
     fn emit_stored_or_native(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
         *self.stats.unverified_steps.entry(stat_key).or_default() += 1;
-        let stem = record_identity_stem(rec);
-        let op = if let Some(body_id) = self.body_by_key.get(&stem) {
+        let stem = solids::object_scope(rec);
+        let op = if let Some(body_ids) = self.bodies_by_rec.get(&rec.index()) {
             FeatureOperation::Stored {
-                bodies: Some(vec![body_id.clone()]),
+                bodies: Some(body_ids.clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
                 native_options: NativeOptions::new(),
@@ -960,19 +1059,17 @@ impl ShapesDecoder<'_, '_, '_> {
                     .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:step")),
             )
         };
-        let feat_id = self.push_feature(&stem, op);
-        self.record_to_feature.insert(rec.index(), feat_id);
+        self.push_feature(&stem, op);
     }
 
     fn emit_native_step(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
         *self.stats.unverified_steps.entry(stat_key).or_default() += 1;
-        let stem = record_identity_stem(rec);
+        let stem = solids::object_scope(rec);
         let op = FeatureOperation::native(
             CodecName::try_from(kind_tag.to_owned())
                 .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:step")),
         );
-        let feat_id = self.push_feature(&stem, op);
-        self.record_to_feature.insert(rec.index(), feat_id);
+        self.push_feature(&stem, op);
     }
 
     fn push_sketch_feature(
@@ -1072,13 +1169,12 @@ impl ShapesDecoder<'_, '_, '_> {
         );
         self.features.push(make_feature(id.clone(), op));
         self.members.push(Member::Feature(id.clone()));
-        self.stats.features += 1;
         id
     }
 
     fn install_timeline(&mut self, ir: &mut CadIr) {
-        let def_id = if let Some(first) = ir.model.product_definitions.first() {
-            first.id.clone()
+        let def_id = if let Some(root) = ir.model.product_definitions.iter().find(|d| d.is_root()) {
+            root.id.clone()
         } else {
             let root_id = crate::decode::root_definition_id();
             ir.model.product_definitions.push(ProductDefinition::root(
@@ -1087,29 +1183,79 @@ impl ShapesDecoder<'_, '_, '_> {
             ));
             root_id
         };
-        let Ok(container_id) = ContainerId::mint("vwx:design:container#timeline") else {
+        let mut roots = Vec::new();
+        let mut current = Vec::new();
+        let mut loose_members = std::mem::take(&mut self.members);
+        let mut used_containers = BTreeSet::new();
+        let mut seen_current_bodies = BTreeSet::new();
+        let mut seq = 0_usize;
+
+        for group in std::mem::take(&mut self.step_groups) {
+            let bodies: BTreeSet<BodyId> = group
+                .result_bodies
+                .into_iter()
+                .filter(|id| seen_current_bodies.insert(id.clone()))
+                .collect();
+            if bodies.is_empty() {
+                loose_members.extend(group.members);
+                continue;
+            }
+            let mut key = format!("vwx:design:container#{}", group.stem);
+            if !used_containers.insert(key.clone()) {
+                seq += 1;
+                key = format!("vwx:design:container#{}-{seq}", group.stem);
+                used_containers.insert(key.clone());
+            }
+            let Ok(container_id) = ContainerId::mint(key) else {
+                loose_members.extend(group.members);
+                continue;
+            };
+            ir.design.containers.push(Container::Ordered {
+                id: container_id.clone(),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: group.members,
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            });
+            current.push(CurrentState {
+                at: Position::After(Member::Container(container_id.clone())),
+                bodies: bodies.into_iter().collect(),
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            });
+            roots.push(container_id);
+        }
+
+        if !loose_members.is_empty() {
+            if let Ok(container_id) = ContainerId::mint("vwx:design:container#timeline") {
+                ir.design.containers.push(Container::Ordered {
+                    id: container_id.clone(),
+                    name: None,
+                    kind: OrderedKind::Timeline,
+                    members: loose_members,
+                    folders: Vec::new(),
+                    rollback: None,
+                    placement: None,
+                });
+                roots.push(container_id);
+            }
+        }
+        if roots.is_empty() {
             return;
-        };
-        ir.design.containers.push(Container::Ordered {
-            id: container_id.clone(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members: std::mem::take(&mut self.members),
-            folders: Vec::new(),
-            rollback: None,
-            placement: None,
-        });
+        }
         ir.design.features.append(&mut self.features);
         ir.design.sketches.append(&mut self.sketches);
         ir.design.sketch_entities.append(&mut self.sketch_entities);
-        let unproduced = std::mem::take(&mut self.emitted_wire_bodies);
         if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
-            scope.roots.push(container_id);
-            scope.unproduced.extend(unproduced);
+            scope.roots.extend(roots);
+            scope.current.extend(current);
         } else {
             let mut scope = DesignScope::new(def_id);
-            scope.roots.push(container_id);
-            scope.unproduced.extend(unproduced);
+            scope.roots.extend(roots);
+            scope.current.extend(current);
             ir.design.scopes.push(scope);
         }
     }
@@ -1171,33 +1317,20 @@ impl ShapesDecoder<'_, '_, '_> {
     }
 
     fn has_parasolid_body_child(&self, parent_idx: u32) -> bool {
-        // Payload-relative slot table start: 0x4e - 0x48 = 0x06 (v195),
-        // 0x56 - 0x50 = 0x06 (v203), and 0x60 - 0x50 = 0x10 (v210+).
-        let tbl_rel = if self.format_version >= 210 {
-            T114_TBL_V210 - 0x50
-        } else if self.format_version >= 200 {
-            T114_TBL_V203 - 0x50
-        } else {
-            T114_TBL_V195 - 0x48
+        let tbl_abs = match self.format_version {
+            195 | 199 => 0x4e,
+            203 => 0x56,
+            210..=232 => 0x60,
+            _ => return false,
         };
         for child_idx in self.tree.children(parent_idx) {
             let Some(child) = self.tree.get(child_idx) else {
                 continue;
             };
-            if child.rec_type() != KIND_BODY {
-                continue;
-            }
-            let payload = child.payload();
-            if payload.len() < tbl_rel + T114_SLOT_COUNT * 6 {
-                continue;
-            }
-            for s in 0..T114_SLOT_COUNT {
-                let off = tbl_rel + s * 6;
-                if let Some(id) = View::u16_le_at(payload, off) {
-                    if id == T114_SLOT_PARASOLID {
-                        return true;
-                    }
-                }
+            if child.rec_type() == KIND_BODY
+                && solids::parasolid::has_section_19(child.raw_bytes(), tbl_abs)
+            {
+                return true;
             }
         }
         false
@@ -1339,39 +1472,6 @@ fn push_vertex(
     vertex_id
 }
 
-fn record_identity_stem(rec: Record<'_>) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let uuid = rec.uuid();
-    if uuid.iter().any(|&b| b != 0) {
-        let mut s = String::with_capacity(33);
-        s.push('u');
-        for b in uuid {
-            s.push(char::from(HEX[usize::from(b >> 4)]));
-            s.push(char::from(HEX[usize::from(b & 0x0f)]));
-        }
-        return s;
-    }
-    let r = rec.ref_num();
-    if r != 0 {
-        return format!("r{r}");
-    }
-    format!("o{}", rec.index())
-}
-
-fn index_existing_bodies(ir: &CadIr) -> HashMap<String, BodyId> {
-    let mut map = HashMap::new();
-    for body in &ir.geometry.bodies {
-        let s = body.id.as_str();
-        if let Some(rest) = s
-            .split(':')
-            .find(|part| part.starts_with('u') && part.len() == 33)
-        {
-            map.insert(rest.to_owned(), body.id.clone());
-        }
-    }
-    map
-}
-
 fn collect_pio_formats(tree: &RecordTree<'_>, _format_version: u32) -> HashMap<u32, PioKind> {
     const TAPERED_UTF16: &[u8] = b"T\x00a\x00p\x00e\x00r\x00e\x00d\x00";
     const SLAB_UTF16: &[u8] = b"S\x00l\x00a\x00b\x00";
@@ -1390,45 +1490,13 @@ fn collect_pio_formats(tree: &RecordTree<'_>, _format_version: u32) -> HashMap<u
     out
 }
 
-fn read_finite_f64(payload: &[u8], off: usize) -> Option<f64> {
-    let v = View::f64_le_at(payload, off)?;
-    v.is_finite().then_some(v)
-}
-
-fn register_body_on_root(ir: &mut CadIr, body_id: BodyId) {
-    if ir.model.product_definitions.is_empty() {
-        ir.model.product_definitions.push(ProductDefinition::root(
-            crate::decode::root_definition_id(),
-            ExternalDocument::default(),
-        ));
-    }
-    if let Some(root) = ir.model.product_definitions.first_mut() {
-        root.bodies.push(body_id);
-    }
-}
-
 fn read_frame(payload: &[u8], off: usize) -> Option<(FrameValue, bool)> {
     const ORTHO_MAX_DRIFT: f64 = 1e-2;
-    let x_raw = Vector3::new(
-        read_finite_f64(payload, off)?,
-        read_finite_f64(payload, off + 8)?,
-        read_finite_f64(payload, off + 16)?,
-    );
-    let y_raw = Vector3::new(
-        read_finite_f64(payload, off + 24)?,
-        read_finite_f64(payload, off + 32)?,
-        read_finite_f64(payload, off + 40)?,
-    );
-    let z_raw = Vector3::new(
-        read_finite_f64(payload, off + 48)?,
-        read_finite_f64(payload, off + 56)?,
-        read_finite_f64(payload, off + 64)?,
-    );
-    let origin = FinitePoint3::new(Point3::new(
-        read_finite_f64(payload, off + 72)?,
-        read_finite_f64(payload, off + 80)?,
-        read_finite_f64(payload, off + 88)?,
-    ))?;
+    let vals = View::finite_f64s_le_at::<12>(payload, off)?;
+    let x_raw = Vector3::new(vals[0], vals[1], vals[2]);
+    let y_raw = Vector3::new(vals[3], vals[4], vals[5]);
+    let z_raw = Vector3::new(vals[6], vals[7], vals[8]);
+    let origin = FinitePoint3::new(Point3::new(vals[9], vals[10], vals[11]))?;
     let x_unit = UnitVector3::normalized(x_raw)?;
     let z_unit = UnitVector3::normalized(z_raw)?;
     let y_unit = UnitVector3::normalized(y_raw)?;

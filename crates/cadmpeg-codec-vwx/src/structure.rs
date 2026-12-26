@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, TextureAssetId,
@@ -24,6 +25,7 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::tessellation::{Meshed, TessellationId};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -46,6 +48,7 @@ const BY_CLASS_FILL_COLOR: u8 = 0x40;
 const BY_CLASS_FILL: u8 = 0x80;
 const BY_CLASS2_FILL_OPACITY: u8 = 0x01;
 const BY_CLASS2_PEN_OPACITY: u8 = 0x02;
+const NONZERO_ELEVATION_TOL_MM: f64 = 1.0e-6;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
@@ -130,11 +133,24 @@ impl VersionOffsets {
     }
 }
 
-/// Optional body ownership mapping passed in by the solids decoder when present.
+/// Target geometry owned by a source object record.
+#[derive(Debug, Clone)]
+pub(crate) enum OwnerHintTarget {
+    Body(BodyId),
+    Tessellation(TessellationId),
+}
+
+/// Geometry ownership mapping passed in by the solids and shapes decoders.
 #[derive(Debug, Clone)]
 pub(crate) struct SolidOwnerHint {
     pub(crate) record_index: u32,
-    pub(crate) body_id: BodyId,
+    pub(crate) target: OwnerHintTarget,
+}
+
+/// Output returned by [`decode_structure`] for downstream resource deduplication.
+#[derive(Debug, Default)]
+pub(crate) struct StructureOutcome {
+    pub(crate) embedded_119_records: BTreeSet<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +229,13 @@ struct TextureEntry {
     appearance_id: AppearanceId,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CycleCheck {
+    NoCycle,
+    Cycle,
+    BudgetExceeded,
+}
+
 #[derive(Debug, Clone)]
 struct RwttAssignment {
     part_id: u32,
@@ -236,13 +259,13 @@ pub(crate) fn decode_structure(
     inputs: &StructureInputs<'_, '_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<StructureOutcome, CodecError> {
     let Some(offsets) = VersionOffsets::for_format_version(inputs.format_version) else {
         losses.push(VwxLossCode::LayoutUnsupported.note(format!(
             "structure decoding layout for format version {} is not verified",
             inputs.format_version
         )));
-        return Ok(());
+        return Ok(StructureOutcome::default());
     };
 
     let mut builder = StructureBuilder::new(
@@ -263,7 +286,9 @@ pub(crate) fn decode_structure(
     builder.emit_layer_memberships_and_appearances()?;
     builder.report_deferred_summaries();
     builder.ensure_all_bodies_owned();
-    Ok(())
+    Ok(StructureOutcome {
+        embedded_119_records: builder.embedded_119_records,
+    })
 }
 
 /// Ensures every body in `ir.geometry.bodies` belongs to exactly one product
@@ -322,17 +347,23 @@ struct StructureBuilder<'a, 'ctx> {
     color_appearances: BTreeMap<AppearanceId, Color>,
     pending_occ_appearances: Vec<(OccurrenceId, AppearanceId, Option<bool>)>,
     pending_body_appearances: Vec<(BodyId, AppearanceId, Option<bool>)>,
+    pending_tess_appearances: Vec<(TessellationId, AppearanceId, Option<bool>)>,
     pending_class_appearances: Vec<(LayerId, AppearanceId, Option<bool>)>,
     attr_seq: u64,
     binding_seq: u64,
     emitted_doc_project: bool,
     emitted_georef: bool,
     owned_bodies: BTreeSet<BodyId>,
+    owned_tessellations: BTreeSet<TessellationId>,
+    embedded_119_records: BTreeSet<u32>,
+    body_index_by_id: HashMap<BodyId, usize>,
+    tess_index_by_id: HashMap<TessellationId, usize>,
     incomplete_records: u64,
     first_incomplete_note: Option<String>,
     missing_format_records: u64,
     first_missing_format_note: Option<String>,
     unread_materials: u64,
+    elevated_symbol_instances: u64,
 }
 
 impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
@@ -370,17 +401,23 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             color_appearances: BTreeMap::new(),
             pending_occ_appearances: Vec::new(),
             pending_body_appearances: Vec::new(),
+            pending_tess_appearances: Vec::new(),
             pending_class_appearances: Vec::new(),
             attr_seq: 0,
             binding_seq: 0,
             emitted_doc_project: false,
             emitted_georef: false,
             owned_bodies: BTreeSet::new(),
+            owned_tessellations: BTreeSet::new(),
+            embedded_119_records: BTreeSet::new(),
+            body_index_by_id: HashMap::new(),
+            tess_index_by_id: HashMap::new(),
             incomplete_records: 0,
             first_incomplete_note: None,
             missing_format_records: 0,
             first_missing_format_note: None,
             unread_materials: 0,
+            elevated_symbol_instances: 0,
         }
     }
 
@@ -923,6 +960,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     )? {
                         self.ctx.charge_entities(1, "vwx.asset")?;
                         self.ir.model.assets.push(asset);
+                        self.embedded_119_records.insert(img.index());
                         return Ok(Some(asset_id));
                     }
                 }
@@ -1224,50 +1262,69 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             )?;
         }
 
-        // Pre-collect solid hints by record index.
-        let mut hints_by_rec: HashMap<u32, Vec<BodyId>> = HashMap::new();
+        // Pre-index existing geometry bodies and tessellations for O(1) hint attachment.
+        self.body_index_by_id = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.clone(), i))
+            .collect();
+        self.tess_index_by_id = self
+            .ir
+            .model
+            .tessellations
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.clone(), i))
+            .collect();
+
+        // Pre-collect geometry hints by record index.
+        let mut hints_by_rec: HashMap<u32, Vec<OwnerHintTarget>> = HashMap::new();
         for hint in solid_hints {
             hints_by_rec
                 .entry(hint.record_index)
                 .or_default()
-                .push(hint.body_id.clone());
+                .push(hint.target.clone());
         }
 
-        // Recursively populate symbol definition contents.
+        // Populate symbol definition contents iteratively.
         let symdef_entries: Vec<(u32, ProductDefinitionId)> = self
             .def_by_record
             .iter()
             .map(|(&k, v)| (k, v.clone()))
             .collect();
         for (sym_rec_idx, sym_def_id) in symdef_entries {
-            let mut active = BTreeSet::new();
-            self.walk_container_children(
-                sym_rec_idx,
-                &sym_def_id,
-                None,
-                &hints_by_rec,
-                &mut active,
-            )?;
+            self.walk_container_children(sym_rec_idx, &sym_def_id, None, 0.0, &hints_by_rec)?;
         }
 
         // Populate every design layer under the root product definition.
-        let design_layers: Vec<u32> = self
+        let design_layers: Vec<(u32, f64)> = self
             .tables
             .layers
             .iter()
             .filter(|l| l.kind == LayerKind::Design && !l.is_private)
-            .map(|l| l.record_index)
+            .map(|l| (l.record_index, l.elevation_mm))
             .collect();
-        for layer_rec_idx in design_layers {
+        for (layer_rec_idx, layer_elev_mm) in design_layers {
             let layer_id = self.design_layer_id.get(&layer_rec_idx).cloned();
             let root_id = self.root_def_id.clone();
-            let mut active = BTreeSet::new();
+            if let Some(layer_rec) = self.tree.get(layer_rec_idx) {
+                self.attach_record_hints(
+                    layer_rec,
+                    &root_id,
+                    layer_id.as_ref(),
+                    &hints_by_rec,
+                    None,
+                );
+            }
             self.walk_container_children(
                 layer_rec_idx,
                 &root_id,
                 layer_id.as_ref(),
+                layer_elev_mm,
                 &hints_by_rec,
-                &mut active,
             )?;
         }
 
@@ -1283,71 +1340,185 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         Ok(())
     }
 
-    fn walk_container_children(
+    fn attach_record_hints(
         &mut self,
-        container_idx: u32,
+        rec: Record<'_>,
         owner_def_id: &ProductDefinitionId,
         layer_id: Option<&LayerId>,
-        hints_by_rec: &HashMap<u32, Vec<BodyId>>,
-        active: &mut BTreeSet<u32>,
-    ) -> Result<(), CodecError> {
-        if !active.insert(container_idx) {
-            self.losses.push(VwxLossCode::ProductCycle.note(format!(
-                "container cycle detected at record {container_idx}"
-            )));
-            return Ok(());
+        hints_by_rec: &HashMap<u32, Vec<OwnerHintTarget>>,
+        name_override: Option<&str>,
+    ) {
+        let Some(targets) = hints_by_rec.get(&rec.index()) else {
+            return;
+        };
+        let obj_app = self.resolve_object_appearance(rec);
+        let obj_color = obj_app.as_ref().and_then(|(_, color, _)| *color);
+        let resolved_name = name_override
+            .or_else(|| self.tables.names.get(rec.ref_num()))
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let mut owned_body_ids = Vec::new();
+        for target in targets {
+            match target {
+                OwnerHintTarget::Body(body_id) => {
+                    if !self.owned_bodies.insert(body_id.clone()) {
+                        continue;
+                    }
+                    owned_body_ids.push(body_id.clone());
+                    if let Some(&b_idx) = self.body_index_by_id.get(body_id) {
+                        let body = &mut self.ir.geometry.bodies[b_idx];
+                        if body.name.is_none() {
+                            body.name.clone_from(&resolved_name);
+                        }
+                        if body.color.is_none() {
+                            body.color = obj_color;
+                        }
+                    }
+                    self.record_layer_item(
+                        layer_id,
+                        rec.class_num(),
+                        PresentationItem::Body {
+                            body: body_id.clone(),
+                        },
+                    );
+                    if let Some((ref app_id, _, vis)) = obj_app {
+                        self.pending_body_appearances
+                            .push((body_id.clone(), app_id.clone(), vis));
+                    }
+                }
+                OwnerHintTarget::Tessellation(tess_id) => {
+                    if !self.owned_tessellations.insert(tess_id.clone()) {
+                        continue;
+                    }
+                    if let Some(&t_idx) = self.tess_index_by_id.get(tess_id) {
+                        let name = resolved_name.as_deref().and_then(NonBlankString::new);
+                        self.ir.model.tessellations[t_idx].of = Meshed::Definition {
+                            definition: owner_def_id.clone(),
+                            name,
+                            color: obj_color,
+                            visible: None,
+                        };
+                    }
+                    self.record_layer_item(
+                        layer_id,
+                        rec.class_num(),
+                        PresentationItem::Tessellation {
+                            tessellation: tess_id.clone(),
+                        },
+                    );
+                    if let Some((ref app_id, _, vis)) = obj_app {
+                        self.pending_tess_appearances
+                            .push((tess_id.clone(), app_id.clone(), vis));
+                    }
+                }
+            }
         }
-        let child_indices: Vec<u32> = self.tree.children(container_idx).collect();
-        for child_idx in child_indices {
+        if !owned_body_ids.is_empty() {
+            if let Some(&owner_idx) = self.def_index_by_id.get(owner_def_id) {
+                self.ir.model.product_definitions[owner_idx]
+                    .bodies
+                    .extend(owned_body_ids);
+            }
+        }
+    }
+
+    fn walk_container_children(
+        &mut self,
+        root_container_idx: u32,
+        root_owner_def_id: &ProductDefinitionId,
+        root_layer_id: Option<&LayerId>,
+        root_layer_elev_mm: f64,
+        hints_by_rec: &HashMap<u32, Vec<OwnerHintTarget>>,
+    ) -> Result<(), CodecError> {
+        struct Frame {
+            container_idx: u32,
+            parent_type: u8,
+            owner_def_id: ProductDefinitionId,
+            layer_id: Option<LayerId>,
+            layer_elev_mm: f64,
+            children: Vec<u32>,
+            next: usize,
+        }
+        let make_frame = |tree: &RecordTree<'_>,
+                          container_idx: u32,
+                          owner_def_id: ProductDefinitionId,
+                          layer_id: Option<LayerId>,
+                          layer_elev_mm: f64| {
+            let parent_type = tree.get(container_idx).map_or(0, Record::rec_type);
+            let children: Vec<u32> = tree.children(container_idx).collect();
+            Frame {
+                container_idx,
+                parent_type,
+                owner_def_id,
+                layer_id,
+                layer_elev_mm,
+                children,
+                next: 0,
+            }
+        };
+        let mut active = BTreeSet::new();
+        active.insert(root_container_idx);
+        let mut stack = vec![make_frame(
+            self.tree,
+            root_container_idx,
+            root_owner_def_id.clone(),
+            root_layer_id.cloned(),
+            root_layer_elev_mm,
+        )];
+
+        while let Some(frame) = stack.last_mut() {
+            if frame.next >= frame.children.len() {
+                let done = frame.container_idx;
+                stack.pop();
+                active.remove(&done);
+                continue;
+            }
+            let child_idx = frame.children[frame.next];
+            frame.next += 1;
+            let parent_type = frame.parent_type;
+            let owner_def_id = frame.owner_def_id.clone();
+            let layer_id = frame.layer_id.clone();
+            let layer_elev_mm = frame.layer_elev_mm;
+
             if !self.work.charge() {
                 self.losses.push(
                     VwxLossCode::BodyScanCapped.note("structure traversal reached its work bound"),
                 );
-                active.remove(&container_idx);
                 return Ok(());
             }
             let Some(rec) = self.tree.get(child_idx) else {
                 continue;
             };
-            if let Some(bodies) = hints_by_rec.get(&child_idx) {
-                let mut newly_owned = Vec::new();
-                for body_id in bodies {
-                    if self.owned_bodies.insert(body_id.clone()) {
-                        newly_owned.push(body_id.clone());
-                    }
-                }
-                if !newly_owned.is_empty() {
-                    if let Some(&owner_idx) = self.def_index_by_id.get(owner_def_id) {
-                        self.ir.model.product_definitions[owner_idx]
-                            .bodies
-                            .extend(newly_owned.iter().cloned());
-                    }
-                    let obj_app = self.resolve_object_appearance(rec);
-                    for body_id in &newly_owned {
-                        self.record_layer_item(
-                            layer_id,
-                            rec.class_num(),
-                            PresentationItem::Body {
-                                body: body_id.clone(),
-                            },
-                        );
-                        if let Some((ref app_id, vis)) = obj_app {
-                            self.pending_body_appearances.push((
-                                body_id.clone(),
-                                app_id.clone(),
-                                vis,
-                            ));
-                        }
-                    }
-                }
+            // Geometry directly owned by a PIO/wall/slab/roof attaches to that
+            // object's own definition below so its occurrence transform applies once.
+            if !matches!(
+                rec.rec_type(),
+                kind::PLUG_IN_OBJECT | kind::WALL | kind::SLAB | REC_ROOF
+            ) {
+                self.attach_record_hints(rec, &owner_def_id, layer_id.as_ref(), hints_by_rec, None);
             }
 
             match rec.rec_type() {
                 kind::SYMBOL => {
-                    self.handle_symbol_instance(rec, owner_def_id, layer_id)?;
+                    self.handle_symbol_instance(
+                        rec,
+                        &owner_def_id,
+                        layer_id.as_ref(),
+                        layer_elev_mm,
+                    )?;
                 }
                 kind::GROUP => {
-                    if self.is_wall_cut_helper_group(child_idx) {
+                    if self.is_wall_cut_helper_group(child_idx)
+                        || (parent_type == kind::WALL
+                            && self.group_has_tdmd_key(child_idx, *b"TDcc"))
+                    {
+                        continue;
+                    }
+                    if !active.insert(child_idx) {
+                        self.losses.push(
+                            VwxLossCode::ProductCycle
+                                .note(format!("container cycle detected at record {child_idx}")),
+                        );
                         continue;
                     }
                     let key = record_key(rec);
@@ -1360,28 +1531,41 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     def.kind = Some(ProductDefinitionKind::Group);
                     def.source_name.clone_from(&name);
                     self.push_def(def)?;
-                    self.def_by_record.insert(child_idx, def_id.clone());
                     self.attach_object_records_48(
                         child_idx,
                         &key,
                         &AttributeTarget::ProductDefinition(def_id.clone()),
                     )?;
-                    self.walk_container_children(
-                        child_idx,
+                    // Record owner -> child edge before descending so a symbol
+                    // inside this group cannot close a cycle back to an ancestor.
+                    if let Some(occ_id) = self.push_occurrence(
+                        &owner_def_id,
                         &def_id,
-                        layer_id,
-                        hints_by_rec,
-                        active,
-                    )?;
-                    if let Some(occ_id) =
-                        self.push_occurrence(owner_def_id, &def_id, rec, None, name, layer_id)?
-                    {
-                        if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+                        rec,
+                        None,
+                        name,
+                        layer_id.as_ref(),
+                    )? {
+                        if let Some((app_id, _, vis)) = self.resolve_object_appearance(rec) {
                             self.pending_occ_appearances.push((occ_id, app_id, vis));
                         }
                     }
+                    stack.push(make_frame(
+                        self.tree,
+                        child_idx,
+                        def_id,
+                        layer_id,
+                        layer_elev_mm,
+                    ));
                 }
                 kind::PLUG_IN_OBJECT | kind::WALL | kind::SLAB | REC_ROOF => {
+                    if !active.insert(child_idx) {
+                        self.losses.push(
+                            VwxLossCode::ProductCycle
+                                .note(format!("container cycle detected at record {child_idx}")),
+                        );
+                        continue;
+                    }
                     let key = record_key(rec);
                     let ns_scope = match rec.rec_type() {
                         kind::WALL => "wall",
@@ -1422,11 +1606,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                             (Some(nm), None)
                         }
                         _ => {
-                            let default_name = if self
-                                .tree
-                                .get(container_idx)
-                                .is_some_and(|parent| parent.rec_type() == REC_ROOF)
-                            {
+                            let default_name = if parent_type == REC_ROOF {
                                 "Roof Face"
                             } else {
                                 "Slab"
@@ -1444,31 +1624,43 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     def.kind = Some(ProductDefinitionKind::Object);
                     def.source_name.clone_from(&name);
                     self.push_def(def)?;
-                    self.def_by_record.insert(child_idx, def_id.clone());
                     self.attach_object_records_48(
                         child_idx,
                         &key,
                         &AttributeTarget::ProductDefinition(def_id.clone()),
                     )?;
-                    self.walk_container_children(
-                        child_idx,
+                    self.attach_record_hints(
+                        rec,
                         &def_id,
-                        layer_id,
+                        layer_id.as_ref(),
                         hints_by_rec,
-                        active,
-                    )?;
-                    if let Some(occ_id) =
-                        self.push_occurrence(owner_def_id, &def_id, rec, transform, name, layer_id)?
-                    {
-                        if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+                        name.as_deref(),
+                    );
+                    if let Some(occ_id) = self.push_occurrence(
+                        &owner_def_id,
+                        &def_id,
+                        rec,
+                        transform,
+                        name,
+                        layer_id.as_ref(),
+                    )? {
+                        if let Some((app_id, _, vis)) = self.resolve_object_appearance(rec) {
                             self.pending_occ_appearances.push((occ_id, app_id, vis));
                         }
                     }
+                    // Inside a PIO, descendant coordinates are local to the PIO transform.
+                    let child_elev = if rec.rec_type() == kind::PLUG_IN_OBJECT {
+                        0.0
+                    } else {
+                        layer_elev_mm
+                    };
+                    stack.push(make_frame(
+                        self.tree, child_idx, def_id, layer_id, child_elev,
+                    ));
                 }
                 _ => {}
             }
         }
-        active.remove(&container_idx);
         Ok(())
     }
 
@@ -1477,6 +1669,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         rec: Record<'_>,
         owner_def_id: &ProductDefinitionId,
         layer_id: Option<&LayerId>,
+        layer_elev_mm: f64,
     ) -> Result<(), CodecError> {
         let Some(def_ref_off) = self.offsets.sym_def_ref() else {
             return Ok(());
@@ -1497,14 +1690,27 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 )));
             return Ok(());
         };
-        if self.would_create_cycle(owner_def_id, &proto_id) {
-            self.losses.push(VwxLossCode::ProductCycle.note(format!(
-                "symbol instance {} omitted because placing definition `{}` inside `{}` forms a cycle",
-                rec.index(),
-                proto_id.as_str(),
-                owner_def_id.as_str()
-            )));
-            return Ok(());
+        match self.would_create_cycle(owner_def_id, &proto_id) {
+            CycleCheck::Cycle => {
+                self.losses.push(VwxLossCode::ProductCycle.note(format!(
+                    "symbol instance {} omitted because placing definition `{}` inside `{}` forms a cycle",
+                    rec.index(),
+                    proto_id.as_str(),
+                    owner_def_id.as_str()
+                )));
+                return Ok(());
+            }
+            CycleCheck::BudgetExceeded => {
+                self.losses.push(VwxLossCode::BodyScanCapped.note(format!(
+                    "symbol instance {} omitted because cycle check reached the work bound",
+                    rec.index()
+                )));
+                return Ok(());
+            }
+            CycleCheck::NoCycle => {}
+        }
+        if layer_elev_mm.abs() > NONZERO_ELEVATION_TOL_MM {
+            self.elevated_symbol_instances += 1;
         }
         let transform = self.parse_symbol_transform(rec);
         let name = self.tables.names.get(rec.ref_num()).map(str::to_owned);
@@ -1517,7 +1723,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 &key,
                 &AttributeTarget::Occurrence(occ_id.clone()),
             )?;
-            if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+            if let Some((app_id, _, vis)) = self.resolve_object_appearance(rec) {
                 self.pending_occ_appearances.push((occ_id, app_id, vis));
             }
         }
@@ -1566,29 +1772,37 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         &self,
         owner: &ProductDefinitionId,
         prototype: &ProductDefinitionId,
-    ) -> bool {
+    ) -> CycleCheck {
         if owner == prototype {
-            return true;
+            return CycleCheck::Cycle;
+        }
+        if !self.edges.contains_key(prototype) {
+            return CycleCheck::NoCycle;
         }
         let mut stack = vec![prototype];
         let mut visited = BTreeSet::new();
         while let Some(node) = stack.pop() {
             if !self.work.charge() {
-                return true;
+                return CycleCheck::BudgetExceeded;
             }
             if node == owner {
-                return true;
+                return CycleCheck::Cycle;
             }
             if !visited.insert(node) {
                 continue;
             }
             if let Some(nexts) = self.edges.get(node) {
                 for next in nexts {
-                    stack.push(next);
+                    if next == owner {
+                        return CycleCheck::Cycle;
+                    }
+                    if self.edges.contains_key(next) {
+                        stack.push(next);
+                    }
                 }
             }
         }
-        false
+        CycleCheck::NoCycle
     }
 
     fn parse_symbol_transform(&self, rec: Record<'_>) -> Option<Transform> {
@@ -1622,6 +1836,22 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 let p = child.payload();
                 if p.starts_with(b"gchw") || p.starts_with(b"ggcw") || p.starts_with(b"cotq") {
                     return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn group_has_tdmd_key(&self, group_idx: u32, key: [u8; 4]) -> bool {
+        for child_idx in self.tree.children(group_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() == kind::USER_DATA {
+                if let Some(UserData::Tdmd(tdmd)) = UserData::parse(child.payload()) {
+                    if tdmd.key == key {
+                        return true;
+                    }
                 }
             }
         }
@@ -1741,12 +1971,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
     fn resolve_object_appearance(
         &mut self,
         rec: Record<'_>,
-    ) -> Option<(AppearanceId, Option<bool>)> {
+    ) -> Option<(AppearanceId, Option<Color>, Option<bool>)> {
         // 1. Direct `TDMD:rwtt` overall (part id 3) texture assignment.
         for rwtt in self.parse_rwtt_assignments(rec.index()) {
             if rwtt.part_id == 3 {
                 if let Some(tex) = self.textures_by_ref.get(&rwtt.texture_ref) {
-                    return Some((tex.appearance_id.clone(), None));
+                    return Some((tex.appearance_id.clone(), None, None));
                 }
             }
         }
@@ -1768,7 +1998,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         };
         if let Some(tref) = direct_tex.filter(|&v| v != 0 && v != u32::MAX) {
             if let Some(tex) = self.textures_by_ref.get(&tref) {
-                return Some((tex.appearance_id.clone(), None));
+                return Some((tex.appearance_id.clone(), None, None));
             }
         }
 
@@ -1787,7 +2017,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             if let Some(cls_rec) = class_rec {
                 if let Some([tex_0, ..]) = read_class_texture_refs(cls_rec) {
                     if let Some(tex) = self.textures_by_ref.get(&tex_0) {
-                        return Some((tex.appearance_id.clone(), None));
+                        return Some((tex.appearance_id.clone(), None, None));
                     }
                 }
             }
@@ -1831,7 +2061,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             alpha,
         )?;
         let app_id = self.ensure_color_appearance(color);
-        Some((app_id, None))
+        Some((app_id, Some(color), None))
     }
 
     fn parse_rwtt_assignments(&self, parent_idx: u32) -> Vec<RwttAssignment> {
@@ -1947,6 +2177,16 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             self.ir.model.appearance_bindings.push(binding);
         }
 
+        let tess_apps = std::mem::take(&mut self.pending_tess_appearances);
+        for (tess_id, app_id, visible) in tess_apps {
+            self.ctx.charge_entities(1, "vwx.appearance-binding")?;
+            let id = self.next_binding_id("tess");
+            let mut binding =
+                AppearanceBinding::new(id, AppearanceTarget::Tessellation(tess_id), app_id);
+            binding.visible = visible;
+            self.ir.model.appearance_bindings.push(binding);
+        }
+
         let cls_apps = std::mem::take(&mut self.pending_class_appearances);
         for (layer_id, app_id, visible) in cls_apps {
             self.ctx.charge_entities(1, "vwx.appearance-binding")?;
@@ -1993,6 +2233,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 .push(VwxLossCode::LayoutUnsupported.note(format!(
                     "{} material resource record(s) (type 19) are unread (VW-05)",
                     self.unread_materials
+                )));
+        }
+        if self.elevated_symbol_instances > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} symbol instance(s) on elevated design layer(s) kept without layer elevation shift; height is unverified",
+                    self.elevated_symbol_instances
                 )));
         }
     }
@@ -2321,7 +2568,7 @@ fn extract_wkt_from_ferg(
     Ok(None)
 }
 
-fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
+pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
     let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_OFFSET_IN_PAYLOAD + 4)?;
     let (media_type, magic): (&'static str, &[u8]) = match tag {
         b" gnp" => ("image/png", PNG_MAGIC),
@@ -2330,27 +2577,17 @@ fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
     };
     let tail = payload.get(IMAGE_DATA_START_IN_PAYLOAD..)?;
     if tail.starts_with(magic) {
-        return Some((media_type, tail));
+        let trimmed = crate::sheets::offsets::trim_image_tail(tail, media_type);
+        return (!trimmed.is_empty()).then_some((media_type, trimmed));
     }
     // Optional 16-byte metadata header flagged by `0xffff` at payload offset 0x98..0x9a.
     if payload.get(IMAGE_META_MARKER_OFFSET..IMAGE_META_MARKER_OFFSET + 2) == Some(&[0xff, 0xff]) {
         if let Some(candidate) = tail.get(IMAGE_META_CHUNK_LEN..) {
             if candidate.starts_with(magic) {
-                return Some((media_type, candidate));
+                let trimmed = crate::sheets::offsets::trim_image_tail(candidate, media_type);
+                return (!trimmed.is_empty()).then_some((media_type, trimmed));
             }
         }
-    }
-    // Walk optional big-endian metadata chunks (u32 len + body).
-    let mut off = 0_usize;
-    for _ in 0..16 {
-        let header = tail.get(off..off.checked_add(4)?)?;
-        let chunk_len = index_from_u32(View::u32_be_at(header, 0)?);
-        let next = off.checked_add(4)?.checked_add(chunk_len)?;
-        let candidate = tail.get(next..)?;
-        if candidate.starts_with(magic) {
-            return Some((media_type, candidate));
-        }
-        off = next;
     }
     None
 }
@@ -2395,7 +2632,9 @@ mod tests {
     use cadmpeg_ir::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
-    use super::{decode_structure, SolidOwnerHint, StructureInputs, VersionOffsets};
+    use super::{
+        decode_structure, OwnerHintTarget, SolidOwnerHint, StructureInputs, VersionOffsets,
+    };
     use crate::loss::VwxLossCode;
     use crate::records::{kind, RecordHeaderLayout, RecordTree};
     use crate::tables::{parse_doc_header, DocumentTables};
@@ -3282,7 +3521,7 @@ mod tests {
                 format_version: ver,
                 solid_hints: &[SolidOwnerHint {
                     record_index: grp_idx,
-                    body_id: body_id.clone(),
+                    target: OwnerHintTarget::Body(body_id.clone()),
                 }],
                 work: &work,
             },

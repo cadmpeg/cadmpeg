@@ -42,6 +42,7 @@ pub(crate) enum VwxLossCode {
     StylesNative,
     WorksheetsNative,
     ThumbnailsSkipped,
+    ImageBudgetExceeded,
     RecordDamaged,
 }
 }
@@ -133,6 +134,10 @@ impl VwxLossCode {
                 "thumbnails.skipped",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::ImageBudgetExceeded => (
+                "image.budget-exceeded",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
             Self::RecordDamaged => ("record.damaged", LossTaxonomy::DecodeDiagnostic),
         }
     }
@@ -207,6 +212,7 @@ mod tests {
             (VwxLossCode::StylesNative, "styles.native"),
             (VwxLossCode::WorksheetsNative, "worksheets.native"),
             (VwxLossCode::ThumbnailsSkipped, "thumbnails.skipped"),
+            (VwxLossCode::ImageBudgetExceeded, "image.budget-exceeded"),
             (VwxLossCode::RecordDamaged, "record.damaged"),
         ];
         assert_eq!(VwxLossCode::ALL.len(), expected.len());

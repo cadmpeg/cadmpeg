@@ -18,6 +18,8 @@ pub(crate) mod primitives;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -28,12 +30,13 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
+use memchr::memmem;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordTree};
 
 /// Helper group tags skipped during 3D geometry extraction.
-const SKIP_GROUP_TAGS: &[[u8; 4]] = &[
+pub(crate) const SKIP_GROUP_TAGS: &[[u8; 4]] = &[
     *b"gchw", // wall-hole cutter helper
     *b"ggcw", // wall-cut helper
     *b"cotq", // wall component/opening helper cache
@@ -54,10 +57,6 @@ pub(crate) enum EmittedGeometry {
 #[derive(Debug, Clone)]
 pub(crate) struct EmittedSolid {
     pub(crate) record_index: u32,
-    pub(crate) rec_type: u8,
-    pub(crate) uuid: [u8; 16],
-    pub(crate) ref_num: u32,
-    pub(crate) class_num: u32,
     pub(crate) owner_layer_record: Option<u32>,
     pub(crate) owner_symdef_record: Option<u32>,
     pub(crate) geometry: EmittedGeometry,
@@ -69,6 +68,7 @@ pub(crate) struct SolidsOutcome {
     pub(crate) emitted: Vec<EmittedSolid>,
     pub(crate) emitted_body_count: u64,
     pub(crate) emitted_mesh_count: u64,
+    pub(crate) undecoded_parasolid_streams: u64,
     pub(crate) has_geometry: bool,
 }
 
@@ -78,7 +78,6 @@ struct BodyVersionLayout {
     header_len: usize,
     ab: usize,
     tbl_114: usize,
-    pio86_mat: usize,
     is_v195_or_199: bool,
 }
 
@@ -89,21 +88,18 @@ impl BodyVersionLayout {
                 header_len: 0x48,
                 ab: 0x80,
                 tbl_114: 0x4e,
-                pio86_mat: 0xe4,
                 is_v195_or_199: true,
             }),
             203 => Some(Self {
                 header_len: 0x50,
                 ab: 0x88,
                 tbl_114: 0x56,
-                pio86_mat: 0xec,
                 is_v195_or_199: false,
             }),
             210..=232 => Some(Self {
                 header_len: 0x50,
                 ab: 0x8c,
                 tbl_114: 0x60,
-                pio86_mat: 0xf0,
                 is_v195_or_199: false,
             }),
             _ => None,
@@ -123,6 +119,7 @@ struct MissingCounts {
 struct SolidsWalker<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     tree: &'a RecordTree<'a>,
+    skip_layers: &'a BTreeSet<u32>,
     layout: BodyVersionLayout,
     work: &'a WorkBudget,
     ir: &'a mut CadIr,
@@ -133,19 +130,31 @@ struct SolidsWalker<'a, 'ctx> {
     emitted: Vec<EmittedSolid>,
     emitted_body_count: u64,
     emitted_mesh_count: u64,
+    undecoded_parasolid_streams: u64,
     missing: MissingCounts,
 }
 
+/// Inputs to [`decode_solids`].
+pub(crate) struct SolidsInputs<'a, 'ctx> {
+    pub(crate) ctx: &'a DecodeContext<'ctx>,
+    pub(crate) tree: &'a RecordTree<'a>,
+    pub(crate) skip_layers: &'a BTreeSet<u32>,
+    pub(crate) format_version: u32,
+    pub(crate) work: &'a WorkBudget,
+}
+
 /// Decodes all 3D geometry records from `tree` into `ir` under `work`.
-pub(crate) fn decode_solids<'a>(
-    ctx: &DecodeContext<'_>,
-    tree: &'a RecordTree<'a>,
-    format_version: u32,
-    work: &WorkBudget,
+pub(crate) fn decode_solids(
+    inputs: &SolidsInputs<'_, '_>,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
     losses: &mut Vec<LossNote>,
 ) -> Result<SolidsOutcome, CodecError> {
+    let ctx = inputs.ctx;
+    let tree = inputs.tree;
+    let skip_layers = inputs.skip_layers;
+    let format_version = inputs.format_version;
+    let work = inputs.work;
     let Some(layout) = BodyVersionLayout::for_format_version(format_version) else {
         let count_3d = tree
             .iter()
@@ -178,6 +187,7 @@ pub(crate) fn decode_solids<'a>(
     let mut walker = SolidsWalker {
         ctx,
         tree,
+        skip_layers,
         layout,
         work,
         ir,
@@ -188,6 +198,7 @@ pub(crate) fn decode_solids<'a>(
         emitted: Vec::new(),
         emitted_body_count: 0,
         emitted_mesh_count: 0,
+        undecoded_parasolid_streams: 0,
         missing: MissingCounts::default(),
     };
 
@@ -222,6 +233,7 @@ pub(crate) fn decode_solids<'a>(
         emitted: walker.emitted,
         emitted_body_count: walker.emitted_body_count,
         emitted_mesh_count: walker.emitted_mesh_count,
+        undecoded_parasolid_streams: walker.undecoded_parasolid_streams,
         has_geometry,
     })
 }
@@ -257,7 +269,11 @@ impl SolidsWalker<'_, '_> {
             }
 
             // Layer elevation is already baked into 3D object matrices.
+            // Sheet layers and non-design/private layers are excluded from the 3D model.
             kind::LAYER => {
+                if self.skip_layers.contains(&idx) {
+                    return Ok(());
+                }
                 self.emit_direct_114_children(rec, None, Some(idx), owner_symdef)?;
                 for child in self.tree.children(idx) {
                     let Some(child_rec) = self.tree.get(child) else {
@@ -328,23 +344,16 @@ impl SolidsWalker<'_, '_> {
             }
 
             kind::PLUG_IN_OBJECT => {
-                let raw = rec.raw_bytes();
-                let local = primitives::read_matrix_12(raw, self.layout.pio86_mat);
-                let next_transform = self.compose_or_warn(rec, parent_transform, local);
+                // Structure creates the PIO product definition and occurrence with
+                // its placement matrix, so geometry inside stays in PIO-local frame.
                 let bodies = self.collect_direct_114_sec19(idx);
                 if !bodies.is_empty() {
                     // Direct section-19 caches under a PIO are in PIO-local coordinates;
                     // sibling NURBS faces and profile groups duplicate this solid.
-                    return self.emit_114_list(
-                        rec,
-                        &bodies,
-                        next_transform,
-                        owner_layer,
-                        owner_symdef,
-                    );
+                    return self.emit_114_list(rec, &bodies, None, owner_layer, owner_symdef);
                 }
                 for child in self.tree.children(idx) {
-                    self.walk_node(child, next_transform, owner_layer, owner_symdef)?;
+                    self.walk_node(child, None, owner_layer, owner_symdef)?;
                 }
                 Ok(())
             }
@@ -402,8 +411,18 @@ impl SolidsWalker<'_, '_> {
                 Ok(())
             }
 
+            // Unexpected standalone type-114 records with Parasolid payloads remain undecoded.
+            kind::BODY => {
+                if parasolid::has_section_19(rec.raw_bytes(), self.layout.tbl_114)
+                    || has_raw_parasolid_transmit(rec.payload())
+                {
+                    self.undecoded_parasolid_streams += 1;
+                }
+                Ok(())
+            }
+
             // Skip already-consumed geometry helper types at non-expected positions.
-            kind::BODY | kind::POLY_MESH | kind::MESH_FACE | kind::USER_DATA | kind::END => Ok(()),
+            kind::POLY_MESH | kind::MESH_FACE | kind::USER_DATA | kind::END => Ok(()),
 
             _ => {
                 for child in self.tree.children(idx) {
@@ -502,10 +521,6 @@ impl SolidsWalker<'_, '_> {
                 self.emitted_body_count += 1;
                 self.emitted.push(EmittedSolid {
                     record_index: owner.index(),
-                    rec_type: owner.rec_type(),
-                    uuid: owner.uuid(),
-                    ref_num: owner.ref_num(),
-                    class_num: owner.class_num(),
                     owner_layer_record: owner_layer,
                     owner_symdef_record: owner_symdef,
                     geometry: EmittedGeometry::Body(body_id),
@@ -767,10 +782,6 @@ impl SolidsWalker<'_, '_> {
         self.emitted_body_count += 1;
         self.emitted.push(EmittedSolid {
             record_index: rec.index(),
-            rec_type: rec.rec_type(),
-            uuid: rec.uuid(),
-            ref_num: rec.ref_num(),
-            class_num: rec.class_num(),
             owner_layer_record: owner_layer,
             owner_symdef_record: owner_symdef,
             geometry: EmittedGeometry::Body(body_id),
@@ -787,10 +798,6 @@ impl SolidsWalker<'_, '_> {
         self.emitted_mesh_count += 1;
         self.emitted.push(EmittedSolid {
             record_index: rec.index(),
-            rec_type: rec.rec_type(),
-            uuid: rec.uuid(),
-            ref_num: rec.ref_num(),
-            class_num: rec.class_num(),
             owner_layer_record: owner_layer,
             owner_symdef_record: owner_symdef,
             geometry: EmittedGeometry::Tessellation(tess_id),
@@ -833,6 +840,20 @@ impl SolidsWalker<'_, '_> {
             )));
         }
     }
+}
+
+fn has_raw_parasolid_transmit(payload: &[u8]) -> bool {
+    const MAGIC: &[u8] = b"PS\x00\x00";
+    const TRANSMIT: &[u8] = b"TRANSMIT FILE";
+    let Some(pos) = memmem::find(payload, MAGIC) else {
+        return false;
+    };
+    let end = pos
+        .checked_add(256)
+        .map_or(payload.len(), |v| v.min(payload.len()));
+    payload
+        .get(pos..end)
+        .is_some_and(|w| memmem::find(w, TRANSMIT).is_some())
 }
 
 /// Computes the deterministic source scope for an owning object record.

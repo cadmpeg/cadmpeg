@@ -383,7 +383,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
 
     // Shader bitmap container (type 93) with embedded type 119 PNG.
     body.extend_from_slice(&build_record(layout, 93, 0, 0, root_addr, [0; 16], &[]));
-    let mut shader_img = vec![0_u8; 160];
+    let mut shader_img = vec![0_u8; 0x9a];
     shader_img[0x48..0x4c].copy_from_slice(b" gnp");
     shader_img.extend_from_slice(TINY_PNG);
     body.extend_from_slice(&build_record(
