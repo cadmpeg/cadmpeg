@@ -11,6 +11,7 @@ use super::super::selections;
 use super::Group;
 
 pub(super) struct LimitPoint {
+    pub(super) is_vertex: bool,
     selection: OrderedSelection,
     pub(super) position: FinitePoint3,
 }
@@ -36,6 +37,7 @@ pub(super) fn read(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
         let selection = selections::selection(vec![pick]).ok()?;
         let position = source.read.point_position(&selection)?;
         return Some(LimitPoint {
+            is_vertex: false,
             selection,
             position,
         });
@@ -49,6 +51,7 @@ pub(super) fn read(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
         ..source.read.pick(source.scope, member.value)
     };
     Some(LimitPoint {
+        is_vertex: true,
         selection: selections::selection(vec![pick]).ok()?,
         position,
     })

@@ -11,6 +11,7 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 };
 
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+const START: F3dLossCode = F3dLossCode::FeatureExtrudeStartPointAssumed;
 const SKETCH_POINT: &str = "f3d:Design/BulkStream.dat:sketch-point#7";
 
 fn at(z: f64) -> FinitePoint3 {
@@ -71,7 +72,8 @@ fn a_vertex_ends_the_travel_at_its_height_above_the_profile() {
             .stated();
         assert!(stated.complete(), "{:?}", stated.losses);
         assert_eq!(reversed(&stated), Some(expected), "{z} {stored}");
-        assert!(!stated.noted(DIRECTION), "{z} {stored}");
+        assert_eq!(stated.noted(DIRECTION), stored && !expected, "{z} {stored}");
+        assert!(!stated.noted(START));
         let Limit::ToPoint(point) = limits(&stated).1 else {
             panic!("a point: {:?}", limits(&stated).1)
         };
@@ -109,7 +111,7 @@ fn two_vertices_end_the_two_sides() {
         .groups([end(1, 130, 131), end(2, 140, 141)])
         .stated();
     assert_eq!(reversed(&stated), Some(true));
-    assert!(!stated.noted(DIRECTION));
+    assert!(stated.noted(DIRECTION));
     let (Limit::ToPoint(second), Limit::ToPoint(first)) = limits(&stated) else {
         panic!("two points: {:?}", limits(&stated))
     };
@@ -145,10 +147,12 @@ fn a_start_and_an_end_at_points_give_the_direction_in_both_orders() {
                 .stated();
             let case = format!("{start} {stop} {stored}");
             assert_eq!(reversed(&from_start), Some(expected), "{case}");
-            assert!(!from_start.noted(DIRECTION), "{case}");
+            assert_eq!(from_start.noted(DIRECTION), stored != expected, "{case}");
+            assert!(from_start.noted(START), "{case}");
             if start * stop < 0.0 {
                 assert_eq!(reversed(&two_sides), Some(expected), "{case}");
-                assert_eq!(two_sides.noted(DIRECTION), stored && !expected, "{case}");
+                assert!(two_sides.noted(DIRECTION), "{case}");
+                assert!(!two_sides.noted(START), "{case}");
             }
         }
     }
@@ -167,6 +171,7 @@ fn a_vertex_starts_the_travel_without_a_start_offset() {
         ]);
         let stated = length(document, "ProfileOffset", offset).stated();
         assert_eq!(reversed(&stated), Some(starts_at_point), "{offset}");
+        assert_eq!(stated.noted(START), starts_at_point, "{offset}");
         match &extrude(&stated).origin {
             Some(ExtrudeOrigin::Point(point)) if starts_at_point => assert_point(point, 131, 5.0),
             Some(ExtrudeOrigin::Faces {
@@ -186,7 +191,6 @@ fn a_sketch_point_ends_the_travel_as_a_pick_of_its_sketch() {
         point_native_id: Some(SKETCH_POINT.to_owned()),
         position: None,
     };
-    let mut document = limited(to_point(false), vec![input]).groups([end(1, 130, 131)]);
     let held = SketchEntity::<Spatial> {
         id: entity.clone(),
         sketch: SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap(),
@@ -199,9 +203,18 @@ fn a_sketch_point_ends_the_travel_as_a_pick_of_its_sketch() {
         source_settings: NativeOptions::new(),
         native_ref: cadmpeg_ir::native::native_record_id(SKETCH_POINT.to_owned()),
     };
-    document.sketches.spatial_entities = vec![held];
-    let stated = document.stated();
+    let sketched = |stored| {
+        let mut document =
+            limited(to_point(stored), vec![input.clone()]).groups([end(1, 130, 131)]);
+        document.sketches.spatial_entities = vec![held.clone()];
+        document.stated()
+    };
+    let along = sketched(true);
+    assert_eq!(reversed(&along), Some(true));
+    assert!(!along.noted(DIRECTION));
+    let stated = sketched(false);
     assert_eq!(reversed(&stated), Some(true));
+    assert!(stated.noted(DIRECTION));
     let Limit::ToPoint(point) = limits(&stated).1 else {
         panic!("a point: {:?}", limits(&stated).1)
     };
@@ -229,4 +242,16 @@ fn a_target_without_a_read_point_stays_a_pick_of_geometry() {
         assert_eq!(names(target(limits(&stated).1).0), [131]);
         assert!(stated.noted(DIRECTION));
     }
+}
+
+#[test]
+fn a_target_plane_and_a_target_vertex_leave_the_order_of_the_sides_assumed() {
+    let document = limited(
+        to(DesignExtrudeExtent::TwoSidedToFaces),
+        vec![vertex(141, -3.0)],
+    )
+    .groups([end(1, 120, 121), end(2, 140, 141)]);
+    let stated = document.stated();
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(stated.noted(DIRECTION));
 }

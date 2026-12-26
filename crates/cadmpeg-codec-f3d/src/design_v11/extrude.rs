@@ -1076,6 +1076,10 @@ fn origin(
         }
         if stored.is_none() {
             if let Some(point) = limit_point::read(group, source) {
+                losses.push(F3dLossCode::FeatureExtrudeStartPointAssumed.note(format!(
+                    "Extrude {} is assumed to start in the plane through the point that its start group selects, parallel to the profile plane (DR-480).",
+                    source.feature
+                )));
                 return Some(ExtrudeOrigin::Point(point.construction()));
             }
         }
