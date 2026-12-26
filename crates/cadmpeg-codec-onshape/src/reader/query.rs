@@ -116,7 +116,7 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
             .len()
             .checked_add(leaves.len())
             .ok_or("the query union exceeds the row limit")?
-            > super::ROWS
+            > crate::archive::ROWS
         {
             return Err("the query union exceeds the row limit".into());
         }
@@ -220,14 +220,14 @@ impl Reader<'_> {
 
     fn count(&mut self) -> Reading<usize> {
         let count = usize::try_from(self.integer()?).map_err(|_| refused())?;
-        if count > super::ROWS {
+        if count > crate::archive::ROWS {
             return Err("the compressed query exceeds the row limit".into());
         }
         Ok(count)
     }
 
     fn intern(&mut self, string: String) -> Reading<String> {
-        if self.strings.len() >= super::ROWS {
+        if self.strings.len() >= crate::archive::ROWS {
             return Err("the compressed query exceeds the reference limit".into());
         }
         self.charge(string.len())?;
@@ -277,7 +277,7 @@ impl Reader<'_> {
 
     fn value(&mut self, depth: usize) -> Reading<Expanded> {
         self.nodes += 1;
-        if depth > 64 || self.nodes > super::ROWS {
+        if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the compressed query exceeds the nesting or row limit".into());
         }
         let tag = self.rest.chars().next().ok_or_else(refused)?;

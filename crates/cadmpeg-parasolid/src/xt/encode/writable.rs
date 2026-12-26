@@ -47,7 +47,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -64,6 +63,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
+use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
 use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
 use super::describe;

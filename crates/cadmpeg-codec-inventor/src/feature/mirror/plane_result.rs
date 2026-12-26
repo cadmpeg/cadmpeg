@@ -3,9 +3,9 @@
 
 use super::{MirrorIndex, MirrorPlane, Property};
 use crate::feature::{
-    work_plane, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFeature,
-    PmDcWorkPlane,
+    work_plane, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFeature, PmDcWorkPlane,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
 use cadmpeg_ir::math::{Point3, Vector3};
 

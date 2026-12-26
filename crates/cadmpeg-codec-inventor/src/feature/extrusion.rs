@@ -12,10 +12,11 @@ use super::operation::{
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, slot_property, ExtrusionSideSlots, PmDcFeature,
-    PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex, EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO,
-    EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE,
+    EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use crate::label::PmDcFeatureLabel;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side as LimitSide};

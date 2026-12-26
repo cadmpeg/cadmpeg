@@ -47,10 +47,11 @@ use cadmpeg_ir::CadIr;
 use crate::assembly::constraints::{
     ConstraintNode, ConstraintSide, GeometryCopy, EXPLICIT_REFERENCE_FLAG, JOINT_OPPOSED_BIT,
     KIND_ANGLE, KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_PROJECTED, KIND_RIGID,
-    KIND_ROTATIONAL, MM_PER_CM, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
+    KIND_ROTATIONAL, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
+use crate::units::MM_PER_CM;
 
 const SENSE_TOLERANCE: f64 = 1e-6;
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;

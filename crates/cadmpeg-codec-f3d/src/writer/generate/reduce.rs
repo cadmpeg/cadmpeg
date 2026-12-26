@@ -24,9 +24,6 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
-use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -53,6 +50,9 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
+use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;

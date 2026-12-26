@@ -145,6 +145,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-f3d-native",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-protein",
  "lzma-rs",
  "memchr",
@@ -162,6 +163,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "crc32fast",
  "flate2",
  "roxmltree",
@@ -177,6 +179,7 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "memchr",
  "serde",
  "serde_json",
@@ -251,6 +254,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-plasticity"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-prc"
 version = "0.7.17"
 dependencies = [
@@ -278,6 +292,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "crc32fast",
  "flate2",
  "roxmltree",
@@ -333,6 +348,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-parasolid",
  "crc32fast",
  "flate2",
@@ -351,6 +367,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "serde",
  "serde_json",
  "zip",
@@ -375,6 +392,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "hashbrown",
  "itoa",
  "serde",
@@ -390,6 +408,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-tessellate",
  "crc32fast",
  "unicode-ident",
@@ -488,6 +507,7 @@ dependencies = [
  "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-plasticity",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
@@ -542,12 +562,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-lower"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-parasolid"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "serde",
  "serde_json",
 ]

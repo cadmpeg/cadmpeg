@@ -37,6 +37,8 @@ use cadmpeg_codec_jt::JtCodec;
 use cadmpeg_codec_nx::NxCodec;
 #[cfg(feature = "onshape")]
 use cadmpeg_codec_onshape::OnshapeCodec;
+#[cfg(feature = "plasticity")]
+use cadmpeg_codec_plasticity::PlasticityCodec;
 #[cfg(feature = "prc")]
 use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
@@ -161,6 +163,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(DwgCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
+        #[cfg(feature = "plasticity")]
+        Box::new(PlasticityCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

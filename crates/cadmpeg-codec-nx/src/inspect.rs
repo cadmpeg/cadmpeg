@@ -7,11 +7,12 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::{container, decode, parasolid};
+use crate::scan::Scan;
+use crate::{container, parasolid};
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology;
 
-pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecError> {
+pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let mut entries = Vec::new();
 
     for entry in &scan.container.entries {
@@ -232,7 +233,7 @@ mod tests {
     fn deltas_inspection_counts_only_owned_instances() {
         let file = crate::test_support::test_prt::single_part_prt();
         crate::test_support::with_decode_context(|_ctx| {
-            let scan = crate::decode::Scan {
+            let scan = crate::scan::Scan {
                 container: crate::container::scan_bytes(file).unwrap(),
                 streams: vec![crate::test_support::deltas_stream::stream(
                     cadmpeg_parasolid::test_support::test_pmarks::complete(

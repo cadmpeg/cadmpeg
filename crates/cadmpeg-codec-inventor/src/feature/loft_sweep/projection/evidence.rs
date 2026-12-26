@@ -916,21 +916,23 @@ fn loft_owned_consistent(
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
-            if !record.names_source(generator) {
+            let [(source, -1)] = record.names[..] else {
+                continue;
+            };
+            if source != i64::from(generator) {
                 continue;
             }
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            matches!(record.names[..], [(_, -1)])
-                && if name == LEGACY_CAP_CLASS {
-                    matches!(record.tail[..], [0, section, 260] if uses(section))
-                } else {
-                    legacy_side_groups(&record.tail, sections).is_some_and(|(first, last)| {
-                        first.iter().all(|curve| first_curves.contains(curve))
-                            && last.iter().all(|curve| last_curves.contains(curve))
-                    })
-                }
+            if name == LEGACY_CAP_CLASS {
+                matches!(record.tail[..], [0, section, 260] if uses(section))
+            } else {
+                legacy_side_groups(&record.tail, sections).is_some_and(|(first, last)| {
+                    first.iter().all(|curve| first_curves.contains(curve))
+                        && last.iter().all(|curve| last_curves.contains(curve))
+                })
+            }
         } else {
             continue;
         };

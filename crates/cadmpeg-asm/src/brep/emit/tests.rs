@@ -1633,7 +1633,7 @@ fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
         }];
         ir.geometry.curves = out.curves;
         ir.geometry.procedural_surfaces = vec![construction];
-        let fitted = cadmpeg_ir::codec::write::approximation::Approximator::new(&ir, &ctx)
+        let fitted = cadmpeg_ir::eval::approximation::Approximator::new(&ir, &ctx)
             .surface("f3d:brep:entity#4");
         let Some(SolvedSurfaceGeometry::Nurbs(fitted)) = fitted else {
             panic!("the sum has a fit over its ranges");

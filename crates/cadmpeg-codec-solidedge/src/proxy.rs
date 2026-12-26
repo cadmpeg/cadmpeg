@@ -23,9 +23,9 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) mod monikers;
 
-use crate::extents::MM_PER_M;
 use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
+use crate::units::MM_PER_M;
 
 pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 const REAL: usize = 8;

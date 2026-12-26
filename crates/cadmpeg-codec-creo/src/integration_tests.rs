@@ -888,7 +888,7 @@ fn angular_wall_chart_pipeline_requires_a_complete_rotation() {
 }
 
 #[test]
-fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
+fn a_complete_angular_row_keeps_its_stored_rotation() {
     fn scalar(bytes: &mut Vec<u8>, value: f64) {
         let raw = value.to_be_bytes();
         if value == 0.0 {
@@ -933,11 +933,11 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
     let wall = [1.0, 0.0, 0.0, 0.0, 0.8, -0.6, 0.0, 0.6, 0.8];
     let turn = [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0];
     let cases = [
-        (wall, [7.0, 11.0, 13.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
-        (wall, [0.0, 0.0, 0.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
-        (turn, [0.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0], "refused"),
+        (wall, [7.0, 11.0, 13.0], [0.0, 0.0, 4.0, 6.0]),
+        (wall, [0.0, 0.0, 0.0], [0.0, 0.0, 4.0, 6.0]),
+        (turn, [0.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0]),
     ];
-    for (rotation, origin, rect, outcome) in cases {
+    for (rotation, origin, rect) in cases {
         let mut payload = b"srf_array\0\xf8\x01".to_vec();
         payload.extend_from_slice(&[9, 0x22, 4, 1, 1, 0]);
         for value in envelope(rotation, origin, rect) {
@@ -965,43 +965,18 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             .iter()
             .filter(|loss| loss.message.contains("Plane 9 local system"))
             .collect::<Vec<_>>();
-        match outcome {
-            "rotation" => {
-                let plane = plane.expect("rotation kept");
-                assert_eq!(plane.origin().get(), origin.into());
-                let normal = plane.frame().axis().as_raw();
-                assert!(normal.x.abs() < 1.0e-12);
-                assert!((normal.y + 0.6).abs() < 1.0e-12);
-                assert!((normal.z - 0.8).abs() < 1.0e-12);
-                assert!(losses.is_empty());
-            }
-            _ => {
-                let native = result
-                    .ir()
-                    .native
-                    .namespace_any("creo")
-                    .expect("native Creo");
-                let local_system = native.arenas()["plane_local_systems"]
-                    .first()
-                    .expect("retained local system");
-                assert!(local_system.fields().expect("fields")["u_axis"].is_null());
-                let body = crate::test_support::native_bytes(
-                    &local_system.fields().expect("fields")["body"],
-                );
-                let mut frame = Vec::new();
-                for value in rotation.into_iter().chain(origin) {
-                    scalar(&mut frame, value);
-                }
-                assert!(body.ends_with(&frame));
-                let plane = plane.expect("envelope-only plane");
-                assert_eq!(plane.origin().get(), [0.0, 0.0, 0.0].into());
-                assert_eq!(losses.len(), 1);
-                assert_eq!(
-                    losses[0].code,
-                    crate::loss::CreoLossCode::PlaneAngularFrameUnresolved.kind()
-                );
+        let plane = plane.expect("stored rotation");
+        assert_eq!(plane.origin().get(), origin.into());
+        let [ux, _, nx, uy, _, ny, uz, _, nz] = rotation;
+        for (actual, stored) in [
+            (plane.frame().axis().as_raw(), [nx, ny, nz]),
+            (plane.frame().reference().as_raw(), [ux, uy, uz]),
+        ] {
+            for (actual, stored) in [actual.x, actual.y, actual.z].into_iter().zip(stored) {
+                assert!((actual - stored).abs() < 1.0e-12);
             }
         }
+        assert!(losses.is_empty());
     }
 }
 

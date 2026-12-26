@@ -355,7 +355,7 @@ fn read_legacy_shapes(
 
     let mut index = 0_usize;
     let outcome = db.scan_table("Shapes", |row| {
-        let shape_id = crate::bodies::shape_key(&row, index);
+        let shape_id = crate::ids::shape_key(&row, index);
         checked_inc(&mut index)?;
         let raw_shape_id = row.get_text("ShapeID");
         let name = if has_name {
@@ -811,7 +811,7 @@ pub(crate) fn apply_to_ir(
             )));
         }
     } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
-        let root_id = crate::decode::root_definition_id();
+        let root_id = crate::ids::root_definition_id();
         let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
         if let Some(unit) = items.units {

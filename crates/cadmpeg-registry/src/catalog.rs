@@ -260,7 +260,8 @@ impl InputCatalog {
                             feature = "rvt",
                             feature = "jt",
                             feature = "dwg",
-                            feature = "zw3d"
+                            feature = "zw3d",
+                            feature = "plasticity"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -523,7 +524,8 @@ mod tests {
         feature = "3dxml",
         feature = "jt",
         feature = "dwg",
-        feature = "zw3d"
+        feature = "zw3d",
+        feature = "plasticity"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -758,6 +760,17 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "zw3d", &["z3", "z3prt", "z3asm"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("zw3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "plasticity")]
+    #[test]
+    fn plasticity_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "plasticity", &["plasticity"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("plasticity")
             .expect("registry loads")
             .is_none());
     }

@@ -19,9 +19,9 @@ fn numerical_ranges_meridian_circles_retain_two_small_intersections() {
 #[test]
 fn intersection_candidate_multiplicity_is_invariant_under_length_scale() {
     use crate::decode::analytic::equations::{
-        CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation,
-        TorusEquation,
+        CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
     };
+    use crate::plane::PlaneEquation;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     let axis = [0.0, 0.0, 1.0];
     let reference = [1.0, 0.0, 0.0];
@@ -150,9 +150,9 @@ fn intersection_candidate_multiplicity_is_invariant_under_length_scale() {
 #[test]
 fn numerical_followup_carrier_candidates_follow_geometry_scale() {
     use crate::decode::analytic::equations::{
-        CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation,
-        TorusEquation,
+        CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
     };
+    use crate::plane::PlaneEquation;
     let axis = [0., 0., 1.];
     let reference = [1., 0., 0.];
     for r in [1e-200, 1e-13, 1e-10, 1.0, 1e100] {
@@ -225,7 +225,8 @@ fn numerical_followup_carrier_candidates_follow_geometry_scale() {
 
 #[test]
 fn numerical_followup_zero_radius_cone_retains_rotated_apex_plane() {
-    use crate::decode::analytic::equations::{CarrierEquation, ConeEquation, PlaneEquation};
+    use crate::decode::analytic::equations::{CarrierEquation, ConeEquation};
+    use crate::plane::PlaneEquation;
     let cone = CarrierEquation::Cone(
         ConeEquation::new(
             [0.; 3],

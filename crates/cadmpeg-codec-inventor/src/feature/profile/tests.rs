@@ -16,8 +16,9 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
     PmDcEntityStyleLinkPayload, PmDcKernelEntityLink, PmDcKernelEntityLinkPayload,
-    PmDcLinkedHeader, ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
+    ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
 };
+use crate::label::PmDcLinkedHeader;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcSketchEntity;

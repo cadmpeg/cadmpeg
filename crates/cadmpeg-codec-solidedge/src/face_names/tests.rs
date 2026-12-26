@@ -28,7 +28,7 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::{sole_stored_body_owner, BodyNames, ProducerLink, ProducerLinks};
 use crate::brep;
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::parse_guid_ascii;
 
@@ -1018,7 +1018,7 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
             id,
             FeatureOperation::Pattern(Box::new(Pattern {
                 seeds: PatternSeeds::Features {
-                    features: crate::extents::input_selection(
+                    features: crate::selection::input_selection(
                         std::iter::once(PickTarget::FeatureResult(feature_id(10))),
                         "valid seed",
                     )

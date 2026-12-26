@@ -22,6 +22,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::dialect;
 use crate::family;
 use crate::loss::SolidEdgeLossCode;
+use crate::psm::{TypeTable, TYPE_TABLE_STREAM};
 
 const SITES_LIST: &str = "JSitesList";
 const PSM_ROOTS: &str = "PSMroots";
@@ -70,7 +71,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
             Confidence::High
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
-            Ok(snapshot) if crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
+            Ok(snapshot) if crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
                 Confidence::High
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -85,7 +86,7 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
-        && !crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))?
+        && !crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
@@ -355,6 +356,21 @@ pub(crate) fn summary(
         losses,
         Vec::new(),
     ))
+}
+
+pub(crate) fn is_drawing<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Result<bool, CodecError> {
+    let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
+        return Ok(false);
+    };
+    let bytes = match snapshot.open(ctx, entry) {
+        Ok(bytes) => bytes,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    Ok(TypeTable::parse(bytes.window()).is_some_and(|types| types.has_class("JSheets Object")))
 }
 
 #[cfg(test)]
