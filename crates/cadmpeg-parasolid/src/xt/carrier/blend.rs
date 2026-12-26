@@ -16,8 +16,7 @@ use crate::xt::emitted::replay_solves::ReplaySolves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::foot::{
-    bounded_pcurve_foot, curve_foot, nearest_starts, surface_foot, FootAxis, FootJet, FootSearch,
-    SecondOrderJet,
+    bounded_pcurve_foot, curve_foot, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
 };
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -554,7 +553,7 @@ fn coarse_blend_surface_parameters_with_index_and_budget(
     else {
         return Ok(None);
     };
-    let nearest = nearest_starts(blend_grid_starts(&grid, point), 1);
+    let nearest = cadmpeg_ir::eval::foot::nearest_starts(blend_grid_starts(&grid, point), 1);
     Ok(nearest.first().map(|&[u, v]| Point2::new(u, v)))
 }
 

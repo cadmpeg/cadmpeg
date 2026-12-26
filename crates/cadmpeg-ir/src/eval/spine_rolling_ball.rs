@@ -921,7 +921,8 @@ fn sweep_foot(
                 }
                 _ => ([0.0, std::f64::consts::TAU], true),
             };
-            let interval = ParameterInterval::new(domain).ok_or(EvaluationFailure::NoValue)?;
+            let interval =
+                ParameterInterval::new(domain).map_err(|_| EvaluationFailure::NoValue)?;
             let along = FootAxis::over(interval, closed);
             let descended = match previous {
                 Some(start) => {
