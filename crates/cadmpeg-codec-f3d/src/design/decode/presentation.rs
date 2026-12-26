@@ -113,12 +113,12 @@ fn registered_frames<'a>(
         })
 }
 
-/// Read each registered `kind` record of `version`. One loss names the records
-/// that do not read.
+/// Read each registered `kind` record. One loss names the records that do not
+/// read.
 fn read_registered<'a, T>(
     meta: &'a crate::metastream::MetaStream,
     primary_frames: &[DesignPrimaryFrame<'a>],
-    (type_guid, version, kind): (&'a str, u32, &str),
+    (type_guid, kind): (&'a str, &str),
     losses: &mut Vec<LossNote>,
     read: impl Fn(&TypedPrimaryFrame<'a>) -> Result<Option<T>, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
@@ -130,12 +130,6 @@ fn read_registered<'a, T>(
         |frame| {
             let frame =
                 frame.ok_or_else(|| CodecError::malformed("the entity has no primary record"))?;
-            if frame.design_type.version != version {
-                return Err(CodecError::NotImplemented(format!(
-                    "{kind} version {} is not read",
-                    frame.design_type.version
-                )));
-            }
             read(&frame)
         },
     )
@@ -153,11 +147,7 @@ pub(super) fn browser_nodes(
     read_registered(
         meta,
         primary_frames,
-        (
-            BROWSER_NODE_TYPE_GUID,
-            BROWSER_NODE_TYPE_VERSION,
-            "browser-node",
-        ),
+        (BROWSER_NODE_TYPE_GUID, "browser-node"),
         losses,
         |frame| browser_node(bytes, frame),
     )
@@ -167,6 +157,12 @@ fn browser_node(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
 ) -> Result<Option<BrowserNodeRecord>, CodecError> {
+    let version = frame.design_type.version;
+    if version != BROWSER_NODE_TYPE_VERSION {
+        return Err(CodecError::NotImplemented(format!(
+            "browser-node version {version} is not read"
+        )));
+    }
     frame.require_registration(
         "browser-node",
         DESIGN_MODULE_FUSION,
@@ -366,6 +362,8 @@ pub(crate) fn scan_body_presentations(
     body_presentations(bytes, meta, &nodes, &frames, &mut Vec::new())
 }
 
+/// The body presentations of the current type version. The material reader
+/// takes the appearance of a record of another version.
 pub(super) fn body_presentations(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -377,11 +375,7 @@ pub(super) fn body_presentations(
     read_registered(
         meta,
         primary_frames,
-        (
-            BODY_PRESENTATION_TYPE_GUID,
-            BODY_PRESENTATION_TYPE_VERSION,
-            "body-presentation",
-        ),
+        (BODY_PRESENTATION_TYPE_GUID, "body-presentation"),
         losses,
         |frame| body_presentation(bytes, frame, nodes, &entity_types),
     )
@@ -393,6 +387,9 @@ fn body_presentation(
     nodes: &[BrowserNodeRecord],
     entity_types: &HashMap<u64, (&str, u32)>,
 ) -> Result<Option<BodyPresentation>, CodecError> {
+    if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
+        return Ok(None);
+    }
     frame.require_registration(
         "body-presentation",
         DESIGN_MODULE_BODY,
@@ -1214,6 +1211,16 @@ mod tests {
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code, F3dLossCode::BodyPresentationUnread.kind());
         }
+    }
+
+    #[test]
+    fn a_body_presentation_of_an_earlier_version_is_left_to_the_material_reader() {
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, "256", 42, "short", [0, 1, 1], 0);
+        let mut row = presentation_type(42);
+        row.version = BODY_PRESENTATION_TYPE_VERSION - 1;
+        let meta = meta_of(vec![row], vec![primary_record(42, 0)]);
+        assert_eq!(read_presentations(&bytes, &meta), (Vec::new(), Vec::new()));
     }
 
     #[test]
