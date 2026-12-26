@@ -33,36 +33,29 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::assembly::collection::flagged_objects;
-use crate::extents::input_selection;
+use crate::collection::flagged_objects;
 use crate::extents::model_point;
-use crate::extents::named;
 use crate::extents::named_of_class;
 use crate::extents::positive_depth;
-use crate::extents::real_at;
 use crate::extents::slot;
-use crate::extents::MARK_REF;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
-use crate::features::apply;
-use crate::features::feature_id;
-use crate::features::feature_indices;
-use crate::features::function_name;
-use crate::features::function_span;
-use crate::features::part_groups::mirror_group as mirror_group_of;
-use crate::features::Kind;
-use crate::features::Listed;
-use crate::features::ListedIndex;
-use crate::features::GROUP_CLASS;
+use crate::feature_list::{
+    apply, feature_id, feature_indices, function_name, function_span, Kind, Listed, ListedIndex,
+    GROUP_CLASS, PLANE_CLASS,
+};
 use crate::layout::{
     arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
     fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
     pattern_result_group, smart_pattern_driver, smart_pattern_group,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::part_groups::mirror_group as mirror_group_of;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::selection::input_selection;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
+use crate::slots::{named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
@@ -142,7 +135,6 @@ const LIST_TERMINATOR: u32 = 0;
 /// Word between the seed identifiers and the result list in a smart pattern
 /// group (§8.3).
 const SMART_RESULTS_SEPARATOR: u32 = 1;
-pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
 /// order, after whose last occurrence in a pattern object the parameters
@@ -951,7 +943,7 @@ fn group_function_part<'a>(
             );
         }
         DummyFastPattern::Absent => {
-            let Some(id) = crate::features::group_carrier(cluster, types, group)
+            let Some(id) = crate::feature_list::group_carrier(cluster, types, group)
                 .or_else(|| View::u32_le_at(group.bytes, pattern_group::FAST_PATTERN_PART))
             else {
                 return Ok(None);

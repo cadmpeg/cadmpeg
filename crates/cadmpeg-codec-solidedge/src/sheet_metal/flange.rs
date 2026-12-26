@@ -27,18 +27,16 @@ use super::{
     code_of, millimetres, option_key, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
     METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::ScalarSlot::{self, Double, JDim};
-use crate::extents::{
-    is, named, named_of_class, nonnegative_length, positive_length, slot, FeatureSlots,
-    SIDE_AGAINST, SIDE_ALONG,
-};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{named_of_class, nonnegative_length, positive_length, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::ScalarSlot::{self, Double, JDim};
+use crate::slots::{is, named, SIDE_AGAINST, SIDE_ALONG};
 use crate::units::MM_PER_M;
 
 const FUNCTION: &str = "JMMultiFlangeFunction";

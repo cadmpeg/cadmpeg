@@ -35,13 +35,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
-    is, named, named_of_class, nonnegative_length, positive_length, profile_side, real_at,
-    simple_limit, slot, FeatureSlots, DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
-    SIDE_BOTH,
+    named_of_class, nonnegative_length, positive_length, profile_side, simple_limit, slot,
+    FeatureSlots, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
@@ -54,6 +52,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
+use crate::slots::ScalarSlot::{Double, JDim, Measure};
+use crate::slots::{is, named, real_at, DOUBLE_CLASS, SIDE_BOTH};
 
 mod edge_run;
 

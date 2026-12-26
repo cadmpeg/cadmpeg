@@ -11,7 +11,7 @@ fn user_reference_plane_is_a_valid_datum() {
         .design
         .features
         .iter()
-        .find(|f| f.id == crate::features::feature_id(20))
+        .find(|f| f.id == crate::feature_list::feature_id(20))
         .unwrap();
     let FeatureOperation::Datum(datum) = &feature.definition.operation else {
         panic!("expected datum")
@@ -54,7 +54,7 @@ fn invalid_reference_planes_stay_native() {
             .design
             .features
             .iter()
-            .find(|f| f.id == crate::features::feature_id(20))
+            .find(|f| f.id == crate::feature_list::feature_id(20))
             .unwrap();
         assert!(matches!(
             feature.definition.operation,

@@ -10,10 +10,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::ScalarSlot::Double;
-use super::{is, Cluster, FeatureSlots, Object, TypeTable};
+use super::{Cluster, FeatureSlots, Object, TypeTable};
 use crate::layout::sheet_cutout_slots;
 use crate::loss::SolidEdgeLossCode;
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const OPTION_SQUARE: f64 = 181.0;
 

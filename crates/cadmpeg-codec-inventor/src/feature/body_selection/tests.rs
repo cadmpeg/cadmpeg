@@ -503,14 +503,14 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-fn name_label(owner: u32, index: u32) -> crate::feature::PmDcFeatureLabel {
+fn name_label(owner: u32, index: u32) -> crate::label::PmDcFeatureLabel {
     crate::feature::tests::test_label(owner, index, crate::feature::FILLET_CLASS_ID, &[])
 }
 
 fn named(
     ir: &mut CadIr,
     wrappers: Vec<PmDcFeatureProperty>,
-    labels: Vec<crate::feature::PmDcFeatureLabel>,
+    labels: Vec<crate::label::PmDcFeatureLabel>,
     joined: &[(&PmDcFeatureProperty, &str)],
 ) {
     let joins = joined

@@ -166,8 +166,8 @@ fn chained_children_of_a_multi_hole_group_expand_as_a_folder_of_holes() {
     assert!(messages(&result, "feature.pattern-unread").is_empty());
     let features = &result.ir().design.features;
     assert_eq!(features.len(), 3);
-    assert_eq!(features[1].id, crate::features::feature_id(100));
-    assert_eq!(features[2].id, crate::features::feature_id(101));
+    assert_eq!(features[1].id, crate::feature_list::feature_id(100));
+    assert_eq!(features[2].id, crate::feature_list::feature_id(101));
     assert_eq!(
         features[1].definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::unresolved(OperationFamily::Hole)
@@ -416,7 +416,7 @@ fn timeline(
 }
 
 fn feature(object: u32) -> cadmpeg_ir::design::refs::Member {
-    cadmpeg_ir::design::refs::Member::Feature(crate::features::feature_id(object))
+    cadmpeg_ir::design::refs::Member::Feature(crate::feature_list::feature_id(object))
 }
 
 #[test]

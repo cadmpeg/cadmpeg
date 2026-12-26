@@ -16,9 +16,11 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed};
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
+use crate::feature_list::{
+    feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -95,7 +97,7 @@ pub(super) fn project<'a>(
             let value = end
                 .checked_add(offset)
                 .and_then(|at| View::u32_le_at(object.bytes, at))
-                .and_then(|id| crate::extents::double_object(cluster, types, id))
+                .and_then(|id| crate::slots::double_object(cluster, types, id))
                 .and_then(FiniteReal::new);
             if value.is_none() {
                 unread.push(name);

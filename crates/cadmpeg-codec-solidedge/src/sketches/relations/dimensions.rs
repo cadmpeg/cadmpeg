@@ -422,7 +422,7 @@ fn project_radial(
     let id = id.clone();
     let (measure, target_mm) = if diameter {
         let diam_mm =
-            if let Some((tail, _)) = crate::variables::parse_jdim_tail(rctx.ctx, object.bytes) {
+            if let Some((tail, _)) = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes) {
                 if !tail.is_finite() || tail <= 0.0 {
                     return Ok(MemberOutcome::Unread("invalid dimension value"));
                 }

@@ -42,7 +42,9 @@ use cadmpeg_parasolid::xt::project::{
     classify_body_kinds, ends_along_curve, snap_pcurve_use_range, traverses_closed_curve_once,
 };
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
 use crate::loss::SolidEdgeLossCode;
 use crate::units::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
@@ -1235,7 +1237,7 @@ pub(crate) fn project(
             )?;
             continue;
         }
-        let geometry = geometry::surface(nodes, node).unwrap_or_else(|| {
+        let geometry = carrier::surface(nodes, node).unwrap_or_else(|| {
             let kind_at = |index: Option<u32>| {
                 index.and_then(|index| nodes.get(&index)).map_or(0, Node::kind)
             };
@@ -2440,7 +2442,7 @@ mod tests {
     use super::{
         curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
-    use crate::geometry::Nodes;
+    use crate::carrier::Nodes;
     use crate::loss::SolidEdgeLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::LineCurve;

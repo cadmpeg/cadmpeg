@@ -22,13 +22,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, option_key};
-use crate::extents::ScalarSlot::Double;
-use crate::extents::{is, named_of_class, positive_depth, slot, FeatureSlots};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{named_of_class, positive_depth, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const FUNCTION: &str = "JMHemAssocFunction";
 

@@ -38,23 +38,21 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use crate::features::feature_id;
-use crate::features::project_part_functions;
-use crate::features::Kind;
-use crate::features::Listed;
+use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
-    between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
-    multi_profile_slots, ref_axis, revolve_slots,
+    between_planes_slots, extent_slots, hole_slots, key_point_extent, multi_profile_slots,
+    ref_axis, revolve_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::selection::input_selection;
+use crate::slots::ScalarSlot::{Double, JDim, Measure};
+use crate::slots::{
+    is, named, scalar_value, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+};
 use crate::units::MM_PER_M;
 
-use ScalarSlot::{Double, JDim, Measure};
-
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
-pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
@@ -74,13 +72,8 @@ pub(crate) const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
-/// The side values (§6.2).
-pub(crate) const SIDE_AGAINST: f64 = 1.0;
-pub(crate) const SIDE_ALONG: f64 = 2.0;
-pub(crate) const SIDE_BOTH: f64 = 3.0;
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
-pub(crate) const EPS_CODE: f64 = 1e-9;
 const EPS_LIMIT_PARALLEL: f64 = 1e-9;
 const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 const EPS_AXIS_UNIT: f64 = 1e-6;
@@ -126,70 +119,6 @@ impl Profile {
     }
 }
 
-pub(crate) fn is(value: f64, code: f64) -> bool {
-    (value - code).abs() <= EPS_CODE
-}
-
-pub(crate) const TAG_ONE: u32 = 0x10;
-pub(crate) const TAG_LIST: u32 = 0x8000_0010;
-pub(crate) const MARK_REF: u32 = 0x8000_0000;
-pub(crate) const MARK_ALT: u32 = 0x4000_0000;
-
-pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
-    View::u32_le_at(bytes, at) == Some(TAG_ONE)
-        && at
-            .checked_add(4)
-            .and_then(|next| View::u32_le_at(bytes, next))
-            == Some(MARK_REF)
-}
-
-/// The identifier of the slot `(TAG_ONE, mark, id)` at `at`.
-pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    (View::u32_le_at(bytes, at)? == TAG_ONE && matches!(mark, MARK_REF | MARK_ALT))
-        .then(|| View::u32_le_at(bytes, at.checked_add(8)?))?
-}
-
-/// The identifier of the one-entry list `(TAG_LIST, 1, MARK_REF, id)` at `at`.
-pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    (View::u32_le_at(bytes, at)? == TAG_LIST
-        && View::u32_le_at(bytes, at.checked_add(4)?)? == 1
-        && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF)
-        .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
-}
-
-pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    scalar_value(cluster, types, id, "", Measure).ok()
-}
-
-pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    scalar_value(cluster, types, id, "", Double).ok()
-}
-
-/// The value of the object `id` that a scalar slot of `kind` names (§6.1,
-/// §7.1).
-fn scalar_value(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    id: u32,
-    what: &str,
-    kind: ScalarSlot,
-) -> Result<f64, String> {
-    let (found, class) = named(cluster, types, id, what)?;
-    match (class, kind) {
-        (DOUBLE_CLASS, Double | Measure) => real_at(&found, double_value::VALUE, what),
-        (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
-        _ => Err(format!("the {what} object is of class {class}")),
-    }
-}
-
-pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, at)?;
-    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
-}
-
 pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32, String> {
     end.checked_add(after)
         .and_then(|at| View::u32_le_at(object.bytes, at))
@@ -216,24 +145,6 @@ pub(crate) fn optional_slot(
         .ok_or_else(|| format!("the slot {after} bytes after the feature name is truncated"))
 }
 
-pub(crate) fn named<'a, 't>(
-    cluster: &Cluster<'a>,
-    types: &'t TypeTable,
-    id: u32,
-    what: &str,
-) -> Result<(Object<'a>, &'t str), String> {
-    if id == 0 {
-        return Err(format!("the {what} slot names no object"));
-    }
-    let object = cluster
-        .object(id)
-        .ok_or_else(|| format!("the {what} object {id:#x} is not in the cluster"))?;
-    let class = types
-        .class_name(object.form, object.flags)
-        .ok_or_else(|| format!("the {what} object {id:#x} has no class"))?;
-    Ok((object, class))
-}
-
 pub(crate) fn named_of_class<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -246,27 +157,6 @@ pub(crate) fn named_of_class<'a>(
         return Err(format!("the {what} object is of class {found}"));
     }
     Ok(object)
-}
-
-pub(crate) fn real_at(object: &Object<'_>, at: usize, what: &str) -> Result<f64, String> {
-    View::f64_le_at(object.bytes, at)
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("the {what} object does not hold a finite value"))
-}
-
-/// The value of a `CLSID_JDim` (§7.1).
-pub(crate) fn dimension_value(object: &Object<'_>, what: &str) -> Result<f64, String> {
-    crate::dimension::value(object.bytes)
-        .ok_or_else(|| format!("the {what} object is not a readable dimension"))
-}
-
-/// The class of the object that a scalar slot names: a `JDouble`, a dimension,
-/// or either of them.
-#[derive(Clone, Copy)]
-pub(crate) enum ScalarSlot {
-    Double,
-    JDim,
-    Measure,
 }
 
 #[derive(Clone, Copy)]
@@ -346,18 +236,6 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
         std::iter::once(PickTarget::Sketch(sketch.clone())),
         "the profile selection is invalid",
     )
-}
-
-pub(crate) fn input_selection(
-    targets: impl Iterator<Item = PickTarget>,
-    invalid: &str,
-) -> Result<OrderedSelection, String> {
-    let picks = targets.map(Picked::new).collect();
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
-        native: None,
-    })
 }
 
 /// A positive length stored in metres, in millimetres.
@@ -588,7 +466,7 @@ fn between_planes(
             types,
             id,
             "limiting plane",
-            crate::patterns::PLANE_CLASS,
+            crate::feature_list::PLANE_CLASS,
         )?;
         crate::reference_planes::plane(&plane)
     };
@@ -1199,7 +1077,7 @@ pub(crate) fn project(
                 function,
                 PROTRUSION_FUNCTION
                     | CUTOUT_FUNCTION
-                    | crate::features::SHEET_CUTOUT_FUNCTION
+                    | crate::feature_list::SHEET_CUTOUT_FUNCTION
                     | REVOLVED_PROTRUSION_FUNCTION
                     | REVOLVED_CUTOUT_FUNCTION
             )
@@ -1264,7 +1142,7 @@ pub(crate) fn project(
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);
-                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
                     let shifted = extrude_profile_shift(profiles.len())
                         .and_then(|shift| end.checked_add(shift))
                         .ok_or_else(|| "the parameter offset overflows".to_owned())?;

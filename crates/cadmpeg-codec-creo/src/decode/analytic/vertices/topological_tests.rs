@@ -84,7 +84,7 @@ fn pcurve_vertex_case() -> (
             (
                 face_id,
                 crate::decode::analytic::equations::CarrierEquation::Plane(
-                    crate::decode::analytic::equations::PlaneEquation {
+                    crate::plane::PlaneEquation {
                         origin: [0.0, 0.0, 0.0],
                         normal: [0.0, 0.0, 1.0],
                     },

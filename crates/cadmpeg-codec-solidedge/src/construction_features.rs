@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
-use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{extrusion, finite_depth, named, profile_side, slot, FeatureSlots};
-use crate::features::{apply, construction_function, feature_id, Kind, Listed};
+use crate::extents::{extrusion, finite_depth, profile_side, slot, FeatureSlots};
+use crate::feature_list::{
+    apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
     construction_offset_slots,
@@ -12,6 +13,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
+use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{is, named};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -29,8 +32,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 
-pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
-pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {

@@ -871,7 +871,7 @@ pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperatio
             .into_iter()
             .map(|(object, operation)| DesignFeature {
                 suppressed: Some(Dimension::Literal(false)),
-                ..bare_feature(crate::features::feature_id(object), operation)
+                ..bare_feature(crate::feature_list::feature_id(object), operation)
             }),
     );
     ir

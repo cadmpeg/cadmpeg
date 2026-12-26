@@ -1036,7 +1036,7 @@ mod profile_side;
 
 #[test]
 fn a_protrusion_after_an_unreadable_feature_still_joins() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     let entry = |object, kind| Listed {
         object,
         kind,
@@ -1047,7 +1047,7 @@ fn a_protrusion_after_an_unreadable_feature_still_joins() {
         let mut ir = result.ir().clone();
         let feature = &mut ir.design.features[0];
         let object = 10;
-        assert_eq!(feature.id, crate::features::feature_id(object));
+        assert_eq!(feature.id, crate::feature_list::feature_id(object));
         feature
             .definition
             .operation

@@ -2,7 +2,8 @@
 //! Construction surface carriers and their dependency boundary.
 
 use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
 use crate::loss::SolidEdgeLossCode;
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::DecodeContext;
@@ -341,7 +342,7 @@ fn construction_surface_inner(
             )
         }
         _ => {
-            let Some(geometry) = geometry::surface(nodes, node) else {
+            let Some(geometry) = carrier::surface(nodes, node) else {
                 return Ok(false);
             };
             ir.geometry.surfaces.push(Surface {

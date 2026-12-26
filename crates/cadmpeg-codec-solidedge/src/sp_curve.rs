@@ -17,7 +17,9 @@ use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_surface_parameters};
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
 
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
@@ -119,7 +121,7 @@ pub(crate) fn sample(
     let support = sp
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::surface(nodes, node));
+        .and_then(|node| carrier::surface(nodes, node));
     if let Some(SurfaceGeometry::Solved(support)) = support {
         let Some(mut pcurve) = stored_pcurve(nodes, sp) else {
             return Ok(None);
@@ -508,7 +510,7 @@ mod tests {
 
     #[test]
     fn edge_owned_pcurves_sample_plane_and_cylinder_with_trim() {
-        use crate::geometry::Nodes;
+        use crate::carrier::Nodes;
         use cadmpeg_parasolid::records::PrimaryRecords;
         for cylinder in [false, true] {
             for trimmed in [false, true] {

@@ -24,7 +24,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};

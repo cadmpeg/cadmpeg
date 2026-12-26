@@ -31,8 +31,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
-use crate::construction_features::EXTRUDE_FUNCTION;
-use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
+use crate::feature_list::{
+    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
     helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
@@ -203,7 +204,7 @@ pub(crate) fn tab_profiles(
             });
         }
     }
-    if w0 == Some(crate::extents::TAG_ONE) && w1 == Some(crate::extents::MARK_REF) {
+    if w0 == Some(crate::slots::TAG_ONE) && w1 == Some(crate::slots::MARK_REF) {
         let profile = w2.ok_or_else(|| "the tab profile slot does not read".to_owned())?;
         return Ok(TabProfiles {
             profiles: vec![profile],
@@ -445,7 +446,7 @@ pub(crate) fn profiles_selection(
             }
         }
     }
-    crate::extents::input_selection(
+    crate::selection::input_selection(
         targets.into_iter(),
         &format!("the {what} selection is invalid"),
     )
@@ -1145,7 +1146,7 @@ fn profile_words(
     };
     if matches!(
         function.as_str(),
-        "JMProtrusionFunction" | "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION
+        "JMProtrusionFunction" | "JMCutoutFunction" | crate::feature_list::SHEET_CUTOUT_FUNCTION
     ) {
         let run = profile_run(cluster, types, object, end);
         if !run.is_empty() {
@@ -1674,7 +1675,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeMap::<u32, u32>::new();
     let mut groups = Vec::<ProfileGroup>::new();
@@ -1935,7 +1936,7 @@ pub(crate) fn project(
             }
         })
         .collect();
-    let listed_index = crate::features::ListedIndex::from_listed(listed);
+    let listed_index = crate::feature_list::ListedIndex::from_listed(listed);
     let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
@@ -1962,7 +1963,7 @@ pub(crate) fn name_untyped_profiles(
     listed: &[Listed],
     ir: &mut CadIr,
 ) {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let mut sketches_by_owner = BTreeMap::<FeatureId, Vec<SketchId>>::new();
     for sketch in &ir.design.sketches {
         let entry = sketches_by_owner.entry(sketch.owner.clone()).or_default();
@@ -1994,7 +1995,7 @@ pub(crate) fn name_untyped_profiles(
         };
         if selection.is_none() {
             if let Some(sketches) = sketches_by_owner.get(&id) {
-                selection = crate::extents::input_selection(
+                selection = crate::selection::input_selection(
                     sketches
                         .iter()
                         .cloned()

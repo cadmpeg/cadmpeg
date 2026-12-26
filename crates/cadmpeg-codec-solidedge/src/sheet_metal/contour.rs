@@ -22,14 +22,15 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::millimetres;
 use super::option_key;
-use crate::extents::ScalarSlot::Double;
 use crate::extents::{
-    finite_depth, is, nonnegative_length, positive_depth, positive_length, FeatureSlots,
+    finite_depth, nonnegative_length, positive_depth, positive_length, FeatureSlots,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 mod side;
 

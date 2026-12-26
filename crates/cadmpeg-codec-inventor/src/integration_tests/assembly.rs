@@ -6,7 +6,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::Severity;
 
 use crate::design::ASSEMBLY_ROOT_TYPE;
-use crate::feature::{FEATURE_LABEL_TYPE, WORK_AXIS_TYPE, WORK_PLANE_TYPE, WORK_POINT_TYPE};
+use crate::feature::WORK_PLANE_TYPE;
+use crate::label::FEATURE_LABEL_TYPE;
+use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::test_support::base_envelope::label;
 use crate::test_support::reference_list::push_reference_list;
 use crate::test_support::test_fixtures::{

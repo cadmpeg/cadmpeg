@@ -26,11 +26,14 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::counted_rows;
-use crate::extents::{has_slot_header, named, slot, vec3_at};
-use crate::features::{apply, construction_function, feature_id, feature_indices, Kind, Listed};
+use crate::extents::slot;
+use crate::feature_list::{
+    apply, construction_function, feature_id, feature_indices, Kind, Listed,
+};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{has_slot_header, named, vec3_at};
 use crate::units::MM_PER_M;
 
 pub(crate) const SKETCH_3D_FUNCTION: &str = "JMSketch3DFeatureRecompute";
