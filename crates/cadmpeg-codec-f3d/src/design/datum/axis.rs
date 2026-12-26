@@ -1,6 +1,7 @@
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
@@ -52,8 +53,30 @@ fn endpoint(readings: &[AxisEndpointReading]) -> Option<[f64; 3]> {
     let mut eligible = readings
         .iter()
         .filter(|reading| reading.complete || readings.len() == 1);
-    let first = values(&eligible.next()?.position)?;
-    eligible.next().is_none().then_some(first)
+    let first = eligible.next()?;
+    let position = own_point(&first.frame, &first.position)?;
+    eligible.next().is_none().then_some(position)
+}
+
+fn finite(fields: &[ReadField<FiniteReal>; 3]) -> Option<[FiniteReal; 3]> {
+    let [x, y, z] = fields.each_ref().map(|field| field.value().copied());
+    Some([x?, y?, z?])
+}
+
+/// The stored point `fields` in the frame of the component that owns the axis.
+fn own_point(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.point(finite(fields)?)?.map(FiniteReal::get))
+}
+
+/// The stored vector `fields` in the frame of the component that owns the axis.
+fn own_vector(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.vector(finite(fields)?)?.map(FiniteReal::get))
 }
 
 fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
@@ -234,11 +257,31 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
+/// The frames of the stored line of the axis of `scope` and of the points that
+/// its inputs store, where it stores one reading.
+pub(crate) fn frames(scope: &DesignParameterScope) -> Vec<&DesignDirectionFrame> {
+    let candidates = scope
+        .work_axis_construction()
+        .map_or(&[][..], |axis| axis.candidates.as_slice());
+    let [candidate] = candidates else {
+        return Vec::new();
+    };
+    let points = candidate
+        .endpoints
+        .iter()
+        .filter(|point| point.unique_frame && endpoint(&point.readings).is_some())
+        .flat_map(|point| &point.readings)
+        .map(|reading| &reading.frame);
+    std::iter::once(&candidate.frame).chain(points).collect()
+}
+
+/// The direction of the axis that `scope` stores in its one reading, in the
+/// frame of the component that owns the axis.
 pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
     let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
         return None;
     };
-    let [x, y, z] = values(&candidate.displacement)?;
+    let [x, y, z] = own_vector(&candidate.frame, &candidate.displacement)?;
     UnitVector3::normalized(Vector3::new(x, y, z))
 }
 
@@ -282,8 +325,8 @@ pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     if !holds_line(candidate.source.as_ref()) {
         return None;
     }
-    let origin = values(&candidate.origin).and_then(point)?;
-    let direction = values(&candidate.displacement).and_then(unit)?;
+    let origin = own_point(&candidate.frame, &candidate.origin).and_then(point)?;
+    let direction = own_vector(&candidate.frame, &candidate.displacement).and_then(unit)?;
     Some(AxisValue { origin, direction })
 }
 
@@ -329,8 +372,8 @@ pub(crate) fn read(
         .version
         .value()
         .is_some_and(|version| PointDirectionVersion::new(*version).is_none());
-    let origin = values(&candidate.origin);
-    let displacement = values(&candidate.displacement);
+    let origin = own_point(&candidate.frame, &candidate.origin);
+    let displacement = own_vector(&candidate.frame, &candidate.displacement);
     let geometry = holds_line(candidate.source.as_ref());
     let mut two_point = None;
     let mut parameters_zero = true;

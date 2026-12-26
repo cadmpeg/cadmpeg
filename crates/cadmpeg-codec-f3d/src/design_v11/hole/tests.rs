@@ -8,8 +8,9 @@ use crate::design_v11::body::tests::{
 use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::feature::hole::{
-    DesignHoleEdge, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleStandard,
+    DesignHoleEdge, DesignHoleExtent, DesignHoleFaceSelection, DesignHolePlane, DesignHoleStandard,
     DesignPlacementFace,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -26,6 +27,7 @@ use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceO
 use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
@@ -665,6 +667,39 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
         let stated = edge_document(11, fraction).stated();
         assert!(stated.marked && stated.lost("the place of a position on its edge"));
         assert_eq!(input(&stated), (Relation::Coincident, None));
+    }
+}
+
+/// f3d.md: the Hole enters at the carrier position, and the axis of the edge
+/// goes through it.
+#[test]
+fn an_edge_center_off_the_face_states_the_axis_of_its_edge() {
+    for (height, relation) in [
+        (3.0, Relation::Center),
+        (2.5, Relation::AxisOf),
+        (3.5, Relation::AxisOf),
+    ] {
+        let mut document = edge_document(5, None);
+        let DesignScopePayloadMut::Hole(slot) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("hole scope")
+        };
+        slot.point.as_mut().unwrap().locations[1].position =
+            crate::test_support::reals([1.0, 2.0, height]);
+        let stated = document.stated();
+        assert!(stated.complete());
+        let HolePositions::Placed(points) = &hole(&stated).positions else {
+            panic!("expected a placed point")
+        };
+        assert_eq!(
+            points[0].resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = points[0].inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(input.role.as_ref().unwrap().relation, relation);
     }
 }
 
@@ -1619,6 +1654,112 @@ fn a_proven_direct_face_keeps_precedence_over_the_carriers_sketch_plane() {
     let start = hole(&stated).start.as_ref().unwrap();
     assert_eq!(names(start), [70]);
     assert!(!format!("{:?}", start.picks).contains("SketchFrame"));
+}
+
+/// The hole of [`document`] whose carrier and point record have the frame
+/// `frame`: its position, its direction, and the losses that name a frame.
+fn framed(document: &mut Document, frame: &DesignDirectionFrame) -> ([f64; 3], [f64; 3], usize) {
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let point = slot.point.as_mut().unwrap();
+    point.frame = frame.clone();
+    point.locations[0].frame = frame.clone();
+    let stated = document.stated();
+    let held = hole(&stated);
+    let HolePositions::Placed(points) = &held.positions else {
+        panic!("expected a placed point")
+    };
+    let at = points[0].resolved.unwrap().get();
+    let along = Vector3::from(held.direction.as_ref().unwrap().resolved.unwrap());
+    let charged = stated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureDirectionFrameAssumed.kind())
+        .count();
+    ([at.x, at.y, at.z], [along.x, along.y, along.z], charged)
+}
+
+#[test]
+fn a_hole_at_an_entity_of_another_component_has_the_frame_of_its_own() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, own_direction,
+    };
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: 140,
+        source: 141,
+    };
+    let stored = ([10.0, 20.0, 30.0], [0.0, 0.0, -1.0]);
+    let turned = ([80.0, -10.0, -20.0], [-1.0, 0.0, 0.0]);
+    for (frame, expected, charged) in [
+        (DesignDirectionFrame::Owner, stored, 0),
+        (located_direction(), turned, 0),
+        (assumed_direction(), turned, 2),
+        (own_direction(), stored, 0),
+        (unplaced, stored, 2),
+        (DesignDirectionFrame::Unstated, stored, 0),
+        (DesignDirectionFrame::Unread, stored, 2),
+    ] {
+        let (at, along, losses) = framed(&mut document(extent()), &frame);
+        for (value, expected) in at
+            .into_iter()
+            .chain(along)
+            .zip(expected.0.into_iter().chain(expected.1))
+        {
+            assert!((value - expected).abs() < 1.0e-9, "{frame:?} {at:?}");
+        }
+        assert_eq!(losses, charged, "{frame:?}");
+    }
+}
+
+/// The point record names a reconstructed plane, and the carrier has another
+/// position, so the plane decides that the point places the hole.
+#[test]
+fn a_hole_on_a_reconstructed_plane_of_another_component_is_charged() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, own_direction,
+    };
+    let reals = crate::test_support::reals::<3>;
+    for (frame, charged) in [
+        (DesignDirectionFrame::Owner, 0),
+        (own_direction(), 0),
+        (located_direction(), 1),
+        // The frames of the direction and of the position are assumed.
+        (assumed_direction(), 2),
+    ] {
+        let mut document = document(extent());
+        let DesignScopePayloadMut::Hole(slot) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("hole scope")
+        };
+        let point = slot.point.as_mut().unwrap();
+        point.position = reals([4.0, 5.0, 6.0]);
+        point.locations[0].plane = Some(DesignHolePlane {
+            selection_record_index: 60,
+            record_index: 61,
+            origin: reals([0.0, 0.0, 3.0]),
+            origin_offset: 62,
+            u_axis: reals([1.0, 0.0, 0.0]),
+            v_axis: reals([0.0, 1.0, 0.0]),
+        });
+        let (_, _, losses) = framed(&mut document, &frame);
+        assert_eq!(losses, charged, "{frame:?}");
+    }
+}
+
+#[test]
+fn a_hole_record_without_locators_is_not_charged_in_a_design_with_one_component() {
+    use crate::test_support::origin_types::component_row;
+    for (components, charged) in [(vec![1], 0), (vec![1, 60], 2)] {
+        let mut document = document(extent());
+        let row = component_row("f3d:Design/MetaStream.dat", components);
+        document.records.design_types.push(row);
+        let (_, _, losses) = framed(&mut document, &DesignDirectionFrame::Unstated);
+        assert_eq!(losses, charged);
+    }
 }
 
 #[test]

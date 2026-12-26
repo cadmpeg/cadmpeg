@@ -331,6 +331,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of
 
 Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edge (`hole_on_edge_midpoint.f3d`). `Hole1` lies on the top face of a `40 × 30 × 10 mm` box, at the midpoint of the edge from `(0, 0, 10)` to `(40, 0, 10) mm`. It has diameter `4 mm`, depth `6 mm` and a flat bottom. Its position is `(20, 0, 10) mm`; the body has volume `11962.3009 mm³` and 8 faces.
 
+### Hole at a point of another component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`hole_point_sibling_component.f3d`). Component `B` is turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C` is turned `90°` about `Y` and moved to `(63, −16, 12) mm`. `HoleB` drills into the `20 × 30 × 24 mm` box of `B` at a sketch point of `C`. It has diameter `4 mm`, depth `6 mm` and a flat bottom. Its position is `(3, 5, 7) mm` in `C` and `(20, 9, 11) mm` in `B`, and it travels along `−X` of `B`. The body of `B` has volume `14319.5680 mm³`.
+
 ### Mirror with Combine
 
 Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a body `Mirror` (`mirror_body_combine.f3d`). Boxes `P1` (`x = 0..20 mm`) and `P2` (`x = 30..50 mm`) both span `y = 0..20`, `z = 0..10 mm`. `Mirror1` reflects `P1` across its face at `x = 20 mm` with `isCombine` set. `P1` then spans `x = 0..40 mm` with volume `8000 mm³` and 6 faces, and `P2` stays a separate body of `4000 mm³`.
@@ -548,6 +552,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | File | Description |
 | --- | --- |
 | `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
+| `work_axis_points_sibling_component.f3d` | In place of the block, component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, each with a box; in `B` a construction axis through the vertices `(3, 5, 7)` and `(13, 17, 21) mm` of `C`. Its origin is `(57, −3, −5) mm` in `B` and its direction there is `(0.667424, −0.476731, −0.572078)` |
+| `work_axis_root_component.f3d` | In place of the block, component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, with a box; in the root component a construction axis along the edge from `(3, 5, 7)` to `(3, 5, 21) mm` of `C`. Its origin is `(107, 5, −3) mm` and its direction is `+X`, both in the root component |
 | `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
 
 ### Combine tools

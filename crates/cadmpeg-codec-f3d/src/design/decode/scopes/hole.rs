@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
-use super::point_data::{exact_point_data, POINT_DATA_TYPE_GUID};
+use super::point_data::{exact_point_data, ExactPointData, PointDataVersion, POINT_DATA_TYPE_GUID};
 use super::point_direction::{
-    point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
+    point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
@@ -114,6 +114,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 position_offset: cadmpeg_core::decode::u64_from_index(carrier.position_at),
                 direction,
                 direction_offset: cadmpeg_core::decode::u64_from_index(carrier.direction_at),
+                frame: carrier.placement_frame(bytes, version, records, stream_types),
                 point_parameters,
                 point_parameter_offsets: [
                     cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at),
@@ -179,14 +180,16 @@ fn hole_locations(
     scope
         .reference_members()
         .values()
-        .filter(|record_index| {
-            stream_types
-                .get(u64::from(**record_index))
-                .is_some_and(|(type_guid, _)| type_guid == POINT_DATA_TYPE_GUID)
+        .filter_map(|record_index| {
+            let (type_guid, version) = stream_types.get(u64::from(*record_index))?;
+            (type_guid == POINT_DATA_TYPE_GUID).then_some((record_index, version))
         })
-        .map(|record_index| {
-            let (point, parameters_at) =
-                exact_point_data(bytes, records, [record_index], stream_types)?;
+        .map(|(record_index, version)| {
+            let ExactPointData {
+                construction: point,
+                parameters_at,
+                tail,
+            } = exact_point_data(bytes, records, [record_index], stream_types)?;
             let plane = match point.rule.inputs() {
                 [input] if point.rule.reference_type() == POINT_DATA_HOST_POINT => {
                     reconstructed_plane(bytes, records, stream_types, input.record_index())
@@ -211,6 +214,12 @@ fn hole_locations(
                 record_index: point.point_record_index,
                 position: point.position,
                 position_offset: point.position_offset,
+                frame: FrameTail::read(bytes, &tail).placement_frame(
+                    bytes,
+                    PointDataVersion::new(version).is_some_and(PointDataVersion::has_settled_tail),
+                    records,
+                    stream_types,
+                ),
                 reference_type: point.rule.reference_type(),
                 vertex_input: match point.rule.form() {
                     DesignWorkPointRuleForm::Vertex { input } => Some(input.clone()),

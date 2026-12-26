@@ -607,7 +607,7 @@ fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
         (root_direction(), [0.0, 1.0, 0.0], false),
         (assumed_direction(), [1.0, 0.0, 0.0], true),
         (unplaced, [0.0, 0.0, 1.0], true),
-        (DesignDirectionFrame::Unstated, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unstated, [0.0, 0.0, 1.0], false),
         (DesignDirectionFrame::Unread, [0.0, 0.0, 1.0], true),
     ] {
         let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);

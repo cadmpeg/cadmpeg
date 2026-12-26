@@ -267,6 +267,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         position_offset: 0,
         direction: crate::test_support::reals([0.0, 0.0, 1.0]),
         direction_offset: 0,
+        frame: cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame::Owner,
         point_parameters: crate::test_support::reals([0.0; 2]),
         point_parameter_offsets: [0, 0],
         reference_type: 0,

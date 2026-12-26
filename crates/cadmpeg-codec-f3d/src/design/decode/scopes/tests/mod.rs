@@ -15,6 +15,7 @@ mod history_admission;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
+mod point_direction_work_axes;
 mod surfaces;
 mod typed_boolean_revolve;
 
