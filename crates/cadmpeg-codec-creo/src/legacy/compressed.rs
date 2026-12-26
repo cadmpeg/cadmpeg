@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::container::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
+use crate::container::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
 
 const UNEXPANDED_BODY: &str = "compressed_body";
 
@@ -77,17 +77,31 @@ pub(crate) fn expand(
         let start = file.bytes.len();
         let mut stored = None;
         if is_compressed(region, 0) {
-            match expand_region(ctx, region)? {
+            match expand_lzw_section(ctx, region, None)? {
                 Ok(expanded) if has_section_header(&expanded, &raw_name) => {
                     stored = Some(StoredRegion { offset, length });
                     file.bytes.extend_from_slice(&expanded);
                 }
-                outcome => {
-                    let reason = outcome
-                        .err()
-                        .unwrap_or_else(|| "the expansion starts with another header".into());
-                    file.losses
-                        .push(unexpanded(&raw_name, start, region, &reason));
+                Ok(_) => {
+                    file.losses.push(SectionExpansionLoss::omitted(
+                        &raw_name,
+                        start,
+                        start,
+                        region.len(),
+                        Cause::Unreadable,
+                        "the expansion starts with another header",
+                    ));
+                    file.bytes.extend_from_slice(region);
+                }
+                Err((cause, reason)) => {
+                    file.losses.push(SectionExpansionLoss::omitted(
+                        &raw_name,
+                        start,
+                        start,
+                        region.len(),
+                        cause,
+                        &reason,
+                    ));
                     file.bytes.extend_from_slice(region);
                 }
             }
@@ -116,11 +130,17 @@ fn expand_monolithic(
         rows: Vec::new(),
         losses: Vec::new(),
     };
-    match expand_region(ctx, body)? {
+    match expand_lzw_section(ctx, body, None)? {
         Ok(expanded) => file.bytes.extend_from_slice(&expanded),
-        Err(reason) => {
-            file.losses
-                .push(unexpanded(UNEXPANDED_BODY, body_offset, body, &reason));
+        Err((cause, reason)) => {
+            file.losses.push(SectionExpansionLoss::omitted(
+                UNEXPANDED_BODY,
+                body_offset,
+                body_offset,
+                body.len(),
+                cause,
+                &reason,
+            ));
             file.bytes.extend_from_slice(body);
             file.rows.push(DirectoryRow {
                 raw_name: UNEXPANDED_BODY.to_owned(),
@@ -138,35 +158,11 @@ pub(crate) fn is_compressed(data: &[u8], offset: usize) -> bool {
         .is_some_and(|tail| tail.starts_with(UNIX_COMPRESS_MAGIC))
 }
 
-fn expand_region(
-    ctx: &DecodeContext<'_>,
-    region: &[u8],
-) -> Result<Result<Vec<u8>, String>, CodecError> {
-    match crate::compress::decode(ctx, region, None) {
-        Ok(Some(expanded)) => Ok(Ok(expanded)),
-        Ok(None) => Ok(Err("invalid or incomplete LZW framing".into())),
-        Err(CodecError::Malformed(reason)) => Ok(Err(reason)),
-        Err(error) => Err(error),
-    }
-}
-
 fn has_section_header(expanded: &[u8], raw_name: &str) -> bool {
     expanded
         .strip_prefix(b"#")
         .and_then(|rest| rest.strip_prefix(raw_name.as_bytes()))
         .is_some_and(|rest| rest.starts_with(b"\n"))
-}
-
-fn unexpanded(name: &str, offset: usize, region: &[u8], reason: &str) -> SectionExpansionLoss {
-    SectionExpansionLoss {
-        section_offset: offset,
-        message: format!(
-            "section `{name}` at offset {offset}, {} stored bytes: {reason}; expansion omitted; \
-             source bytes retained",
-            region.len()
-        ),
-        cause: Cause::Unreadable,
-    }
 }
 
 #[cfg(test)]

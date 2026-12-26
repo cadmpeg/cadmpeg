@@ -8,23 +8,46 @@ use cadmpeg_core::CodecError;
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
+// resource-cap: MAX_EXPANDED_SECTION = 2
+pub(crate) const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DecodeOutcome {
+    Expanded(Vec<u8>),
+    InvalidFraming,
+    OverCeiling,
+}
+
+#[cfg(test)]
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     expected_length: Option<usize>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<DecodeOutcome, CodecError> {
+    decode_capped(ctx, data, expected_length, MAX_EXPANDED_SECTION)
+}
+
+pub(crate) fn decode_capped(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    expected_length: Option<usize>,
+    max_expanded: usize,
+) -> Result<DecodeOutcome, CodecError> {
     if data.get(unix_compress::MAGIC..unix_compress::FLAGS) != Some(&[0x1f, 0x9d]) {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     }
     let Some(&flags) = data.get(unix_compress::FLAGS) else {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     };
     let Some(rest) = data.get(unix_compress::LEN..) else {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     };
     let max_bits = usize::from(flags & 0x1f);
     if !(9..=16).contains(&max_bits) || flags & !(BLOCK_MODE | 0x1f) != 0 {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
+    }
+    if expected_length.is_some_and(|expected| expected > max_expanded) {
+        return Ok(DecodeOutcome::OverCeiling);
     }
     let block_mode = flags & BLOCK_MODE != 0;
     let dictionary_limit = 1usize << max_bits;
@@ -35,7 +58,7 @@ pub(crate) fn decode(
     let mut suffix = ctx.alloc_filled(dictionary_limit, 0u8, "creo LZW suffix slots")?;
     for (value, slot) in suffix.iter_mut().take(256).enumerate() {
         let Ok(value) = u8::try_from(value) else {
-            return Ok(None);
+            return Ok(DecodeOutcome::InvalidFraming);
         };
         *slot = value;
     }
@@ -43,18 +66,21 @@ pub(crate) fn decode(
     let mut reader = CodeReader::new(rest, max_bits);
     let mut free_entry = if block_mode { 257usize } else { 256usize };
     let Some(first) = reader.next(free_entry, false) else {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     };
     let first = usize::from(first);
     if first >= 256 {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     }
     let mut old_code = first;
     let Ok(mut final_byte) = u8::try_from(first) else {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
     };
     if expected_length == Some(0) {
-        return Ok(None);
+        return Ok(DecodeOutcome::InvalidFraming);
+    }
+    if 1 > max_expanded {
+        return Ok(DecodeOutcome::OverCeiling);
     }
     output.write(&[final_byte])?;
     let mut written: usize = 1;
@@ -76,7 +102,7 @@ pub(crate) fn decode(
             }
             old_code = code;
             let Ok(byte) = u8::try_from(code) else {
-                return Ok(None);
+                return Ok(DecodeOutcome::InvalidFraming);
             };
             final_byte = byte;
             written = written
@@ -86,6 +112,9 @@ pub(crate) fn decode(
                 return Err(CodecError::malformed(
                     "Creo LZW expansion exceeds its TOC length",
                 ));
+            }
+            if written > max_expanded {
+                return Ok(DecodeOutcome::OverCeiling);
             }
             output.write(&[final_byte])?;
             continue;
@@ -100,35 +129,38 @@ pub(crate) fn decode(
                 ));
             }
             if stack.len() == dictionary_limit {
-                return Ok(None);
+                return Ok(DecodeOutcome::InvalidFraming);
             }
             stack.push(final_byte);
             code = old_code;
         }
         while code >= 256 {
             if code >= free_entry || code >= dictionary_limit {
-                return Ok(None);
+                return Ok(DecodeOutcome::InvalidFraming);
             }
             if stack.len() == dictionary_limit {
-                return Ok(None);
+                return Ok(DecodeOutcome::InvalidFraming);
             }
             stack.push(suffix[code]);
             code = usize::from(prefix[code]);
         }
         let Ok(byte) = u8::try_from(code) else {
-            return Ok(None);
+            return Ok(DecodeOutcome::InvalidFraming);
         };
         final_byte = byte;
         let Some(next_written) = written
             .checked_add(1)
             .and_then(|value| value.checked_add(stack.len()))
         else {
-            return Ok(None);
+            return Ok(DecodeOutcome::InvalidFraming);
         };
         if expected_length.is_some_and(|expected| next_written > expected) {
             return Err(CodecError::malformed(
                 "Creo LZW expansion exceeds its TOC length",
             ));
+        }
+        if next_written > max_expanded {
+            return Ok(DecodeOutcome::OverCeiling);
         }
         output.write(&[final_byte])?;
         stack.reverse();
@@ -138,7 +170,7 @@ pub(crate) fn decode(
 
         if free_entry < dictionary_limit {
             let Ok(previous) = u16::try_from(old_code) else {
-                return Ok(None);
+                return Ok(DecodeOutcome::InvalidFraming);
             };
             prefix[free_entry] = previous;
             suffix[free_entry] = final_byte;
@@ -157,7 +189,7 @@ pub(crate) fn decode(
             "Creo LZW stream has invalid final padding",
         ));
     }
-    output.finalize_owned().map(Some)
+    output.finalize_owned().map(DecodeOutcome::Expanded)
 }
 
 struct CodeReader<'a> {
@@ -239,7 +271,7 @@ impl<'a> CodeReader<'a> {
 mod tests {
     use crate::test_support::nine_bit_codes;
 
-    use super::CLEAR;
+    use super::{DecodeOutcome, CLEAR};
 
     fn decode(data: &[u8], expected_length: usize) -> Option<Vec<u8>> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -247,8 +279,9 @@ mod tests {
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
             .expect("test stream is admitted");
         match super::decode(&ctx, data, Some(expected_length)) {
-            Ok(value) => value,
-            Err(cadmpeg_core::CodecError::Malformed(_)) => None,
+            Ok(DecodeOutcome::Expanded(value)) => Some(value),
+            Ok(DecodeOutcome::InvalidFraming | DecodeOutcome::OverCeiling)
+            | Err(cadmpeg_core::CodecError::Malformed(_)) => None,
             Err(error) => panic!("test stream resource refusal: {error}"),
         }
     }
@@ -266,7 +299,7 @@ mod tests {
             .expect("small compressed input is admitted");
         assert_eq!(
             super::decode(&ctx, &stream, Some(3)).expect("first section is admitted"),
-            Some(b"ABC".to_vec())
+            DecodeOutcome::Expanded(b"ABC".to_vec())
         );
         let error = super::decode(&ctx, &stream, Some(3))
             .expect_err("second section exceeds the remaining two bytes");
@@ -284,7 +317,11 @@ mod tests {
         crate::decode::with_service_context(|ctx| {
             assert_eq!(
                 super::decode(ctx, &stream, None).expect("bounded expansion"),
-                Some(b"ABC".to_vec())
+                DecodeOutcome::Expanded(b"ABC".to_vec())
+            );
+            assert_eq!(
+                super::decode_capped(ctx, &stream, None, 2).expect("ceiling stop"),
+                DecodeOutcome::OverCeiling
             );
         });
     }
