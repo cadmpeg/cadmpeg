@@ -390,6 +390,51 @@ mod merge {
         }
     }
 
+    /// Repeated diameters of `first`, `second` and `third`, one for each of
+    /// `parameters`.
+    fn repeated_diameters(parameters: &[&str]) -> Vec<SketchConstraint> {
+        parameters
+            .iter()
+            .map(|of| {
+                let definition = SketchConstraintDefinition::RepeatedDiameter {
+                    entities: ["first", "second", "third"].map(entity).to_vec(),
+                    parameter: parameter(of),
+                };
+                constraint(&format!("companion-{of}"), COMPANION, definition)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn typed_frames_that_each_name_a_circle_of_their_own_replace_repeated_diameters() {
+        let typed = [
+            constraint("typed-d2", TYPED, diameter("first", "d2")),
+            constraint("typed-d3", OTHER_TYPED, diameter("second", "d3")),
+        ];
+        let (constraints, conflicts) = merge(repeated_diameters(&["d2", "d3"]), typed.to_vec());
+        assert_eq!(constraints, typed);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
+    }
+
+    #[test]
+    fn typed_frames_without_a_circle_for_each_parameter_keep_repeated_diameters() {
+        let typed = |second: &str| {
+            vec![
+                constraint("typed-d2", TYPED, diameter("first", "d2")),
+                constraint("typed-d3", OTHER_TYPED, diameter(second, "d3")),
+            ]
+        };
+        for (parameters, second) in [
+            (&["d2", "d3"][..], "first"),
+            (&["d2", "d3", "d4"][..], "second"),
+        ] {
+            let companions = repeated_diameters(parameters);
+            let (constraints, conflicts) = merge(companions.clone(), typed(second));
+            assert_eq!(constraints, companions);
+            assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED]));
+        }
+    }
+
     #[test]
     fn a_typed_constraint_of_one_of_two_sketches_replaces_no_repeated_measure() {
         let companion = constraint("companion", COMPANION, repeated_length());
