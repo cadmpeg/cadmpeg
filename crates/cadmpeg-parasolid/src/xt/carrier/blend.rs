@@ -2448,13 +2448,26 @@ fn exact_ball_contact_with_index_and_budget(
         trials: MAX_BALL_CONTACT_STEP_HALVINGS,
         reach: 0.0,
     };
-    let foot = surface_foot(&search, center, [seed_u, seed_v], |parameters, limit| {
+    let closest = std::cell::Cell::new(None);
+    surface_foot(&search, center, [seed_u, seed_v], |parameters, limit| {
         let parameters = parameters.map(cadmpeg_ir::scalar::FiniteReal::get);
         let Some(here) =
             partials_at(parameters)?.filter(|here| here.point.get().distance(center) <= limit)
         else {
             return Ok(None);
         };
+        let offset = here.point.get().vector_from(center);
+        if tangential_offset(offset, here.du.get(), here.dv.get())
+            .is_some_and(|tangential| tangential <= linear)
+        {
+            closest.set(Some(here.point.get()));
+            return Ok(Some(SecondOrderJet {
+                point: here.point,
+                partials: None,
+                second: None,
+                noise: 0.0,
+            }));
+        }
         let quotients = |axis: usize| {
             let domain = axes[axis].domain();
             let step = parameter_derivative_step(parameters[axis], domain);
@@ -2487,23 +2500,9 @@ fn exact_ball_contact_with_index_and_budget(
             noise: 0.0,
         }))
     })?;
-    let Some(foot) = foot else {
-        return Ok(None);
-    };
-    let Some([du, dv]) = foot.partials else {
-        return Ok(None);
-    };
-    let residual = Vector3::new(
-        foot.point.x - center.x,
-        foot.point.y - center.y,
-        foot.point.z - center.z,
-    );
-    let Some(tangential) = tangential_offset(residual, du.get(), dv.get()) else {
-        return Ok(None);
-    };
-    let at_radius = (residual.norm() - query.radius).abs() <= linear;
-    let closest = tangential <= linear;
-    Ok((at_radius && closest).then_some(foot.point.get()))
+    Ok(closest
+        .get()
+        .filter(|place| (place.distance(center) - query.radius).abs() <= linear))
 }
 
 fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
