@@ -465,12 +465,7 @@ fn run(
         Quantity::LENGTH,
         stored.owner_record_indices[axis + 2],
     );
-    let count = source
-        .owner(stored.owner_record_indices[axis], &ValueKind::Integer)
-        .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))))
-        .map_or(Dimension::Literal(count), |parameter| {
-            Dimension::Parameter(parameter.id.clone())
-        });
+    let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {
         Some(record) => {
             let mut pick = source
