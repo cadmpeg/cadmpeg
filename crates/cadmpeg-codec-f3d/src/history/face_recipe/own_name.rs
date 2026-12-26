@@ -304,30 +304,38 @@ impl FaceRecipeIndex {
     /// same stored names in full. Several such faces select none. Where no
     /// named face outranks every other, it is the one of `deleted` that no
     /// other outranks.
+    ///
+    /// The flag tells whether it is a deleted face that the first prefix operand
+    /// names alone and that repeats each of its names in full.
     pub(in crate::history) fn resolve_deleted_own_name(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
         deleted: &HashSet<i64>,
         work: &WorkBudget,
-    ) -> Result<Option<i64>, BudgetExhausted> {
+    ) -> Result<Option<(i64, bool)>, BudgetExhausted> {
         let faces = self.own_named_faces(operand, topology, work)?;
         let tied = sole_leading(&faces, |slot| deleted.contains(&slot));
         let Some((own, others)) = rank_named_faces(faces) else {
-            return Ok(tied);
+            return Ok(tied.map(|face| (face, false)));
         };
         if own.names.is_empty() || deleted.contains(&own.slot) {
-            return Ok(Some(own.slot));
+            let sole = others.is_empty()
+                && deleted.contains(&own.slot)
+                && OwnOperand::read(operand)
+                    .is_some_and(|read| own_names(&read.references).len() == own.names.len());
+            return Ok(Some((own.slot, sole)));
         }
         let mut rivals = others
             .iter()
             .filter(|face| face.names == own.names && deleted.contains(&face.slot))
             .map(|face| face.slot);
-        Ok(match (rivals.next(), rivals.next()) {
+        let face = match (rivals.next(), rivals.next()) {
             (None, _) => Some(own.slot),
             (rival, None) => rival,
             _ => None,
-        })
+        };
+        Ok(face.map(|face| (face, false)))
     }
 
     /// The faces that a positive name of the first prefix operand of `operand`

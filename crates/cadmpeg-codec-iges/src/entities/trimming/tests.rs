@@ -410,20 +410,21 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 }
 
 #[test]
-fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = decode(subrange_nurbs_surface_boundary_file(3));
-    assert!(!result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(
-        reported_count(
-            result.report(),
-            IgesLossCode::BoundaryPcurveOutsideSupportDomain
-        ) > 0
-    );
+fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
+    for preference in [0, 1, 3] {
+        let result = decode(subrange_nurbs_surface_boundary_file(preference));
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(
+            code_count(
+                result.report(),
+                IgesLossCode::BoundaryPcurveOutsideSupportDomain
+            ) > 0
+        );
+        let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
+        assert!(coedge.pcurves.is_empty());
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the model");
+        assert!(validation.is_ok(), "{:#?}", validation.findings);
+    }
 }
 
 #[test]
@@ -729,7 +730,7 @@ fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     );
     let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     assert!(matches!(
-        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), &ctx),
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), 1.0e-3, &ctx),
         Err(cadmpeg_core::CodecError::ResourceLimit(limit))
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
     ));
@@ -1403,6 +1404,7 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
+mod lone_edge;
 mod parallel;
 mod sewing;
 
