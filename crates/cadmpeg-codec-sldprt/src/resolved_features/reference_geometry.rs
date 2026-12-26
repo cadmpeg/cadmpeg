@@ -5,6 +5,7 @@ use super::datums::{
     parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity,
     PlaneFrame,
 };
+use super::grid::NATIVE_TO_IR;
 use super::scalars::FeatureObjects;
 use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, COMPACT_EDGE_VECTOR_MARKER,
@@ -32,6 +33,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use super::stream_votes::{Reading, StreamVotes};
+use crate::layout::component_mirror_plane;
 use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
 use crate::layout::constructed_reference_plane_minimal_frame as minimal_plane;
@@ -636,7 +638,6 @@ fn resolved_reference_point(
 ) -> Option<Point3> {
     const HEADER_ZEROS: [u8; 7] = [0; 7];
     const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
-    const NATIVE_TO_IR: f64 = 1000.0;
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
     let name_start = usize::try_from(name.offset).ok()?;
@@ -823,7 +824,6 @@ fn coordinate_system_numerical_frame(
     record_end: usize,
 ) -> NumericalFrame {
     const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
-    const NATIVE_TO_IR: f64 = 1000.0;
 
     let Some(object_id) = name.object_id.and_then(ObjectId::value) else {
         return NumericalFrame::Absent;
@@ -1840,7 +1840,6 @@ fn sketch_block_record_local_id(payload: &[u8], start: usize, end: usize) -> Opt
 
 fn sketch_block_record_origin(payload: &[u8], start: usize, end: usize) -> Option<Point3> {
     const ABSOLUTE_POINT_CLASS: &[u8] = b"moAbsolutePoint_c";
-    const NATIVE_TO_IR: f64 = 1000.0;
 
     let (_, identity) = sketch_block_record_identity(payload, start, end)?;
     let body = identity.checked_add(44)?;
@@ -1877,7 +1876,6 @@ pub(crate) fn sketch_block_identity_normalization_origin(
     source: u32,
 ) -> Option<Point3> {
     const CLASS: &[u8] = b"sgBlock";
-    const NATIVE_TO_IR: f64 = 1000.0;
 
     let bytes = payload.get(start..end)?;
     let record_len = CLASS_MARKER.len() + 2 + CLASS.len();
@@ -2166,7 +2164,6 @@ fn complete_reference_axis_triad(
 }
 
 fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     const UNIT_TOLERANCE: f64 = 1e-9;
     const ORIGIN_ZERO_TOLERANCE_MM: f64 = 1e-9;
     const DIRECTION_ZERO_TOLERANCE: f64 = 1e-12;
@@ -2851,7 +2848,6 @@ fn frame_origin_contains_string(bytes: &[u8]) -> bool {
 }
 
 fn fixed_reference_plane_vectors(bytes: &[u8]) -> Option<(Point3, [Vector3; 3])> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     if bytes.len() != fixed_plane::LEN || bytes.get(fixed_plane::FRAME_MARKER) != Some(&1) {
         return None;
     }
@@ -3029,7 +3025,6 @@ fn constraint_midplane_frame(
     payload: &[u8],
 ) -> Result<Option<(Point3, Vector3, Vector3)>, CodecError> {
     const CLASS: &[u8] = b"moConstraintMidPlaneRefplaneData_c";
-    const NATIVE_TO_IR: f64 = 1000.0;
     let record_len = CLASS_MARKER.len() + 2 + CLASS.len();
     let class_len = u16::try_from(CLASS.len())
         .map_err(|_| CodecError::malformed("SLDPRT midplane constraint class name is too long"))?
@@ -3122,13 +3117,17 @@ fn matrix_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vect
 fn matrix_reference_plane_frame_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, ReferencePlaneFrame)> + '_ {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let scalar = |bytes: &[u8], relative| {
         let value = View::f64_le_at(bytes, relative)?;
         value.is_finite().then_some(value)
     };
     marked_windows(payload, matrix_plane::FRAME_MARKER, 1, matrix_plane::LEN).filter_map(
         move |(offset, bytes)| {
+            if View::f64_le_at(payload, offset + component_mirror_plane::SCALE)
+                .is_some_and(|scale| scale != 1.0)
+            {
+                return None;
+            }
             let origin = Point3::new(
                 scalar(bytes, matrix_plane::ORIGIN)? * NATIVE_TO_IR,
                 scalar(bytes, matrix_plane::ORIGIN + 8)? * NATIVE_TO_IR,
@@ -3184,7 +3183,6 @@ fn matrix_reference_plane_frame_candidates(
 }
 
 fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let frames = marked_windows(payload, minimal_plane::SCALE + 6, 0xf0, minimal_plane::LEN)
         .filter_map(|(_, bytes)| {
             let scalar = |relative| {
@@ -3239,7 +3237,6 @@ fn compact_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vec
 fn compact_reference_plane_frame_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let scalar = |bytes: &[u8], relative| {
         let value = View::f64_le_at(bytes, relative)?;
         value.is_finite().then_some(value)

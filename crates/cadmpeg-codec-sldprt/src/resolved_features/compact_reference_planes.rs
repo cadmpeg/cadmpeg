@@ -1,6 +1,7 @@
 //! Compact reference plane record index.
 
 use super::curves::SketchPlaneFrame;
+use super::grid::NATIVE_TO_IR;
 use crate::classification::PrincipalPlane;
 use crate::layout::compact_component_plane_frame as component_frame;
 use crate::layout::compact_component_plane_second_rotation as second_rotation;
@@ -16,8 +17,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
-
-const NATIVE_TO_IR: f64 = 1000.0;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
 const COMPACT_REFERENCE_PLANE_RECORD_LEN: usize = 67;

@@ -8,6 +8,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::line_segment;
+use super::grid::NATIVE_TO_IR;
 use crate::carchive::reader::V;
 use crate::carchive::PatternSeeds;
 
@@ -15,8 +16,6 @@ use crate::carchive::PatternSeeds;
 mod tests;
 
 pub(crate) type WalkedPatterns = HashMap<String, Vec<PatternSeeds>>;
-
-const NATIVE_TO_IR: f64 = 1000.0;
 
 const EPS_UNIT_DIRECTION: f64 = 1e-9;
 

@@ -8,7 +8,7 @@ use super::endpoints::{
     minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::quantize;
+use super::grid::{quantize, NATIVE_TO_IR};
 use super::markers::{
     compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_native_code,
     sketch_marker_follows, sketch_marker_prefix_at,
@@ -2020,7 +2020,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
 ) -> Option<[&'a SketchInputEntity; 4]> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = EPS_CURVE_POSITION;
     if dimensions_mm.len() < 2 {
         return None;

@@ -14,6 +14,7 @@ use super::endpoints::{
     marker_is_selected_construction_line, marker_profile_curve_role,
     wide_indexed_curve_endpoint_indices,
 };
+use super::grid::NATIVE_TO_IR;
 use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjects};
@@ -927,7 +928,6 @@ fn marker_spatial_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
 }
 
 fn marker_spatial_point(payload: &[u8], coordinate_offset: usize) -> Option<Point3> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let coordinate = |offset: usize| {
         let value = View::f64_le_at(payload, offset)?;
         (value == 0.0 || value.is_normal()).then_some(value * NATIVE_TO_IR)
