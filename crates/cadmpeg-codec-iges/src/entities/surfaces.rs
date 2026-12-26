@@ -14,6 +14,7 @@ use super::geometry::{
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::unknown::part::Cause;
 
+use super::spline_extension::extended_surface;
 use crate::directory::DirectoryEntry;
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
@@ -1492,14 +1493,13 @@ fn stage_type128_entry(
             }
         }
         IncreasingParameterInterval::between(clamped[0], clamped[1])
-            .filter(|_| clamped[0].get() >= domain[0].get() && clamped[1].get() <= domain[1].get())
     };
     let Some(u_range) = clamp_range(range_start, [ranges[0], ranges[1]], u_domain) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
             Cause::Unreadable,
-            format_args!("u parameter range is empty or lies outside its knot domain"),
+            format_args!("u parameter range is empty"),
         );
         return Ok((losses, None));
     };
@@ -1508,7 +1508,7 @@ fn stage_type128_entry(
             &mut losses,
             entry,
             Cause::Unreadable,
-            format_args!("v parameter range is empty or lies outside its knot domain"),
+            format_args!("v parameter range is empty"),
         );
         return Ok((losses, None));
     };
@@ -1575,7 +1575,7 @@ fn stage_type128_entry(
             false,
         )
     });
-    let surface = match construction {
+    let mut surface = match construction {
         Ok(nurbs) => nurbs,
         Err(error) => {
             super::push_geometry_loss(
@@ -1587,6 +1587,30 @@ fn stage_type128_entry(
             return Ok((losses, None));
         }
     };
+    match extended_surface(&surface, [u_range.endpoints(), v_range.endpoints()]) {
+        Ok(None) => {}
+        Ok(Some(extended)) => {
+            surface = extended;
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::SplineDomainExtended,
+                format_args!(
+                    "a parameter range leaves its surface knot domain; the end spans are extended \
+                     to the range"
+                ),
+            );
+        }
+        Err(axis) => {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("{axis} parameter range lies outside its knot domain"),
+            );
+            return Ok((losses, None));
+        }
+    }
     for (declared, fixed_axis, fixed_range, varying_range, direction) in [
         (
             flags[0] == Some(1),
@@ -1896,9 +1920,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let developable_claim_usable = record
-            .integer(4)
-            .is_some_and(|value| matches!(value, 0 | 1));
+        let developable_claim = record.integer(4).filter(|value| matches!(value, 0 | 1));
         if entry.transform != 0 {
             super::push_geometry_loss(
                 &mut losses,
@@ -2037,23 +2059,20 @@ pub(super) fn project(
                 ),
             ),
         )?;
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            if developable_claim_usable {
-                IgesLossCode::RuledDevelopabilityNotTransferred
-            } else {
-                IgesLossCode::RuledDevelopabilityRecovered
-            },
-            format_args!(
-                "{}",
-                if developable_claim_usable {
-                    "Type 118 developability is retained only in the native entity record"
-                } else {
-                    "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction"
-                }
-            ),
-        );
+        let developability = match developable_claim {
+            Some(0) => None,
+            Some(_) => Some((
+                IgesLossCode::RuledDevelopabilityNotTransferred,
+                "Type 118 developability is retained only in the native entity record",
+            )),
+            None => Some((
+                IgesLossCode::RuledDevelopabilityRecovered,
+                "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction",
+            )),
+        };
+        if let Some((code, message)) = developability {
+            super::push_attributed_loss(&mut losses, entry, code, format_args!("{message}"));
+        }
         decoded.insert(entry.sequence);
     }
 

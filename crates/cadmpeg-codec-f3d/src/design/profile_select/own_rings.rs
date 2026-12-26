@@ -36,6 +36,24 @@ pub(super) enum Coincident {
     /// than its entry counts can bound the ring with other pieces, or not bound
     /// it.
     AssumedWithChangedCurves,
+    /// As `AssumedWithChangedCurves`, and lines can run against their flags.
+    AssumedWithChangedCurvesAndLinesAgainstFlags,
+}
+
+impl Coincident {
+    pub(super) fn lines_against_flags(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithLinesAgainstFlags | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
+
+    pub(super) fn changed_curves(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithChangedCurves | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
 }
 
 pub(super) fn of_extrude(
@@ -165,6 +183,24 @@ pub(super) fn resolve_group(
     resolve(&regions, sketch, resolution, coincident)
 }
 
+/// The stored regions of `group` whose rings close with their stored pieces.
+pub(super) fn closed_regions(
+    group: &DesignConstructionOperandGroup,
+    path: &EntitySelectionPathResolution<'_>,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Vec<SketchProfileRegion>, CodecError> {
+    let stored = native_stream(&group.id)
+        .and_then(|stream| profile_curve_selection_curves(group, stream, path, true))
+        .filter(|(owner, _)| *owner == sketch.id)
+        .and_then(|(_, named)| group_regions(group, path.profile_curves, named));
+    let mut closed = Vec::new();
+    for rings in stored.iter().flatten() {
+        closed.extend(region(rings, sketch, resolution, Coincident::Refused)?);
+    }
+    Ok(closed)
+}
+
 /// The rings of each region that the profile curve selections of `group`
 /// store. `named` has the curve of each entry in stored order. `None` when a
 /// region has no reading or two exteriors, or its further regions leave out a
@@ -287,17 +323,16 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let stored = |flags| {
-        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)
+    let flags = if coincident.lines_against_flags() {
+        named_pieces::Flags::LinesAgainst
+    } else {
+        named_pieces::Flags::WithLoop
     };
-    let traced = match coincident {
-        Coincident::AssumedWithChangedCurves => {
-            named_pieces::loops_of_changed_rings(rings, sketch, entities, tolerance, work, ctx)?
-        }
-        Coincident::AssumedWithLinesAgainstFlags => stored(named_pieces::Flags::FewLinesAgainst)?,
-        Coincident::Refused | Coincident::Assumed | Coincident::AssumedWithLengthenedLines => {
-            stored(named_pieces::Flags::WithLoop)?
-        }
+    let reading = (tolerance, flags);
+    let traced = if coincident.changed_curves() {
+        named_pieces::loops_of_changed_rings(rings, sketch, entities, reading, work, ctx)?
+    } else {
+        named_pieces::loops_of_rings(rings, sketch, entities, reading, work, ctx)?
     };
     let Some(traced) = traced else {
         return Ok(None);

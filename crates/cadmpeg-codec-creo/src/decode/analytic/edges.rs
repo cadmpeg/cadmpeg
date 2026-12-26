@@ -32,6 +32,7 @@ macro_rules! require_some {
 const EPS_ON_CONIC: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const STATED_PLACE_STEPS: usize = 40;
 
 pub(in crate::decode) fn orient_line_edge_carrier(
     geometry: &mut CurveGeometry,
@@ -71,6 +72,112 @@ pub(in crate::decode) fn line_edge_parameter_range(
     match directed_range(points.map(along), None)? {
         (range, Sense::Forward) => Some(range),
         (_, Sense::Reversed) => orient_line_edge_carrier(geometry, points),
+    }
+}
+
+/// A parameter range that the stated accuracy admits, with the distance from
+/// each edge endpoint to its end of the curve.
+pub(in crate::decode) struct StatedEdgeRange {
+    pub(in crate::decode) range: [f64; 2],
+    pub(in crate::decode) end_gaps: [f64; 2],
+}
+
+/// The parameter of the place on an open spline that is nearest to `point`,
+/// where that place is within `accuracy`.
+///
+/// The search returns an end of the spline when that end is within its
+/// tolerance, so the tolerance decreases until no place satisfies it.
+fn stated_spline_parameter(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    spline: &NurbsCurve,
+    point: Point3,
+    accuracy: f64,
+) -> Result<Option<FiniteReal>, cadmpeg_core::CodecError> {
+    let [low, high] = FiniteReal::raw_array(require_some!(nurbs_intrinsic_parameter_range(spline)));
+    let mut nearest: Option<FiniteReal> = None;
+    let mut tolerance = accuracy;
+    for _ in 0..STATED_PLACE_STEPS {
+        let seed = nearest.map_or(f64::midpoint(low, high), FiniteReal::get);
+        let Some(place) = cadmpeg_ir::eval::nurbs_curve_parameter_near_point(
+            ctx, spline, point, tolerance, seed,
+        )?
+        else {
+            break;
+        };
+        nearest = Some(place);
+        tolerance *= 0.5;
+    }
+    Ok(nearest)
+}
+
+/// The range between the places on a line or an open spline that are nearest
+/// to the edge endpoints, where both places are within `accuracy`. The curve
+/// is reversed when it runs against the edge.
+pub(in crate::decode) fn stated_edge_range(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &mut CurveGeometry,
+    points: [[f64; 3]; 2],
+    accuracy: cadmpeg_ir::scalar::PositiveReal,
+) -> Result<Option<StatedEdgeRange>, cadmpeg_core::CodecError> {
+    let accuracy = accuracy.get();
+    let points = points.map(Point3::from);
+    if points[0].distance(points[1]) <= accuracy {
+        return Ok(None);
+    }
+    let gaps = |feet: [Point3; 2]| [0, 1].map(|end| points[end].distance(feet[end]));
+    let admitted = |gaps: [f64; 2]| gaps.iter().all(|gap| *gap <= accuracy);
+    match geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
+            let origin = line.origin().get();
+            let direction = *line.direction().as_raw();
+            let feet = points.map(|point| {
+                origin.translated(direction, point.vector_from(origin).dot(direction))
+            });
+            let end_gaps = gaps(feet);
+            if !admitted(end_gaps) {
+                return Ok(None);
+            }
+            let range = require_some!(orient_line_edge_carrier(
+                geometry,
+                feet.map(<[f64; 3]>::from)
+            ));
+            Ok(Some(StatedEdgeRange { range, end_gaps }))
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)) if !spline.periodic() => {
+            let places = [
+                require_some!(stated_spline_parameter(ctx, spline, points[0], accuracy)?),
+                require_some!(stated_spline_parameter(ctx, spline, points[1], accuracy)?),
+            ];
+            let [start, end] = require_some!(nurbs_intrinsic_parameter_range(spline));
+            let [Some(first), Some(last)] =
+                curve_end_points(ctx, geometry, FiniteReal::raw_array(places))?
+            else {
+                return Ok(None);
+            };
+            let end_gaps = gaps([first.get(), last.get()]);
+            if !admitted(end_gaps) || places[0] == places[1] {
+                return Ok(None);
+            }
+            if places[0] < places[1] {
+                return Ok(Some(StatedEdgeRange {
+                    range: FiniteReal::raw_array(places),
+                    end_gaps,
+                }));
+            }
+            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)) = geometry else {
+                return Ok(None);
+            };
+            let reflected = [
+                require_some!(reflect_parameter(places[0], start, end)),
+                require_some!(reflect_parameter(places[1], start, end)),
+            ];
+            require_some!(spline.reverse_parameterization_in_range(start, end));
+            Ok(Some(StatedEdgeRange {
+                range: FiniteReal::raw_array(reflected),
+                end_gaps,
+            }))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -217,7 +324,27 @@ fn nonperiodic_nurbs_edge_parameters(
     Ok(match point_pair_alignments([first, second], [start, end]) {
         [true, false] => Some(range),
         [false, true] => Some([range[1], range[0]]),
-        _ => None,
+        _ => {
+            let forward =
+                model_points_agree_within(first, start, super::stored_samples::EPS_STORED_SAMPLE)
+                    && model_points_agree_within(
+                        second,
+                        end,
+                        super::stored_samples::EPS_STORED_SAMPLE,
+                    );
+            let reversed =
+                model_points_agree_within(first, end, super::stored_samples::EPS_STORED_SAMPLE)
+                    && model_points_agree_within(
+                        second,
+                        start,
+                        super::stored_samples::EPS_STORED_SAMPLE,
+                    );
+            match (forward, reversed) {
+                (true, false) => Some(range),
+                (false, true) => Some([range[1], range[0]]),
+                _ => None,
+            }
+        }
     })
 }
 
@@ -624,3 +751,6 @@ mod numerical_range_tests;
 
 #[cfg(test)]
 mod evaluation_tests;
+
+#[cfg(test)]
+mod stated_range_tests;

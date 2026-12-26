@@ -2957,6 +2957,18 @@ sha256 = "0c6405aa32a364540084b89ae6d05eb3021a95d78a644ab1c337f5cbd67931d6"
 notes = "CC0 Fusion API save. A Sketch and a cut Extrude in a suppressed timeline group."
 
 [[file]]
+filename = "f3d/extrude_face_and_region.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "8731a930032b034d4e56aae2de742ee9410437a223bc10882be073bd1deeb27f"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then one New Body Extrude by 5 mm of the top face of the box and of a circle of radius 5 mm at (60, 15) in a sketch on that face. The Extrude makes a body of 6000 mm³ and a body of 392.6991 mm³."
+
+[[file]]
 filename = "f3d/extrude_face_low_neg.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -3015,6 +3027,30 @@ acquisition_date = "2026-11-25"
 license = "CC0-1.0"
 sha256 = "9720911326b9b961f618dcbb460b6f320c3b6847ee1a5c9314ab15b17d523193"
 notes = "CC0 Fusion API save. A 40 x 20 x 3 mm plate Extrude from z 0 to z 3, then a 2 mm one-sided New Body Extrude along +Z of a 10 x 10 mm profile on the root XY plane beside the plate, started from the profile plane offset -5 mm. The tool spans z -5 to z -3."
+
+[[file]]
+filename = "f3d/extrude_spatial_off_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "758b0e8449ebd3fcea5475046814dfb91bfaa497611317532dd2316874ea1a4b"
+notes = "CC0 Fusion API save. A Sketch on the root XY plane holds a closed 20 x 12 mm rectangle of four lines at z 7 mm. A one-sided New Body Extrude of 5 mm along +Z starts at the profile plane. The body spans z 7 to z 12."
+
+[[file]]
+filename = "f3d/extrude_spatial_off_plane_offset_start.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "9050081e21f10089c7448aa4e6bf62995dd9fc0b60daf045ff31bda73be36a98"
+notes = "CC0 Fusion API save. As extrude_spatial_off_plane.f3d with a start offset of +2 mm from the profile plane. The body spans z 9 to z 14."
 
 [[file]]
 filename = "f3d/extrude_from_face_bottom_minus5.f3d"

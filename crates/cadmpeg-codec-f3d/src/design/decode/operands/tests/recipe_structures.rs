@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 use super::super::recipe_structure::{
     edge_recipe_structure, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
@@ -60,6 +61,32 @@ fn edge_recipe_side_search_skips_the_structure_past_its_work_cap() {
 }
 
 #[test]
+fn a_topology_triplet_can_end_at_another_loop_vertex() {
+    let entries = |words: [i32; 8]| super::super::recipe_structure::edge_recipe_entries(&words);
+    let end_at = std::num::NonZeroU32::new;
+    for (words, ends) in [
+        ([0, 6, 3, 3, 4, 5, 2, 5], [end_at(4), None]),
+        ([0, 6, 2, 2, 5, 6, 6, 1], [end_at(5), end_at(1)]),
+    ] {
+        let read = entries(words).expect("one entry");
+        for (triplet, (stored, end)) in read[0]
+            .topology_triplets
+            .iter()
+            .zip(words[2..].chunks_exact(3).zip(ends))
+        {
+            assert_eq!(i64::from(triplet.outer.get()), i64::from(stored[0]));
+            assert_eq!(triplet.middle, stored[1]);
+            assert_eq!(triplet.outer_end, end);
+            assert_eq!(triplet.incident, None);
+        }
+    }
+    for third in [-1, 0, 7] {
+        assert_eq!(entries([0, 6, 3, 3, third, 5, 2, 5]), None, "{third}");
+    }
+    assert_eq!(entries([0, 6, 7, 6, 2, 5, 2, 5]), None);
+}
+
+#[test]
 fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let program = [
@@ -73,12 +100,10 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     let structure = with(1, -1);
     assert!(structure.is_some());
     for offset in [1, 3, 8, 10, 16, 18] {
-        for tag in [-1, 0, 1] {
+        for tag in [-1, 0, 1, 2, 7] {
             assert_eq!(with(offset, tag), structure, "{offset} {tag}");
         }
-        for word in [-2, 2] {
-            assert!(with(offset, word).is_none(), "{offset} {word}");
-        }
+        assert!(with(offset, -2).is_none(), "{offset}");
     }
     for offset in [5, 13, 21] {
         assert_eq!(with(offset, 0), structure, "{offset}");
@@ -92,6 +117,40 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn edge_recipe_takes_the_ordinal_of_each_closing_table_entry_as_a_tag() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let with = |offset: usize, word: i32| {
+        let mut program = EDGE_RECIPE;
+        program[offset] = word;
+        edge_recipe_structure(&ctx, &program).unwrap()
+    };
+    let structure = with(4, -1);
+    assert!(structure.is_some());
+    for offset in [4, 6, 11, 13] {
+        for tag in [2, 7] {
+            assert_eq!(with(offset, tag), structure, "{offset} {tag}");
+        }
+        assert!(with(offset, -2).is_none(), "{offset}");
+    }
+    for delimiter in [8, 24] {
+        assert!(with(delimiter, 2).is_none(), "{delimiter}");
+    }
+    let counted = |tag: i32| {
+        let mut program = vec![0, tag, 2, 1, tag, 2, tag];
+        program.extend(&EDGE_RECIPE[7..]);
+        edge_recipe_structure(&ctx, &program).unwrap()
+    };
+    assert_eq!(counted(2), structure);
+}
+
+#[test]
+fn an_edge_recipe_without_clauses_takes_each_closing_table_ordinal_as_a_tag() {
+    use super::super::recipe_structure::names_faces_without_clauses;
+    assert!(names_faces_without_clauses(&[-1, -1, 2, 0, 2, 1, 3, 0, -1]));
+    assert!(!names_faces_without_clauses(&[-1, -1, 2, 0, 2, 1, 3, 0, 2]));
 }
 
 #[test]

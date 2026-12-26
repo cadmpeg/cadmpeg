@@ -164,8 +164,7 @@ fn body_recipe_history_resolves_the_complete_input_body_boundary() {
         &[],
         std::slice::from_ref(&scope),
         BindingHistories::Shared(std::slice::from_ref(&history)),
-    )
-    .unwrap();
+    );
 
     assert_eq!(
         operands[0].references()[0].preceding_candidate_faces,
@@ -295,8 +294,7 @@ fn charged_sole_body_case(
         &[],
         std::slice::from_ref(&scope),
         BindingHistories::Shared(std::slice::from_ref(&history)),
-    )
-    .unwrap();
+    );
     (
         operands[0].resolved_body_slot,
         losses.into_iter().map(|(_, loss)| loss.code).collect(),
@@ -442,8 +440,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
             std::slice::from_ref(&recipe),
             &scopes,
             BindingHistories::Shared(std::slice::from_ref(&history)),
-        )
-        .unwrap();
+        );
         operands.map(|operand| operand.resolved_body_slot)
     };
     assert_eq!(slots("301"), [Some(7), Some(7)]);
@@ -583,8 +580,7 @@ fn identity_slots(
         std::slice::from_ref(&recipe),
         &scopes,
         BindingHistories::Shared(&histories),
-    )
-    .unwrap();
+    );
     (
         operands.map(|operand| operand.resolved_body_slot),
         losses.into_iter().map(|(_, loss)| loss).collect(),
@@ -812,8 +808,7 @@ fn charged_case(
         std::slice::from_ref(&recipe),
         std::slice::from_ref(&scope),
         BindingHistories::Shared(std::slice::from_ref(&history)),
-    )
-    .unwrap();
+    );
     (
         operands[0].resolved_body_slot,
         operands[0].disputed_body_slot,
@@ -974,8 +969,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
             std::slice::from_ref(&recipe),
             std::slice::from_ref(&scope),
             BindingHistories::Shared(std::slice::from_ref(&history)),
-        )
-        .unwrap();
+        );
         assert_eq!(operands[0].references()[0].preceding_body_slots, [1, 4]);
         assert_eq!(operands[0].resolved_body_state_id, Some(1));
         assert_eq!(operands[0].resolved_body_slot, Some(4));

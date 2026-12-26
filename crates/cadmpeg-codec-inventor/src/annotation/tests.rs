@@ -16,16 +16,20 @@ use cadmpeg_ir::pmi::{
 use super::names::HOLE_NAME;
 use super::names::{AttributeName, BodyNames, EntityKind, NameFamily};
 use super::records::{
-    frame_row, Record, Segment, ATTACHMENT, BODY, DATUM_DEFINITION, DATUM_FEATURE, DATUM_FRAME,
-    DATUM_OWNER, DIAMETER_LAYOUT, DIAMETER_OWNER, EDGE_ITEM, FACE_SELECTOR, FEATURE_FACE_SELECTOR,
-    FRAME_OWNER, FRAME_ROW, GEOMETRY, GEOMETRY_LINK, HOLE_NOTE_OWNER, HOLE_VALUE, INTENT,
-    NAMING_TABLE, PARAMETER, PLANE, SIZE_RELATION, STYLE, TOLERANCE_FEATURE, VALUE,
+    frame_row, Record, RowDatums, Segment, ATTACHMENT, BODY, DATUM_DEFINITION, DATUM_FEATURE,
+    DATUM_FRAME, DATUM_OWNER, DIAMETER_LAYOUT, DIAMETER_OWNER, EDGE_ITEM, FACE_SELECTOR,
+    FEATURE_FACE_SELECTOR, FRAME_OWNER, FRAME_ROW, GEOMETRY, GEOMETRY_LINK, HOLE_NOTE_OWNER,
+    HOLE_VALUE, INTENT, NAMING_TABLE, PARAMETER, PLANE, SIZE_RELATION, STYLE, TOLERANCE_FEATURE,
+    VALUE,
 };
 use super::{fit, losses, project_segment, Label, NeedsParameter, Outcome, Selections};
 use crate::loss::InventorLossCode;
 use crate::test_support::reference_list::push_reference_list;
 
+mod frame_rows;
 mod frames_and_leaders;
+mod recess_notes;
+mod targets;
 mod thread_notes;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -137,6 +141,10 @@ fn geometry_link() -> Vec<u8> {
 }
 
 fn face_selector(source: u32, state: i32, key: u32) -> Vec<u8> {
+    bounded_face_selector(source, state, key, &[55])
+}
+
+fn bounded_face_selector(source: u32, state: i32, key: u32, entities: &[u32]) -> Vec<u8> {
     let mut bytes = state_header(source);
     push_i32(&mut bytes, state);
     bytes.push(1);
@@ -150,9 +158,14 @@ fn face_selector(source: u32, state: i32, key: u32) -> Vec<u8> {
     bytes.push(0);
     push_u32(&mut bytes, qref(TABLE_AT));
     push_u32(&mut bytes, key);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, qref(TABLE_AT));
-    push_u32(&mut bytes, 55);
+    push_u32(
+        &mut bytes,
+        u32::try_from(entities.len()).expect("entity count"),
+    );
+    for entity in entities {
+        push_u32(&mut bytes, qref(TABLE_AT));
+        push_u32(&mut bytes, *entity);
+    }
     push_u32(&mut bytes, qref(GEOMETRY_AT));
     bytes
 }
@@ -180,7 +193,7 @@ fn name_prefix(form: u32) -> Vec<u8> {
     bytes
 }
 
-fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
+fn generated_name_record(pairs: &[(u32, i32)], tail: &[u8]) -> Vec<u8> {
     let mut bytes = name_prefix(5);
     push_u16(&mut bytes, 2);
     push_u16(&mut bytes, 0x3000);
@@ -191,10 +204,16 @@ fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
         push_u32(&mut bytes, *source);
         push_i32(&mut bytes, *value);
     }
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, first);
-    push_u16(&mut bytes, role);
+    bytes.extend(tail);
     bytes
+}
+
+fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
+    let mut tail = Vec::new();
+    push_u32(&mut tail, 0);
+    push_u32(&mut tail, first);
+    push_u16(&mut tail, role);
+    generated_name_record(pairs, &tail)
 }
 
 #[derive(Default)]
@@ -308,6 +327,15 @@ fn run_with(
     labels: &[Label],
     selections: &Selections,
 ) -> (Vec<PmiAnnotation>, Outcome) {
+    run_on(fixture, labels, selections, &body_names())
+}
+
+fn run_on(
+    fixture: &Fixture,
+    labels: &[Label],
+    selections: &Selections,
+    names: &BodyNames<'_>,
+) -> (Vec<PmiAnnotation>, Outcome) {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
@@ -318,7 +346,7 @@ fn run_with(
         &segment,
         labels,
         (&fixture.parameters, selections),
-        &body_names(),
+        names,
         &mut outcome,
     )
     .expect("projection");
@@ -357,6 +385,13 @@ fn dimension_of(annotation: &PmiAnnotation) -> &PmiDimension {
         PmiDefinition::Dimension(dimension) => dimension,
         other => panic!("expected a dimension, got {other:?}"),
     }
+}
+
+fn length_option(millimetres: f64) -> NativeOption {
+    NativeOption::measured(
+        cadmpeg_ir::pmi::PmiValue::new(millimetres, cadmpeg_ir::pmi::PmiQuantity::Length)
+            .expect("length"),
+    )
 }
 
 fn close(left: f64, right: f64) -> bool {
@@ -490,14 +525,29 @@ const SECOND_DATUM_FEATURE_AT: u32 = 36;
 const SECOND_DATUM_OWNER_AT: u32 = 37;
 const DATUM_FRAME_AT: u32 = 40;
 
-fn tolerance_owner(source: u32, trailing: Option<u32>) -> Vec<u8> {
+fn frame_owner_record(intent: Option<u32>, rows: &[u32]) -> Vec<u8> {
+    let mut bytes = annotation_header(906);
+    push_frame_owner_body(&mut bytes, intent, rows, 76);
+    bytes
+}
+
+fn push_frame_owner_body(bytes: &mut Vec<u8>, intent: Option<u32>, rows: &[u32], placement: usize) {
+    push_u32(bytes, 0);
+    push_u32(bytes, qref(PLANE_AT));
+    push_u32(bytes, 1);
+    push_u32(bytes, intent.map_or(0, qref));
+    push_u32(bytes, 0);
+    push_reference_list(bytes, &[]);
+    bytes.resize(bytes.len() + placement, 0);
+    let rows: Vec<_> = rows.iter().map(|row| row + 1).collect();
+    push_reference_list(bytes, &rows);
+}
+
+fn datum_owner_record(source: u32) -> Vec<u8> {
     let mut bytes = annotation_header(source);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, qref(PLANE_AT));
     push_fields(&mut bytes, "u32:1 u32:0 00*12");
-    if let Some(trailing) = trailing {
-        push_u32(&mut bytes, trailing);
-    }
     bytes
 }
 
@@ -538,7 +588,7 @@ fn frame_fixture(characteristic: u32, zone: u32) -> Fixture {
         .put(
             FRAME_OWNER_AT,
             FRAME_OWNER,
-            tolerance_owner(906, Some(ROW_AT + 1)),
+            frame_owner_record(None, &[ROW_AT]),
         )
         .put(
             ROW_AT,
@@ -554,17 +604,13 @@ fn frame_fixture(characteristic: u32, zone: u32) -> Fixture {
             DATUM_FEATURE,
             datum_feature_record(DATUM_OWNER_AT, "A"),
         )
-        .put(DATUM_OWNER_AT, DATUM_OWNER, tolerance_owner(907, None))
+        .put(DATUM_OWNER_AT, DATUM_OWNER, datum_owner_record(907))
         .put(
             SECOND_DATUM_FEATURE_AT,
             DATUM_FEATURE,
             datum_feature_record(SECOND_DATUM_OWNER_AT, "B"),
         )
-        .put(
-            SECOND_DATUM_OWNER_AT,
-            DATUM_OWNER,
-            tolerance_owner(908, None),
-        );
+        .put(SECOND_DATUM_OWNER_AT, DATUM_OWNER, datum_owner_record(908));
     fixture.parameters.insert(MAGNITUDE_AT, 0.075);
     fixture.parameters.insert(ZERO_AT, 0.0);
     fixture
@@ -630,14 +676,11 @@ fn version_28_frame_reference_withholds_the_datum_system() {
     segment.version = 28;
     let frame = frame_row(&segment, View::over_retained(&row)).expect("version-28 row");
     assert_eq!(frame.frame_reference, Some(DATUM_FRAME_AT));
-    assert!(frame.datums.is_empty());
+    assert_eq!(frame.datums, RowDatums::Compartments(Vec::new()));
     drop(segment);
     fixture.put(ROW_AT, FRAME_ROW, row);
     let mut owner = annotation_header_v28(906);
-    push_u32(&mut owner, 0);
-    push_u32(&mut owner, qref(PLANE_AT));
-    push_fields(&mut owner, "u32:1 u32:0 00*12");
-    push_u32(&mut owner, ROW_AT + 1);
+    push_frame_owner_body(&mut owner, None, &[ROW_AT], 80);
     fixture.put(FRAME_OWNER_AT, FRAME_OWNER, owner);
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -690,17 +733,30 @@ fn hole_value(flags: [u32; 4], text: &str) -> Vec<u8> {
 
 fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     let mut bytes = value_record(1, 0, 0, 0.0, 0.0);
+    push_hole_note(&mut bytes, between, [REFERENCE_AT; 4], flags, text);
+    bytes
+}
+
+fn push_hole_note(
+    bytes: &mut Vec<u8>,
+    between: &[u8],
+    parameters: [u32; 4],
+    flags: [u32; 4],
+    text: &str,
+) {
     bytes.extend(between);
-    for _ in 0..4 {
-        push_u32(&mut bytes, qref(REFERENCE_AT));
+    for parameter in parameters {
+        push_u32(bytes, qref(parameter));
     }
     for flag in flags {
-        push_u32(&mut bytes, flag);
+        push_u32(bytes, flag);
     }
-    push_lp_utf16(&mut bytes, text);
-    push_u32(&mut bytes, 4);
-    push_fields(&mut bytes, "00*12 f64:0.0 f64:-0.02");
-    bytes
+    push_lp_utf16(bytes, text);
+    push_u32(bytes, 4);
+    push_fields(
+        bytes,
+        "u32:3 u32:0 u32:0 f64:0.0 f64:-0.02 f64:0.03 f64:-0.03 00*32",
+    );
 }
 
 fn hole_fixture(flags: [u32; 4], text: &str) -> Fixture {
@@ -736,6 +792,56 @@ const PLAIN_FLAGS: [u32; 4] = [1, 0, 0x0100_0000, 0];
 fn plain_hole_note_transfers_its_diameter_deviations() {
     let fixture = hole_fixture(PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU");
     let (annotations, _) = run(&fixture, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    let Some(DimensionTolerance::Deviations(Deviations { lower, upper })) =
+        dimension.tolerance.as_ref()
+    else {
+        panic!("deviation tolerance");
+    };
+    assert!(close(lower.get(), -0.2) && close(upper.get(), 0.0));
+}
+
+fn structured_prefix(kind: u32, extended: bool) -> Vec<u8> {
+    let mut prefix = Vec::new();
+    for word in [0_u32, 2, 1, 0x027f_0ef6, 0, 0] {
+        push_u32(&mut prefix, word);
+    }
+    push_u32(&mut prefix, qref(STYLE_AT));
+    push_lp_utf16(&mut prefix, "\\Q");
+    push_fields(&mut prefix, "u32:0 u32:0 00");
+    push_reference_list(&mut prefix, &[]);
+    push_u32(&mut prefix, 2);
+    prefix.extend_from_slice(&0.5_f32.to_le_bytes());
+    for _ in 0..4 {
+        prefix.extend_from_slice(&(-1.0_f32).to_le_bytes());
+    }
+    if extended {
+        push_u32(&mut prefix, 0);
+        push_reference_list(&mut prefix, &[]);
+    }
+    push_u32(&mut prefix, kind);
+    push_fields(&mut prefix, "00*13");
+    prefix
+}
+
+#[test]
+fn plain_hole_note_structured_prefix_avoids_assumed_parameter_scan() {
+    // Unaligned view of four `-1.0_f32` bytes (`00 00 80 bf`) shifted by 3
+    // bytes yields `bf 00 00 80` (`qref(0xbe)`). Place a PARAMETER record at
+    // ordinal `0xbe` so the raw scanner would see an earlier candidate run.
+    const ALIAS_PARAM_AT: u32 = 0xbe;
+    let prefix = structured_prefix(0, false);
+    let mut fixture = hole_fixture(PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU");
+    fixture.put(ALIAS_PARAM_AT, PARAMETER, Vec::new()).put(
+        VALUE_AT,
+        HOLE_VALUE,
+        hole_value_after(&prefix, PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU"),
+    );
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    assert!(!has_note(
+        &outcome,
+        InventorLossCode::PmiHoleParametersAssumed
+    ));
     let dimension = dimension_of(&annotations[0]);
     let Some(DimensionTolerance::Deviations(Deviations { lower, upper })) =
         dimension.tolerance.as_ref()
@@ -847,6 +953,7 @@ fn feature_selections() -> Selections {
     Selections {
         collections: HashMap::from([(COLLECTION_AT, vec![FACE_ITEM_AT])]),
         face_items: HashMap::from([(FACE_ITEM_AT, vec![FEATURE_SOURCE])]),
+        ..Selections::default()
     }
 }
 

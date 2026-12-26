@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Unit tests for the body records of the model section.
+
+use super::{exported_streams, table_end, table_header, table_row, RecordSelection};
+use std::collections::BTreeSet;
+
+const SOLID: u8 = 2;
+const SHEET: u8 = 3;
+const FACELESS: u8 = 4;
+const EXPORTED: &[u8] = &[0x02];
+const NOT_EXPORTED: &[u8] = &[0x81, 0x0f];
+
+fn record(blank: u8, disposition: &[u8], name: &[u8], kind: u8) -> Vec<u8> {
+    let mut bytes = vec![0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04, blank, 0x80, 0xd2];
+    bytes.extend_from_slice(disposition);
+    bytes.extend_from_slice(name);
+    bytes.extend_from_slice(&[0x01, 0x93, 0x8e, kind, 0x0d]);
+    bytes
+}
+
+/// A wrapper that owns a stream.
+fn owner() -> Vec<u8> {
+    let mut bytes = 0xc000_0000_u32.to_le_bytes().to_vec();
+    bytes.resize(33, 0);
+    bytes
+}
+
+/// A wrapper whose body lies in the stream of segment `owner`.
+fn guest(kind: u32, owner: u32) -> Vec<u8> {
+    let mut bytes = 0x4000_0000_u32.to_le_bytes().to_vec();
+    bytes.resize(37, 0);
+    bytes[24..28].copy_from_slice(&kind.to_le_bytes());
+    bytes[29..33].copy_from_slice(&owner.to_le_bytes());
+    bytes
+}
+
+/// A payload with one model section and the given `(id, type, wrapper)` body
+/// segments. Returns it with one stream for each wrapper that owns one.
+fn part(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> (Vec<u8>, Vec<(usize, usize)>) {
+    let count = images.len() + 1;
+    let mut offset = table_header::LEN + count * table_row::LEN + table_end::LEN;
+    let mut index = Vec::new();
+    for value in [2, u32::try_from(count).unwrap(), 9999] {
+        index.extend_from_slice(&u32::to_le_bytes(value));
+    }
+    let mut blocks = Vec::new();
+    let mut streams = Vec::new();
+    let model = (1, 1, records.concat());
+    for (id, kind, bytes) in std::iter::once(&model).chain(images) {
+        index.extend_from_slice(&u32::to_le_bytes(*id));
+        index.extend_from_slice(&u32::to_le_bytes(*kind));
+        index.extend_from_slice(&u64::try_from(offset).unwrap().to_le_bytes());
+        index.extend_from_slice(&[0; 4]);
+        if bytes.starts_with(&0xc000_0000_u32.to_le_bytes()) {
+            streams.push((streams.len(), offset + bytes.len()));
+        }
+        blocks.extend_from_slice(bytes);
+        blocks.extend_from_slice(b"stream");
+        offset += bytes.len() + 6;
+    }
+    index.extend_from_slice(&table_end::MAGIC_VALUE);
+    index.extend(blocks);
+    (index, streams)
+}
+
+fn selection(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<RecordSelection> {
+    let (payload, streams) = part(records, images);
+    exported_streams(&payload, &streams)
+}
+
+fn select(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<Vec<usize>> {
+    selection(records, images).map(|selection| selection.streams.into_iter().collect())
+}
+
+fn three_images() -> [(u32, u32, Vec<u8>); 3] {
+    [(11, 16, owner()), (13, 14, owner()), (300, 10, owner())]
+}
+
+#[test]
+fn a_body_is_current_when_a_record_names_its_segment() {
+    // The name is the segment identity plus one.
+    let records = [
+        record(0, EXPORTED, &[12], SOLID),
+        record(0, EXPORTED, &[0x81, 0x2c], SHEET),
+    ];
+    assert_eq!(select(&records, &three_images()), Some(vec![0, 2]));
+}
+
+#[test]
+fn a_name_is_read_on_both_sides_of_the_longest_compact_token() {
+    let images = [
+        (4095, 16, owner()),
+        (4096, 16, owner()),
+        (4097, 16, owner()),
+        (4098, 16, owner()),
+    ];
+    let records = [
+        record(0, EXPORTED, &[0x8f, 0xff], SOLID),
+        record(0, EXPORTED, &[0xa0, 0x10, 0x00], SOLID),
+        record(0, EXPORTED, &[0xa0, 0x10, 0x02], SOLID),
+    ];
+    assert_eq!(select(&records, &images), Some(vec![0, 1, 3]));
+}
+
+#[test]
+fn a_named_body_that_the_part_does_not_export_is_left_out() {
+    for left_out in [
+        record(0, NOT_EXPORTED, &[14], SHEET),
+        record(4, EXPORTED, &[14], SHEET),
+        record(0, EXPORTED, &[14], FACELESS),
+    ] {
+        let records = [record(0, EXPORTED, &[12], SOLID), left_out];
+        assert_eq!(select(&records, &three_images()), Some(vec![0]));
+    }
+}
+
+#[test]
+fn a_selection_counts_the_states_that_it_assumes() {
+    let images = [(11, 16, owner()), (13, 14, owner())];
+    let solid = record(0, EXPORTED, &[12], SOLID);
+    for (second, streams, assumed_records) in [
+        (record(0, NOT_EXPORTED, &[14], SHEET), vec![0], 0),
+        (record(0, EXPORTED, &[14], SHEET), vec![0, 1], 0),
+        (record(4, EXPORTED, &[14], SHEET), vec![0], 1),
+        (record(0, EXPORTED, &[14], FACELESS), vec![0], 1),
+        (record(0, &[0x03], &[14], SHEET), vec![0, 1], 1),
+    ] {
+        assert_eq!(
+            selection(&[solid.clone(), second], &images),
+            Some(RecordSelection {
+                streams: streams.into_iter().collect(),
+                assumed_records,
+                unnamed_images: 0,
+            })
+        );
+    }
+    assert_eq!(
+        selection(&[solid], &images),
+        Some(RecordSelection {
+            streams: BTreeSet::from([0]),
+            assumed_records: 0,
+            unnamed_images: 1,
+        })
+    );
+}
+
+#[test]
+fn a_disposition_has_a_reading_only_in_its_own_token_form() {
+    let good = record(0, EXPORTED, &[12], SOLID);
+    for disposition in [
+        // The value of the direct token `02`.
+        &[0x80, 0x01][..],
+        &[0x90, 0x00, 0x01],
+        &[0xa0, 0x00, 0x01],
+        // The value of the compact token `81 0f`.
+        &[0x90, 0x01, 0x0f],
+        &[0xa0, 0x01, 0x0f],
+    ] {
+        let wide = record(0, disposition, &[14], SHEET);
+        assert_eq!(select(&[good.clone(), wide], &three_images()), None);
+    }
+}
+
+#[test]
+fn a_record_outside_the_known_states_selects_nothing() {
+    let good = record(0, EXPORTED, &[12], SOLID);
+    for bad in [
+        record(1, EXPORTED, &[14], SOLID),
+        record(0, &[0x81, 0x10], &[14], SOLID),
+        record(0, EXPORTED, &[14], 0x12),
+        // A field that is not a registry token with a value.
+        record(0, &[0xb0, 0x10], &[14], SOLID),
+        record(0, EXPORTED, &[0xff], SOLID),
+        // No such segment, the model section itself, and a repeated name.
+        record(0, EXPORTED, &[99], SOLID),
+        record(0, EXPORTED, &[2], SOLID),
+        good.clone(),
+    ] {
+        assert_eq!(select(&[good.clone(), bad], &three_images()), None);
+    }
+    assert_eq!(select(&[], &three_images()), None);
+    let hidden = record(4, EXPORTED, &[12], SOLID);
+    assert_eq!(select(&[hidden], &three_images()), None);
+}
+
+#[test]
+fn a_record_of_another_class_with_the_same_prefix_is_passed_over() {
+    let mut other = record(0, EXPORTED, &[14], SOLID);
+    let class = other.len() - 3;
+    other[class] = 0x8f;
+    let records = [other, record(0, EXPORTED, &[12], SOLID)];
+    assert_eq!(select(&records, &three_images()), Some(vec![0]));
+}
+
+#[test]
+fn an_index_that_does_not_validate_selects_nothing() {
+    let records = [record(0, EXPORTED, &[12], SOLID)];
+    let (payload, streams) = part(&records, &three_images());
+    assert!(exported_streams(&payload, &streams).is_some());
+    let mut version = payload.clone();
+    version[0] = 3;
+    assert_eq!(exported_streams(&version, &streams), None);
+    let mut count = payload.clone();
+    count[4] += 1;
+    assert_eq!(exported_streams(&count, &streams), None);
+    // An exported body without a stream is not a complete selection.
+    assert_eq!(exported_streams(&payload, &streams[1..]), None);
+    // A cut payload states nothing or the same streams, and never fails.
+    for len in 0..payload.len() {
+        let cut = exported_streams(&payload[..len], &streams);
+        assert!(cut.is_none_or(|cut| cut.streams == BTreeSet::from([0])));
+    }
+}
+
+#[test]
+fn a_shared_stream_is_exported_whole_or_states_no_selection() {
+    let images = [
+        (21, 10, guest(1, 22)),
+        (22, 10, owner()),
+        (30, 16, owner()),
+        (31, 13, guest(2, 30)),
+    ];
+    let plain_guest = record(0, EXPORTED, &[22], SOLID);
+    let plain_owner = record(0, EXPORTED, &[23], SOLID);
+    let partition = record(0, EXPORTED, &[31], SOLID);
+    let copy = record(0, NOT_EXPORTED, &[32], SHEET);
+    assert_eq!(
+        select(&[plain_guest.clone(), plain_owner.clone()], &images),
+        Some(vec![0])
+    );
+    assert_eq!(select(std::slice::from_ref(&plain_guest), &images), None);
+    assert_eq!(select(&[partition, copy], &images), None);
+    // A wrapper that shares a stream in an unknown way.
+    let unknown = [(21, 10, guest(3, 22)), (22, 10, owner())];
+    assert_eq!(select(&[plain_guest, plain_owner], &unknown), None);
+}

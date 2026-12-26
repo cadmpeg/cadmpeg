@@ -56,6 +56,7 @@ cadmpeg_ir::loss_codes! {
     IntersectionChartCountAssumed => ("intersection.chart-count-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionLimitAbsentAssumed => ("intersection.limit-absent-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionSeamArcAssumed => ("intersection.seam-arc-assumed", Warning, ObjectRecordsUntransferred),
+    IntersectionChartParametersAssumed => ("intersection.chart-parameters-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionOffEdgeBoundaryAssumed => ("intersection.off-edge-boundary-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionCacheToleranceUnverified => ("intersection.cache-tolerance-unverified", Warning, ObjectRecordsUntransferred),
@@ -67,6 +68,9 @@ cadmpeg_ir::loss_codes! {
     GeometryAdaptiveWorkBounded => ("geometry.adaptive-work-bounded", Warning, ObjectRecordsUntransferred),
     DeltasSelectionUnresolved => ("deltas.selection-unresolved", Warning, DecodeDiagnostic),
     SubBodyCompositionUnresolved => ("history.sub-body-composition-unresolved", Warning, FeatureHistoryRetained),
+    /// The body records select the current bodies, and the reading of a record
+    /// value or of an image without a record is an assumption.
+    BodyRecordStateAssumed => ("history.body-record-state-assumed", Warning, FeatureHistoryRetained),
     PlainHistoryImagesWithheld => ("history.plain-images-withheld", Warning, FeatureHistoryRetained),
     AttributeValueUnresolved => ("attribute.value-unresolved", Warning, AttributesNotTransferred),
     AttributeListUnresolved => ("attribute.list-unresolved", Warning, AttributesNotTransferred),
@@ -237,6 +241,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::EdgeIntervalReanchored { .. } => NxLossCode::EdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => NxLossCode::EdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => NxLossCode::EdgeIntervalDropped,
+        XtLoss::ChartParametersAssumed { .. } => NxLossCode::IntersectionChartParametersAssumed,
         XtLoss::ChartTrimBounded { .. } => NxLossCode::IntersectionChartTrimBoundAssumed,
         XtLoss::PcurveDomainExtended { .. } => NxLossCode::CarrierLinearPcurveExtensionAssumed,
     };
@@ -318,6 +323,7 @@ mod tests {
                 "intersection.chart-count-assumed",
                 "intersection.limit-absent-assumed",
                 "intersection.seam-arc-assumed",
+                "intersection.chart-parameters-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
                 "intersection.cache-tolerance-unverified",
@@ -329,6 +335,7 @@ mod tests {
                 "geometry.adaptive-work-bounded",
                 "deltas.selection-unresolved",
                 "history.sub-body-composition-unresolved",
+                "history.body-record-state-assumed",
                 "history.plain-images-withheld",
                 "attribute.value-unresolved",
                 "attribute.list-unresolved",
