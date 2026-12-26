@@ -163,7 +163,15 @@ pub enum BodyKind {
 }
 
 /// A top-level solid, sheet, wire, or general body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Body {
@@ -724,7 +732,15 @@ impl<'a> ChildLists<'a> {
 }
 
 /// A face: a bounded region of a surface.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Face {
@@ -1053,7 +1069,15 @@ pub struct Loop {
 }
 
 /// One ordered parameter-space representation of a coedge.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PcurveUse {
@@ -1367,7 +1391,15 @@ impl Loop {
 }
 
 /// One pole-vertex occurrence anchored after a coedge in a ring traversal.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AnchoredVertexUse {
@@ -1383,7 +1415,15 @@ pub struct AnchoredVertexUse {
 ///
 /// Coedges form a loop ring through the owning [`Loop`] coedge order, and a
 /// radial ring around their shared edge through `radial_next`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Coedge {
@@ -1726,7 +1766,15 @@ impl crate::structural_order::StructuralOrd for EdgeCarrier {
 }
 
 /// An edge with an optional curve carrier and the vertices that bound it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Edge {
@@ -1842,7 +1890,15 @@ impl Edge {
 }
 
 /// A vertex: a topological point referencing a position carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Vertex {

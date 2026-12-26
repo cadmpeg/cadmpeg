@@ -309,6 +309,10 @@ similar_names = "allow"
 match_same_arms = "allow"
 single_match_else = "allow"
 
+# `..Record::new()` stays where a literal states every optional field that the
+# record has today, so that the next one does not break it.
+needless_update = "allow"
+
 must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"

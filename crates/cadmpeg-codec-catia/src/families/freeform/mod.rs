@@ -2168,7 +2168,7 @@ fn selected_singleton_face_orientation(
     }) {
         return None;
     }
-    crate::native::class61::singleton_face_orientation_bit(data, &pair[0])
+    crate::families::b2::records::singleton_face_orientation_bit(data, &pair[0])
 }
 
 fn append_a5_rolling_ball_pools(

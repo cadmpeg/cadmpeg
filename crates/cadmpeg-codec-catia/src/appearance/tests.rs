@@ -12,13 +12,12 @@ use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ShellId, SurfaceId};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};
 use cadmpeg_ir::CadIr;
 
-use super::{
-    bind_faces, bind_faces_of_one_store, bind_records, Appearances, RecordColors, SelectedFaces,
-};
+use super::{bind_faces, bind_faces_of_one_store, bind_records, Appearances, RecordColors};
 use crate::container::scene_tree::SceneTree;
-use crate::decode::ModelingGraphScope;
+use crate::design_v11::SelectedFaces;
 use crate::native::display::BlockDisplay;
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::presentation::{places, Part};
 use crate::test_support::test_feature_tree::{display_value, displayed_part, VP_EDGE, VP_MESH};
 use crate::test_support::test_product::{displayed_stream, nested_frame};

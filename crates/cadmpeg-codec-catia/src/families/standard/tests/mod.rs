@@ -4,8 +4,8 @@ use crate::families::standard::fbb::{
     parse_edge_tables, parse_trim_chain, parse_vertex_table, rows_cover_trims,
     selected_standard_run, EdgeTables,
 };
-use crate::families::standard::topology::TrimRecord;
-use crate::families::standard::trim_packet::{chain_budget, trim_record};
+use crate::trim_packet::TrimRecord;
+use crate::trim_packet::{chain_budget, trim_record};
 
 fn trim_record_at(bytes: &[u8], width: usize) -> Option<(TrimRecord, usize)> {
     trim_record(bytes, 0, width, false, &chain_budget(bytes.len()))
