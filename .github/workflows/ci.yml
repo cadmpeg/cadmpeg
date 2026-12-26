@@ -673,6 +673,10 @@ jobs:
       - name: Fuzz targets compile
         run: python3 scripts/ci_fuzz.py
 
+      - name: Seed reach
+        # Valid container seeds must still decode to geometry or history.
+        run: cargo test -q --manifest-path crates/cadmpeg-fuzz/Cargo.toml --lib valid_container_seeds_reach_geometry_or_history
+
       - name: Fuzz crate tests
         # These tests cover the seed generators. The nightly run catches a
         # reader change that stops a seed reaching its decoder.
