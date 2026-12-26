@@ -25,6 +25,22 @@ const CONTACT_MOTION_ROUNDING: f64 = f64::EPSILON * 1024.0;
 
 pub(super) type SectionPoles = [[f64; 4]; 3];
 
+/// The two contacts of the ball at one spine station.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Contacts {
+    At([Point3; 2]),
+    /// The ball does not rest on both supports there.
+    Missing,
+    /// The solve ended at a resource cap, so nothing is known of the station.
+    Unsolved,
+}
+
+impl From<Option<[Point3; 2]>> for Contacts {
+    fn from(found: Option<[Point3; 2]>) -> Self {
+        found.map_or(Self::Missing, Self::At)
+    }
+}
+
 /// Whether the spline `nurbs` of a `spine` is closed over its `domain`: it is
 /// periodic, or its ends meet within rounding. `None` where an end has no
 /// point.
@@ -109,11 +125,12 @@ impl SpineExtent {
     }
 
     /// Keep an end margin only while both contacts that move inside the face
-    /// continue to move outwards. A failed check removes that end's margin.
+    /// continue to move outwards. A failed check removes that end's margin. A
+    /// station that a resource cap left unsolved is no failed check.
     pub(super) fn contact_margin<E>(
         self,
         mut widened: Self,
-        mut contacts: impl FnMut(f64) -> Result<Option<[Point3; 2]>, E>,
+        mut contacts: impl FnMut(f64) -> Result<Contacts, E>,
     ) -> Result<Self, E> {
         if self.full_period {
             return Ok(widened);
@@ -129,7 +146,7 @@ impl SpineExtent {
                 continue;
             }
             let step = margin / f64::from(CONTACT_MARGIN_STEPS);
-            let (Some(inner), Some(mut previous)) =
+            let (Contacts::At(inner), Contacts::At(mut previous)) =
                 (contacts(boundary - step)?, contacts(boundary)?)
             else {
                 continue;
@@ -146,7 +163,11 @@ impl SpineExtent {
             for station in 1..=CONTACT_MARGIN_STEPS {
                 let parameter =
                     boundary + margin * f64::from(station) / f64::from(CONTACT_MARGIN_STEPS);
-                let next = contacts(parameter)?;
+                let next = match contacts(parameter)? {
+                    Contacts::At(next) => Some(next),
+                    Contacts::Missing => None,
+                    Contacts::Unsolved => break,
+                };
                 let advances = next.is_some_and(|next| {
                     (0..2).all(|side| {
                         let motion = next[side].vector_from(previous[side]);
@@ -252,7 +273,7 @@ fn arc_center(section: &SectionPoles) -> Point3 {
 
 #[cfg(test)]
 mod tests {
-    use super::SpineExtent;
+    use super::{Contacts, SpineExtent};
     use cadmpeg_ir::math::Point3;
 
     fn spanned(parameters: &[f64], period: Option<f64>) -> Option<([f64; 2], bool)> {
@@ -327,7 +348,7 @@ mod tests {
                         if side == 1 {
                             contacts.swap(0, 1);
                         }
-                        Ok::<_, std::convert::Infallible>(Some(contacts))
+                        Ok::<_, std::convert::Infallible>(Contacts::At(contacts))
                     })
                     .unwrap();
                 assert_eq!(extent.range, expected);
@@ -341,12 +362,35 @@ mod tests {
         };
         let extent = corner
             .contact_margin(corner.widened(None), |s| {
-                Ok::<_, std::convert::Infallible>(Some([
+                Ok::<_, std::convert::Infallible>(Contacts::At([
                     Point3::new(0.0, s.min(10.0), 0.0),
                     Point3::new(1.0, s, 0.0),
                 ]))
             })
             .unwrap();
         assert_eq!(extent.range, corner.widened(None).range);
+    }
+
+    #[test]
+    fn an_unsolved_station_keeps_a_margin_that_a_missing_contact_removes() {
+        let face = SpineExtent {
+            range: [0.0, 10.0],
+            full_period: false,
+        };
+        for (beyond, expected) in [
+            (Contacts::Missing, [-0.5, 10.0]),
+            (Contacts::Unsolved, [-0.5, 10.5]),
+        ] {
+            let extent = face
+                .contact_margin(face.widened(None), |s| {
+                    Ok::<_, std::convert::Infallible>(if s > 10.25 {
+                        beyond
+                    } else {
+                        Contacts::At([Point3::new(0.0, s, 0.0), Point3::new(1.0, s, 0.0)])
+                    })
+                })
+                .unwrap();
+            assert_eq!(extent.range, expected);
+        }
     }
 }

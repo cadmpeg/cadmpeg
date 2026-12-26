@@ -23,7 +23,9 @@ use cadmpeg_ir::math::minimum::{self, Minimum};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
 
-use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
+use super::blend_patches::{
+    build_surface, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
+};
 use super::replay_solves::{CompactInputKey, KeySink};
 use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPINE_SECTION_STEPS};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
@@ -847,6 +849,45 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.fallback_solves.set(0);
     }
 
+    fn reset_seeds(&self, blends: &[Rc<Self>]) {
+        self.reset_seed();
+        for blend in blends {
+            blend.reset_seed();
+        }
+    }
+
+    fn fallback_cap(&self) -> usize {
+        if self.has_nested_blend() {
+            MAX_NESTED_POLYLINE_FALLBACK_SOLVES
+        } else {
+            MAX_POLYLINE_FALLBACK_SOLVES
+        }
+    }
+
+    /// Whether a center was refused for the number of solves before it.
+    fn solves_exhausted(&self) -> bool {
+        self.fallback_solves.get() > self.fallback_cap()
+            || self.center_solves.get() > MAX_CENTER_SOLVES
+    }
+
+    /// The contacts at `s`, for a check beside the fit. The fallback solves
+    /// that a fit may spend are allowed to each station.
+    fn probed_contacts(&self, s: f64, blends: &[Rc<Self>]) -> Contacts {
+        self.fallback_solves.set(0);
+        for blend in blends {
+            blend.fallback_solves.set(0);
+        }
+        match self.section(s) {
+            Some(section) => Contacts::At([arc_point(&section, 0.0), arc_point(&section, 1.0)]),
+            None if self.solves_exhausted()
+                || blends.iter().any(|blend| blend.solves_exhausted()) =>
+            {
+                Contacts::Unsolved
+            }
+            None => Contacts::Missing,
+        }
+    }
+
     pub(crate) fn take_refusal(&self) -> Option<CodecError> {
         self.refusal.borrow_mut().take()
     }
@@ -1448,19 +1489,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 ];
             }
         }
+        let blends = side_blends([self.sides[0].first()?, self.sides[1].first()?]);
+        self.reset_seeds(&blends);
         let guarded = face_extent
             .contact_margin(widened, |s| {
-                Ok::<_, std::convert::Infallible>(
-                    self.section(s)
-                        .map(|section| [arc_point(&section, 0.0), arc_point(&section, 1.0)]),
-                )
+                Ok::<_, std::convert::Infallible>(self.probed_contacts(s, &blends))
             })
             .ok()?;
         if guarded != widened {
-            self.reset_seed();
-            for blend in side_blends([self.sides[0].first()?, self.sides[1].first()?]) {
-                blend.reset_seed();
-            }
+            self.reset_seeds(&blends);
             fitted = self.fit_over(guarded);
         }
         if fitted.is_some() || self.refusal.borrow().is_some() {
@@ -1476,10 +1513,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if (low..=high).contains(&station) {
             return None;
         }
-        self.reset_seed();
-        for blend in side_blends([self.sides[0].first()?, self.sides[1].first()?]) {
-            blend.reset_seed();
-        }
+        self.reset_seeds(&blends);
         self.fit_over(face_extent)
     }
 
@@ -1690,16 +1724,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return Some(point);
         }
         if self.polyline.is_some() {
-            let cap = if self.has_nested_blend() {
-                MAX_NESTED_POLYLINE_FALLBACK_SOLVES
-            } else {
-                MAX_POLYLINE_FALLBACK_SOLVES
-            };
             let fallback = self.fallback_solves.get() + 1;
-            if fallback > cap {
+            self.fallback_solves.set(fallback);
+            if fallback > self.fallback_cap() {
                 return None;
             }
-            self.fallback_solves.set(fallback);
         }
         let hoisted = [
             self.surface_feet[0]
@@ -2897,6 +2926,52 @@ mod tests {
         assert_eq!(fitted.surface.pole_grid(), prior.surface.pole_grid());
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
         assert_eq!(fitted.fit_tolerance, prior.fit_tolerance);
+    }
+
+    #[test]
+    fn a_margin_past_a_polyline_bend_outlasts_the_fallback_solves_of_the_fit() {
+        let floor = floor_plane();
+        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        ));
+        // The last span leaves the center locus, so its centers are solved.
+        let mut points = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+            .map(|y| Point3::new(2.0, y, 1.0))
+            .to_vec();
+        points.push(Point3::new(0.0, 11.0, 3.0));
+        let spine = polyline(&[0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 11.0], &points);
+        let vertices = [
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(2.0, 10.0, 0.0),
+            Point3::new(1.0, 10.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        );
+        let extent = geometry.extent(ends(&vertices)).unwrap();
+        let widened = geometry.widened(extent);
+        assert!(extent.range[1] < widened.range[1]);
+        let prior = geometry.fit_over(widened).unwrap();
+        assert!(geometry.fallback_solves.get() > 0);
+        geometry.reset_seed();
+        let fitted = geometry.fit(ends(&vertices)).unwrap();
+        assert_eq!(fitted.surface.pole_grid(), prior.surface.pole_grid());
+        assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
     }
 
     #[test]
