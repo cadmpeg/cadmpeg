@@ -582,7 +582,7 @@ impl SourceUnitCarriers {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        pcurve: Pcurve,
+        mut pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::decode::uniqueness::ExactIdPositions,
     ) -> Result<(), CodecError> {
@@ -603,37 +603,6 @@ impl SourceUnitCarriers {
                 })
                 .transpose()?
         };
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    pub(super) fn admit_pcurve_with_source_surface(
-        &self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        pcurve: Pcurve,
-        source_surface: &SurfaceGeometry,
-    ) -> Result<(), CodecError> {
-        let scales = self
-            .length_scale_mm
-            .and_then(|scale| {
-                source_surface.solved().map(|geometry| {
-                    crate::decode::build::units::surface_parameter_scales(
-                        ctx,
-                        geometry,
-                        scale.get(),
-                    )
-                })
-            })
-            .transpose()?;
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    fn push_pcurve(
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        mut pcurve: Pcurve,
-        scales: Option<[f64; 2]>,
-    ) -> Result<(), CodecError> {
         if let Some(scales) = scales {
             pcurve.geometry = pcurve.geometry.scaled_coordinates_owned(ctx, scales)?
                 .map_err(|_refusal| {

@@ -42,23 +42,12 @@ fn nurbs_sense_sample(lower: f64, upper: f64) -> (f64, f64) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum PcurveAdmission<'a> {
-    Existing(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceId,
-    ),
-    Pending(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceGeometry,
-    ),
-}
-
 pub(super) fn add_extrusion_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    admission: PcurveAdmission<'_>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    surface_id: &SurfaceId,
     id: PcurveId,
     source_offset: usize,
     geometry: PcurveGeometry,
@@ -98,14 +87,7 @@ pub(super) fn add_extrusion_pcurve(
             None,
         ),
     };
-    match admission {
-        PcurveAdmission::Pending(source_carriers, source_surface) => {
-            source_carriers.admit_pcurve_with_source_surface(ctx, ir, pcurve, source_surface)?;
-        }
-        PcurveAdmission::Existing(source_carriers, surface_id) => {
-            source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)?;
-        }
-    }
+    source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)?;
     Ok(id)
 }
 

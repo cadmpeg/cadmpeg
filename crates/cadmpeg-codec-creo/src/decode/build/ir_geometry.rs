@@ -45,7 +45,6 @@ use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
 use super::super::surfaces::{transfer_fc05_cap_circles, transfer_part_product};
-use super::super::sweep::circular::transfer_resolved_circular_extrusion_breps;
 use super::super::sweep::extrusion_brep::transfer_resolved_extrusion_breps;
 use super::super::sweep::revolution_brep::transfer_resolved_revolution_breps;
 use super::super::sweep::surfaces::{
@@ -317,14 +316,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
     diagnostics.record_coverage(coverage);
     let mut brep_diagnostics = diagnostics;
     let feature_revolution_brep_count = transfer_resolved_revolution_breps(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        transfer_losses,
-        source_carriers,
-    )?;
-    let feature_circular_extrusion_brep_count = transfer_resolved_circular_extrusion_breps(
         ctx,
         scan,
         ir,
@@ -727,10 +718,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
         coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_REVOLUTION_BREP_COUNT,
             feature_revolution_brep_count,
-        );
-        coverage.record(
-            crate::coverage::TRANSFERRED_FEATURE_CIRCULAR_EXTRUSION_BREP_COUNT,
-            feature_circular_extrusion_brep_count,
         );
         coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_EXTRUSION_BREP_COUNT,
