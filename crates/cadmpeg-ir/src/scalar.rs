@@ -4,7 +4,7 @@
 //! Subset conversions preserve values. Restricting a domain requires `TryFrom`:
 //!
 //! ```
-//! use crate::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
+//! use cadmpeg_ir::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
 //! let positive = PositiveLength::new(2.0).unwrap();
 //! let nonzero = NonZeroLength::from(positive);
 //! let length = Length::from(nonzero);
@@ -19,43 +19,43 @@
 //! A signed nonzero length cannot become positive without a check:
 //!
 //! ```compile_fail
-//! use crate::scalar::{NonZeroLength, PositiveLength};
+//! use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 //! let _: PositiveLength = NonZeroLength::new(-2.0).unwrap().into();
 //! ```
 //!
 //! A finite angle or real cannot become positive without a check either:
 //!
 //! ```compile_fail
-//! use crate::scalar::{Angle, PositiveAngle};
+//! use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 //! let _: PositiveAngle = Angle::ZERO.into();
 //! ```
 //!
 //! ```compile_fail
-//! use crate::scalar::{FiniteReal, PositiveReal};
+//! use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 //! let _: PositiveReal = FiniteReal::new(-1.0).unwrap().into();
 //! ```
 //!
 //! Overlapping domains have no infallible conversion in either direction:
 //!
 //! ```compile_fail
-//! use crate::scalar::{NonNegativeLength, NonZeroLength};
+//! use cadmpeg_ir::scalar::{NonNegativeLength, NonZeroLength};
 //! let _: NonNegativeLength = NonZeroLength::new(-2.0).unwrap().into();
 //! ```
 //!
 //! ```compile_fail
-//! use crate::scalar::{NonNegativeLength, NonZeroLength};
+//! use cadmpeg_ir::scalar::{NonNegativeLength, NonZeroLength};
 //! let _: NonZeroLength = NonNegativeLength::new(0.0).unwrap().into();
 //! ```
 //!
 //! Equal numerical restrictions do not permit conversions between quantity families:
 //!
 //! ```compile_fail
-//! use crate::scalar::{PositiveAngle, PositiveLength};
+//! use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
 //! let _: PositiveAngle = PositiveLength::new(2.0).unwrap().into();
 //! ```
 //!
 //! ```compile_fail
-//! use crate::scalar::{PositiveLength, PositiveReal};
+//! use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 //! let _: PositiveReal = PositiveLength::new(2.0).unwrap().into();
 //! ```
 //!
@@ -63,12 +63,12 @@
 //! that its caller's context justifies:
 //!
 //! ```compile_fail
-//! use crate::scalar::{FiniteReal, Length};
+//! use cadmpeg_ir::scalar::{FiniteReal, Length};
 //! let _: Length = FiniteReal::ZERO.into();
 //! ```
 //!
 //! ```
-//! use crate::scalar::{Angle, FiniteReal, Length};
+//! use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 //! let value = FiniteReal::new(-2.5).unwrap();
 //! assert_eq!(Length::from_assigned_real(value).get(), -2.5);
 //! assert_eq!(Angle::from_assigned_real(value).get(), -2.5);

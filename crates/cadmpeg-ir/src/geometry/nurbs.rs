@@ -521,7 +521,7 @@ impl<P: Copy> NurbsPoles3<P> {
 /// Transposition requires admission as a [`NurbsSurface`].
 ///
 /// ```compile_fail
-/// use crate::geometry::nurbs::NurbsPoleGrid;
+/// use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
 /// let mut grid = NurbsPoleGrid::Polynomial { rows: Vec::new() };
 /// grid.transpose();
 /// ```

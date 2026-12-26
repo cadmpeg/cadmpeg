@@ -131,7 +131,7 @@ impl JsonSchema for CodecName {
 /// Build a checked [`CodecName`] from a constant.
 ///
 /// ```compile_fail
-/// let _ = crate::codec_name!("thickness");
+/// let _ = cadmpeg_ir::codec_name!("thickness");
 /// ```
 #[macro_export]
 macro_rules! codec_name {

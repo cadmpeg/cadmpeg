@@ -186,13 +186,13 @@ impl FieldName {
 /// An exactness field path from a literal, checked when the crate builds.
 ///
 /// ```
-/// let name = crate::field_name!("definition.nominal");
+/// let name = cadmpeg_ir::field_name!("definition.nominal");
 /// assert_eq!(name.as_str(), "definition.nominal");
 /// ```
 ///
 /// ```compile_fail
 /// # fn main() {
-/// let _ = crate::field_name!("");
+/// let _ = cadmpeg_ir::field_name!("");
 /// # }
 /// ```
 #[macro_export]
@@ -394,7 +394,7 @@ impl StreamHandle {
     /// Share one admitted stream name.
     ///
     /// ```compile_fail
-    /// let _ = crate::annotations::StreamHandle::new("");
+    /// let _ = cadmpeg_ir::annotations::StreamHandle::new("");
     /// ```
     pub fn new(stream: StreamName) -> Self {
         Self(Arc::new(stream))

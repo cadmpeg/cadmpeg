@@ -80,7 +80,7 @@ impl fmt::Display for FormatId {
 /// Build a checked [`FormatId`] from a constant.
 ///
 /// ```compile_fail
-/// let _ = crate::format_id!("Step");
+/// let _ = cadmpeg_ir::format_id!("Step");
 /// ```
 #[macro_export]
 macro_rules! format_id {
@@ -945,18 +945,18 @@ mod sealed {
 /// Public inspection and decoding entry points.
 ///
 /// ```compile_fail
-/// use crate::codec::{
+/// use cadmpeg_ir::codec::{
 ///     Codec, CodecBackend, Confidence, DecodeOptions, DecodeResult, Decoded, FormatId,
 /// };
 /// use cadmpeg_core::{CodecError, ReadSeek};
 /// use cadmpeg_core::decode::{DecodeContext, View};
 /// use cadmpeg_core::decode::InspectOptions;
-/// use crate::native::NativeToken;
-/// use crate::ContainerSummary;
+/// use cadmpeg_ir::native::NativeToken;
+/// use cadmpeg_ir::ContainerSummary;
 ///
 /// struct Rogue;
 /// impl CodecBackend for Rogue {
-///     const FORMAT: FormatId = crate::format_id!("rogue");
+///     const FORMAT: FormatId = cadmpeg_ir::format_id!("rogue");
 ///     fn detect_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn inspect_impl(&self, _: &DecodeContext<'_>, _: View<'_>)
 ///         -> Result<ContainerSummary, CodecError> { panic!("never runs") }
@@ -964,18 +964,18 @@ mod sealed {
 ///         -> Result<Decoded, CodecError> { panic!("never runs") }
 /// }
 /// impl Codec for Rogue {
-///     fn id(&self) -> FormatId { crate::format_id!("rogue") }
+///     fn id(&self) -> FormatId { cadmpeg_ir::format_id!("rogue") }
 ///     fn native_token(&self) -> NativeToken { panic!("never runs") }
 ///     fn detect(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn is_package(&self, _: &[&str]) -> bool { false }
-///     fn validate_native(&self, _: &DecodeContext<'_>, _: &crate::CadIr, _: Option<&crate::SourceFidelity>)
-///         -> Result<Vec<crate::report::check::Finding>, CodecError> {
+///     fn validate_native(&self, _: &DecodeContext<'_>, _: &cadmpeg_ir::CadIr, _: Option<&cadmpeg_ir::SourceFidelity>)
+///         -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
 ///         Ok(Vec::new())
 ///     }
 ///     fn inspect(&self, _: &mut dyn ReadSeek, _: &InspectOptions)
 ///         -> Result<ContainerSummary, CodecError> { panic!("never runs") }
 ///     fn decode(&self, _: &mut dyn ReadSeek, _: &DecodeOptions)
-///         -> Result<DecodeResult, crate::codec::DecodeFailure> {
+///         -> Result<DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
 ///         panic!("never runs")
 ///     }
 /// }

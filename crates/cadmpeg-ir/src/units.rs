@@ -336,9 +336,9 @@ const DEFAULT_ANGULAR_TOLERANCE: PositiveAngle =
 /// Moving each stated tolerance into its own field compiles:
 ///
 /// ```
-/// let stated = crate::units::Tolerances::new(1.0e-3, 1.0e-4)
+/// let stated = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-4)
 ///     .expect("positive finite tolerances");
-/// let moved = crate::units::Tolerances {
+/// let moved = cadmpeg_ir::units::Tolerances {
 ///     linear: stated.linear,
 ///     angular: stated.angular,
 /// };
@@ -348,9 +348,9 @@ const DEFAULT_ANGULAR_TOLERANCE: PositiveAngle =
 /// Exchanging them does not:
 ///
 /// ```compile_fail
-/// let stated = crate::units::Tolerances::new(1.0e-3, 1.0e-4)
+/// let stated = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-4)
 ///     .expect("positive finite tolerances");
-/// let swapped = crate::units::Tolerances {
+/// let swapped = cadmpeg_ir::units::Tolerances {
 ///     linear: stated.angular,
 ///     angular: stated.linear,
 /// };

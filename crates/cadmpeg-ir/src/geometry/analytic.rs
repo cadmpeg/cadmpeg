@@ -58,8 +58,8 @@ impl PlaneSurface {
     /// Checked parts taken from one plane rebuild another without readmission:
     ///
     /// ```
-    /// use crate::geometry::analytic::PlaneSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let plane = PlaneSurface::try_new(
     ///     Point3::new(1.0, 2.0, 3.0),
@@ -74,8 +74,8 @@ impl PlaneSurface {
     /// Raw coordinates and directions do not reach it:
     ///
     /// ```compile_fail
-    /// use crate::geometry::analytic::PlaneSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let plane = PlaneSurface::new(
     ///     Point3::new(1.0, 2.0, 3.0),
@@ -181,8 +181,8 @@ impl CylinderSurface {
     /// A raw radius has no way in:
     ///
     /// ```compile_fail
-    /// use crate::geometry::analytic::CylinderSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let cylinder = CylinderSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -197,9 +197,9 @@ impl CylinderSurface {
     /// An admitted one does:
     ///
     /// ```
-    /// use crate::geometry::analytic::CylinderSurface;
-    /// use crate::math::{Point3, Vector3};
-    /// use crate::scalar::PositiveLength;
+    /// use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
+    /// use cadmpeg_ir::scalar::PositiveLength;
     ///
     /// let cylinder = CylinderSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -317,9 +317,9 @@ impl ConeSurface {
     /// One component is replaced and the rest move across unchanged:
     ///
     /// ```
-    /// use crate::geometry::analytic::ConeSurface;
-    /// use crate::math::{Point3, Vector3};
-    /// use crate::scalar::NonNegativeLength;
+    /// use cadmpeg_ir::geometry::analytic::ConeSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
+    /// use cadmpeg_ir::scalar::NonNegativeLength;
     ///
     /// let cone = ConeSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -502,8 +502,8 @@ impl SphereSurface {
     /// negative:
     ///
     /// ```
-    /// use crate::geometry::analytic::SphereSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::SphereSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let sphere = SphereSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -673,8 +673,8 @@ impl TorusSurface {
     /// compile:
     ///
     /// ```compile_fail
-    /// use crate::geometry::analytic::TorusSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::TorusSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let torus = TorusSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -695,8 +695,8 @@ impl TorusSurface {
     /// Each radius in its own place does:
     ///
     /// ```
-    /// use crate::geometry::analytic::TorusSurface;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::TorusSurface;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let torus = TorusSurface::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -865,8 +865,8 @@ impl LineCurve {
     /// axis without a second admission:
     ///
     /// ```
-    /// use crate::geometry::analytic::{LineCurve, PlaneSurface};
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let plane = PlaneSurface::try_new(
     ///     Point3::new(1.0, 2.0, 3.0),
@@ -881,8 +881,8 @@ impl LineCurve {
     /// A raw direction has no way in:
     ///
     /// ```compile_fail
-    /// use crate::geometry::analytic::LineCurve;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::LineCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let line = LineCurve::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -960,9 +960,9 @@ impl CircleCurve {
     /// A circle widens on an admitted radius and keeps the rest of its parts:
     ///
     /// ```
-    /// use crate::geometry::analytic::CircleCurve;
-    /// use crate::math::{Point3, Vector3};
-    /// use crate::scalar::PositiveLength;
+    /// use cadmpeg_ir::geometry::analytic::CircleCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
+    /// use cadmpeg_ir::scalar::PositiveLength;
     ///
     /// let circle = CircleCurve::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -1096,8 +1096,8 @@ impl EllipseCurve {
     /// An ellipse rebuilds from its own parts:
     ///
     /// ```
-    /// use crate::geometry::analytic::EllipseCurve;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let ellipse = EllipseCurve::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -1121,8 +1121,8 @@ impl EllipseCurve {
     /// and not the order:
     ///
     /// ```
-    /// use crate::geometry::analytic::EllipseCurve;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let ellipse = EllipseCurve::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -1161,11 +1161,11 @@ impl EllipseCurve {
     /// minor radius is not above it, so only its sign is tested.
     ///
     /// ```
-    /// use crate::units::FinitePoint3;
-    /// use crate::geometry::analytic::EllipseCurve;
-    /// use crate::math::{Point3, Vector3};
-    /// use crate::scalar::PositiveReal;
-    /// use crate::units::OrthonormalFrame3;
+    /// use cadmpeg_ir::units::FinitePoint3;
+    /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
+    /// use cadmpeg_ir::scalar::PositiveReal;
+    /// use cadmpeg_ir::units::OrthonormalFrame3;
     ///
     /// let center = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
     /// let frame =
@@ -1407,8 +1407,8 @@ impl ParabolaCurve {
     /// A parabola rebuilds from its own parts:
     ///
     /// ```
-    /// use crate::geometry::analytic::ParabolaCurve;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::ParabolaCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let parabola = ParabolaCurve::try_new(
     ///     Point3::new(1.0, 2.0, 3.0),
@@ -1541,8 +1541,8 @@ impl HyperbolaCurve {
     /// A hyperbola rebuilds from its own parts, in either order:
     ///
     /// ```
-    /// use crate::geometry::analytic::HyperbolaCurve;
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::HyperbolaCurve;
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let hyperbola = HyperbolaCurve::try_new(
     ///     Point3::new(0.0, 0.0, 0.0),
@@ -1667,8 +1667,8 @@ impl DegenerateCurve {
     /// A line's admitted origin degenerates without readmission:
     ///
     /// ```
-    /// use crate::geometry::analytic::{DegenerateCurve, LineCurve};
-    /// use crate::math::{Point3, Vector3};
+    /// use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
+    /// use cadmpeg_ir::math::{Point3, Vector3};
     ///
     /// let line = LineCurve::try_new(
     ///     Point3::new(1.0, 2.0, 3.0),
@@ -1682,8 +1682,8 @@ impl DegenerateCurve {
     /// A raw point has no way in:
     ///
     /// ```compile_fail
-    /// use crate::geometry::analytic::DegenerateCurve;
-    /// use crate::math::Point3;
+    /// use cadmpeg_ir::geometry::analytic::DegenerateCurve;
+    /// use cadmpeg_ir::math::Point3;
     ///
     /// let degenerate = DegenerateCurve::new(Point3::new(1.0, 2.0, 3.0));
     /// ```
