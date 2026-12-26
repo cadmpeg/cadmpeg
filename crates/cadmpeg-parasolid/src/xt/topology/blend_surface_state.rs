@@ -184,6 +184,10 @@ impl BlendSurfaceState {
     pub fn offsets(&self) -> [f64; 2] {
         self.offsets.into()
     }
+    /// Whether both offsets are zero: the zero-radius canal of an edge.
+    pub(crate) const fn is_edge_canal(&self) -> bool {
+        matches!(self.offsets, BlendOffsets::Edge(_))
+    }
     pub(crate) fn first_offset(&self) -> Length {
         self.offsets.model()[0]
     }
