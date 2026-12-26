@@ -25,7 +25,7 @@ use std::f64::consts::TAU;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::design) enum Flags {
     WithLoop,
-    FewLinesAgainst,
+    LinesAgainst,
 }
 
 pub(in crate::design) struct RegionLoops {
@@ -54,8 +54,7 @@ pub(in crate::design) fn loops_of_rings(
     Ok(separate_loops(&loops, work))
 }
 
-/// As [`loops_of_rings`] with [`Flags::WithLoop`], where a ring that does not
-/// close can have curves that were changed after the pick: today they have
+/// As [`loops_of_rings`], where a ring that does not close can have curves that were changed after the pick: today they have
 /// another number of pieces than their entries count.
 ///
 /// Such a curve bounds the ring with one or more adjacent pieces of today, or
@@ -66,11 +65,10 @@ pub(in crate::design) fn loops_of_changed_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
     entities: &[SketchEntity],
-    tolerance: f64,
+    reading @ (tolerance, _): (f64, Flags),
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<RegionLoops>, CodecError> {
-    let reading = (tolerance, Flags::WithLoop);
     let mut loops = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let exterior = index == 0;
@@ -631,7 +629,7 @@ fn near(left: Point2, right: Point2, tolerance: f64) -> bool {
 
 /// The loops that `edges` make, an exterior one counterclockwise and a hole
 /// clockwise. `None` when a node does not have exactly two ends of edges, or
-/// when a loop runs against more entries than `flags` accepts.
+/// when a loop runs against an entry that `flags` does not accept.
 fn directed_loops(
     mut edges: Vec<Edge<'_>>,
     exterior: bool,
@@ -677,16 +675,14 @@ fn directed_loops(
                     edge.turn();
                 }
             }
-            let mut against = 0_usize;
             for edge in walk.iter().filter(|edge| !edge.entries[0]) {
                 if flags == Flags::WithLoop
                     || !matches!(edge.segment()?, PlanarSegment::Line { .. })
                 {
                     return None;
                 }
-                against += 1;
             }
-            (against < walk.len() - against).then_some(walk)
+            Some(walk)
         })
         .collect()
 }
@@ -859,7 +855,14 @@ mod tests {
             let ring = changed_ring(&entities[..curves]);
             let work = ProfileGeometryWork::with_arrangement_work(budget);
             let loops = crate::test_support::with_decode_context(|ctx| {
-                loops_of_changed_rings(&[ring], &sketch, &entities, TOLERANCE, &work, ctx)
+                loops_of_changed_rings(
+                    &[ring],
+                    &sketch,
+                    &entities,
+                    (TOLERANCE, Flags::WithLoop),
+                    &work,
+                    ctx,
+                )
             })
             .unwrap();
             (loops.is_some(), budget - work.arrangement.remaining())

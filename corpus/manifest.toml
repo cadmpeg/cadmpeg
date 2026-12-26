@@ -2993,6 +2993,18 @@ sha256 = "0c6405aa32a364540084b89ae6d05eb3021a95d78a644ab1c337f5cbd67931d6"
 notes = "CC0 Fusion API save. A Sketch and a cut Extrude in a suppressed timeline group."
 
 [[file]]
+filename = "f3d/extrude_face_and_region.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "8731a930032b034d4e56aae2de742ee9410437a223bc10882be073bd1deeb27f"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then one New Body Extrude by 5 mm of the top face of the box and of a circle of radius 5 mm at (60, 15) in a sketch on that face. The Extrude makes a body of 6000 mm³ and a body of 392.6991 mm³."
+
+[[file]]
 filename = "f3d/extrude_face_low_neg.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

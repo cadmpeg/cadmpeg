@@ -89,9 +89,13 @@ The `model` records hold `features` (each with `id`, `skipped`, and the
 index of its `state`), `states` (each with its model bodies as runs of
 `[first, count]`), and `model_bodies` (each with its `body` entry, its
 persistent `key`, its `name`, and its `component`). The final state is the
-state of the last feature whose `skipped` is false. A manifest whose
-`document` is not the digest of the `document.json` that the container
-holds belongs to another document.
+state of the last feature whose `skipped` is false. At design depth, earlier
+states of non-stateless features decode as evaluations chained back from the
+final state up to the session state-chain depth limit; states beyond that
+limit, or states at model depth, stay in the retained cache
+(`solidcraft/cache.model-undecoded`). A manifest whose `document` is not the
+digest of the `document.json` that the container holds belongs to another
+document.
 
 A slice that starts with `SCBREP05` is a native B-rep body. One tagged
 value follows the eight signature bytes:
@@ -113,8 +117,12 @@ value is `{metadata, runtime, solid}`. `solid` is B-rep schema 4 or 5
 surface and loops, edges with their curve, interval, and uses, and
 vertices, all in millimetres and radians. A face or an edge can carry
 `nurbs`, the NURBS form whose parameters its domain, pcurves, and interval
-use. Loops are stored about the surface's natural normal; an oriented
-face with `forward` false uses the face reversed.
+use. On a cylindrical or conical face that carries `nurbs`, rulings (lines or
+two-point degree-1 splines) and coaxial circular edges project onto the
+analytic cylinder or cone `(u, v)` as linear derived pcurves; edges without an
+exact linear analytic pcurve on that surface omit their pcurves
+(`solidcraft/geometry.pcurve-omitted`). Loops are stored about the surface's
+natural normal; an oriented face with `forward` false uses the face reversed.
 
 A slice that starts with `SCMESH01` is a mesh body: a 32-bit little-endian
 header length, the JSON header (`positions`, `triangles`,
@@ -144,6 +152,8 @@ changes after format `N` that the writing build applied.
 | `params` | The parameter table: records with `name`, `expr`, `unit`, and `model`. |
 | `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. |
 | `next_id` | An identifier counter. Readers compute it from the records. |
+| `next_component_color_index` | A color-index counter for new components. Readers compute it from the component records. |
+| `timeline_groups` | Display groupings of timeline feature ids; contiguous unparented non-crossing groups decode as timeline folders. |
 | `links` | The linked designs, by component id. `path` names each design file. |
 
 Other top-level members hold the components, occurrences, assembly, rules,
@@ -246,8 +256,13 @@ or `bodies` in its `plane`. A `sweep` moves a profile of its `sketch`
 along the `path` curves of `path_sketch`; a `loft` blends the profiles of
 its `sections`. A `coil` sweeps a `circular` or `square` section of
 `section_size` along a helix of `diameter`, `pitch`, and `turns` about
-`axis` from `base`, right-handed unless `clockwise`. Every model parameter
-that a feature made is listed in its `param_names`.
+`axis` from `base`, right-handed unless `clockwise`. A `construction_axis` of
+definition `two_planes` intersects two resolvable planes along the unit cross
+product `n_a × n_b` of their normals through the intersection point nearest
+the origin, decoding as a neutral datum axis. A `sheet_contour` sweeps an open
+chain of sketch `curves` by a positive `distance`, with optional `thickness`
+and `bend_radius`, decoding as a neutral sheet-metal contour flange. Every
+model parameter that a feature made is listed in its `param_names`.
 
 ### 3.6 Sketch constraints
 
@@ -284,8 +299,10 @@ not move. The `assembly` section holds the `joints`, the `links` between
 them, and the motion `studies`.
 
 A joint mates the frame `a` of one occurrence to the frame `b` of another. A
-snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis), or
-`point` (a point with an optional `z`, default +Z, and `x`). Frames of the
+snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis),
+`point` (a point with an optional `z`, default +Z, and `x`), or `axis` (a
+`construction` axis of the occurrence's component referenced by `feature` id or
+by unique `name`, with an optional `x` direction). Frames of the
 other snaps (`face_center`, `circle_center`, `edge`, and the plane snaps)
 come from the model. By default the two z axes oppose, as two faces meet;
 `flip` makes them agree. `offset_xy`, `offset` and `angle` place the frame of
@@ -342,10 +359,12 @@ occurrence ids, with other hidden and shown sets. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
 pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic.
 The sections `metadata`, `plugin_data`, `render`, `favorites`,
-`browser_groups`, `timeline_groups`, `browser_order`, `configs`, `plastic`,
+`browser_groups`, `browser_order`, `configs`, `plastic`,
 `sheet`, `parts`, `text_params`, `param_comments`, `print_faces`,
 `body_components`, `body_offsets`, `notes`, `canvases`, and `point_clouds`
-are application data that a rewrite keeps as the section.
+are application data that a rewrite keeps as the section. Unrepresented
+`timeline_groups` entries (empty, parented, non-contiguous, or crossing)
+stay in the retained `timeline_groups` section.
 
 A note is `{id, anchor, text, hidden}`: its text callout anchors at a design
 point. A canvas is a reference image placed on a plane: its bytes are the
@@ -385,6 +404,8 @@ of value are not stated, and each is noted in the source fidelity:
 
 - A parameter's `value` evaluated from an expression that names other
   parameters is `derived`.
+- An analytic pcurve projected onto a cylindrical or conical face that carries
+  a NURBS form is `derived`.
 - The `definition` of a dimension parameter is this decoder's literal, built
   from the dimension's value, so it is `inferred`.
 - The `schema` of a look is this decoder's own construction, so it is
