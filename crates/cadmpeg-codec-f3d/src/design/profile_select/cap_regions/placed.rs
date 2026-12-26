@@ -155,7 +155,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
 
 /// The inserted faces at each of the two heights. `None` when a face parallel to
 /// the Sketch is at another height, or a height has none.
-fn sections(
+pub(super) fn sections(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     inserted: &[i64],

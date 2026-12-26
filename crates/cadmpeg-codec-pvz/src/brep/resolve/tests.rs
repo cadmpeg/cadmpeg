@@ -2,8 +2,8 @@
 use std::f64::consts::TAU;
 
 use super::{
-    encloses, face_regions, pcurve_directions, sense_from_ends, signed_area, CoedgeGeometry,
-    LoopPolygon, RegionLoops, Sense,
+    band_winding, edges_along, encloses, face_regions, pcurve_directions, sense_from_ends,
+    signed_area, CoedgeGeometry, LoopPolygon, RegionLoops, Sense,
 };
 use cadmpeg_core::decode::WorkBudget;
 
@@ -164,6 +164,70 @@ fn wrapping_loops_leave_their_region_unclassified() {
     );
 }
 
+/// A loop around the first direction at `level` of the second one.
+fn ring(start: f64, level: f64, forward: bool) -> LoopPolygon {
+    let step = if forward { TAU / 4.0 } else { -TAU / 4.0 };
+    LoopPolygon {
+        points: (0..4)
+            .map(|index| [start + step * f64::from(index), level])
+            .collect(),
+        wrap: [step * 4.0, 0.0],
+    }
+}
+
+#[test]
+fn a_band_takes_its_winding_from_both_of_its_loops() {
+    let periods = [Some(TAU), None];
+    let swapped = |polygons: &[Option<LoopPolygon>]| -> Vec<Option<LoopPolygon>> {
+        polygons
+            .iter()
+            .flatten()
+            .map(|polygon| {
+                Some(LoopPolygon {
+                    points: polygon.points.iter().map(|[u, v]| [*v, *u]).collect(),
+                    wrap: [polygon.wrap[1], polygon.wrap[0]],
+                })
+            })
+            .collect()
+    };
+    for (low_forward, expected) in [(true, 1.0), (false, -1.0)] {
+        // The upper loop starts two periods away, and a hole lies between.
+        let low = Some(ring(0.3, -5.0, low_forward));
+        let high = Some(ring(0.3 + 2.0 * TAU, 2.0, !low_forward));
+        let hole = Some(square([1.0, -1.0], 0.5, low_forward));
+        for polygons in [
+            vec![low.clone(), high.clone()],
+            vec![high.clone(), low.clone()],
+            vec![low, hole, high],
+        ] {
+            assert_eq!(band_winding(&polygons, periods), Some(expected));
+            assert_eq!(
+                band_winding(&swapped(&polygons), [None, Some(TAU)]),
+                Some(-expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_band_without_two_opposite_loops_has_no_winding() {
+    let periods = [Some(TAU), None];
+    let low = Some(ring(0.0, 0.0, true));
+    let high = Some(ring(0.0, 1.0, false));
+    for polygons in [
+        vec![low.clone()],
+        vec![low.clone(), None],
+        vec![low.clone(), Some(ring(0.0, 1.0, true))],
+        vec![low.clone(), Some(ring(0.0, 0.0, false))],
+        vec![Some(square([0.0, 0.0], 1.0, false))],
+    ] {
+        assert_eq!(band_winding(&polygons, periods), None, "{polygons:?}");
+    }
+    let both = vec![low, high];
+    assert_eq!(band_winding(&both, [Some(TAU), Some(TAU)]), None);
+    assert_eq!(band_winding(&both, [None, None]), None);
+}
+
 #[test]
 fn containment_is_tested_modulo_the_period() {
     let polygon = square([6.0, 0.0], 1.0, false).points;
@@ -190,6 +254,58 @@ fn closed_edges_take_their_direction_from_the_domain_junctions() {
     assert_eq!(
         pcurve_directions(&[0, 1, 0, 1], &coedges),
         [true, true, true, true]
+    );
+}
+
+/// A coedge on the edge curve from `edge_ends[0]` to `edge_ends[1]`.
+fn coedge_along(edge_ends: [[f64; 3]; 2], sense: Option<Sense>) -> CoedgeGeometry {
+    CoedgeGeometry {
+        ends: None,
+        edge_ends: Some(edge_ends),
+        ..coedge(edge_ends, sense)
+    }
+}
+
+#[test]
+fn edges_without_a_sense_follow_the_ends_of_their_neighbours() {
+    let corners = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
+    let coedges = vec![
+        coedge_along([corners[0], corners[1]], None),
+        coedge_along([corners[2], corners[1]], None),
+        coedge_along([corners[2], corners[0]], None),
+    ];
+    for bytes in [[1, 0, 1], [0, 1, 0], [1, 1, 1]] {
+        assert_eq!(
+            edges_along(&bytes, &coedges, &[true; 3]),
+            [true, false, true]
+        );
+    }
+}
+
+#[test]
+fn a_known_sense_decides_a_loop_of_two_edges() {
+    let ends = [[0.0; 3], [2.0, 0.0, 0.0]];
+    for (forward, expected) in [(true, [true, false]), (false, [false, true])] {
+        let coedges = vec![
+            coedge_along(ends, Some(Sense::Forward)),
+            coedge_along(ends, None),
+        ];
+        for byte in [0, 1] {
+            assert_eq!(
+                edges_along(&[byte, byte], &coedges, &[forward, true]),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn an_edge_with_no_sense_and_no_ends_takes_the_orientation_byte() {
+    let mut coedges = vec![coedge([[0.0; 3], [2.0, 0.0, 0.0]], None); 3];
+    coedges[1].sense = Some(Sense::Reversed);
+    assert_eq!(
+        edges_along(&[1, 1, 0], &coedges, &[true; 3]),
+        [true, false, false]
     );
 }
 

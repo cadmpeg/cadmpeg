@@ -32,11 +32,9 @@ use super::names::{Names, Stated};
 use super::operands::{listed_reads, sketch_curves, BodyIdentities, Open, Reader};
 use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
-use super::{classes, Records};
-use crate::appearance::SelectedFaces;
+use super::{classes, Records, Selections};
 use crate::formula::record::Parameter;
 use crate::ids::neutral_history_id;
-use crate::native::display::record_key;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
@@ -82,7 +80,7 @@ pub(super) struct Read {
     pub(super) facts: BTreeMap<FeatureId, FeatureFacts>,
     pub(super) owners: BTreeMap<ParameterId, FeatureId>,
     pub(super) names: NameTable,
-    pub(super) selected: SelectedFaces,
+    pub(super) selections: Selections,
 }
 
 pub(super) fn read<'n>(
@@ -185,12 +183,7 @@ pub(super) fn read<'n>(
         };
         facts.insert(feature, built);
     }
-    let selected = reader
-        .names
-        .selected_faces()?
-        .into_iter()
-        .map(|(entity_id, faces)| (record_key(tree.graph_offset, entity_id), faces))
-        .collect();
+    let selections = reader.names.selections(geometry)?;
     let names = reader.names.current()?;
     reader.open.push_to(losses);
     reader.names.push_to(losses);
@@ -198,7 +191,7 @@ pub(super) fn read<'n>(
         facts,
         owners,
         names,
-        selected,
+        selections,
     })
 }
 

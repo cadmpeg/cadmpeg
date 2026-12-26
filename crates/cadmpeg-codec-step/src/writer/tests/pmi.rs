@@ -21,6 +21,7 @@ use crate::{StepSchema, StepWriteOptions};
 
 mod charges;
 mod components;
+mod notes;
 mod presentations;
 mod records;
 mod rules;
