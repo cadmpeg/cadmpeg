@@ -694,7 +694,7 @@ fn identity_text(hop: &WalkedFaceHop) -> String {
     parts.join(":")
 }
 
-fn through<K: ConstructionKind>(
+pub(super) fn through<K: ConstructionKind>(
     role: Option<InputRole>,
     reference: OrderedSelection,
 ) -> Construction<K> {

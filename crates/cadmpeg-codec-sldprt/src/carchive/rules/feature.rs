@@ -6812,10 +6812,29 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     framedfeature_body(r, false)
 }
 
+/// The u16 after the empty second list of a pattern at the cursor, which u32 `1` and u16 `0`
+/// precede and three zero bytes follow.
+fn pattern_copy_word(r: &Reader<'_>) -> Option<u16> {
+    if !isclass(r, r.p, SUOBLIST).unwrap_or(false) || !empty_list_at(r, r.p) {
+        return None;
+    }
+    let body = if r.eq(r.p, &LONG_REF_MARK) {
+        r.p + LONG_REF_MARK.len() + 4
+    } else {
+        r.p + 2
+    };
+    let word = body + 2 + 6;
+    (r.eq(body + 2, &[1, 0, 0, 0, 0, 0]) && r.zeros(word + 2, 3))
+        .then(|| r.pu16(word).ok())
+        .flatten()
+}
+
 fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = if seed_header {
         let (count, _) = pattern::seed_head(r, &class)?;
+        let word = pattern_copy_word(r);
+        r.note_pattern_copy_word(word);
         r.layout_assumptions.push(
             "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
         );

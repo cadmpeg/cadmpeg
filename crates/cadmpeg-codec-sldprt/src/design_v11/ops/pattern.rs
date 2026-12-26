@@ -1014,7 +1014,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
             if record.input_class.as_deref() == Some("moSketchPattern_c") {
-                sketch::read(&mut reader, operands)
+                sketch::read(&mut reader, operands, &mut native_options)
             } else {
                 reader.unread("the layout of a pattern");
                 if record.input_class.as_deref() == Some("moTablePattern_c") {

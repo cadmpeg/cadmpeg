@@ -6078,6 +6078,18 @@ pub(crate) mod sketch_pattern_reference_tail {
     pub(crate) const ZERO_TAIL: usize = 42;
 }
 
+/// Byte offsets for the `sketch_pattern_signed_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 58 B.
+pub(crate) mod sketch_pattern_signed_tail {
+    /// Offset of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 12;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `kind` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const KIND: usize = 16;
+}
+
 /// Byte offsets for the `three_sentinel_box_block` record.
 ///
 /// Spec §In-context references. Record length 64 B.
