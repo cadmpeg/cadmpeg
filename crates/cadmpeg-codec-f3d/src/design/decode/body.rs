@@ -1108,10 +1108,11 @@ fn select_model_streams<'a>(
     let body_count = (states_maps && maps_read && inventory_complete)
         .then(|| bodies().map(|record| record.bindings.len()).sum());
     selected.retain(|name| archived.contains(name.as_str()));
-    for name in archived.iter().filter(|name| !classified.contains(**name)) {
-        if !states_maps || !maps_read {
-            selected.insert((*name).to_owned());
-        } else {
+    for name in archived {
+        let unnamed = !classified.contains(name);
+        if !states_maps || (unnamed && !maps_read) {
+            selected.insert(name.to_owned());
+        } else if unnamed {
             unmatched(format_args!(
                 "no body map classifies BREP entry {name}; its bodies are left out."
             ));

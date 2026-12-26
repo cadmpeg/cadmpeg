@@ -6620,7 +6620,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         &mut losses,
         F3dLossCode::BodySelectorAmbiguous,
         &decoded.contested_selectors,
-        "body selector(s) name two bodies of their BREP blob, or a body that a lower selector names; the first body stands.",
+        "body selector(s) name two bodies of their BREP blob, or a body that a lower selector names; the first body stands, and a body that no selector names is left out.",
     );
     for blob in &decoded.ordinal_blobs {
         push_loss_vec(

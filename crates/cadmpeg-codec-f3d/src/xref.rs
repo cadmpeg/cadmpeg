@@ -2982,11 +2982,27 @@ pub(crate) struct ContainedPath {
 /// The records of this document that a component path names, in order. The
 /// path of a whole linked design also names the root component of that design.
 pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
-    let (members, _) = occurrence_path_members(body)?;
+    if let Some((members, _)) = occurrence_path_members(body) {
+        return members
+            .iter()
+            .filter(|(member, _)| cross_document_target(member, ROOT_COMPONENT_TYPE_GUID).is_none())
+            .map(|(member, _)| member.local().map(|(target, _)| target))
+            .collect();
+    }
+    let (members, _) = legacy_occurrence_path_members(body)?;
     members
         .iter()
-        .filter(|(member, _)| cross_document_target(member, ROOT_COMPONENT_TYPE_GUID).is_none())
-        .map(|(member, _)| member.local().map(|(target, _)| target))
+        .filter_map(|member| match member {
+            LegacyPathMember::Local(target) => Some(Some(*target)),
+            LegacyPathMember::Legacy(root)
+                if root
+                    .type_guid
+                    .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID) =>
+            {
+                None
+            }
+            LegacyPathMember::Legacy(_) => Some(None),
+        })
         .collect()
 }
 

@@ -84,7 +84,7 @@ fn selectors_that_name_a_keyed_body_twice_read_as_the_blob_ordinals() {
 #[test]
 fn selectors_that_neither_reading_maps_one_to_one_keep_the_first_body() {
     let result = super::decode(archive(&[1, 5, 9], &[(0, 350), (1, 351), (7, 352)]));
-    assert_eq!(result.ir().geometry.bodies.len(), 3);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         bound_ordinals(&result),
         [(350, Some(0)), (351, None), (352, None)]
