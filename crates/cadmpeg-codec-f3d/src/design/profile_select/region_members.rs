@@ -493,8 +493,10 @@ pub(super) fn resolve_assumed_boundary(
         return Ok((
             bridged,
             Some(
-                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
-                    .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed.note(format!(
+                    "{stream} record {}: a unique unlisted arc joins selected profile endpoints.",
+                    profile.record_index
+                )),
             ),
         ));
     }

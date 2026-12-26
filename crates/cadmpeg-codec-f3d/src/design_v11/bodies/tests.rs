@@ -341,3 +341,25 @@ fn members_of_one_group_bind_to_their_own_bodies() {
         );
     }
 }
+
+#[test]
+fn a_replace_face_identity_assumption_names_the_identity() {
+    use crate::loss::F3dLossCode;
+    let identity = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    let scope = holding(DesignFeatureKind::ReplaceFace, |payload| {
+        let DesignScopePayloadMut::ReplaceFace(slot) = payload else {
+            panic!("ReplaceFace scope");
+        };
+        let mut stored = replacement(false);
+        stored.trailing_identity = identity.to_owned().try_into().unwrap();
+        *slot = Some(stored);
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], FACES), group(2, 110, &[111], SUPPORT)])
+        .stated();
+    assert!(crate::design_v11::body::tests::noted_with(
+        &stated,
+        F3dLossCode::ReplaceFaceIdentityAssumed,
+        identity,
+    ));
+}

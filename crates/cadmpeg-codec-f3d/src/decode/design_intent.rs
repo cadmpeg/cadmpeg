@@ -24,7 +24,7 @@ use std::sync::{
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
 };
-use super::{extend_unique_assets, push_loss_vec, F3dLossCode};
+use super::{extend_unique_assets, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
@@ -977,6 +977,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
     let placements = placements_res?;
+    let untyped_placements = placements.untyped_loss();
     design.design_placement_constructions = placements.records;
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
@@ -1008,15 +1009,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_body_recipe_operands,
         ),
     );
-    if untyped_tracking_paths != 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::ConstructionTrackingPathUntyped,
-            format_args!(
-                "{untyped_tracking_paths} construction tracking path reference(s) remain source-only because no matching indexed registration was admitted."
-            ),
-        );
-    }
+    losses.extend(
+        crate::design::decode::operands::construction_groups::untyped_tracking_path_loss(
+            &untyped_tracking_paths,
+        ),
+    );
     design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
     design.sketch_curve_identities = sketch_curve_identities;
@@ -1033,16 +1030,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &design.design_placement_constructions,
     );
-    if placements.unparsed != 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::PlacementConstructionUntyped,
-            format_args!(
-                "{} placement construction record(s) remain source-only because their registration or bounded member layout is unsupported or ambiguous.",
-                placements.unparsed
-            ),
-        );
-    }
+    losses.extend(untyped_placements);
 
     let foot_origin_placements =
         crate::design::decode::placement_construction::work_planes::foot_origin_placements(
@@ -2241,7 +2229,7 @@ pub(super) fn owner_related_indices(
 }
 
 struct RelatedDesignOutcome {
-    untyped_tracking_paths: usize,
+    untyped_tracking_paths: NamedRecords,
     losses: Vec<LossNote>,
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
