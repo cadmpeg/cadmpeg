@@ -120,6 +120,7 @@ fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNami
         name: None,
         name_offset: None,
         body_context: Some(DesignComponentBodyContext {
+            definition_record_index: record + 1,
             uuid: context.to_owned().try_into().unwrap(),
             uuid_offset: 0,
             blob_names: vec![format!("BREP.{source}.smbh")],
@@ -346,6 +347,34 @@ fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
         "{faces:?}"
     );
     assert!(faces.iter().all(|(_, face)| face.by_own_name));
+}
+
+#[test]
+fn equal_faces_of_another_component_end_the_extrude_where_they_share_a_plane() {
+    let mut nodeless = operand();
+    for reference in &mut nodeless.recipe_references[1..] {
+        reference.token = "gone".into();
+    }
+    let mut uncounted = operand();
+    uncounted.recipe_nodes.pop();
+    for operand in [nodeless, uncounted] {
+        for (twin, cap, face) in [
+            (Some(0.0), 7.0, Some((100, true))),
+            (Some(0.0), 6.5, Some((100, true))),
+            (Some(4.0), 7.0, Some((100, false))),
+            (Some(4.0), 11.0, Some((104, false))),
+            (Some(4.0), 6.5, None),
+            (None, 6.5, Some((100, true))),
+        ] {
+            let histories = [other_component_with(twin), own_component(cap)];
+            let faces = run_in(&histories, &mut operand.clone(), 0.0, AUTHORED);
+            let read = faces
+                .iter()
+                .map(|(_, face)| (face.face.slot, face.by_own_name))
+                .collect::<Vec<_>>();
+            assert_eq!(read, Vec::from_iter(face), "{twin:?} {cap}");
+        }
+    }
 }
 
 /// Bind an Extrude that starts `offset` from the face in [`other_component`],

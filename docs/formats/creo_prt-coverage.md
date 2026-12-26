@@ -174,7 +174,8 @@ that gate.
   visible row, excluding a carrier face whose admitted loops do not connect it
   to a body-owned face and dropping its exclusive loop curves; packed
   surface-row owner `list_id` values at least `0x4000` keep quilt components
-  separate from material bodies.
+  separate from material bodies. An unused legacy quilt that shares no surface
+  row or loop curve with another body transfers as its own sheet body.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and complete `crv_pnt_arr` sample paths. A path with samples
@@ -422,10 +423,11 @@ that gate.
   inline, and array nodes transfer with depth-defined parent links and direct
   array-element identities. Incomplete object arrays retain their headers and
   existing elements and produce a typed-record loss. Type-10 null,
-  UTF-8, opaque-byte, and direct-row array values transfer as exact native
-  records. Incomplete string arrays retain their headers and present elements.
-  Non-UTF-8 values retain their exact bytes and report the missing character
-  encoding.
+  UTF-8, EUC-JP, opaque-byte, and direct-row array values transfer as exact
+  native records. Incomplete string arrays retain their headers and present elements.
+  EUC-JP values retain their exact bytes beside the decoded text. Values with no
+  proved character set retain their exact bytes and report the missing
+  character encoding.
 - Compressed `THMB_IMG_MAIN` payloads expand to the JPEG marker before preview
   detection and retain the JPEG bytes as a derived native record.
 - Primitive triangle strips accept position-only and normal-position arrays in
@@ -1036,6 +1038,16 @@ sampled-carrier loss for the admitted curve; a paired cylinder carrier that
 never reaches admission leaves the loss in place. Synthetic coverage admits a
 sampled line, refuses an endpoint chord with a displaced interior sample, and
 checks the paired-cylinder loss withdrawal and retention cases.
+
+Legacy `Sld_BasicData` part accuracy places a vertex whose chart images agree
+only within that accuracy, and admits a sampled edge curve whose two chart paths
+agree only within it. It opens a vertex that carrier intersections place outside
+that accuracy from a chart image. The edge and vertex tolerances record the
+measured gaps. It also trims a line or an open spline edge at the places nearest
+to its vertices. A legacy sampled path on one placed surface supplies the edge
+curve and that surface's pcurve. Synthetic coverage checks each accuracy bound,
+an intersection that an image refutes, a contradicted far end, an edge shorter
+than the accuracy, and an endpoint off the one-surface path.
 
 Sampled two-chart mapping, endpoint evidence, and vertex-domain agreement use
 a `1e-5` relative tolerance on the largest coordinate, including non-angular

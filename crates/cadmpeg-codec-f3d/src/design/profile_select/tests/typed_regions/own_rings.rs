@@ -539,7 +539,7 @@ fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches
 }
 
 /// A curve that was changed after the pick has another number of pieces than
-/// its entry counts. When it divides the area, the pick can be either part.
+/// its entries count. When it divides the area, the pick can be either part.
 #[test]
 fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
     let fields = |id| (id, [0, 1, 1]);
@@ -584,6 +584,11 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
     ];
     let across = (Shape::Line((18.0, 14.0), (0.0, 14.0)), OLDER);
     let cut_back = (1, [0, 2, 2]);
+    let notch = [
+        (Shape::Line((8.0, 0.0), (8.0, 3.0)), OLDER),
+        (Shape::Line((8.0, 3.0), (12.0, 3.0)), OLDER),
+        (Shape::Line((12.0, 3.0), (12.0, 0.0)), OLDER),
+    ];
     for (name, outline, extra, ring, lengths) in [
         (
             "moved away",
@@ -642,11 +647,48 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
             None,
         ),
         (
-            "half of the curves",
+            "three curves cut back",
             SIDES,
             Vec::new(),
-            [&[cut_back, (2, [0, 2, 2])][..], &WHOLE_SIDES[2..]].concat(),
+            [
+                &[cut_back, (2, [0, 2, 2]), (3, [0, 1, 2])][..],
+                &WHOLE_SIDES[3..],
+            ]
+            .concat(),
+            Some(vec![4]),
+        ),
+        (
+            "every curve cut back",
+            SIDES,
+            Vec::new(),
+            WHOLE_SIDES.map(|(id, _)| (id, [0, 1, 2])).to_vec(),
             None,
+        ),
+        (
+            "two entries of one curve",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [0, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "two entries in two directions",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [1, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            None,
+        ),
+        (
+            "two entries on both sides of a notch",
+            SIDES,
+            notch.to_vec(),
+            [
+                &[(1, [0, 1, 4]), (1, [0, 4, 4])][..],
+                &WHOLE_SIDES[1..],
+                &[5, 6, 7].map(fields),
+            ]
+            .concat(),
+            Some(vec![8]),
         ),
     ] {
         let rings = [ring];
