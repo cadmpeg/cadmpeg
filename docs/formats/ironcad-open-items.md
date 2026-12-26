@@ -1,14 +1,44 @@
 # IronCAD open items
 
-### DR-1063. Kernel record roles in the record tree
+### DR-1063A. Slots of the sweep definition without a known meaning
 
-**Question.** Which part, feature, or result body does each kernel record of `Brep Data` hold, and how does `Shape Data` refer to it?
+**Question.** What do the slots `3`, `4`, `13`, `14`, `16`, `38`, `42`, `47`, `62`, `75`, and `78` of table 13 store, and in which direction does a revolution of less than a full turn go?
 
-**Known.** The `Brep Data` payload is a tree of length-prefixed nodes and kernel records (`ironcad.md` §3). The root node holds a sequence of pairs, each a child node followed by a record, then twelve empty nodes. The child node of a pair holds one or more groups of a 16-byte node (which holds one empty node) and a record; a child node with several groups ends with one empty node. A pair can also be a node that holds further pairs and no trailing empty nodes. The record inside a child node and the record that follows the child node hold different Parasolid or ACIS streams of the same kernel. A scene with one block part holds one pair.
+**Known.** Table 13 of a sweep holds the depths of an extrusion in slots `55` and `56`, the angle of a revolution in slot `37`, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slot `47` holds an angle in shapes whose kernel record has side faces that are not parallel to the profile normal. Slots `13`, `14`, `16`, `38`, and `42` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands, and a revolution whose slot `37` is not a full turn stays a revolution without operands. Their kernel records are retained with `ironcad/body.feature-shape-retained`.
 
-The two ACIS streams of a one-block pair hold the same closed body. The body of the record inside the child node has box corners `(0, 0, 0)` and `(10, 5, 2)` cm and no transform. The body of the record that follows the child node has vertices from `(-5, -2.5, 1.2424559257230936e-27)` to `(5, 2.5, 2)` cm and an identity transform. A one-cylinder pair stores the same relation: corners `(0, 0, 0)` and `(5, 5, 5)` cm inside the child node, and corners `(-2.5, -2.5, 0)` and `(2.5, 2.5, 5)` cm after it. A part whose child node holds three groups is followed by one record. An assembly is a node that holds two pairs. A one-box Parasolid pair stores the same relation: corners `(0, 0, 0)` and `(0.05, 0.04, 0.025)` m inside the child node, and corners `(-0.025, -0.02, 0)` and `(0.025, 0.02, 0.025)` m after it. In a part whose child node holds three groups, the three inner records hold a 50 × 40 × 25 mm block, a cylinder of height 50 mm, and a cylinder of diameter 24 mm and height 40 mm. The record after that node holds one body of ten faces: seven planes, two cylinders, and one torus. `Shape Data` stores one matrix for each feature (`ironcad.md` §5). Its translation is the offset from the body of the feature record to the part frame: a 50 × 40 × 25 mm block feature whose body spans `(0, 0, 0)` to `(0.05, 0.04, 0.025)` m stores the identity rotation and the translation `(-0.025, -0.02, 0)` m, and a hole feature stores the rows `(1, 0, 0)`, `(0, 0, -1)`, and `(0, 1, 0)`. The decoder reads the record that follows a child node as the part result in the part frame and transfers its body. It reads each record inside a child node as a feature shape of that part, retains the kernel record, and charges `ironcad/body.feature-shape-retained`.
+**Need.** Save one extruded block, then save it again after a draft of the side faces, after a blend of the start face, after a chamfer of the end face, and after a shell. Save one revolved shape with a turn of 90° and of 270°. Compare table 13 and the kernel record of the shape after each change.
 
-**Need.** Save a part with one block feature, then the same part after a second block is added, then after a hole is added. Compare the record trees and the `Shape Data` object graph to bind each record to a feature or to the part result.
+### DR-1063B. Edges and form of an edge treatment
+
+**Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
+
+**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). An edge treatment has no kernel record. The decoder states the sizes and no edge.
+
+**Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
+
+### DR-1063C. Source of a linked shape
+
+**Question.** Which record names the shape that a linked shape repeats?
+
+**Known.** A linked shape of a legacy `Shape Contents` stream has no first item list. Its identifier, its name, and its second item list with the kinds `5` and `4` follow directly after the second item list of the object before it (`ironcad.md` §6.1). It stores its own anchor and placement, and no offset of a kernel record. The decoder states it as a native operation.
+
+**Need.** Save a part with one hole, then add one linked copy and one copy that is not linked. Compare the objects of `Shape Contents` and the nodes of `Public Access`.
+
+### DR-1063D. Kernel records that are not the full sweep, and the order of the shapes
+
+**Question.** Which rule shortens the kernel record of a shape below its stored depth, and in which order do the shapes of a part apply when the first stored shape removes material?
+
+**Known.** The kernel record of most shapes is the solid that the profile and the stored depths bound (`ironcad.md` §6.3). The kernel record of a shape can end before the stored depth. The first stored shape of a part can have `1` in slot `1` of table 13, although no shape before it adds material. The decoder types neither shape and retains its kernel record with `ironcad/body.feature-shape-retained`.
+
+**Need.** Save a block with a hole whose depth is larger than the block, then increase the depth of the hole only. Save a part to which the hole is added before the block that it cuts. Compare table 13, the kernel record of the hole, and the order of the objects of `Shape Contents`.
+
+### DR-1063E. Shapes of a version `0x11` scene
+
+**Question.** Where does a version `0x11` scene store the solid of a shape?
+
+**Known.** `Shape Contents` of version `0x88` lists the shapes of a part with the item kinds of `ironcad.md` §6.2, and their parameter tables have the marker `-2` and store lengths in centimetres. The part item embeds the ACIS SAT stream of the part result. No item of a shape holds a SAT stream or an offset of one, so no stored solid confirms the sweep. The decoder does not read these shapes.
+
+**Need.** Save a version `0x11` scene with one block, then with a second block that overlaps the first one and changes its faces. Compare the items of the two shapes with the faces of the part result.
 
 ### DR-1262. Other forms of the `Preview` bitmap
 
